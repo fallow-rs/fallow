@@ -41,6 +41,33 @@ fn project() -> tempfile::TempDir {
 }
 
 #[test]
+fn symbol_chain_bounds_resolved_hops_and_selects_directions() {
+    let dir = project();
+    fs::write(
+        dir.path().join(FILE),
+        "import { unused } from './unused'; import { main } from '../b/index'; export const only = main + unused;",
+    ).expect("imports");
+    let mut server = McpServer::start_with_env(&[]);
+    let mut args = json!({
+        "kind":"symbol-chain", "root":dir.path(), "file":FILE, "export_name":"only",
+        "callees":true, "depth":1, "limit":1
+    });
+    let result = tool_payload(&server.call_raw("trace", &args));
+    assert_eq!(result["depth"], 1, "{result}");
+    assert_eq!(result["callees"][0]["local_name"], "unused");
+    assert_eq!(result["callees"].as_array().expect("hops").len(), 1);
+    assert_eq!(result["callees_omitted"], 1);
+    assert!(result.get("callers").is_none());
+
+    args["callers"] = json!(true);
+    args["callees"] = json!(false);
+    let result = tool_payload(&server.call_raw("trace", &args));
+    assert_eq!(result["callers"][0]["file"], TEST);
+    assert!(result.get("callees").is_none());
+    assert!(result.get("callees_omitted").is_none());
+}
+
+#[test]
 fn explicit_production_controls_test_imports_in_both_directions() {
     let dir = project();
     let root = dir.path();

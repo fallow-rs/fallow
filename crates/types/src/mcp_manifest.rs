@@ -327,6 +327,10 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
                 "fallow dead-code --trace-dependency <package> --format json --quiet",
             ),
             (
+                "symbol-chain",
+                "fallow trace <file:export> --format json --quiet",
+            ),
+            (
                 "clone",
                 "fallow duplication --trace <file:line> --format json --quiet",
             ),

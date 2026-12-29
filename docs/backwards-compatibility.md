@@ -2,6 +2,15 @@
 
 Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 
+## Symbol traces (2026-12-29)
+
+`fallow trace FILE:SYMBOL` returns the first 50 resolved callee hops by default.
+The optional JSON field `callees_omitted` counts the remaining hops.
+Use `--limit 0` to restore the complete list.
+The limit does not affect callers, unresolved calls or the depth of the trace.
+The MCP `trace` tool adds `kind: "symbol-chain"` for this report.
+The existing `symbol` kind still returns the type-aware report.
+
 ## MCP feedback confirmation, concurrency limits, and remote extends opt-in (2026-12-28)
 
 - **`feedback` submission asks for form confirmation**: on MCP clients that declare form elicitation, `feedback` with `submit: true` displays the repository, issue title, and full body in a confirmation form before running `gh issue create`. On clients without form elicitation, the server no longer starts `gh`; it returns `submitted: false`, `confirmation: "unsupported"`, and the prefilled `new_issue_url` for the user to open manually.

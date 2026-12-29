@@ -74,7 +74,7 @@ pub use runtime::{
     run_circular_dependencies, run_combined, run_complexity_with_runner, run_dead_code,
     run_dead_code_with_baseline, run_decision_surface, run_duplication, run_feature_flags,
     run_health, run_health_with_runner, run_trace_clone, run_trace_dependency, run_trace_error,
-    run_trace_export, run_trace_file, run_trace_import_path,
+    run_trace_export, run_trace_file, run_trace_import_path, run_trace_symbol_chain,
 };
 pub use runtime::{
     guard::{self, GuardOptions, GuardReport, run_guard, serialize_guard_programmatic_json},

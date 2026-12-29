@@ -10,6 +10,9 @@ use crate::serde_path;
 /// Default chain depth when `--depth` is unset.
 pub const DEFAULT_TRACE_DEPTH: u32 = 2;
 
+/// Maximum resolved hops in a symbol trace by default.
+pub const DEFAULT_CALLEE_LIMIT: u16 = 50;
+
 /// Which directions to walk.
 #[derive(Debug, Clone, Copy)]
 pub struct TraceDirections {
@@ -17,6 +20,17 @@ pub struct TraceDirections {
     pub callers: bool,
     /// Walk down to callees.
     pub callees: bool,
+}
+
+impl TraceDirections {
+    /// Walk both directions unless the caller selects one.
+    #[must_use]
+    pub const fn from_flags(callers: bool, callees: bool) -> Self {
+        Self {
+            callers: callers || !callees,
+            callees: callees || !callers,
+        }
+    }
 }
 
 /// The result of a symbol-level call-chain trace. Its own surface (`kind:
@@ -44,6 +58,9 @@ pub struct SymbolChainTrace {
     /// when `--callees` was requested.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub callees: Option<Vec<ChainHop>>,
+    /// Number of resolved hops beyond the limit. Absent when the list is complete.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callees_omitted: Option<usize>,
     /// Callees referenced at a call site in the symbol's module that the
     /// syntactic walk could NOT resolve to an import-symbol edge (locals,
     /// globals, dynamic dispatch, re-bound callees). Reported, never dropped.

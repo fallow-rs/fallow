@@ -869,6 +869,22 @@ pub struct TraceExportParams {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct TraceChainParams {
+    #[serde(flatten)]
+    pub target: TraceExportParams,
+    /// Include importers of the symbol. By default, trace both directions.
+    pub callers: Option<bool>,
+    /// Include module imports and unresolved calls.
+    pub callees: Option<bool>,
+    /// Maximum depth in each direction. The default is two.
+    pub depth: Option<u32>,
+    /// Maximum resolved callee hops. The default is 50. Zero returns all hops.
+    pub limit: Option<u16>,
+    /// Lower the response byte limit for this call.
+    pub max_output_bytes: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct SemanticSymbolParams {
     /// Project-relative path to the file that declares the export.
     #[schemars(length(min = 1))]

@@ -24778,6 +24778,13 @@
           },
           "description": "Callee chain hops (down) resolved to an import-symbol edge. Present only\nwhen `--callees` was requested."
         },
+        "callees_omitted": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of resolved hops beyond the limit. Absent when the list is complete."
+        },
         "unresolved_callees": {
           "type": [
             "array",

@@ -13414,14 +13414,16 @@
           "possible_values": [],
           "default": null,
           "env": null,
-          "help": "With `--dependency`, maximum usage sites per page (1 to 500, default: 50). Enables paged usage sites",
+          "help": "Limit resolved callees to N hops (default 50, zero for all). With `--dependency`, request a page of 1 to 500 usage sites (default 50)",
           "long_help": null,
           "hidden": false,
           "hidden_in_short_help": false,
           "global": false,
           "help_heading": "Output",
           "required": false,
-          "conflicts_with": [],
+          "conflicts_with": [
+            "--path"
+          ],
           "negates": null,
           "negated_by": null
         },
@@ -30796,6 +30798,7 @@
         "error": "fallow trace error - --format json --quiet",
         "import-path": "fallow trace --path <from> <to> --format json --quiet",
         "symbol": "fallow dead-code --type-aware --trace <file:export> --format json --quiet",
+        "symbol-chain": "fallow trace <file:export> --format json --quiet",
         "symbol-impact": "fallow dead-code --type-aware --symbol-impact <file:export-or-class.member> --format json --quiet"
       },
       "key_params": [

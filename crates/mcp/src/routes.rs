@@ -84,6 +84,7 @@ pub static GROUPS: LazyLock<Vec<Group>> = LazyLock::new(|| {
                 ("symbol", schema::<SemanticSymbolParams>),
                 ("import-path", schema::<TraceImportPathParams>),
                 ("dependency", schema::<TraceDependencyParams>),
+                ("symbol-chain", schema::<TraceChainParams>),
                 ("clone", schema::<TraceCloneParams>),
                 ("error", schema::<TraceErrorParams>),
                 ("symbol-impact", schema::<SemanticImpactParams>),
@@ -284,6 +285,7 @@ impl Group {
                     {"kind":"clone","file":"src/lib.ts","line":10},
                     {"kind":"error","trace":"at parse (src/lib.ts:10:2)"},
                     {"kind":"symbol","file":"src/lib.ts","export_name":"parse"},
+                    {"kind":"symbol-chain","file":"lib.ts","export_name":"parse","callers":true,"depth":1},
                     {"kind":"symbol-impact","file":"src/lib.ts","export_name":"parse"}
                 ]),
             );

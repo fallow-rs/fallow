@@ -7,9 +7,14 @@ The target is a positional argument, formatted as `FILE:SYMBOL` (for example `sr
 ```bash
 fallow trace src/utils.ts:formatDate
 fallow trace src/utils.ts:formatDate --callers --depth 3
+fallow trace src/utils.ts:formatDate --callees --limit 10
 fallow trace --path src/main.ts src/chart.ts --format json --quiet
 fallow trace --path src/main.ts src/chart.ts --eager-only --format json --quiet
 ```
+
+The default trace shows the first 50 resolved callee hops, with direct imports first.
+If JSON includes `callees_omitted`, add that count to the length of `callees` for the total.
+Use `--limit 0` for the complete list. The limit leaves callers and unresolved calls intact.
 
 Each `--path` hop carries `type_only` and `dynamic`. A `dynamic` hop loads its target only on demand (`import()`, a lazy glob) or on another thread (a worker, a fork). `--eager-only` follows static value imports only, so its route explains why a module is in the `--entry-weight` eager set of `fallow project info`.
 
@@ -19,7 +24,7 @@ Each `--path` hop carries `type_only` and `dynamic`. A `dynamic` hop loads its t
 | `--dependency` | `string` | - | Report how the codebase uses each imported name from a package: file and call counts, one hop through local wrappers, and unresolved uses. Use `--sites`, `--specifier`, `--limit`, and `--cursor` to page usage sites. Pass `--callers --depth N` to include files that import the callers. |
 | `--specifier` | `string` | - | With `--dependency`, filter to these imported names (repeatable or comma-separated). Enables paged usage sites |
 | `--sites` | `bool` | `false` | With `--dependency`, list usage sites with file, line, and column |
-| `--limit` | `string` | - | With `--dependency`, maximum usage sites per page (1 to 500, default: 50). Enables paged usage sites |
+| `--limit` | `string` | - | Limit resolved callees to N hops (default 50, zero for all). With `--dependency`, request a page of 1 to 500 usage sites (default 50) |
 | `--cursor` | `string` | - | With `--dependency`, pagination token from `next_cursor` of the previous page. Enables paged usage sites |
 | `--path` | `string` | - | Find the shortest import path between two files (for example `--path src/app.ts src/db.ts`). Conflicts with the symbol target and call-chain flags |
 | `--eager-only` | `bool` | `false` | With `--path`, follow only static value imports so the path shows why `TO` loads before `FROM` runs. Excludes `import()`, lazy globs, worker loads, and `import type` |
