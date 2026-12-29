@@ -98,13 +98,13 @@ fn reads(edge: &ResolvedSourceEdge<'_>, module: &ResolvedModule) -> Vec<Unresolv
     vec![read]
 }
 
-/// The members that `module` reads from the namespace binding `local`, or the
-/// full namespace when the object can go to code that this list does not show.
-/// The graph narrows the namespace imports with a target by the same facts.
+/// The members that `module` reads from a namespace binding. The list also has
+/// the full namespace when the object can go to code that the list does not
+/// show. The graph narrows the namespace imports with a target by the same facts.
 ///
-/// Only `import * as ns` gets a list of members. The extractor finds the full
-/// use of a `require()` or `import()` binding only after its declaration, so a
-/// function above the declaration can pass the object on without a record.
+/// A `require()` or `import()` binding always gives the full namespace. The
+/// extractor finds the full use of such a binding only after its declaration,
+/// so a function above the declaration can pass the object on without a record.
 fn namespace_reads(module: &ResolvedModule, import: &ImportInfo) -> Vec<UnresolvedRead> {
     let local = import.local_name();
     // The span of a `* as ns` specifier ends before the source. The span of a
@@ -121,19 +121,22 @@ fn namespace_reads(module: &ResolvedModule, import: &ImportInfo) -> Vec<Unresolv
             .namespace_object_aliases
             .iter()
             .any(|alias| alias.namespace_local == local);
-    let members: Vec<&str> = module
+    let mut reads: Vec<UnresolvedRead> = module
         .member_accesses
         .iter()
-        .filter(|access| access.object == local)
-        .map(|access| access.member.as_str())
+        .filter(|access| !local.is_empty() && access.object == local)
+        // The binding can hold the promise of an `import()`.
+        .filter(|access| !is_call || !is_promise_method(&access.member))
+        .map(|access| UnresolvedRead::Name(access.member.clone()))
         .collect();
-    if escapes || members.is_empty() {
-        return vec![UnresolvedRead::Namespace];
+    if escapes || reads.is_empty() {
+        reads.push(UnresolvedRead::Namespace);
     }
-    members
-        .into_iter()
-        .map(|name| UnresolvedRead::Name(name.to_owned()))
-        .collect()
+    reads
+}
+
+fn is_promise_method(name: &str) -> bool {
+    matches!(name, "then" | "catch" | "finally")
 }
 
 /// Whether an alias config can map `spec` to a file. A relative path, an

@@ -217,14 +217,15 @@ impl<'a> AliasReads<'a> {
         for target in targets {
             let found = &by_specifier[target.specifier];
             if found.all.is_some() || found.star.is_some() {
-                for &module in target.modules() {
+                let names: Vec<&str> = found.named.keys().copied().collect();
+                for module in target.modules_with(graph, &names) {
                     let entry = reads.by_module.entry(module).or_default();
                     entry.all = entry.all.or(found.all);
                     entry.star = entry.star.or(found.star);
                 }
             }
             for (&name, &fact) in &found.named {
-                for &module in target.modules_with(graph, name) {
+                for module in target.modules_with(graph, &[name]) {
                     let entry = reads.by_module.entry(module).or_default();
                     entry.named.entry(name).or_insert(fact);
                 }
@@ -294,9 +295,9 @@ impl<'a> AliasReads<'a> {
 /// The modules that one alias specifier can name.
 ///
 /// The alias config is not known, so the first segment has no meaning. A
-/// module that matches all other segments wins. Without such a module, the
-/// alias can map a directory to one with another name, and each module that
-/// matches the last segment counts.
+/// module that matches all other segments and exports the names that the code
+/// reads wins. Without such a module, the alias can map a directory to one with
+/// another name, and the modules that match the last segment count.
 struct AliasTarget<'s> {
     specifier: &'s str,
     /// The path below the first segment, without a script extension.
@@ -310,30 +311,25 @@ struct AliasTarget<'s> {
 }
 
 impl AliasTarget<'_> {
-    fn modules(&self) -> &[FileId] {
-        if self.full.is_empty() {
-            &self.last
-        } else {
-            &self.full
-        }
-    }
-
-    /// The modules that can give the export `name`. A module that matches the
-    /// full path but does not export the name is not the target.
-    fn modules_with(&self, graph: &ModuleGraph, name: &str) -> &[FileId] {
-        let has_name = |&module: &FileId| {
-            [ExportNamespace::Value, ExportNamespace::Type]
-                .into_iter()
-                .any(|namespace| {
-                    graph.resolve_export(module, name, namespace)
-                        != EffectiveExportResolution::Missing
-                })
+    /// The modules that can give each export in `names`. A module that does not
+    /// export a name that the code reads is not the target. When no module
+    /// exports all names, each module that matches the last segment counts.
+    fn modules_with(&self, graph: &ModuleGraph, names: &[&str]) -> Vec<FileId> {
+        let exports_names = |&module: &FileId| {
+            names.iter().all(|name| {
+                [ExportNamespace::Value, ExportNamespace::Type]
+                    .into_iter()
+                    .any(|namespace| {
+                        graph.resolve_export(module, name, namespace)
+                            != EffectiveExportResolution::Missing
+                    })
+            })
         };
-        if self.full.iter().any(has_name) {
-            &self.full
-        } else {
-            &self.last
-        }
+        [&self.full, &self.last]
+            .into_iter()
+            .map(|modules| modules.iter().copied().filter(exports_names).collect())
+            .find(|modules: &Vec<FileId>| !modules.is_empty())
+            .unwrap_or_else(|| self.last.clone())
     }
 }
 
@@ -500,7 +496,9 @@ mod tests {
         ] {
             let modules = (0..).map(FileId).zip(paths.map(Path::new));
             let targets = alias_targets(std::iter::once(specifier), modules);
-            let found: Vec<u32> = targets[0].modules().iter().map(|id| id.0).collect();
+            let AliasTarget { full, last, .. } = &targets[0];
+            let modules = if full.is_empty() { last } else { full };
+            let found: Vec<u32> = modules.iter().map(|id| id.0).collect();
             assert_eq!(found, expected, "{specifier}");
         }
     }

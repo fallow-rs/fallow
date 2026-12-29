@@ -231,3 +231,43 @@ fn fix_keeps_an_export_that_an_unresolved_path_alias_can_name() {
         }
     }
 }
+
+/// `@/lib/*` can map to `src/shared/*`. The module at `src/lib/format.ts` does
+/// not export the name that the code reads, so it is not the target.
+#[test]
+fn fix_does_not_mistake_an_unrelated_module_for_the_target_of_an_alias() {
+    let shared = ("src/shared/format.ts", FORMAT.1);
+    let unrelated = ("src/lib/format.ts", "export const obsolete = 1;\n");
+    let load = "import './shared/format';\nimport './lib/format';\n";
+    let named = [
+        "live: removed",
+        "obsolete: removed",
+        "pad: kept_import",
+        "spare: removed",
+    ];
+    // A function above the call can pass the full namespace on.
+    let namespace = [
+        "live: kept_import",
+        "obsolete: removed",
+        "pad: kept_import",
+        "spare: kept_import",
+    ];
+    for (import, expected) in [
+        (
+            "import { pad } from '@/lib/format';\nconsole.log(pad);\n",
+            named,
+        ),
+        (
+            "import * as ns from '@/lib/format';\nconsole.log(ns.pad);\n",
+            named,
+        ),
+        (
+            "const ns = await import('@/lib/format');\nconsole.log(ns.pad);\n",
+            namespace,
+        ),
+    ] {
+        let index = format!("{import}{load}");
+        let files = [BROKEN_TSCONFIG, shared, unrelated, ("src/index.ts", &index)];
+        assert_eq!(preview(&files, &[]), expected, "{import}");
+    }
+}
