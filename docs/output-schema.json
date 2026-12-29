@@ -42460,7 +42460,7 @@
         {
           "type": "string",
           "const": "unused-default",
-          "description": "The parameter has a default, and each call passes a value whose type\nexcludes `undefined`, so the default never applies. Only type-aware\nmode reports this reason."
+          "description": "The parameter has a default, and each call passes a value that cannot\nbe `undefined`, so the default never applies. Syntactic analysis reports\nthis when each call passes a defined literal or object literal;\ntype-aware mode also reports it when non-literal arguments have types\nthat exclude `undefined`."
         }
       ],
       "description": "Why the rule reports a parameter."

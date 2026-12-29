@@ -2685,10 +2685,13 @@ For one parameter, a written, rest or array-pattern parameter gives no
 finding. A self-call that passes the parameter on at the same position is
 neutral and does not count; `ArgFact::Param` at another position is unknown.
 Each other call must give one value (`identical-argument`), or
-`ArgAt::Omitted` for an optional or defaulted parameter (`never-passed`). An
-omitted argument and a literal `undefined` are different. A `never-passed`
-subject with a neutral self-call gives no finding, because the recursion
-carries a value that the function made.
+`ArgAt::Omitted` for an optional or defaulted parameter (`never-passed`).
+When neither verdict applies and an identifier parameter has a default, if
+every counted call passes a non-`undefined` literal or an object literal, the
+rule reports `unused-default` with `evidence: None`. An omitted argument and
+a literal `undefined` are different, and both prevent `unused-default`. A
+`never-passed` subject with a neutral self-call gives no finding, because the
+recursion carries a value that the function made.
 
 `constant_parameter_values.rs` decides when two values are the same. A
 literal equals the same literal. An `ArgFact::Binding` resolves to a

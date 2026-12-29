@@ -9,13 +9,16 @@
 use std::path::Path;
 
 use fallow_types::discover::FileId;
-use fallow_types::extract::{ImportInfo, ModuleInfo, StyleImport};
+use fallow_types::extract::{ImportInfo, ImportedName, ModuleInfo, StyleImport};
 use rustc_hash::FxHashMap;
 
 use super::fallbacks::{alias_match_remainder, try_scss_node_modules_fallback};
+use super::package_credit::types_package_name;
 use super::specifier::resolve_specifier;
 use super::style_context::{is_project_stylesheet, uses_sass_lookup};
-use super::types::{ResolveContext, ResolveResult, ResolvedModule};
+use super::types::{
+    ResolveContext, ResolveResult, ResolvedImport, ResolvedModule, ResolvedSourceEdge,
+};
 
 /// Marks the replacement of a plugin path alias as a package specifier. Every
 /// other replacement is a path.
@@ -36,10 +39,8 @@ pub fn is_package_alias_replacement(replacement: &str) -> bool {
 
 /// Point each import that a package alias matches at the replacement package.
 ///
-/// An import of a package that an enclosing manifest declares keeps its
-/// target, because the manifest entry needs that credit. A type-only import
-/// also keeps its target: the types come from the original package or its
-/// `@types` package. The target of a `require()` call stays a CommonJS target.
+/// Type-only imports and imports of a declared runtime package keep their
+/// targets. A separate type-only edge credits the declared companion package.
 pub(super) fn apply_package_aliases(
     resolved: &mut [ResolvedModule],
     modules: &[ModuleInfo],
@@ -65,16 +66,18 @@ pub(super) fn apply_package_aliases(
         .collect();
     for module in resolved {
         let source = sources.get(&module.file_id).copied();
-        for import in &mut module.resolved_imports {
-            if !import.info.is_type_only
-                && let Some(target) = aliased_target(
-                    ctx,
-                    &module.path,
-                    &import.info.source,
-                    import.info.style,
-                    &import.target,
-                )
-            {
+        let mut type_imports = Vec::new();
+        for import in module
+            .resolved_imports
+            .iter_mut()
+            .chain(&mut module.resolved_dynamic_imports)
+        {
+            if let Some(target) = aliased_target(
+                ctx,
+                &module.path,
+                &ResolvedSourceEdge::Import(import),
+                &mut type_imports,
+            ) {
                 import.target = if source.is_some_and(|source| is_require(source, &import.info)) {
                     target.into_commonjs_require()
                 } else {
@@ -82,32 +85,17 @@ pub(super) fn apply_package_aliases(
                 };
             }
         }
-        for import in &mut module.resolved_dynamic_imports {
-            if !import.info.is_type_only
-                && let Some(target) = aliased_target(
-                    ctx,
-                    &module.path,
-                    &import.info.source,
-                    StyleImport::None,
-                    &import.target,
-                )
-            {
-                import.target = target;
-            }
-        }
         for re_export in &mut module.re_exports {
-            if !re_export.info.is_type_only
-                && let Some(target) = aliased_target(
-                    ctx,
-                    &module.path,
-                    &re_export.info.source,
-                    StyleImport::None,
-                    &re_export.target,
-                )
-            {
+            if let Some(target) = aliased_target(
+                ctx,
+                &module.path,
+                &ResolvedSourceEdge::ReExport(re_export),
+                &mut type_imports,
+            ) {
                 re_export.target = target;
             }
         }
+        module.resolved_imports.extend(type_imports);
     }
 }
 
@@ -120,8 +108,7 @@ fn is_require(module: &ModuleInfo, import: &ImportInfo) -> bool {
         .any(|call| call.span == import.span && call.source == import.source)
 }
 
-/// The target that a package alias gives to `specifier`, or `None` when the
-/// import keeps `target`.
+/// Resolve the runtime target of an alias and record any companion types.
 ///
 /// The extractor writes the bare `styles/theme` of a Sass import as
 /// `./styles/theme`. The bundler matches its aliases against the source text.
@@ -130,16 +117,23 @@ fn is_require(module: &ModuleInfo, import: &ImportInfo) -> bool {
 fn aliased_target(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
-    specifier: &str,
-    style: StyleImport,
-    target: &ResolveResult,
+    edge: &ResolvedSourceEdge<'_>,
+    type_imports: &mut Vec<ResolvedImport>,
 ) -> Option<ResolveResult> {
-    let package = match target {
+    if edge.is_type_only() {
+        return None;
+    }
+    let package = match edge.target() {
         ResolveResult::Unresolvable(_) => None,
         ResolveResult::NpmPackage(package) | ResolveResult::CommonJsNpmPackage(package) => {
             Some(package)
         }
         _ => return None,
+    };
+    let specifier = edge.source_specifier();
+    let style = match edge {
+        ResolvedSourceEdge::Import(import) => import.info.style,
+        ResolvedSourceEdge::ReExport(_) => StyleImport::None,
     };
     let bare_sass = specifier
         .strip_prefix("./")
@@ -149,15 +143,32 @@ fn aliased_target(
         ctx.package_manifests
             .declares_dependency(from_file, package)
     };
-    if package.is_some_and(|package| declares(package) || declares(&format!("@types/{package}"))) {
+    if package.is_some_and(|package| declares(package)) {
         return None;
     }
-    replacement_target(ctx, from_file, &aliased, style).filter(|target| {
+    let replacement = replacement_target(ctx, from_file, &aliased, style).filter(|target| {
         bare_sass.is_none()
             || is_project_stylesheet(ctx, target)
             || matches!(target, ResolveResult::ExternalFile(_))
             || try_scss_node_modules_fallback(ctx, from_file, &aliased).is_some()
-    })
+    })?;
+    if let Some(package) = package
+        && declares(&types_package_name(package))
+    {
+        // The dependency checks credit `@types/react` through `react`.
+        // A direct import of `@types/react` would imply a different source dependency.
+        type_imports.push(ResolvedImport {
+            info: ImportInfo::new(
+                specifier.to_owned(),
+                ImportedName::SideEffect,
+                String::new(),
+            )
+            .with_spans(edge.span(), edge.source_span(), edge.statement_span())
+            .with_type_only(true),
+            target: ResolveResult::NpmPackage(package.clone()),
+        });
+    }
+    Some(replacement)
 }
 
 /// The package specifier that the longest matching package alias gives. An

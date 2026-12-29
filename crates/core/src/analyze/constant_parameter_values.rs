@@ -89,6 +89,22 @@ pub(super) fn is_key_pass_through(site: &CallSite, index: u32, key: &str) -> boo
     )
 }
 
+/// `true` when `call` passes an argument at `index` that syntax alone proves
+/// is not `undefined`: a non-`undefined` literal or an object literal.
+pub(super) fn is_syntactically_defined(call: Call<'_>, index: u32) -> bool {
+    matches!(
+        call.site.arg_at(index),
+        ArgAt::Fact(
+            ArgFact::Literal(
+                LiteralValue::Boolean(_)
+                    | LiteralValue::Null
+                    | LiteralValue::Number(_)
+                    | LiteralValue::String(_)
+            ) | ArgFact::Object(_)
+        )
+    )
+}
+
 impl<'a> Gate<'a> {
     /// The verdict for an identifier parameter.
     pub(super) fn parameter_verdict(
@@ -102,6 +118,14 @@ impl<'a> Gate<'a> {
             optional,
             calls.iter().map(|call| self.observe(*call, index)),
         )
+        .or_else(|| {
+            (param.has_default
+                && !calls.is_empty()
+                && calls
+                    .iter()
+                    .all(|call| is_syntactically_defined(*call, index)))
+            .then_some((ConstantParameterReason::UnusedDefault, None))
+        })
     }
 
     /// What `call` passes for the identifier parameter at `index`.

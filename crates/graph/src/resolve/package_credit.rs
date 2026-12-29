@@ -208,11 +208,15 @@ fn alias_target_credit(specifier: &str, target: String) -> Option<String> {
         return Some(target);
     }
     let declared = declared_package_name(specifier)?;
-    let types_name = match declared.strip_prefix('@') {
+    (types_package_name(&declared) == target).then_some(declared)
+}
+
+/// The companion package for a plain or scoped package name.
+pub(super) fn types_package_name(package: &str) -> String {
+    match package.strip_prefix('@') {
         Some(scoped) => format!("@types/{}", scoped.replacen('/', "__", 1)),
-        None => format!("@types/{declared}"),
-    };
-    (types_name == target).then_some(declared)
+        None => format!("@types/{package}"),
+    }
 }
 
 /// Package name of a bare specifier, when it is a valid package name.

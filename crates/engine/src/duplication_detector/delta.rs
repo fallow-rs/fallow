@@ -31,9 +31,8 @@ pub struct AuditDupeDeltaState {
 /// Capture `corpus` into `delta_slot` and return the prepared corpus for HEAD
 /// detection.
 ///
-/// When focused exact detection meets the shingle-filter threshold, only the
-/// focus files and their shingle-matching candidates are cloned while the
-/// full corpus moves directly into `delta_slot`.
+/// The detector copies the candidates for the current run. The full corpus
+/// moves into `delta_slot` for the base comparison.
 pub(super) fn capture_corpus_for_delta(
     mut corpus: TokenizedCorpus,
     delta_slot: &AuditDupeDeltaSlot,

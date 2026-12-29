@@ -367,13 +367,11 @@ pub(super) fn resolve_change_scope_for_pre_discovered_files(
 type OpenedSessionResult =
     fallow_engine::EngineResult<fallow_engine::programmatic::AnalysisSession>;
 
-/// Resolve `--changed-since` to a concrete file set up front so the focused
-/// fast path engages (shingle prefilter + extraction-time interval pruning)
-/// instead of a full-corpus scan followed by a redundant post-filter.
+/// Resolve `--changed-since` so the detector can select candidate files.
+/// The detector checks clone coverage before it filters groups by file.
 ///
-/// `opts.changed_files` is set by the audit driver; the standalone duplication CLI
-/// only sets `opts.changed_since`. Returns `None` when neither apply or when
-/// the git lookup fails (caller falls back to the full-corpus path).
+/// A caller that supplies `opts.changed_files` already knows the file set.
+/// If the Git query fails, the caller uses the full set of files.
 fn resolve_changed_since(
     opts: &DuplicationOptions<'_>,
 ) -> Option<rustc_hash::FxHashSet<std::path::PathBuf>> {

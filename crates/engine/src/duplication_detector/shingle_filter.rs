@@ -36,11 +36,7 @@ pub(super) fn filter_to_focus_candidates(
     focus_files: &FxHashSet<PathBuf>,
     min_tokens: usize,
 ) {
-    let Some(keep) = focus_candidate_mask(files, focus_files, min_tokens.max(1)) else {
-        files.clear();
-        return;
-    };
-    let mut keep = keep.into_iter();
+    let mut keep = active_candidate_mask(files, focus_files, min_tokens).into_iter();
     files.retain(|_| keep.next().unwrap_or(false));
 }
 
@@ -67,90 +63,99 @@ pub(super) fn focus_candidate_mask(
     focus_files: &FxHashSet<PathBuf>,
     window: usize,
 ) -> Option<Vec<bool>> {
-    let window = window.max(1);
     let normalized_focus = normalized_focus_set(focus_files);
-    let mut focus_shingles = FxHashSet::default();
-    for file in files
-        .iter()
-        .filter(|file| is_focus_path(&file.path, focus_files, &normalized_focus))
-    {
+    direct_matches(files, window.max(1), |file| {
+        is_focus_path(&file.path, focus_files, &normalized_focus)
+    })
+}
+
+fn direct_matches(
+    files: &[TokenizedFile],
+    window: usize,
+    focused: impl Fn(&TokenizedFile) -> bool + Sync,
+) -> Option<Vec<bool>> {
+    let mut shingles = FxHashSet::default();
+    for file in files.iter().filter(|file| focused(file)) {
         for_each_rolling_shingle_hash(&file.hashed_tokens, window, |hash| {
-            focus_shingles.insert(hash);
+            shingles.insert(hash);
         });
     }
-    if focus_shingles.is_empty() {
+    if shingles.is_empty() {
         return None;
     }
+    Some(
+        files
+            .par_iter()
+            .map(|file| {
+                focused(file)
+                    || has_matching_rolling_shingle(&file.hashed_tokens, window, &shingles)
+            })
+            .collect(),
+    )
+}
 
-    let mask: Vec<bool> = files
-        .par_iter()
-        .map(|file| {
-            is_focus_path(&file.path, focus_files, &normalized_focus)
-                || has_matching_rolling_shingle(&file.hashed_tokens, window, &focus_shingles)
-        })
-        .collect();
-    let candidates_kept = mask.iter().filter(|&&keep| keep).count();
-    let candidates_skipped = files.len().saturating_sub(candidates_kept);
+/// A partner of a focus file can share a line with a clone in another file.
+/// If a match crosses the candidate set, use the full duplicate filter.
+/// This bounds the work even when a chain of matches spans the entire project.
+fn active_candidate_mask(
+    files: &[TokenizedFile],
+    focus_files: &FxHashSet<PathBuf>,
+    min_tokens: usize,
+) -> Vec<bool> {
+    let window = min_tokens.max(1);
+    let normalized = normalized_focus_set(focus_files);
+    let focused = |file: &TokenizedFile| {
+        !file.file_suppressed && is_focus_path(&file.path, focus_files, &normalized)
+    };
+    let Some(mut keep) = direct_matches(files, window, focused) else {
+        return files.iter().map(focused).collect();
+    };
+    let mut partner_shingles = FxHashSet::default();
+    for (file, kept) in files.iter().zip(&mut keep) {
+        *kept &= !file.file_suppressed;
+        if *kept && !focused(file) {
+            for_each_rolling_shingle_hash(&file.hashed_tokens, window, |hash| {
+                partner_shingles.insert(hash);
+            });
+        }
+    }
+    let indirect = !partner_shingles.is_empty()
+        && files.par_iter().zip(&keep).any(|(file, &kept)| {
+            !kept
+                && !file.file_suppressed
+                && has_matching_rolling_shingle(&file.hashed_tokens, window, &partner_shingles)
+        });
+    drop(partner_shingles);
+    if indirect {
+        let duplicates = find_duplicate_shingles(files, window);
+        files.par_iter().zip(&mut keep).for_each(|(file, kept)| {
+            if !*kept && !file.file_suppressed {
+                *kept = has_matching_rolling_shingle(&file.hashed_tokens, window, &duplicates);
+            }
+        });
+    }
     tracing::debug!(
-        candidates_kept,
-        candidates_skipped,
+        candidates_kept = keep.iter().filter(|&&kept| kept).count(),
+        indirect,
         shingle_window = window,
         "focused duplication shingle prefilter"
     );
-    Some(mask)
+    keep
 }
 
-/// Clone the non-suppressed focus files and any non-suppressed file that shares
-/// a rolling shingle of `min_tokens` tokens with an active focus file.
-///
-/// Active focus files are always kept (even when `focus_shingles` is empty) so
-/// range-marker diagnostics on focus files remain visible to later stages;
-/// [`filter_to_focus_candidates`] runs after range-marker collection and drops
-/// empty-shingle corpora before suffix-array construction.
+/// Copy the same active candidates that a run without a delta would keep.
 pub(super) fn clone_focused_active_candidates(
     files: &[TokenizedFile],
     focus_files: &FxHashSet<PathBuf>,
     min_tokens: usize,
 ) -> Vec<TokenizedFile> {
-    let window = min_tokens.max(1);
-    let normalized_focus = normalized_focus_set(focus_files);
-    let mut focus_shingles = FxHashSet::default();
-    for file in files.iter().filter(|file| {
-        !file.file_suppressed && is_focus_path(&file.path, focus_files, &normalized_focus)
-    }) {
-        for_each_rolling_shingle_hash(&file.hashed_tokens, window, |hash| {
-            focus_shingles.insert(hash);
-        });
-    }
-
-    let mask: Vec<bool> = files
-        .par_iter()
-        .map(|file| {
-            if file.file_suppressed {
-                return false;
-            }
-            if is_focus_path(&file.path, focus_files, &normalized_focus) {
-                return true;
-            }
-            !focus_shingles.is_empty()
-                && has_matching_rolling_shingle(&file.hashed_tokens, window, &focus_shingles)
-        })
-        .collect();
-    let candidates_kept = mask.iter().filter(|&&keep| keep).count();
-    tracing::debug!(
-        candidates_kept,
-        candidates_skipped = files.len().saturating_sub(candidates_kept),
-        shingle_window = window,
-        "focused duplication zero-copy candidate selection"
-    );
-
-    let mut kept = Vec::with_capacity(candidates_kept);
-    for (file, keep) in files.iter().zip(mask) {
-        if keep {
-            kept.push(file.clone());
-        }
-    }
-    kept
+    let mask = active_candidate_mask(files, focus_files, min_tokens);
+    files
+        .iter()
+        .zip(mask)
+        .filter(|(_, keep)| *keep)
+        .map(|(file, _)| file.clone())
+        .collect()
 }
 
 /// The rolling shingle hashes that occur two or more times over all files,

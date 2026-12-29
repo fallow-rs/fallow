@@ -10,8 +10,7 @@
 //!   receiver.
 
 use fallow_types::extract::{
-    ArgAt, ArgFact, ExportInfo, FunctionContract, LiteralValue, MemberKind, ModuleInfo, ParamFact,
-    ParamKind,
+    ExportInfo, FunctionContract, LiteralValue, MemberKind, ModuleInfo, ParamFact, ParamKind,
 };
 
 use super::values::{Observed, Value};
@@ -135,12 +134,9 @@ impl Gate<'_> {
         if counted.len() < MIN_CALL_SITES {
             return None;
         }
-        // A parameter that each call passes the same value for already has the
-        // static `identical-argument` finding.
-        if matches!(
-            self.parameter_verdict(param, at, &counted),
-            Some((ConstantParameterReason::IdenticalArgument, _))
-        ) {
+        // A parameter that already has a static verdict (`identical-argument`,
+        // `never-passed`, or syntactic `unused-default`) needs no type evidence.
+        if self.parameter_verdict(param, at, &counted).is_some() {
             return None;
         }
         let mut arguments = Vec::new();
@@ -149,21 +145,19 @@ impl Gate<'_> {
                 Observed::Omitted | Observed::Value(Value::Literal(LiteralValue::Undefined)) => {
                     return None;
                 }
-                Observed::Value(Value::Literal(_)) => {}
-                Observed::Value(Value::Binding(_)) | Observed::Unknown => {
-                    // An object literal is never `undefined`.
-                    if !matches!(call.site.arg_at(at), ArgAt::Fact(ArgFact::Object(_))) {
-                        arguments.push(CandidateArgument {
-                            path: self.path_of(call.file),
-                            call_start: call.site.span_start,
-                            index: at,
-                        });
-                    }
+                _ if values::is_syntactically_defined(*call, at) => {}
+                Observed::Value(Value::Literal(_) | Value::Binding(_)) | Observed::Unknown => {
+                    arguments.push(CandidateArgument {
+                        path: self.path_of(call.file),
+                        call_start: call.site.span_start,
+                        index: at,
+                    });
                 }
             }
         }
-        // When each argument is a literal, the default needs no type evidence,
-        // and type-aware mode reports only what needs it.
+        // When each argument is syntactically defined, the static pass already
+        // reports `unused-default`; type-aware mode reports only what needs
+        // type evidence.
         if arguments.is_empty() {
             return None;
         }
