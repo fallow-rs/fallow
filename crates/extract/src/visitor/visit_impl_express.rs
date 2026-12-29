@@ -62,7 +62,7 @@ impl ModuleInfoExtractor {
                             ImportDeclarationSpecifier::ImportNamespaceSpecifier(spec) => {
                                 &spec.local
                             }
-                            _ => continue,
+                            ImportDeclarationSpecifier::ImportSpecifier(_) => continue,
                         };
                         self.insert_express_binding(
                             local.name.to_string(),

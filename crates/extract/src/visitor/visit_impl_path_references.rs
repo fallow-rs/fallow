@@ -509,14 +509,14 @@ impl ModuleInfoExtractor {
             }
         } else if is_join_callee(&call.callee)
             && self.is_node_path_call(&call.callee, JOIN_FUNCTIONS)
-            && let Some(name) = self.joined_package_name(call)
+            && let Some(name) = Self::joined_package_name(call)
         {
             self.push_package_path_references(vec![name]);
         }
     }
 
     /// The package can precede a dynamic file name in a Node path call.
-    fn joined_package_name(&self, call: &CallExpression<'_>) -> Option<String> {
+    fn joined_package_name(call: &CallExpression<'_>) -> Option<String> {
         let mut args = call.arguments.as_slice();
         // A variable base cannot change a complete package segment that follows it.
         if let Some((base, rest)) = args.split_first()
