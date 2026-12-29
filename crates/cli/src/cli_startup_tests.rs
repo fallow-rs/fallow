@@ -800,11 +800,17 @@ fn unknown_command_with_double_dash_info_flag_does_not_panic() {
     .expect("unknown command should fail");
     assert_eq!(err.kind(), clap::error::ErrorKind::InvalidSubcommand);
     assert_eq!(err.exit_code(), 2);
+    assert!(
+        err.to_string().contains("unrecognized subcommand 'nope'"),
+        "unexpected error: {err}"
+    );
 
-    let subcommands = crate::ext_dispatch::reference_command();
-    for subcommand in subcommands.get_subcommands() {
-        subcommand.clone().debug_assert();
-    }
+    // Passing a flag-shaped token directly exercises clap's full command build
+    // in `ext_dispatch::unknown`, which panicked in debug builds when `root`
+    // was not built before cloning subcommands.
+    let flag_err = crate::ext_dispatch::unknown("--version");
+    assert_eq!(flag_err.kind(), clap::error::ErrorKind::InvalidSubcommand);
+    assert_eq!(flag_err.exit_code(), 2);
 }
 
 #[test]

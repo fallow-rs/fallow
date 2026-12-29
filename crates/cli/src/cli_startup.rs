@@ -893,15 +893,15 @@ pub fn parse_host_args(
     }
     if let Some(args) = extension {
         cli.command = Some(Command::Extension(args));
-    } else if let Some(Command::Extension(args)) = &cli.command {
-        // A second positional after PATH cannot select a command.
-        return Err(crate::ext_dispatch::unknown(&args[0].to_string_lossy()));
-    } else if cli.command.is_none()
+    } else if matches!(cli.command, None | Some(Command::Extension(_)))
         && let Some(path) = &cli.path
         && let Some(name) = first
         && is_unknown_command_word(path, cli.root.as_deref())
     {
         return Err(crate::ext_dispatch::unknown(&name));
+    } else if let Some(Command::Extension(args)) = &cli.command {
+        // A second positional after PATH cannot select a command.
+        return Err(crate::ext_dispatch::unknown(&args[0].to_string_lossy()));
     }
     Ok(ParsedCommandLine {
         cli,
