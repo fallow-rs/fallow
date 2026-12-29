@@ -123,6 +123,10 @@ pub struct MovedDeadCode<'a> {
     /// for example the syntactic keys of a degraded type-aware comparison. A
     /// base key in this set is not left behind.
     pub also_reported: Option<&'a FxHashSet<String>>,
+    /// The introduced head findings that are not in the ledger, because a path
+    /// scope keeps them out of the report. They compete for the base keys, so
+    /// the scope does not change which copy of moved code is new.
+    pub hidden: &'a [(Severity, String)],
     /// Whether the change wrote a line with `symbol` in the head file `path`.
     /// A finding without such a line is not moved code: the change made
     /// existing code unused.
@@ -151,18 +155,21 @@ pub fn moved_dead_code_keys(
         .records()
         .iter()
         .filter(|record| record.introduced)
-        .filter_map(|record| {
-            Some((
-                severity_rank(record.effective_severity),
-                record.stable_key.as_str(),
-                movable_key(&record.stable_key, changed)?,
-            ))
+        .map(|record| (record.effective_severity, record.stable_key.as_str()))
+        .chain(
+            input
+                .hidden
+                .iter()
+                .map(|(severity, key)| (*severity, key.as_str())),
+        )
+        .filter_map(|(severity, key)| {
+            Some((severity_rank(severity), key, movable_key(key, changed)?))
         })
         .collect();
     if introduced.is_empty() {
         return moved;
     }
-    introduced.sort_by_key(|(rank, _, _)| *rank);
+    introduced.sort_by(|(rank, _, a), (other, _, b)| (rank, &a.path).cmp(&(other, &b.path)));
     let wanted: FxHashSet<&str> = introduced
         .iter()
         .map(|(_, _, key)| key.pathless.as_str())

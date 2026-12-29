@@ -126,13 +126,14 @@ pub struct AuditKeySnapshot {
     /// only when it is introduced against `health` and against each of these.
     pub inherited_health: Vec<ComplexityBaseline>,
     /// Keys of the unused files, exports, types, members and dependencies that
-    /// the base reports under the config of the base commit. The other key sets come from a base pass
-    /// with the head config, so a rule that the change turns on does not make
+    /// the base reports under the config of the base commit, and of those that
+    /// only tests or types use. The other key sets come from a base pass with
+    /// the head config, so a rule that the change turns on does not make
     /// old findings look new. That pass cannot see a file that a config change
     /// made unreachable, for example a removed entry point. The set also holds
     /// the unused code of the base that the base config ignores, because that
     /// config cannot prove that such code was in use. `None` when the change
-    /// did not touch the config, or when the base config turns either rule off.
+    /// did not touch the config, or when the base config does not load.
     pub own_config_unused_code: Option<FxHashSet<String>>,
     /// The match and eager closure of each `--critical-entry` selector on
     /// this side. `None` when the run selected no entry or kept no module

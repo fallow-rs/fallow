@@ -321,8 +321,6 @@ pub(super) struct BaseOwnConfigInput<'a> {
     pub(super) opts: &'a AuditOptions<'a>,
     /// The head run, for the base copy of its config file.
     pub(super) head: &'a ResolvedRun,
-    /// The config file of the head run.
-    pub(super) current_config_path: Option<&'a Path>,
     pub(super) base_root: &'a Path,
     pub(super) base_cache_dir: &'a Path,
     pub(super) base_run: &'a BaseRunInputs,
@@ -335,8 +333,8 @@ pub(super) struct BaseOwnConfigInput<'a> {
 /// commit (see
 /// `fallow_engine::audit::audit_run::AuditKeySnapshot::own_config_unused_code`).
 ///
-/// This second dead-code pass runs only when the change touched the config
-/// file of the head run, with the dead-code production mode of the head run.
+/// This second dead-code pass runs only when the change touched a config file
+/// of the head run, with the dead-code production mode of the head run.
 /// It returns `None` when the change did not touch it, and when the base
 /// config does not resolve. Then the base pass with the head config is the
 /// only evidence. A finding of that pass in code that the base config ignores
@@ -348,7 +346,6 @@ pub(super) fn base_own_config_unused_code(
     let BaseOwnConfigInput {
         opts,
         head,
-        current_config_path,
         base_root,
         base_cache_dir,
         base_run,
@@ -356,20 +353,7 @@ pub(super) fn base_own_config_unused_code(
         base_check,
     } = *input;
     let (focus, base_check) = (focus?, base_check?);
-    let config_touched = current_config_path
-        .and_then(|path| fallow_engine::audit::audit_run::config_path_under_root(path, opts.root))
-        .is_some_and(|relative| focus.contains(&base_root.join(relative)));
-    let helper_touched = head.config().code.as_ref().is_some_and(|code| {
-        code.inputs
-            .modules
-            .iter()
-            .chain(code.inputs.files.iter())
-            .any(|module| {
-                fallow_engine::audit::audit_run::config_path_under_root(&module.path, opts.root)
-                    .is_some_and(|relative| focus.contains(&base_root.join(relative)))
-            })
-    });
-    if !config_touched && !helper_touched {
+    if !fallow_engine::audit::audit_run::change_touches_config(head, opts.root, base_root, focus) {
         return None;
     }
     // With `--config`, the base config is the base version of that file. A

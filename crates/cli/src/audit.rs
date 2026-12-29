@@ -589,7 +589,6 @@ fn run_audit_base_analyses(
         dead_code::base_own_config_unused_code(&dead_code::BaseOwnConfigInput {
             opts,
             head,
-            current_config_path: base_run.config_path.as_deref(),
             base_root,
             base_cache_dir: &base_cache_dir,
             base_run,

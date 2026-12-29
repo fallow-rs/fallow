@@ -23,19 +23,21 @@ pub enum SplitPart {
 /// Move findings out of `results` into two other result sets, in result order.
 ///
 /// `part_of` gets the JSON key of the collection and the audit key of the
-/// finding. `on_added_line` decides the occurrence number of equal findings,
+/// finding. `on_added_line` decides the order of equal findings,
 /// see [`keys_with_added_lines_last`]. Only the collections of the audit
 /// ledger take part.
 ///
 /// `hidden` holds findings of the same side that `results` does not have.
-/// They take part first, so `part_of` also gets their keys, and an equal
-/// finding in `results` gets a later occurrence number. They do not move.
+/// They take part first, so `part_of` also gets their keys, with `true` as its
+/// last argument, and an equal finding in `results` gets a later occurrence
+/// number. They do not move. When a hidden finding is on an added line and an
+/// equal finding in `results` is not, the two change places.
 pub fn split_compared_findings(
     results: &mut AnalysisResults,
     hidden: Option<&AnalysisResults>,
     root: &Path,
     on_added_line: &dyn Fn(&str, u32) -> bool,
-    mut part_of: impl FnMut(&str, &str) -> SplitPart,
+    mut part_of: impl FnMut(&str, &str, bool) -> SplitPart,
 ) -> [AnalysisResults; 2] {
     let mut first = AnalysisResults::default();
     let mut second = AnalysisResults::default();
@@ -46,9 +48,10 @@ pub fn split_compared_findings(
                 let mut findings = hidden.to_vec();
                 findings.append($field);
                 let parts: Vec<SplitPart> =
-                    keys_with_added_lines_last(&findings, hidden.len(), root, on_added_line)
+                    keys_with_added_lines_last(&mut findings, root, on_added_line)
                         .iter()
-                        .map(|key| part_of($collection, key))
+                        .enumerate()
+                        .map(|(index, key)| part_of($collection, key, index < hidden.len()))
                         .collect();
                 for (finding, part) in findings.into_iter().zip(parts).skip(hidden.len()) {
                     match part {
@@ -64,22 +67,21 @@ pub fn split_compared_findings(
     [first, second]
 }
 
-/// The audit keys of `items`, like [`collection_keys`], but a finding on an
-/// added line gets its occurrence number after the equal findings on other
-/// lines.
+/// The audit keys of `items`, like [`collection_keys`]. Before that, equal
+/// findings change places, so those on an added line come after the others.
 ///
 /// Equal findings have the same key, so the base keys cannot tell them apart.
 /// The finding that the change wrote then gets the occurrence that the base
-/// does not have. `on_added_line` gets a root-relative path and a line, and
-/// runs only for equal findings. The first `hidden` items come before every
-/// other equal finding.
+/// does not have. When a caller hides the first findings of `items`, it hides
+/// the old ones, because a baseline also cannot tell them apart.
+/// `on_added_line` gets a root-relative path and a line, and runs only for
+/// equal findings.
 fn keys_with_added_lines_last<T: IdentifiedFinding>(
-    items: &[T],
-    hidden: usize,
+    items: &mut [T],
     root: &Path,
     on_added_line: &dyn Fn(&str, u32) -> bool,
 ) -> Vec<String> {
-    let mut keys = collection_keys(items, root);
+    let keys = collection_keys(items, root);
     if !keys.iter().any(|key| key.contains(":~")) {
         return keys;
     }
@@ -91,23 +93,25 @@ fn keys_with_added_lines_last<T: IdentifiedFinding>(
             .or_default()
             .push(index);
     }
-    for (key, indexes) in equal {
-        if indexes.len() < 2 {
-            continue;
-        }
-        let Some(path) = first_path(&key) else {
+    for (key, places) in equal {
+        let Some(path) = first_path(&key).filter(|_| places.len() > 1) else {
             continue;
         };
-        let numbered: Vec<String> = indexes
+        let mut added: Vec<bool> = places
             .iter()
-            .map(|&index| std::mem::take(&mut keys[index]))
+            .map(|&place| on_added_line(&path, items[place].tiebreak_position().0))
             .collect();
-        let mut order = indexes;
-        order.sort_by_cached_key(|&index| {
-            index >= hidden && on_added_line(&path, items[index].tiebreak_position().0)
-        });
-        for (index, key) in order.into_iter().zip(numbered) {
-            keys[index] = key;
+        // A stable partition, so the old findings keep their order.
+        let mut old = 0;
+        for index in 0..places.len() {
+            if added[index] {
+                continue;
+            }
+            for later in (old..index).rev() {
+                items.swap(places[later], places[later + 1]);
+                added.swap(later, later + 1);
+            }
+            old += 1;
         }
     }
     keys

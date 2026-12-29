@@ -60,7 +60,7 @@ pub use outcome::{
     attribute_clone_regions, clone_group_effective_severity, compare, outcome,
     styling_finding_gates,
 };
-pub use own_config::{config_path_under_root, own_config_unused_code_keys};
+pub use own_config::{change_touches_config, own_config_unused_code_keys};
 use scope::inherited_renamed_files;
 pub use scope::{
     BaseCoverageInputs, base_coverage_inputs, base_focus_files, remap_focus_files, renamed_files,
@@ -104,9 +104,9 @@ pub struct DeadCodeView<'a> {
     /// Whether the companion failed the batch with the signature query (see
     /// [`AuditKeySnapshot::public_api_signatures_fell_back`]).
     pub public_api_signatures_fell_back: bool,
-    /// Keys of the unused files and unused exports that a base side reports
-    /// under the config of the base commit, when the change touched the config
-    /// (see [`AuditKeySnapshot::own_config_unused_code`]).
+    /// Keys of the unused code that a base side reports under the config of the
+    /// base commit, when the change touched the config (see
+    /// [`AuditKeySnapshot::own_config_unused_code`]).
     pub own_config_unused_code: Option<&'a FxHashSet<String>>,
     /// The match and eager closure of each `--critical-entry` selector, when
     /// the surface computed them (see [`AuditKeySnapshot::critical_entries`]).
@@ -1097,9 +1097,9 @@ pub fn attribute<A: AuditAnalyses>(
                 .and_then(|dead_code| dead_code.type_aware),
         )
     };
-    let change = RunChange::new(root, base_ref, shared_diff, changed_files)
+    let mut change = RunChange::new(root, base_ref, shared_diff, changed_files)
         .with_unscoped_files(unscoped_changed_files);
-    let narrowed = narrow_head_findings(
+    let mut narrowed = narrow_head_findings(
         analyses,
         &change,
         finding_diff,
@@ -1107,6 +1107,7 @@ pub fn attribute<A: AuditAnalyses>(
             .as_ref()
             .map(|snapshot| (snapshot, degrade_reason.is_some())),
     );
+    change.hidden_introduced = std::mem::take(&mut narrowed.hidden_introduced);
     if !skipped && let Some(snapshot) = base_snapshot.as_mut() {
         apply_base_gaps(analyses, snapshot, root);
         snapshot.settle_dead_code(&narrowed);
@@ -1237,7 +1238,7 @@ fn narrow_head_findings<A: AuditAnalyses>(
         ignored,
     );
     let on_added_line = |path: &str, line: u32| {
-        run_change.diff_index().is_some_and(|diff| {
+        run_change.any_diff(|diff| {
             diff.key_for(&dead_code_root.join(path), run_change.root)
                 .is_some_and(|key| diff.line_is_added(&key, u64::from(line)))
         })

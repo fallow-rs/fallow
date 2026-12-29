@@ -229,6 +229,8 @@ pub(super) struct NarrowedKeys {
     pub(super) reported: FxHashSet<String>,
     /// Keys of the inherited findings in the report.
     pub(super) inherited: FxHashSet<String>,
+    /// Keys of the hidden findings that no base file reports.
+    pub(super) hidden_introduced: FxHashSet<String>,
 }
 
 /// Narrow the head findings to the report of the audit: the findings that
@@ -258,20 +260,29 @@ pub(super) fn scope_head_findings(
         return NarrowedKeys::default();
     };
     let mut reported = FxHashSet::default();
-    let [mut introduced, mut compared] =
-        split_compared_findings(results, hidden, root, on_added_line, |collection, key| {
+    let mut hidden_introduced = FxHashSet::default();
+    let [mut introduced, mut compared] = split_compared_findings(
+        results,
+        hidden,
+        root,
+        on_added_line,
+        |collection, key, is_hidden| {
             let part = match base.origin(collection, key) {
                 Origin::Introduced => SplitPart::First,
                 Origin::ComparesInChange => SplitPart::Second,
                 Origin::Inherited => SplitPart::Stays,
             };
+            if is_hidden && matches!(part, SplitPart::First) {
+                hidden_introduced.insert(key.to_string());
+            }
             reported.insert(key.to_string());
             part
-        });
+        },
+    );
     change.retain(results);
     change.retain(&mut compared);
     let [mut in_change, _] =
-        split_compared_findings(&mut compared, None, root, on_added_line, |_, key| {
+        split_compared_findings(&mut compared, None, root, on_added_line, |_, key, _| {
             if base.reports_in_change(key) {
                 SplitPart::Stays
             } else {
@@ -293,6 +304,7 @@ pub(super) fn scope_head_findings(
     NarrowedKeys {
         reported,
         inherited,
+        hidden_introduced,
     }
 }
 

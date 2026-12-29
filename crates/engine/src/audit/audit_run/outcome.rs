@@ -73,6 +73,8 @@ pub struct RunChange<'a> {
     /// The changed files before a path scope narrowed them. A dead-code
     /// finding can move from a file outside the scope into it.
     unscoped_files: Option<&'a FxHashSet<PathBuf>>,
+    /// Keys of the introduced head findings that are not in the report.
+    pub(super) hidden_introduced: FxHashSet<String>,
     /// The merge-base worktree diff, read by the first phase that needs it.
     /// The inner `None` records that git gave no diff.
     worktree: std::cell::OnceCell<Option<fallow_output::DiffIndex>>,
@@ -93,6 +95,7 @@ impl<'a> RunChange<'a> {
             shared,
             changed_files,
             unscoped_files: None,
+            hidden_introduced: FxHashSet::with_hasher(rustc_hash::FxBuildHasher),
             worktree: std::cell::OnceCell::new(),
         }
     }
@@ -111,9 +114,40 @@ impl<'a> RunChange<'a> {
     /// time, and it does not read again after a failed read. `None` when git
     /// gives no diff.
     pub(super) fn diff_index(&self) -> Option<&fallow_output::DiffIndex> {
-        if let Some(shared) = self.shared {
-            return Some(shared.index);
-        }
+        self.shared
+            .map(|shared| shared.index)
+            .or_else(|| self.worktree_diff())
+    }
+
+    /// Whether `test` accepts the shared diff or the worktree diff. A shared
+    /// diff can cover only a part of the change, and a shallow clone can have
+    /// no worktree diff. The second diff is read only when the first one does
+    /// not decide.
+    pub(super) fn any_diff(&self, mut test: impl FnMut(&fallow_output::DiffIndex) -> bool) -> bool {
+        self.shared.is_some_and(|shared| test(shared.index))
+            || self.worktree_diff().is_some_and(test)
+    }
+
+    /// The introduced findings that the surface hides, with their severity.
+    fn hidden_introductions(
+        &self,
+        dead_code: &super::DeadCodeView<'_>,
+    ) -> Vec<(fallow_config::Severity, String)> {
+        let Some(hidden) = dead_code
+            .hidden
+            .filter(|_| !self.hidden_introduced.is_empty())
+        else {
+            return Vec::new();
+        };
+        dead_code_audit_ledger(hidden, dead_code.root, dead_code.config, None)
+            .records()
+            .iter()
+            .filter(|record| self.hidden_introduced.contains(&record.stable_key))
+            .map(|record| (record.effective_severity, record.stable_key.clone()))
+            .collect()
+    }
+
+    fn worktree_diff(&self) -> Option<&fallow_output::DiffIndex> {
         self.worktree
             .get_or_init(|| {
                 crate::changed_files::try_get_changed_diff(self.root, self.base_ref)
@@ -124,28 +158,26 @@ impl<'a> RunChange<'a> {
     }
 }
 
-/// Whether the diff added a line with `symbol` to the head file `path`, a
-/// root-relative key path.
-fn added_line_names(
-    diff: &fallow_output::DiffIndex,
-    root: &Path,
-    path: &str,
-    symbol: &str,
-) -> bool {
+/// Whether the change added a line with `symbol` to the head file `path`, a
+/// key path relative to `root`.
+fn added_line_names(change: &RunChange<'_>, root: &Path, path: &str, symbol: &str) -> bool {
     let file = root.join(path);
-    let Some(added) = diff
-        .key_for(&file, root)
-        .and_then(|key| diff.added_lines_in(&key))
-    else {
-        return false;
-    };
-    let Ok(source) = fallow_io::read_guard::read_to_string_bounded(&file, u64::MAX) else {
-        return false;
-    };
-    source
-        .lines()
-        .zip(1_u64..)
-        .any(|(line, number)| added.contains(&number) && line.contains(symbol))
+    let mut source = None;
+    change.any_diff(|diff| {
+        let Some(added) = diff
+            .key_for(&file, root)
+            .and_then(|key| diff.added_lines_in(&key))
+        else {
+            return false;
+        };
+        source
+            .get_or_insert_with(|| {
+                fallow_io::read_guard::read_to_string_bounded(&file, u64::MAX).unwrap_or_default()
+            })
+            .lines()
+            .zip(1_u64..)
+            .any(|(line, number)| added.contains(&number) && line.contains(symbol))
+    })
 }
 
 /// Classify every head finding once against the base snapshot.
@@ -204,10 +236,9 @@ pub fn compare(
                                 dead_code.root,
                             ),
                             also_reported: dead_code.syntactic_keys.filter(|_| syntactic_fallback),
+                            hidden: &change.hidden_introductions(dead_code),
                             added_line_names: &|path, symbol| {
-                                change.diff_index().is_some_and(|index| {
-                                    added_line_names(index, dead_code.root, path, symbol)
-                                })
+                                added_line_names(change, dead_code.root, path, symbol)
                             },
                         },
                     );

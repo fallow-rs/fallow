@@ -576,6 +576,8 @@ fn removing_an_entry_introduces_the_unused_type_and_enabling_a_rule_does_not() {
 #[test]
 fn a_report_option_does_not_change_which_code_was_in_use() {
     const LIB: &str = "\
+import { Schema } from \"effect\";
+export const User = Schema.Struct({ name: Schema.String });
 export class Box { size(): number { return 1; } grow(): number { return 2; } }
 export type Shape = { a: number };
 /** @public */
@@ -617,10 +619,89 @@ export type Kept = { b: number };
             "{base_option} {head_option}"
         );
     }
-    assert_eq!(
-        edit(&config(one, ""), &config(one, r#", "keepExportTags": []"#)),
-        Vec::<String>::new()
+    for head_option in [
+        r#", "keepExportTags": []"#,
+        r#", "effect": {"schemaExportsAsTypes": true}"#,
+    ] {
+        assert_eq!(
+            edit(&config(one, ""), &config(one, head_option)),
+            Vec::<String>::new(),
+            "{head_option}"
+        );
+    }
+}
+
+/// The entry points come from a file that the config extends.
+#[test]
+fn removing_an_entry_in_an_extended_config_introduces_the_unused_type() {
+    const CONFIG: &str = r#"{"extends": ["./base.json"], "rules": {"unused-type": "error"}}"#;
+    let tmp = change(
+        &[
+            (".fallowrc.json", CONFIG),
+            ("base.json", r#"{"entry": ["src/index.ts", "src/lib.ts"]}"#),
+            ("src/index.ts", USES_LIB),
+            ("src/lib.ts", LIB_WITH_TYPE),
+        ],
+        &[],
+        &[("base.json", r#"{"entry": ["src/index.ts"]}"#)],
     );
+
+    assert_eq!(
+        audit(tmp.path(), &[]).introduced,
+        ["unused-type src/lib.ts Shape"]
+    );
+}
+
+/// After the config edit, only a test uses the export and the dependency.
+#[test]
+fn a_config_edit_introduces_the_test_only_findings() {
+    let config = |entries: &str, ignored: &str| {
+        format!(
+            r#"{{"entry": [{entries}], "ignorePatterns": [{ignored}], "rules": {{"test-only-export": "error", "test-only-dependency": "error"}}}}"#
+        )
+    };
+    let tmp = change(
+        &[
+            (
+                ".fallowrc.json",
+                &config(r#""src/index.ts", "src/lib.ts", "src/main.ts""#, ""),
+            ),
+            (
+                "package.json",
+                r#"{"name": "app", "private": true, "dependencies": {"left-pad": "1.0.0"}, "devDependencies": {"vitest": "1.0.0"}}"#,
+            ),
+            ("src/index.ts", USES_LIB),
+            (
+                "src/lib.ts",
+                "export const used = 1;\nexport const helper = 2;\n",
+            ),
+            (
+                "src/main.ts",
+                "import leftPad from \"left-pad\";\nconsole.log(leftPad);\n",
+            ),
+            (
+                "src/lib.test.ts",
+                "import leftPad from \"left-pad\";\nimport { test } from \"vitest\";\nimport { helper } from \"./lib\";\ntest(\"helper\", () => { leftPad(helper); });\n",
+            ),
+        ],
+        &[],
+        &[(
+            ".fallowrc.json",
+            &config(r#""src/index.ts""#, r#""src/main.ts""#),
+        )],
+    );
+
+    let introduced = audit(tmp.path(), &[]).introduced;
+
+    for finding in [
+        "test-only-dependency package.json left-pad",
+        "test-only-export src/lib.ts helper",
+    ] {
+        assert!(
+            introduced.iter().any(|label| label == finding),
+            "{finding}: {introduced:?}"
+        );
+    }
 }
 
 /// The edit is outside the scope, and the finding that it introduced is inside.
@@ -697,24 +778,32 @@ fn the_equal_finding_on_the_added_line_is_the_introduced_one() {
         ],
     );
 
-    let output = run_fallow_raw_in_dir(
-        tmp.path(),
-        &["audit", "--base", "main", "--format", "json", "--quiet"],
-    );
-    let json = parse_json(&output);
-    let origins: Vec<(u64, bool)> = json["dead_code"]["findings"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|finding| {
-            (
-                finding["location"]["line"].as_u64().unwrap(),
-                finding["details"]["introduced"].as_bool().unwrap(),
-            )
-        })
-        .collect();
+    let dir = tmp.path();
+    let origins = |extra: &[&str]| -> Vec<(u64, bool)> {
+        let mut args = vec!["audit", "--base", "main", "--format", "json", "--quiet"];
+        args.extend_from_slice(extra);
+        parse_json(&run_fallow_raw_in_dir(dir, &args))["dead_code"]["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|finding| {
+                (
+                    finding["location"]["line"].as_u64().unwrap(),
+                    finding["details"]["introduced"].as_bool().unwrap(),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(origins(&[]), [(1, true), (3, false)]);
 
-    assert_eq!(origins, [(1, true), (3, false)]);
+    // The baseline accepts the old one.
+    git(dir, &["checkout", "main"]);
+    run_fallow_raw_in_dir(
+        dir,
+        &["dead-code", "--save-baseline", "base.diff", "--quiet"],
+    );
+    git(dir, &["checkout", "head"]);
+    assert_eq!(origins(&["--dead-code-baseline", "base.diff"]), [(1, true)]);
 }
 
 const EXPORT_RULE: &str = r#"{"entry": ["src/index.ts"], "rules": {"duplicate-export": "off", "unused-export": "error"}}"#;
@@ -764,4 +853,57 @@ fn a_hidden_finding_is_no_origin_of_moved_code() {
         audit(moved.path(), &["src/b.ts"]).inherited,
         ["unused-export src/b.ts shared"]
     );
+}
+
+/// One old export moves, and a second new one is a copy. The path argument does
+/// not change which of them is the copy.
+#[test]
+fn a_scope_path_does_not_change_which_copy_is_new() {
+    let new = format!("console.log(5);\n{SHARED}");
+    let tmp = change(
+        &[
+            (".fallowrc.json", EXPORT_RULE),
+            (
+                "src/index.ts",
+                "import \"./a\";\nimport \"./b\";\nimport \"./c\";\n",
+            ),
+            ("src/a.ts", SHARED),
+            ("src/b.ts", "console.log(5);\n"),
+            ("src/c.ts", "console.log(5);\n"),
+        ],
+        &[],
+        &[
+            ("src/a.ts", "console.log(2);\n"),
+            ("src/b.ts", &new),
+            ("src/c.ts", &new),
+        ],
+    );
+
+    for extra in [&[][..], &["src/c.ts"]] {
+        assert_eq!(
+            audit(tmp.path(), extra).introduced,
+            ["unused-export src/c.ts shared"],
+            "{extra:?}"
+        );
+    }
+    assert_eq!(
+        audit(tmp.path(), &["src/b.ts"]).introduced,
+        Vec::<String>::new()
+    );
+}
+
+/// A diff file can cover only a part of the change.
+#[test]
+fn a_partial_diff_file_does_not_make_moved_code_look_new() {
+    let tmp = add_shared_export("console.log(2);\n");
+    let dir = tmp.path();
+    fs::write(
+        dir.join("pr.diff"),
+        git_capture(dir, &["diff", "main", "--", "src/a.ts"]),
+    )
+    .unwrap();
+
+    let result = audit(dir, &["--diff-file", "pr.diff"]);
+
+    assert_eq!((result.code, result.introduced), (0, Vec::new()));
 }

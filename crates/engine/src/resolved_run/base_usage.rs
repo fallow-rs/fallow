@@ -19,6 +19,8 @@ pub(super) fn report_unused_code_as(base: &mut FallowConfig, head: &FallowConfig
     base.keep_export_tags.clone_from(&head.keep_export_tags);
     base.ignore_decorators.clone_from(&head.ignore_decorators);
     base.used_class_members.clone_from(&head.used_class_members);
+    base.effect = head.effect;
+    base.test_only_exports = head.test_only_exports;
     base.include_entry_exports = head.include_entry_exports;
     report_workspaces_as(&mut base.workspaces, head.workspaces.as_ref());
     base.overrides.clear();
@@ -64,4 +66,8 @@ const fn report_unused_code(rules: &mut RulesConfig) {
     rules.unused_dependencies = Severity::Warn;
     rules.unused_dev_dependencies = Severity::Warn;
     rules.unused_optional_dependencies = Severity::Warn;
+    rules.test_only_files = Severity::Warn;
+    rules.test_only_exports = Severity::Warn;
+    rules.test_only_dependencies = Severity::Warn;
+    rules.type_only_dependencies = Severity::Warn;
 }

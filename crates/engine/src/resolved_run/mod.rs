@@ -201,6 +201,21 @@ impl ResolvedRun {
         &self.config_file
     }
 
+    /// The local files that give the config: the config file, the files that
+    /// it extends, and the files that a code config reads.
+    pub fn local_config_files(&self) -> impl Iterator<Item = &Path> {
+        let code = self.file.code.as_ref().map(|code| {
+            let inputs = &code.inputs;
+            inputs.modules.iter().chain(&inputs.files)
+        });
+        self.config_file
+            .value()
+            .as_deref()
+            .into_iter()
+            .chain(self.config_snapshot.paths())
+            .chain(code.into_iter().flatten().map(|file| file.path.as_path()))
+    }
+
     /// The validated config, before the production mode is flattened.
     pub const fn config(&self) -> &FallowConfig {
         &self.file

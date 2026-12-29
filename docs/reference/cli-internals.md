@@ -567,12 +567,14 @@ incomparable scopes. A valid empty diff passes.
   A path argument narrows the report, not the comparison:
   `AuditRunInput::unscoped_changed_files` decides whether a base pass runs and
   which files its focus has. The base pass uses the head config, so a removed entry point is not visible there.
-  When the change touches the config file of the head run,
+  When the change touches the config file of the head run, a local file that it
+  extends, or a file that a code config reads,
   `base_own_config_unused_code` (`crates/cli/src/audit_dead_code.rs`) runs
   one more syntactic dead-code pass with the config of the base commit and
   stores its unused-code keys in `AuditKeySnapshot::own_config_unused_code`.
   `own_config_unused_code_keys` (`crates/engine/src/audit/audit_run/own_config.rs`)
-  covers unused files, exports, types, members and dependencies. The pass uses
+  covers unused files, exports, types, members and dependencies, and those that
+  only tests or types use. The pass uses
   `BaseConfig::BaseUsage`: the base config decides which code is in use (entry
   points, plugins, ignored paths), and the head config gives each option that
   only decides what a report shows (`ignoreFindings`, `ignoreExports`,

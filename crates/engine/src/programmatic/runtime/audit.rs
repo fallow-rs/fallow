@@ -465,7 +465,6 @@ impl<'a> AuditHost for ReportHost<'a> {
                 base_analysis: &base_analysis,
                 head_root,
                 head_run: self.run,
-                head_config_path: base_analysis.config_path.as_deref(),
                 base_root,
                 focus,
                 base_results: &dead_code.output.results,
