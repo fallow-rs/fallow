@@ -1320,6 +1320,36 @@ of `...(flag === false ? [] : [defineProject(value)])` then gives each
 project object. The rule applies to each list in a config, not only to
 `test.projects`.
 
+## Export forms of a script config
+
+`config_parser_export_forms.rs` rewrites the parsed config once, so a reader
+only looks for a default export, a `module.exports` assignment and a literal.
+A new export form belongs in this module, not in a reader.
+
+The first step runs for each parse, also for the readers that accept only
+literal values:
+
+- `export { config as default }` and `export = config` become
+  `export default config`.
+- `exports = module.exports = config` and `module.exports = exports = config`
+  become `module.exports = config`.
+
+The second step runs before the constant inline pass:
+
+- An exported call to a function of the file, such as `make()`, becomes the
+  function. The readers read the value that an exported function returns. The
+  call can be the export, the value of an exported variable, or an argument of
+  `defineConfig` or `mergeConfig`.
+- Each argument takes the place of its parameter, also through
+  `parameter.key` and a destructured parameter. When an argument holds an
+  object and the function does not return a literal, or a parameter has no
+  static argument, the call stays and the argument is the config.
+- `Object.assign({}, a, { b })` becomes `{ ...a, b }` in each position. An
+  exported `Object.assign(base, { b })` changes in the same way.
+
+`find_config_objects` also follows an exported variable to its array. An
+exported name of a list that `push` or `unshift` extends has the added entries.
+
 ## Constants and functions in a script config
 
 A config can keep a part of its value under a name. Before a reader runs, the

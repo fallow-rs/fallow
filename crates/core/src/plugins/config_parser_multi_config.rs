@@ -15,9 +15,9 @@ use super::alias_entry::names_config_directory;
 use super::merge_config::{MAX_MULTI_CONFIGS, find_merged_config_objects};
 use super::path_helper::is_working_directory;
 use super::{
-    AliasResolveState, ParsedConfigAst, PathScope, collect_require_sources,
-    collect_shallow_string_values, find_property, get_nested_expression,
-    get_nested_string_or_array, is_module_exports_target, object_expression,
+    AliasResolveState, ParsedConfigAst, PathScope, array_expression, collect_require_sources,
+    collect_shallow_string_values, find_module_export_expression, find_property,
+    find_variable_init, get_nested_expression, get_nested_string_or_array, object_expression,
     path_from_config_string, path_string_in, resolve_alias_pairs_kinded,
 };
 
@@ -155,93 +155,83 @@ fn dedup(values: Vec<String>) -> Vec<String> {
 /// `vitest.workspace.{ts,js}` shape and the webpack multi-config shape. Handles
 /// `export default [...]`, `module.exports = [...]` and
 /// `export default defineWorkspace([...])` / `defineConfig([...])` (the array as
-/// the call's first argument), function configs with a static array return, and
-/// parenthesised / `as` wrappers.
+/// the call's first argument), a top-level variable that holds one of these,
+/// function configs with a static array return, and parenthesised / `as`
+/// wrappers.
 pub(super) fn find_default_export_array<'a>(
     program: &'a Program<'a>,
 ) -> Option<&'a ArrayExpression<'a>> {
-    for stmt in &program.body {
-        match stmt {
-            Statement::ExportDefaultDeclaration(decl) => {
-                if let ExportDefaultDeclarationKind::FunctionDeclaration(function) =
-                    &decl.declaration
-                {
-                    if function.generator {
-                        return None;
-                    }
-                    return function.body.as_ref().and_then(|body| returned_array(body));
-                }
-                return decl
-                    .declaration
-                    .as_expression()
-                    .and_then(array_from_config_expression);
-            }
-            Statement::ExpressionStatement(expr_stmt) => {
-                if let Expression::AssignmentExpression(assign) = &expr_stmt.expression
-                    && is_module_exports_target(&assign.left)
-                {
-                    return array_from_config_expression(&assign.right);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-/// Read only returns belonging to this callback, never nested helper functions.
-fn returned_array<'a>(body: &'a FunctionBody<'a>) -> Option<&'a ArrayExpression<'a>> {
-    body.statements
-        .iter()
-        .find_map(|statement| match statement {
-            Statement::ReturnStatement(returned) => Some(returned),
+    let function = program.body.iter().find_map(|stmt| match stmt {
+        Statement::ExportDefaultDeclaration(decl) => match &decl.declaration {
+            ExportDefaultDeclarationKind::FunctionDeclaration(function) => Some(function),
             _ => None,
-        })
-        .and_then(|returned| returned.argument.as_ref())
-        .and_then(array_from_expression)
-}
-
-/// A config provider invokes its callback once; returned callbacks are values.
-fn array_from_config_expression<'a>(expr: &'a Expression<'a>) -> Option<&'a ArrayExpression<'a>> {
-    match expr {
-        Expression::ArrowFunctionExpression(arrow) => match &arrow.body {
-            ArrowFunctionBody::FunctionBody(body) => returned_array(body),
-            body => body.as_expression().and_then(array_from_expression),
         },
-        Expression::FunctionExpression(function) => {
-            if function.generator {
-                return None;
-            }
-            function.body.as_ref().and_then(|body| returned_array(body))
-        }
-        Expression::ParenthesizedExpression(paren) => {
-            array_from_config_expression(&paren.expression)
-        }
-        Expression::TSAsExpression(ts_as) => array_from_config_expression(&ts_as.expression),
-        Expression::TSSatisfiesExpression(ts_sat) => {
-            array_from_config_expression(&ts_sat.expression)
-        }
-        Expression::CallExpression(call) => call
-            .arguments
-            .first()
-            .and_then(Argument::as_expression)
-            .and_then(array_from_config_expression),
-        _ => array_from_expression(expr),
+        _ => None,
+    });
+    let reader = ArrayReader { program };
+    match function {
+        Some(function) => reader.returned_by(function),
+        None => reader.config(find_module_export_expression(program)?, MAX_NAME_HOPS),
     }
 }
 
-fn array_from_expression<'a>(expr: &'a Expression<'a>) -> Option<&'a ArrayExpression<'a>> {
-    match expr {
-        Expression::ArrayExpression(arr) => Some(arr),
-        Expression::ParenthesizedExpression(paren) => array_from_expression(&paren.expression),
-        Expression::TSAsExpression(ts_as) => array_from_expression(&ts_as.expression),
-        Expression::TSSatisfiesExpression(ts_sat) => array_from_expression(&ts_sat.expression),
-        Expression::CallExpression(call) => call
-            .arguments
-            .first()
-            .and_then(Argument::as_expression)
-            .and_then(array_from_expression),
-        _ => None,
+/// The maximum number of variables between the export and its array.
+const MAX_NAME_HOPS: u8 = 4;
+
+struct ArrayReader<'a> {
+    program: &'a Program<'a>,
+}
+
+impl<'a> ArrayReader<'a> {
+    fn returned_by(&self, function: &'a Function<'a>) -> Option<&'a ArrayExpression<'a>> {
+        if function.generator {
+            return None;
+        }
+        self.returned(function.body.as_ref()?)
+    }
+
+    /// Read only returns belonging to this callback, never nested helper functions.
+    fn returned(&self, body: &'a FunctionBody<'a>) -> Option<&'a ArrayExpression<'a>> {
+        let returned = body
+            .statements
+            .iter()
+            .find_map(|statement| match statement {
+                Statement::ReturnStatement(returned) => Some(returned),
+                _ => None,
+            })?;
+        self.value(returned.argument.as_ref()?, MAX_NAME_HOPS)
+    }
+
+    /// A config provider invokes its callback once; returned callbacks are values.
+    fn config(&self, expr: &'a Expression<'a>, hops: u8) -> Option<&'a ArrayExpression<'a>> {
+        match expr.get_inner_expression() {
+            Expression::ArrowFunctionExpression(arrow) => match &arrow.body {
+                ArrowFunctionBody::FunctionBody(body) => self.returned(body),
+                body => self.value(body.as_expression()?, MAX_NAME_HOPS),
+            },
+            Expression::FunctionExpression(function) => self.returned_by(function),
+            Expression::CallExpression(call) => {
+                self.config(call.arguments.first()?.as_expression()?, hops)
+            }
+            Expression::Identifier(id) => self.config(
+                find_variable_init(self.program, id.name.as_str())?,
+                hops.checked_sub(1)?,
+            ),
+            value => array_expression(value),
+        }
+    }
+
+    fn value(&self, expr: &'a Expression<'a>, hops: u8) -> Option<&'a ArrayExpression<'a>> {
+        match expr.get_inner_expression() {
+            Expression::CallExpression(call) => {
+                self.value(call.arguments.first()?.as_expression()?, hops)
+            }
+            Expression::Identifier(id) => self.value(
+                find_variable_init(self.program, id.name.as_str())?,
+                hops.checked_sub(1)?,
+            ),
+            value => array_expression(value),
+        }
     }
 }
 

@@ -12,6 +12,8 @@ use oxc_span::SourceType;
 #[path = "config_parser_const_inline.rs"]
 mod const_inline;
 use const_inline::holds_one_stable_object;
+#[path = "config_parser_export_forms.rs"]
+mod export_forms;
 #[path = "config_parser_local_inline.rs"]
 mod local_inline;
 #[path = "config_parser_merge_config.rs"]
@@ -391,9 +393,11 @@ impl<'a> ParsedConfigAst<'_, 'a> {
         #[cfg(test)]
         self.count
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        oxc_parser::Parser::new(allocator, self.input, source_type)
+        let mut program = oxc_parser::Parser::new(allocator, self.input, source_type)
             .parse()
-            .program
+            .program;
+        export_forms::normalize_export_syntax(allocator, &mut program);
+        program
     }
 
     /// The original syntax for plugins that accept only literal values.
@@ -792,28 +796,13 @@ pub(crate) fn is_module_exports_target(target: &AssignmentTarget) -> bool {
 }
 
 /// The init expression of the first top-level variable declaration of `name`.
-fn find_variable_init<'a>(program: &'a Program<'a>, name: &str) -> Option<&'a Expression<'a>> {
+fn find_variable_init<'e, 'a>(program: &'e Program<'a>, name: &str) -> Option<&'e Expression<'a>> {
     top_level_variable_declarations(program)
         .flat_map(|decl| &decl.declarations)
         .find(|declarator| {
             matches!(&declarator.id, BindingPattern::BindingIdentifier(id) if id.name == name)
         })
         .and_then(|declarator| declarator.init.as_ref())
-}
-
-/// The expression that the config file exports with `export default` or
-/// `module.exports =`.
-fn exported_config_expression<'a>(program: &'a Program<'a>) -> Option<&'a Expression<'a>> {
-    program.body.iter().find_map(|stmt| match stmt {
-        Statement::ExportDefaultDeclaration(decl) => decl.declaration.as_expression(),
-        Statement::ExpressionStatement(expr_stmt) => match &expr_stmt.expression {
-            Expression::AssignmentExpression(assign) if is_module_exports_target(&assign.left) => {
-                Some(&assign.right)
-            }
-            _ => None,
-        },
-        _ => None,
-    })
 }
 
 /// The call that `expr` stands for, through parentheses, type assertions and
@@ -852,7 +841,7 @@ fn config_call<'a>(
 pub(crate) fn find_config_merge_arguments<'a>(
     program: &'a Program<'a>,
 ) -> Option<Vec<Option<&'a ObjectExpression<'a>>>> {
-    let call = config_call(program, exported_config_expression(program)?, true)?;
+    let call = config_call(program, find_module_export_expression(program)?, true)?;
     if call.arguments.len() < 2 {
         return None;
     }

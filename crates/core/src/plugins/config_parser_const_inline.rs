@@ -81,7 +81,18 @@ fn inline_value_constants<'a>(
     source_len: usize,
 ) {
     let literals = Literals::of_program(allocator, program);
-    Inliner::new(allocator, &literals, source_len).visit_program(program);
+    let mut inliner = Inliner::new(allocator, &literals, source_len);
+    inliner.visit_program(program);
+    // `configs.push({ .. }); module.exports = configs` exports the added entries.
+    for statement in &mut program.body {
+        if let Some(value) = super::export_forms::exported_value_mut(statement)
+            && matches!(value, Expression::Identifier(_))
+            && literals.is_partial(value)
+            && literals.resolve_array(value).is_some()
+        {
+            inliner.inline_exported_list(value);
+        }
+    }
 }
 
 /// Copies literal values into the positions that name them. Each copy charges
@@ -163,6 +174,28 @@ impl<'a, 'v> Inliner<'a, 'v> {
         *expr = value;
         self.nesting += 1;
         self.visit_expression(expr);
+        self.nesting -= 1;
+    }
+
+    /// Replace an exported name with a copy of its list, then each name in the
+    /// list with a copy of its value. A call stays, because the readers that
+    /// follow a call also read its arguments.
+    fn inline_exported_list(&mut self, expr: &mut Expression<'a>) {
+        let Some(list) = self.copy_for(expr) else {
+            return;
+        };
+        *expr = list;
+        self.nesting += 1;
+        if let Expression::ArrayExpression(array) = expr.get_inner_expression_mut() {
+            for element in array
+                .elements
+                .iter_mut()
+                .filter_map(ArrayExpressionElement::as_expression_mut)
+                .filter(|element| !matches!(element, Expression::CallExpression(_)))
+            {
+                self.inline_value(element);
+            }
+        }
         self.nesting -= 1;
     }
 
@@ -430,7 +463,7 @@ fn static_value<'v, 'a>(
 
 /// The value of the last plain property `key` of `object`, when no spread or
 /// computed key follows it.
-fn last_static_property<'v, 'a>(
+pub(super) fn last_static_property<'v, 'a>(
     object: &'v ObjectExpression<'a>,
     key: &str,
 ) -> Option<&'v Expression<'a>> {
@@ -470,7 +503,7 @@ fn static_key<'p>(prop: &'p ObjectPropertyKind<'_>) -> Option<&'p str> {
 /// overrides. JavaScript keeps the last value of a key, but the config readers
 /// take the first match. A property that only a later unresolved spread can
 /// override stays.
-fn drop_overridden_properties(obj: &mut ObjectExpression<'_>, copied: &mut Vec<bool>) {
+pub(super) fn drop_overridden_properties(obj: &mut ObjectExpression<'_>, copied: &mut Vec<bool>) {
     let mut later_keys = FxHashSet::default();
     let keep: Vec<bool> = obj
         .properties
@@ -780,6 +813,7 @@ pub(super) fn inline_program<'a>(
     source_len: usize,
 ) {
     clear_program_caches();
+    super::export_forms::normalize_exported_value(allocator, program);
     inline_value_constants(allocator, program, source_len);
     clear_program_caches();
     super::local_inline::inline_callback_locals(allocator, program, source_len);
