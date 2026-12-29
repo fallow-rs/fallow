@@ -879,17 +879,29 @@ pub fn parse_host_args(
     let checked = matches.clone();
     let mut cli =
         Cli::from_arg_matches_mut(&mut matches).map_err(|err| err.format(&mut root.clone()))?;
+    if let Some(Command::Audit(args)) = &cli.command
+        && args.no_fail_on_findings
+        && let Some(flag) = cli
+            .fail_on_findings
+            .then_some("--fail-on-findings")
+            .or_else(|| cli.ci.then_some("--ci"))
+    {
+        return Err(clap::Error::raw(
+            clap::error::ErrorKind::ArgumentConflict,
+            format!("the argument '--no-fail-on-findings' cannot be used with '{flag}'\n"),
+        ));
+    }
     if let Some(args) = extension {
         cli.command = Some(Command::Extension(args));
-    } else if let Some(Command::Extension(args)) = &cli.command {
-        // A second positional after PATH cannot select a command.
-        return Err(crate::ext_dispatch::unknown(&args[0].to_string_lossy()));
-    } else if cli.command.is_none()
+    } else if matches!(cli.command, None | Some(Command::Extension(_)))
         && let Some(path) = &cli.path
         && let Some(name) = first
         && is_unknown_command_word(path, cli.root.as_deref())
     {
         return Err(crate::ext_dispatch::unknown(&name));
+    } else if let Some(Command::Extension(args)) = &cli.command {
+        // A second positional after PATH cannot select a command.
+        return Err(crate::ext_dispatch::unknown(&args[0].to_string_lossy()));
     }
     Ok(ParsedCommandLine {
         cli,

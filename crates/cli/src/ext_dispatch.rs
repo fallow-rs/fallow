@@ -292,16 +292,21 @@ fn missing_network(output: OutputFormat) -> ExitCode {
 /// Include the v3 spelling so a typo also gives the migration instruction.
 pub fn unknown(name: &str) -> clap::Error {
     use clap::error::{ContextKind, ContextValue, ErrorKind};
-    let root = reference_command();
+    let mut root = reference_command();
+    root.build();
     let command = clap::Command::new("fallow")
-        .subcommands(root.get_subcommands().cloned())
+        .subcommands(
+            root.get_subcommands()
+                .filter(|sub| sub.get_name() != "help")
+                .cloned(),
+        )
         .subcommand(clap::Command::new("check"));
     let mut error = match command.try_get_matches_from(["fallow", name]) {
         Err(err) if err.kind() == ErrorKind::InvalidSubcommand => err,
         _ => {
             return clap::Error::raw(
                 ErrorKind::InvalidSubcommand,
-                format!("Unexpected command '{name}'"),
+                format!("Unexpected command '{name}'\n"),
             );
         }
     };
