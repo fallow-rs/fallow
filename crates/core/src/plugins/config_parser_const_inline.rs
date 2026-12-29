@@ -1121,7 +1121,7 @@ pub(super) fn mutated_receiver<'e>(call: &'e CallExpression<'_>) -> Option<&'e s
 
 /// The value that a call changes: the receiver of a mutating method, or the
 /// first argument of a mutator such as `Object.assign`.
-fn mutated_target<'e, 'a>(call: &'e CallExpression<'a>) -> Option<&'e Expression<'a>> {
+pub(super) fn mutated_target<'e, 'a>(call: &'e CallExpression<'a>) -> Option<&'e Expression<'a>> {
     let (object, method) = match call.callee.without_parentheses() {
         Expression::StaticMemberExpression(member) => {
             (&member.object, member.property.name.as_str())

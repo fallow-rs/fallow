@@ -13,7 +13,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::super::const_inline::CopySize;
 use super::super::visitors::is_object_assign_call;
 use super::effects::{Effects, NameUses};
-use super::facts::{BoundNames, Declarations, ReferencedNames, referenced_names};
+use super::facts::{BoundNames, ChangedNames, Declarations, ReferencedNames, referenced_names};
 use super::{MAX_NAME_HOPS, charge, function_statements, splice_literal_spreads};
 
 /// The most objects and properties that one call reads to find the values of its
@@ -587,9 +587,9 @@ pub(super) struct OwnObjects<'r, 'e, 'a> {
 }
 
 impl<'r, 'e, 'a> OwnObjects<'r, 'e, 'a> {
-    /// Whether a call in `function` can change an object that the function also
-    /// uses in another place. When a call gets an object, each object that the
-    /// function gives to another name can be that object. One use is safe.
+    /// Whether a call or a write in `function` can change an object that the
+    /// function also uses in another place. The changed object can be each object
+    /// that the function gives to another name. One use is safe.
     pub(super) fn can_change(
         binder: &'r ArgumentBinder<'e, 'a>,
         effects: &Effects,
@@ -603,6 +603,22 @@ impl<'r, 'e, 'a> OwnObjects<'r, 'e, 'a> {
             binder,
             locals: FxHashMap::default(),
         };
+        let mut uses = NameUses::default();
+        uses.visit_expression(function);
+        let mut references = ReferencedNames::default();
+        references.visit_expression(function);
+        let names_twice = |objects: &Self| {
+            objects
+                .used(&uses)
+                .any(|name| references.0.get(name).is_some_and(|count| *count > 1))
+        };
+        // A write through a local can change an argument. The readers find a write
+        // to the literal of the local itself.
+        let mut changes = ChangedNames::default();
+        changes.visit_expression(function);
+        if !changes.written.is_empty() && names_twice(&objects) {
+            return true;
+        }
         // No name in an argument is a name of the function.
         let passes_object = objects.used(&passed).next().is_some()
             || passed.names().any(|name| {
@@ -618,13 +634,7 @@ impl<'r, 'e, 'a> OwnObjects<'r, 'e, 'a> {
                 }
             }
         }
-        let mut uses = NameUses::default();
-        uses.visit_expression(function);
-        let mut references = ReferencedNames::default();
-        references.visit_expression(function);
-        objects
-            .used(&uses)
-            .any(|name| references.0.get(name).is_some_and(|count| *count > 1))
+        names_twice(&objects)
     }
 
     fn is_parameter(&self, name: &str) -> bool {

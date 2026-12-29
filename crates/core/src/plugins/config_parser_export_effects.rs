@@ -6,6 +6,8 @@ use oxc_ast_visit::{Visit, walk};
 use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::super::const_inline::{mutated_receiver, mutated_target};
+use super::super::visitors::is_object_assign_call;
 use super::facts::{BoundNames, ChangedNames, Declarations, ReferencedNames};
 use super::is_function;
 
@@ -145,6 +147,11 @@ fn is_reading_call(
     {
         return false;
     }
+    // A change of a value without a name, as in `Object.assign(o ?? {}, a)`.
+    if mutated_receiver(call).is_none() && mutated_target(call).is_some_and(|value| !is_new(value))
+    {
+        return false;
+    }
     let reads = |name: &str| {
         !is_local(name)
             && (declarations.reading_names.contains(name)
@@ -166,6 +173,17 @@ fn is_reading_call(
         },
         _ => false,
     }
+}
+
+/// Whether `value` makes an object, so a change of it changes no other object.
+fn is_new(value: &Expression<'_>) -> bool {
+    let value = value.get_inner_expression();
+    matches!(
+        value,
+        Expression::ObjectExpression(_) | Expression::ArrayExpression(_)
+    ) || matches!(value, Expression::CallExpression(call)
+        if is_object_assign_call(value)
+            && call.arguments.first().and_then(Argument::as_expression).is_some_and(is_new))
 }
 
 /// Collects the names in each call, `new` expression and tagged template that
