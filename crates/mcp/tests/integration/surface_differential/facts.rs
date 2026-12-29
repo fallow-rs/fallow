@@ -39,6 +39,7 @@ pub struct Finding {
     pub col: Option<u64>,
     /// The `finding_id` field.
     pub id: Option<String>,
+    pub reachability_caveats: Vec<String>,
 }
 
 /// The findings of a dead-code report in the JSON of the CLI, MCP or the
@@ -71,23 +72,26 @@ pub fn dead_code(report: &Value) -> BTreeSet<Finding> {
                     .get("finding_id")
                     .and_then(Value::as_str)
                     .map(str::to_owned),
+                reachability_caveats: array(item, "reachability_caveats")
+                    .iter()
+                    .map(|token| token.as_str().expect("a caveat token").to_owned())
+                    .collect(),
             });
         }
     }
     findings
 }
 
-/// The manifests in which the report flags `package` as unused.
-pub fn flagged_manifests(findings: &BTreeSet<Finding>, package: &str) -> BTreeSet<String> {
-    findings
-        .iter()
-        .filter(|finding| {
-            finding.category.starts_with("unused_")
-                && finding.category.ends_with("dependencies")
-                && finding.subject.split(' ').next() == Some(package)
-        })
-        .map(|finding| finding.path.clone())
-        .collect()
+/// Each declaration of `package` that the report flags as unused.
+pub fn flagged_dependencies<'a>(
+    findings: &'a BTreeSet<Finding>,
+    package: &'a str,
+) -> impl Iterator<Item = &'a Finding> {
+    findings.iter().filter(move |finding| {
+        finding.category.starts_with("unused_")
+            && finding.category.ends_with("dependencies")
+            && finding.subject.split(' ').next() == Some(package)
+    })
 }
 
 /// One editor diagnostic that carries a finding id.

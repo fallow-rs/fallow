@@ -17454,6 +17454,14 @@ reason: string
  */
 semantic?: (SemanticSymbolTracePayload | null)
 /**
+ * Limits on a verdict of no use. A known use does not prove that the trace lists every reference.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+/**
+ * Up to 20 project-relative paths that the analysis did not read in full.
+ */
+unread_sources?: string[]
+/**
  * Output discriminator. The root envelope always has the value `trace`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "trace"
@@ -17633,6 +17641,14 @@ reason: string
  */
 semantic?: (SemanticSymbolTracePayload | null)
 /**
+ * Limits on this answer. A complete answer omits this field.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+/**
+ * Up to 20 project-relative paths that the analysis did not read in full.
+ */
+unread_sources?: string[]
+/**
  * Output discriminator. The root envelope always has the value `trace`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "trace"
@@ -17689,6 +17705,14 @@ entry_script?: (string | null)
  * exposes the file (issue #2796).
  */
 sources?: TraceSource[]
+/**
+ * Limits on this answer. A complete answer omits this field.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+/**
+ * Up to 20 project-relative paths that the analysis did not read in full.
+ */
+unread_sources?: string[]
 /**
  * Output discriminator. The root envelope always has the value `trace`. An envelope nested in another envelope has no `kind`.
  */
@@ -17862,6 +17886,15 @@ type_only_in?: string[]
  * `schema_version`.
  */
 usage?: (DependencyUsage | null)
+/**
+ * Limits on a verdict of no use, including a declaration in `unused_in`.
+ * A known use does not prove that the trace lists every importer.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+/**
+ * Up to 20 project-relative paths that the analysis did not read in full.
+ */
+unread_sources?: string[]
 /**
  * Output discriminator. The root envelope always has the value `trace`. An envelope nested in another envelope has no `kind`.
  */
@@ -18274,6 +18307,14 @@ affected_not_shown: string[]
  */
 coordination_gap: ImpactClosureGap[]
 /**
+ * Limits on this answer. A complete answer omits this field.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+/**
+ * Up to 20 project-relative paths that the analysis did not read in full.
+ */
+unread_sources?: string[]
+/**
  * Output discriminator. The root envelope always has the value `trace`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "trace"
@@ -18358,6 +18399,14 @@ path: ImportPathHop[]
  * Human-readable summary of the outcome.
  */
 reason: string
+/**
+ * Limits on this answer. A complete answer omits this field.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+/**
+ * Up to 20 project-relative paths that the analysis did not read in full.
+ */
+unread_sources?: string[]
 /**
  * Output discriminator. The root envelope always has the value `trace`. An envelope nested in another envelope has no `kind`.
  */
@@ -18463,6 +18512,14 @@ star_export_ambiguity?: (StarExportAmbiguity | null)
  * A human-readable summary of the trace outcome.
  */
 reason: string
+/**
+ * Limits on this answer. A complete answer omits this field.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+/**
+ * Up to 20 project-relative paths that the analysis did not read in full.
+ */
+unread_sources?: string[]
 /**
  * Output discriminator. The root envelope always has the value `trace`. An envelope nested in another envelope has no `kind`.
  */

@@ -1893,6 +1893,7 @@ mod nest_commander;
 mod nestjs;
 mod nestjs_cli_config;
 mod nestjs_trpc;
+mod netlify;
 mod next_intl;
 mod nextjs;
 mod nextjs_modules;

@@ -3,14 +3,14 @@
 //! Detects Capacitor cross-platform mobile projects and marks config files as
 //! always used. `cap sync` adds the platform packages and the native plugins to
 //! the native projects, so an app can use them with no import. The plugin
-//! credits the platform packages, the packages in `includePlugins`, and each
-//! declared package that has options under `plugins`.
+//! reads each platform list. Without a list, Capacitor selects installed
+//! plugins from the platform metadata in each package manifest.
 
 use std::path::Path;
 
 use super::config_modules::{package_dir, reachable_dependencies};
 use super::config_parser::{self, ParsedConfigAst};
-use super::installed_packages::{installed_package_dir, read_json};
+use super::installed_packages::{declared_dependencies, installed_package_dir, read_json};
 use super::{Plugin, PluginResult};
 
 const ENABLERS: &[&str] = &["@capacitor/core", "@capacitor/cli"];
@@ -38,25 +38,16 @@ define_plugin! {
     resolve_config(ast, root) {
         let mut result = PluginResult::default();
         super::add_import_referenced_dependencies(&mut result, ast);
-        let mut has_platform_without_list = false;
+        let mut automatic = Vec::new();
         for platform in PLATFORMS {
             if let Some(packages) = included_plugins(ast, platform) {
                 result.referenced_dependencies.extend(packages);
             } else {
-                has_platform_without_list = true;
+                automatic.push(*platform);
             }
         }
-        let package_dir = package_dir(ast, root);
-        let configured = ast.object_keys(&["plugins"]);
-        if has_platform_without_list && !configured.is_empty() {
-            result.referenced_dependencies.extend(
-                reachable_dependencies(ast, root)
-                    .into_iter()
-                    .filter(|package| {
-                        configured.contains(&plugin_name(package))
-                            && is_native_plugin(package_dir, package)
-                    }),
-            );
+        if !automatic.is_empty() {
+            credit_native_plugins(ast, root, &automatic, &mut result);
         }
         result
     }
@@ -77,16 +68,55 @@ fn included_plugins(ast: &ParsedConfigAst<'_, '_>, platform: &str) -> Option<Vec
     })
 }
 
-/// True when `package` is a Capacitor plugin: its installed manifest has a
-/// `capacitor` key, or it is not installed and its name has the word.
-fn is_native_plugin(package_dir: &Path, package: &str) -> bool {
-    let project_root = crate::discover::project_read::config_project_root(package_dir);
-    installed_package_dir(package_dir, &project_root, package)
-        .and_then(|dir| read_json(&project_root, &dir.join("package.json")))
-        .map_or_else(
-            || package.contains("capacitor"),
-            |manifest| manifest.get("capacitor").is_some(),
-        )
+/// A platform without a list selects native plugins from the app manifest.
+/// An explicit plugin setting can also name a package from a parent workspace.
+fn credit_native_plugins(
+    ast: &ParsedConfigAst<'_, '_>,
+    root: &Path,
+    automatic: &[&str],
+    result: &mut PluginResult,
+) {
+    let dir = package_dir(ast, root);
+    let project = crate::discover::project_read::config_project_root(dir);
+    let configured = ast.object_keys(&["plugins"]);
+    let mut candidates = declared_dependencies(dir, &project);
+    if !configured.is_empty() && dir != project {
+        candidates.extend(
+            reachable_dependencies(ast, root)
+                .into_iter()
+                .filter(|name| configured.contains(&plugin_name(name))),
+        );
+        candidates.sort();
+        candidates.dedup();
+    }
+    for package in candidates {
+        let named = !configured.is_empty() && configured.contains(&plugin_name(&package));
+        let installed = installed_package_dir(dir, &project, &package);
+        let manifest = installed
+            .as_ref()
+            .and_then(|path| read_json(&project, &path.join("package.json")));
+        let used = match manifest {
+            Some(manifest) => match manifest.get("capacitor") {
+                Some(plugin) => {
+                    named
+                        || automatic
+                            .iter()
+                            .any(|os| plugin.get(*os).is_some_and(serde_json::Value::is_object))
+                }
+                // Capacitor falls back to the Cordova descriptor.
+                None => installed.is_some_and(|path| {
+                    crate::discover::project_read::is_project_file(
+                        &project,
+                        &path.join("plugin.xml"),
+                    )
+                }),
+            },
+            None => named && package.contains("capacitor"),
+        };
+        if used {
+            result.referenced_dependencies.push(package);
+        }
+    }
 }
 
 /// The name that a plugin package registers by convention, which is also its

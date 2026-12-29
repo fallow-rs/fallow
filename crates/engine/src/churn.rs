@@ -11,7 +11,7 @@ use fallow_io::path_guard::CacheTarget;
 use serde::Deserialize;
 
 use crate::changed_files::git_path_from_bytes;
-use crate::churn_shallow::{ChurnCoverage, ShallowState, get_head_sha, is_ancestor};
+use crate::churn_shallow::{ChurnCoverage, ShallowState, get_head_sha};
 
 pub use crate::churn_shallow::is_git_repo;
 pub use fallow_types::churn::ChurnTrend;
@@ -21,8 +21,9 @@ mod cache_path;
 use cache_path::{path_from_cache_bytes, path_to_cache_bytes};
 #[path = "churn_walk.rs"]
 mod walk;
+pub(crate) use walk::analyze_health_churn;
 pub use walk::{ChurnSpawnHook, set_spawn_hook};
-use walk::{WalkRepo, analyze_churn_events};
+use walk::{WalkRepo, analyze_churn_events, try_reuse_churn_cache};
 
 /// Number of seconds in one day.
 const SECS_PER_DAY: f64 = 86_400.0;
@@ -691,6 +692,17 @@ pub fn analyze_churn_cached_with_history(
     cache_dir: &Path,
     no_cache: bool,
 ) -> Option<(ChurnResult, bool)> {
+    analyze_scoped(root, since, history, cache_dir, no_cache, walk::Scope::All)
+}
+
+fn analyze_scoped(
+    root: &Path,
+    since: &SinceDuration,
+    history: &SinceDuration,
+    cache_dir: &Path,
+    no_cache: bool,
+    scope: walk::Scope<'_>,
+) -> Option<(ChurnResult, bool)> {
     let head_sha = get_head_sha(root)?;
     let clock = crate::clock::AnalysisClock::for_repo(root);
     let history = if window_covers(&history.window, &since.window, &clock) {
@@ -700,9 +712,13 @@ pub fn analyze_churn_cached_with_history(
     };
     let files_cutoff = since.window.cutoff_secs(&clock);
     let (shallow, pack_dir) = ShallowState::read_with_pack_dir(root);
-    let repo = WalkRepo::new(root, pack_dir.as_deref());
+    let repo = WalkRepo {
+        root,
+        pack_dir: pack_dir.as_deref(),
+        scope,
+    };
     let wanted = ChurnCoverage {
-        root_key: xxhash_rust::xxh3::xxh3_64(&path_to_cache_bytes(root)),
+        root_key: scope.cache_key(root),
         head_sha,
         shallow,
         mailmap: crate::churn_shallow::mailmap_fingerprint(root),
@@ -722,38 +738,6 @@ pub fn analyze_churn_cached_with_history(
         build_windowed_churn_result(state, files_cutoff, shallow_clone, clock),
         false,
     ))
-}
-
-fn try_reuse_churn_cache(
-    repo: WalkRepo<'_>,
-    cache_dir: &Path,
-    wanted: &ChurnCoverage,
-    clock: &crate::clock::AnalysisClock,
-) -> Option<ChurnEventState> {
-    let cache = read_churn_cache(CacheTarget::new(repo.root, cache_dir))?;
-    let have = cache.coverage();
-    // A fetch that unshallows or deepens the clone adds history below the
-    // cached commits. An extend scan never reaches that history, so only a
-    // full walk gives the same events as a cold run.
-    if !have.covers(wanted) {
-        return None;
-    }
-    if have.head_sha == wanted.head_sha {
-        return Some(cache.into_event_state(wanted.earliest_cutoff_secs));
-    }
-    if !is_ancestor(repo.root, &have.head_sha, &wanted.head_sha) {
-        return None;
-    }
-    // Extend the entry over its own window, so a narrower request does not
-    // shrink the entry that a wider request saved.
-    let cached_since = parse_since(&cache.window_token).ok()?;
-    let extended = have.extended_to(&wanted.head_sha, cached_since.window.cutoff_secs(clock));
-    if !extended.covers(wanted) {
-        return None;
-    }
-    let mut state = extend_churn_cache(repo, &cached_since, cache_dir, &extended, cache, clock)?;
-    state.retain_window(wanted.earliest_cutoff_secs);
-    Some(state)
 }
 
 fn extend_churn_cache(

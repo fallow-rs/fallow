@@ -621,6 +621,10 @@ pub struct AnalysisResults {
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub unresolved_import_facts: Vec<UnresolvedImportFact>,
+    /// The trace uses these paths to explain which imports the analysis can miss.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub unread_sources: crate::trace::UnreadSources,
     /// Summary of detected entry points, grouped by discovery source.
     /// Not included in finding counts -- this is informational metadata.
     /// Skipped during serialization: rendered separately in JSON output.
@@ -840,6 +844,7 @@ struct AnalysisResultsMetadataMergeParts {
     signature_backed_types: Vec<crate::trace::SignatureBackedType>,
     analysis_dependency_credits: Vec<(String, crate::trace::ToolingCredit)>,
     unresolved_import_facts: Vec<UnresolvedImportFact>,
+    unread_sources: crate::trace::UnreadSources,
     entry_point_summary: Option<EntryPointSummary>,
     render_fan_in: Option<RenderFanInMetric>,
     react_component_intel: Vec<ReactComponentIntel>,

@@ -7,6 +7,7 @@ use serde::Serialize;
 
 use crate::cache_rejection::{CacheRejection, GraphCacheSkip};
 use crate::duplication::{CloneInstance, RefactoringSuggestion};
+use crate::output_dead_code::ReachabilityCaveat;
 use crate::semantic::SemanticNamespace;
 use crate::serde_path;
 use crate::trace_chain::StarExportAmbiguity;
@@ -84,6 +85,16 @@ pub struct ExportTrace {
     /// Exact checker-backed references when type-aware tracing is enabled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub semantic: Option<crate::semantic::SemanticSymbolTrace>,
+    /// Limits on a verdict of no use. A known use does not prove that the trace lists every reference.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reachability_caveats: Vec<ReachabilityCaveat>,
+    /// Up to 20 project-relative paths that the analysis did not read in full.
+    #[serde(
+        default,
+        serialize_with = "serde_path::serialize_vec",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub unread_sources: Vec<PathBuf>,
 }
 
 /// Result of tracing a class / enum / store member: the `--trace FILE:NAME`
@@ -135,6 +146,16 @@ pub struct ClassMemberTrace {
     /// Exact checker-backed member references when type-aware tracing is enabled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub semantic: Option<crate::semantic::SemanticSymbolTrace>,
+    /// Limits on this answer. A complete answer omits this field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reachability_caveats: Vec<ReachabilityCaveat>,
+    /// Up to 20 project-relative paths that the analysis did not read in full.
+    #[serde(
+        default,
+        serialize_with = "serde_path::serialize_vec",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub unread_sources: Vec<PathBuf>,
 }
 
 /// A direct reference to an export.
@@ -283,6 +304,39 @@ pub struct FileTrace {
     /// exposes the file (issue #2796).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<TraceSource>,
+    /// Limits on this answer. A complete answer omits this field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reachability_caveats: Vec<ReachabilityCaveat>,
+    /// Up to 20 project-relative paths that the analysis did not read in full.
+    #[serde(
+        default,
+        serialize_with = "serde_path::serialize_vec",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub unread_sources: Vec<PathBuf>,
+}
+
+/// Sources whose imports the analysis could miss.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UnreadSources {
+    /// Sorted paths from the project root. A path can name a directory.
+    pub paths: Vec<PathBuf>,
+    /// An unseen import can change which files an entry point reaches.
+    pub graph_incomplete: bool,
+}
+
+impl UnreadSources {
+    /// Maximum number of paths in a trace.
+    pub const SAMPLE_LIMIT: usize = 20;
+
+    pub(crate) fn merge(&mut self, other: Self) {
+        self.graph_incomplete |= other.graph_incomplete;
+        if !other.paths.is_empty() {
+            self.paths.extend(other.paths);
+            self.paths.sort_unstable();
+            self.paths.dedup();
+        }
+    }
 }
 
 /// Which configs name which files and which dependency names, collected by one
@@ -292,6 +346,7 @@ pub struct FileTrace {
 /// produced it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TraceProvenance {
+    unread_sources: UnreadSources,
     /// Root-relative file path and the config that names it.
     files: Vec<(PathBuf, TraceSource)>,
     /// Dependency name and the config that names it.
@@ -508,14 +563,13 @@ impl TraceProvenance {
         self.tooling_credits.entry(name).or_insert(credit);
     }
 
-    /// Move the trace facts that the analysis records on `results` into the
-    /// provenance: the signature-backed types and the dependency credits.
-    /// `root` makes each path root-relative.
+    /// Collect unread sources, signature types and dependency credits from the analysis.
     pub fn take_analysis_facts(
         &mut self,
         root: &Path,
         results: &mut crate::results::AnalysisResults,
     ) {
+        self.unread_sources = std::mem::take(&mut results.unread_sources);
         self.push_signature_backed_types(root, std::mem::take(&mut results.signature_backed_types));
         // The unused-dependency check also seeds the peer-dependency closure
         // with these names, as with every plugin-referenced name.
@@ -909,6 +963,17 @@ pub struct DependencyTrace {
     /// `schema_version`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<crate::trace_usage::DependencyUsage>,
+    /// Limits on a verdict of no use, including a declaration in `unused_in`.
+    /// A known use does not prove that the trace lists every importer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reachability_caveats: Vec<ReachabilityCaveat>,
+    /// Up to 20 project-relative paths that the analysis did not read in full.
+    #[serde(
+        default,
+        serialize_with = "serde_path::serialize_vec",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub unread_sources: Vec<PathBuf>,
 }
 
 impl DependencyTrace {
@@ -923,27 +988,30 @@ impl DependencyTrace {
         let flagged = results
             .unused_dependencies
             .iter()
-            .map(|finding| &finding.dep)
+            .map(|finding| (&finding.dep, &finding.reachability_caveats))
             .chain(
                 results
                     .unused_dev_dependencies
                     .iter()
-                    .map(|finding| &finding.dep),
+                    .map(|finding| (&finding.dep, &finding.reachability_caveats)),
             )
             .chain(
                 results
                     .unused_optional_dependencies
                     .iter()
-                    .map(|finding| &finding.dep),
-            )
-            .filter(|dep| dep.package_name == self.package_name)
-            .map(|dep| {
-                dep.path
-                    .strip_prefix(root)
-                    .unwrap_or(&dep.path)
-                    .to_path_buf()
-            });
-        self.unused_in.extend(flagged);
+                    .map(|finding| (&finding.dep, &finding.reachability_caveats)),
+            );
+        for (dep, caveats) in flagged {
+            if dep.package_name == self.package_name {
+                self.unused_in.push(
+                    dep.path
+                        .strip_prefix(root)
+                        .unwrap_or(&dep.path)
+                        .to_path_buf(),
+                );
+                self.reachability_caveats.extend_from_slice(caveats);
+            }
+        }
         self.unused_in.sort();
         self.unused_in.dedup();
 
@@ -1143,6 +1211,16 @@ pub struct ImpactClosureTrace {
     pub affected_not_shown: Vec<String>,
     /// Coordination gaps between the seed and consumers.
     pub coordination_gap: Vec<ImpactClosureGap>,
+    /// Limits on this answer. A complete answer omits this field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reachability_caveats: Vec<ReachabilityCaveat>,
+    /// Up to 20 project-relative paths that the analysis did not read in full.
+    #[serde(
+        default,
+        serialize_with = "serde_path::serialize_vec",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub unread_sources: Vec<PathBuf>,
 }
 
 /// Wire-version discriminator for [`ImportPathTrace`]. Independent from the
@@ -1181,6 +1259,177 @@ pub struct ImportPathTrace {
     pub path: Vec<ImportPathHop>,
     /// Human-readable summary of the outcome.
     pub reason: String,
+    /// Limits on this answer. A complete answer omits this field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reachability_caveats: Vec<ReachabilityCaveat>,
+    /// Up to 20 project-relative paths that the analysis did not read in full.
+    #[serde(
+        default,
+        serialize_with = "serde_path::serialize_vec",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub unread_sources: Vec<PathBuf>,
+}
+
+/// An unreachable file can hide an edge, but it cannot make an export reachable.
+#[derive(Clone, Copy)]
+enum TraceScope<'a> {
+    Export(&'a Path),
+    Edges(&'a Path),
+    Dependency,
+}
+
+impl TraceProvenance {
+    fn caveats_for(&self, scope: TraceScope<'_>) -> (Vec<ReachabilityCaveat>, Vec<PathBuf>) {
+        let sources = &self.unread_sources;
+        let (file, incomplete) = match scope {
+            TraceScope::Export(file) => (Some(file), sources.graph_incomplete),
+            TraceScope::Edges(file) => (Some(file), !sources.paths.is_empty()),
+            TraceScope::Dependency => (None, !sources.paths.is_empty()),
+        };
+        let target = file.and_then(|file| {
+            sources
+                .paths
+                .binary_search_by(|path| path.as_path().cmp(file))
+                .ok()
+        });
+        let mut caveats = Vec::new();
+        if target.is_some() {
+            caveats.push(ReachabilityCaveat::IncompleteFileAnalysis);
+        }
+        if incomplete {
+            caveats.push(ReachabilityCaveat::IncompleteImportGraph);
+        }
+        if caveats.is_empty() {
+            return (caveats, Vec::new());
+        }
+        let limit = UnreadSources::SAMPLE_LIMIT;
+        let mut paths: Vec<_> = sources.paths.iter().take(limit).cloned().collect();
+        // Keep the traced file in the sorted sample even when it sorts after the limit.
+        if let Some(index) = target.filter(|&index| index >= limit) {
+            paths[limit - 1].clone_from(&sources.paths[index]);
+        }
+        (caveats, paths)
+    }
+
+    fn explain_unread_sources(&self, reason: &mut String) {
+        use std::fmt::Write as _;
+
+        let paths = &self.unread_sources.paths;
+        if paths.is_empty() {
+            return;
+        }
+        if !reason.ends_with('.') {
+            reason.push('.');
+        }
+        reason.push_str(" Fallow did not fully read ");
+        for (index, path) in paths.iter().take(3).enumerate() {
+            if index != 0 {
+                reason.push_str(", ");
+            }
+            let _ = write!(reason, "`{}`", path.to_string_lossy().replace('\\', "/"));
+        }
+        if paths.len() > 3 {
+            let _ = write!(reason, " and {} more", paths.len() - 3);
+        }
+        reason.push_str(". The trace can miss imports.");
+    }
+}
+
+impl ExportTrace {
+    /// Apply framework and signature evidence before the reachability check.
+    pub fn apply_provenance(&mut self, provenance: &TraceProvenance) {
+        self.apply_plugin_credits(provenance);
+        self.apply_signature_backing(provenance);
+        if self.is_used || self.star_export_ambiguity.is_some() {
+            return;
+        }
+        (self.reachability_caveats, self.unread_sources) =
+            provenance.caveats_for(TraceScope::Export(&self.file));
+        if self.reachability_caveats.is_empty() {
+            return;
+        }
+        if self.file_reachable
+            && !self.is_entry_point
+            && self.kept_by_tag.is_none()
+            && self.kept_by_signature.is_none()
+            && self.re_export_chains.is_empty()
+        {
+            "Fallow found no references in the files it read.".clone_into(&mut self.reason);
+        }
+        provenance.explain_unread_sources(&mut self.reason);
+    }
+}
+
+impl ClassMemberTrace {
+    /// The trace checks the owner. It cannot prove a use of the member.
+    pub fn apply_provenance(&mut self, provenance: &TraceProvenance) {
+        (self.reachability_caveats, self.unread_sources) =
+            provenance.caveats_for(TraceScope::Edges(&self.file));
+        if self.reachability_caveats.is_empty() {
+            return;
+        }
+        if !self.owner_file_reachable || !self.owner_is_used {
+            self.reason = format!(
+                "'{}' is a {} of '{}', not a top-level export. Fallow found no use of '{}' in the files it read.",
+                self.member_name, self.member_kind, self.owner_export, self.owner_export
+            );
+        }
+        provenance.explain_unread_sources(&mut self.reason);
+    }
+}
+
+impl FileTrace {
+    /// Include entry points, framework credits and limits on the import lists.
+    pub fn apply_provenance(&mut self, provenance: &TraceProvenance) {
+        self.sources = provenance.file_sources(&self.file);
+        self.apply_plugin_credits(provenance);
+        self.apply_entry_script(provenance);
+        (self.reachability_caveats, self.unread_sources) =
+            provenance.caveats_for(TraceScope::Edges(&self.file));
+    }
+}
+
+impl DependencyTrace {
+    /// A use in one workspace does not settle a declaration in another.
+    pub fn apply_provenance(&mut self, provenance: &TraceProvenance) {
+        if self.is_used && self.unused_in.is_empty() {
+            return;
+        }
+        let (caveats, paths) = provenance.caveats_for(TraceScope::Dependency);
+        self.reachability_caveats.extend(caveats);
+        self.reachability_caveats.sort_unstable();
+        self.reachability_caveats.dedup();
+        self.unread_sources = paths;
+    }
+}
+
+impl ImpactClosureTrace {
+    /// Missing imports can hide files that depend on the seed.
+    pub fn apply_provenance(&mut self, provenance: &TraceProvenance) {
+        (self.reachability_caveats, self.unread_sources) =
+            provenance.caveats_for(TraceScope::Edges(Path::new(&self.seed)));
+    }
+}
+
+impl ImportPathTrace {
+    /// An observed route proves reachability even if the graph lacks other edges.
+    pub fn apply_provenance(&mut self, provenance: &TraceProvenance) {
+        if !self.reachable {
+            (self.reachability_caveats, self.unread_sources) =
+                provenance.caveats_for(TraceScope::Edges(Path::new(&self.from)));
+            provenance.explain_unread_sources(&mut self.reason);
+        }
+    }
+}
+
+impl crate::trace_chain::SymbolChainTrace {
+    /// Missing imports can hide callers and callees.
+    pub fn apply_provenance(&mut self, provenance: &TraceProvenance) {
+        (self.reachability_caveats, self.unread_sources) =
+            provenance.caveats_for(TraceScope::Edges(&self.file));
+        provenance.explain_unread_sources(&mut self.reason);
+    }
 }
 
 /// One import edge on an [`ImportPathTrace`].
@@ -1285,8 +1534,23 @@ pub struct TracedCloneGroup {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_full_sample_still_names_the_unread_target() {
+        let mut provenance = TraceProvenance::default();
+        provenance.unread_sources.paths = (0..=20)
+            .map(|index| PathBuf::from(format!("src/{index:02}.ts")))
+            .collect();
+        let mut trace = file_trace("src/20.ts", false);
+        trace.apply_provenance(&provenance);
+        assert_eq!(trace.unread_sources.len(), 20);
+        assert!(trace.unread_sources.is_sorted());
+        assert_eq!(trace.unread_sources.last(), Some(&trace.file));
+    }
+
     fn unreferenced_trace(file_reachable: bool) -> ExportTrace {
         ExportTrace {
+            reachability_caveats: Vec::new(),
+            unread_sources: Vec::new(),
             file: PathBuf::from("app/page.tsx"),
             export_name: "default".to_string(),
             namespace: SemanticNamespace::Value,
@@ -1368,8 +1632,7 @@ mod tests {
             imports_from: Vec::new(),
             imported_by: Vec::new(),
             re_exports: Vec::new(),
-            entry_script: None,
-            sources: Vec::new(),
+            ..FileTrace::default()
         }
     }
 

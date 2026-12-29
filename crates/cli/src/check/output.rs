@@ -46,7 +46,7 @@ pub(super) fn handle_trace_output(
     handle_trace_export(&request, facts.provenance)
         .or_else(|| handle_trace_file(&request, facts.provenance))
         .or_else(|| handle_trace_dependency(&request, facts))
-        .or_else(|| handle_impact_closure_trace(graph, trace_opts, root, output, json_style))
+        .or_else(|| handle_impact_closure_trace(&request, facts.provenance))
 }
 
 /// Handle semantic trace and exact-symbol impact before the syntactic trace
@@ -87,8 +87,7 @@ pub(super) fn handle_type_aware_trace_output(
         if let Some(mut trace) =
             fallow_engine::trace::trace_export(graph, &config.root, file_path, export_name)
         {
-            trace.apply_plugin_credits(trace_provenance);
-            trace.apply_signature_backing(trace_provenance);
+            trace.apply_provenance(trace_provenance);
             let Some(symbol) = fallow_engine::trace::semantic_symbol_for_export(
                 graph,
                 &config.root,
@@ -127,6 +126,7 @@ pub(super) fn handle_type_aware_trace_output(
         if let Some(mut trace) =
             fallow_engine::trace::trace_class_member(graph, &config.root, file_path, export_name)
         {
+            trace.apply_provenance(trace_provenance);
             let Some(symbol) = fallow_engine::trace::semantic_symbol_for_class_member(
                 graph,
                 &config.root,
@@ -229,17 +229,17 @@ fn handle_trace_export(
     };
     if let Some(mut trace) = fallow_engine::trace::trace_export(graph, root, file_path, export_name)
     {
-        trace.apply_plugin_credits(trace_provenance);
-        trace.apply_signature_backing(trace_provenance);
+        trace.apply_provenance(trace_provenance);
         report::print_export_trace(&trace, output, json_style);
         return Some(ExitCode::SUCCESS);
     }
     // #1744: the name is not a top-level export. It may be a class / enum / store
     // MEMBER declared on one; fall back to a member trace so a class-member
     // finding can be debugged instead of erroring "export not found".
-    if let Some(trace) =
+    if let Some(mut trace) =
         fallow_engine::trace::trace_class_member(graph, root, file_path, export_name)
     {
+        trace.apply_provenance(trace_provenance);
         report::print_class_member_trace(&trace, output, json_style);
         return Some(ExitCode::SUCCESS);
     }
@@ -265,9 +265,7 @@ fn handle_trace_file(
     let file_path = request.trace_opts.trace_file.as_ref()?;
     match fallow_engine::trace::trace_file(request.graph, request.root, file_path) {
         Some(mut trace) => {
-            trace.sources = trace_provenance.file_sources(&trace.file);
-            trace.apply_plugin_credits(trace_provenance);
-            trace.apply_entry_script(trace_provenance);
+            trace.apply_provenance(trace_provenance);
             report::print_file_trace(&trace, request.output, request.json_style);
             Some(ExitCode::SUCCESS)
         }
@@ -302,15 +300,20 @@ fn handle_trace_dependency(request: &TraceRequest<'_>, facts: &TraceFacts<'_>) -
 }
 
 fn handle_impact_closure_trace(
-    graph: &RetainedModuleGraph,
-    trace_opts: &TraceOptions,
-    root: &std::path::Path,
-    output: OutputFormat,
-    json_style: crate::json_style::JsonStyle,
+    request: &TraceRequest<'_>,
+    provenance: &fallow_engine::trace::TraceProvenance,
 ) -> Option<ExitCode> {
+    let TraceRequest {
+        graph,
+        trace_opts,
+        root,
+        output,
+        json_style,
+    } = *request;
     let file_path = trace_opts.impact_closure.as_ref()?;
     match fallow_engine::trace::trace_impact_closure(graph, root, file_path) {
-        Some(trace) => {
+        Some(mut trace) => {
+            trace.apply_provenance(provenance);
             report::print_impact_closure_trace(&trace, output, json_style);
             Some(ExitCode::SUCCESS)
         }

@@ -281,6 +281,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.record_program_vite_imports(program);
         self.record_program_babel_core_imports(program);
         self.record_program_esbuild_imports(program);
+        self.record_program_express_bindings(program);
         self.walk_program_and_finish_inert_callees(program);
         self.finish_local_import_loaders();
         self.finish_promise_import_bindings();
@@ -1197,7 +1198,22 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         walk::walk_ts_type_assertion(self, expr);
     }
 
+    fn visit_array_expression_element(&mut self, element: &ArrayExpressionElement<'a>) {
+        if let Some(value) = element.as_expression() {
+            self.record_package_path_value(value);
+        }
+        walk::walk_array_expression_element(self, element);
+    }
+
     fn visit_object_property(&mut self, prop: &ObjectProperty<'a>) {
+        if prop.key.static_name().is_some_and(|key| {
+            matches!(
+                key.as_str(),
+                Some("src" | "href" | "file" | "path" | "from")
+            )
+        }) {
+            self.record_package_path_value(&prop.value);
+        }
         self.capture_factory_property_observation(&prop.value);
         self.record_astro_hook_key(&prop.key);
 
@@ -1417,6 +1433,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         walk::walk_assignment_expression(self, expr);
         self.invalidate_babel_core_assignment(&expr.left);
         self.invalidate_esbuild_assignment(&expr.left);
+        self.record_express_assignment(expr);
         self.record_direct_binding_assignment(expr);
     }
 

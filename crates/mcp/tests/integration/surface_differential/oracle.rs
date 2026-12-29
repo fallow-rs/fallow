@@ -311,7 +311,7 @@ fn traces_agree(seed: u64) {
         ("madge", "package.json"),
     ] {
         failures.check(
-            facts::flagged_manifests(&report, package).contains(manifest),
+            facts::flagged_dependencies(&report, package).any(|finding| finding.path == manifest),
             || format!("the report does not flag `{package}` in {manifest}"),
         );
     }
@@ -343,7 +343,7 @@ fn traces_agree(seed: u64) {
             &mut failures,
             &package,
             &cli,
-            &facts::flagged_manifests(&report, &package),
+            &report,
             &run.project.manifests_of(&package).into_iter().collect(),
         );
     }
@@ -416,10 +416,23 @@ fn check_dependency_trace(
     failures: &mut Failures,
     package: &str,
     trace: &Value,
-    flagged: &BTreeSet<String>,
+    report: &BTreeSet<Finding>,
     declared: &BTreeSet<String>,
 ) {
-    if flagged == declared {
+    let mut flagged = BTreeSet::new();
+    let mut caveats = BTreeSet::new();
+    for finding in facts::flagged_dependencies(report, package) {
+        flagged.insert(finding.path.clone());
+        caveats.extend(&finding.reachability_caveats);
+    }
+    // A caveat must match the report exactly. It gives no credit for a use.
+    let mut fields = trace.as_object().expect("trace object").clone();
+    failures.same(
+        &format!("`{package}` trace caveats against the report"),
+        &(!caveats.is_empty()).then(|| json!(caveats)),
+        &fields.remove("reachability_caveats"),
+    );
+    if &flagged == declared {
         failures.check(
             trace["is_used"] == false
                 && trace["used_in_scripts"] != true
@@ -427,9 +440,7 @@ fn check_dependency_trace(
                 && empty(&trace["type_only_imported_by"]),
             || format!("the report flags `{package}` in {flagged:?}, but its trace is {trace}"),
         );
-        let credits: BTreeMap<&String, &Value> = trace
-            .as_object()
-            .expect("trace object")
+        let credits: BTreeMap<&String, &Value> = fields
             .iter()
             .filter(|(key, value)| {
                 !DEPENDENCY_VERDICT_FIELDS.contains(&key.as_str())
@@ -457,7 +468,7 @@ fn check_dependency_trace(
             .collect();
         failures.same(
             &format!("`{package}` trace `unused_in` against the report"),
-            flagged,
+            &flagged,
             &listed,
         );
     }

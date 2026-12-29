@@ -50,9 +50,14 @@ pub fn config_task_scripts(
     let prefixed = |prefix: &'static str| {
         move |(name, command): (String, String)| (format!("{prefix}\0{name}"), command)
     };
+    let seed = package
+        .and_then(|pkg| pkg.inline_tool_config("prisma"))
+        .and_then(|settings| settings.get("seed"))
+        .and_then(serde_json::Value::as_str);
     keep(nx_targets)
         .into_iter()
         .map(prefixed("nx"))
+        .chain(seed.map(|command| ("prisma\0seed".to_owned(), command.to_owned())))
         .chain(keep(vp_tasks).into_iter().map(prefixed("vp")))
         .chain(
             vercel_commands::config_commands(config, dir)

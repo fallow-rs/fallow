@@ -96,7 +96,7 @@ pub fn is_ancestor(root: &Path, ancestor: &str, descendant: &str) -> bool {
 /// state of the clone, and the oldest committer time that the walk loaded.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChurnCoverage {
-    /// Hash of the project root path. Cached file paths are joined to the
+    /// Hash of the project root and path selection. Cached file paths are joined to the
     /// root, so an entry of another root holds the wrong files.
     pub root_key: u64,
     /// The commit that the walk started from.

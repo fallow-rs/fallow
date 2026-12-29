@@ -38,6 +38,8 @@ pub(super) enum ModulePathBinding {
     File,
     /// The directory of the current module.
     Directory,
+    /// The working directory can differ from the directory of the module.
+    WorkingDirectory,
     /// A `__filename` or `__dirname` binding that holds another value.
     Other,
 }

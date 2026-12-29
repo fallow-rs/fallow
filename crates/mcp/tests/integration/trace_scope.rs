@@ -216,3 +216,31 @@ fn direct_and_code_mode_calls_reject_workspace_on_project_wide_traces() {
         assert_eq!(envelope["error"], format!("invalid tool params: {message}"));
     }
 }
+
+#[test]
+fn inspect_export_names_the_unread_consumer() -> std::io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    fs::write(
+        dir.path().join("package.json"),
+        r#"{"name":"shop","main":"index.ts"}"#,
+    )?;
+    fs::write(
+        dir.path().join("index.ts"),
+        "import './consumer'; import './a';",
+    )?;
+    fs::write(dir.path().join("a.ts"), "export const price = 1;")?;
+    fs::write(
+        dir.path().join("consumer.ts"),
+        "import { price } from './a'; console.log(price); const broken = ;",
+    )?;
+    let mut server = McpServer::start_with_env(&[]);
+    let args = json!({"root":dir.path(),"kind":"export","file":"a.ts","export_name":"price"});
+    let result = tool_payload(&server.call_raw("inspect", &args));
+    assert_eq!(
+        result["reachability_caveats"],
+        json!(["incomplete-import-graph"]),
+        "{result}"
+    );
+    assert_eq!(result["unread_sources"], json!(["consumer.ts"]));
+    Ok(())
+}

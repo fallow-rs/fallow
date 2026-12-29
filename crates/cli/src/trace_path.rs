@@ -127,6 +127,7 @@ fn print_human(trace: &ImportPathTrace, quiet: bool, eager_only: bool) {
         if trace.reachable { "yes" } else { "no" }
     );
     outln!("  hops:      {}", trace.hops);
+    crate::report::print_trace_caveat(&trace.reachability_caveats, &trace.unread_sources);
     outln!();
     if trace.path.is_empty() {
         // The reason of an empty path only repeats this line and the header,

@@ -225,7 +225,13 @@ const ANALYZE_SECTIONS: &[ToolGuideSection] = &[
     ToolGuideSection {
         topic: "next_steps",
         summary: "How to dispatch the follow-up commands a response suggests.",
-        detail: r"Responses also include a top-level `next_steps[]` array of read-only follow-up commands (`{id, command, reason}`) computed from the findings. The stable `id` (e.g. `trace-unused-export`, `trace-clone`, `complexity-breakdown`) maps to a sibling tool or `code_execute` host call (`inspect` with kind export, `trace` with kind clone, or `analyze` with kind health and complexity_breakdown), so dispatch on `id` rather than running the CLI `command` string verbatim.",
+        detail: r"Each entry in `next_steps[]` has an `id`, a read-only `command` and a `reason`.
+The `id` is stable. To select a tool or a `code_execute` host call, dispatch on `id`.
+For `trace-unused-export`, call `inspect` with kind `export`.
+For `trace-clone`, call `trace` with kind `clone`.
+For `complexity-breakdown`, call `analyze` with kind `health` and `complexity_breakdown`.
+Do not execute the CLI `command` directly.
+When the answer has `reachability_caveats`, `is_used: false` cannot prove that the export has no use. Read or repair the files in `unread_sources` first.",
     },
     CONFIG_BASELINES_SECTION,
     OUTPUT_LIMIT_SECTION,

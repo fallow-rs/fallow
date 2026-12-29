@@ -872,6 +872,8 @@ impl<'a> ModuleInfoExtractor {
             self.record_object_binding_targets(id.name.as_str(), obj);
         }
 
+        self.record_package_path_value(init);
+        self.record_express_binding(declarator, init);
         if let Some((call, source)) = self.try_extract_require(init) {
             self.record_dompurify_require_binding(declarator, &source);
             self.record_child_process_require_binding(declarator, &source);

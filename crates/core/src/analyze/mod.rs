@@ -705,9 +705,11 @@ pub(crate) fn find_dead_code_full(
     if config.analysis_snapshot != fallow_config::AnalysisSnapshot::Base {
         let mut diagnostics = fallow_config::registry_diagnostics_to_fold(config);
         diagnostics.extend_from_slice(source_diagnostics);
-        graph_confidence::GraphConfidenceContext::for_run(graph, modules, &diagnostics, config)
-            .with_incomplete_peer_manifests(incomplete_peer_manifests)
-            .annotate(&mut results);
+        let confidence =
+            graph_confidence::GraphConfidenceContext::for_run(graph, modules, &diagnostics, config)
+                .with_incomplete_peer_manifests(incomplete_peer_manifests);
+        confidence.annotate(&mut results);
+        results.unread_sources = confidence.unread_sources(&config.root);
         finding_confidence::annotate(&mut results, graph, modules, &config.root);
     }
 

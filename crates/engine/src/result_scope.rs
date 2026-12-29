@@ -177,6 +177,7 @@ pub fn retain_in_scope(results: &mut AnalysisResults, scope: &impl ResultScope) 
         signature_backed_types: _,
         analysis_dependency_credits: _,
         unresolved_import_facts: _,
+        unread_sources: _,
         entry_point_summary: _,
         render_fan_in: _,
         react_component_intel: _,

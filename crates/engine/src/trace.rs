@@ -196,6 +196,7 @@ pub fn build_dependency_trace(
     trace.sources = inputs.provenance.dependency_sources(package_name);
     trace.apply_tooling_credit(inputs.provenance.tooling_credit(package_name));
     trace.apply_unused_declarations(inputs.results, inputs.root);
+    trace.apply_provenance(inputs.provenance);
     trace.apply_uncredited_tooling(inputs.provenance.uncredited_tooling(package_name));
     trace
 }
@@ -346,11 +347,15 @@ pub fn trace_import_path_with_session(
         .graph
         .as_ref()
         .ok_or_else(|| crate::EngineError::new("trace --path requires a retained module graph"))?;
-    Ok(trace_impl::trace_import_path(
+    let mut trace = trace_impl::trace_import_path(
         graph.as_graph(),
         session.root(),
         from_path,
         to_path,
         eager_only,
-    ))
+    );
+    if let Ok(path) = &mut trace {
+        path.apply_provenance(&output.trace_provenance);
+    }
+    Ok(trace)
 }

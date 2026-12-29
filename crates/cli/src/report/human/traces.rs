@@ -1,6 +1,7 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::report::colorize::Colorize;
+use fallow_types::output_dead_code::{ReachabilityCaveat, caveat_labels};
 use fallow_types::semantic::{
     SemanticCompleteness, SemanticNamespace, SemanticSymbolImpact, SemanticSymbolTrace,
 };
@@ -54,15 +55,50 @@ fn print_lines(lines: &[String]) {
     }
 }
 
+pub fn print_trace_caveat(caveats: &[ReachabilityCaveat], sources: &[PathBuf]) {
+    if let Some(line) = trace_caveat_line(caveats, sources) {
+        crate::report::sink::textln!("{line}");
+    }
+}
+
+fn trace_caveat_line(caveats: &[ReachabilityCaveat], sources: &[PathBuf]) -> Option<String> {
+    let labels = caveat_labels(caveats)?;
+    let paths = sources
+        .iter()
+        .map(|path| path.to_string_lossy().replace('\\', "/"))
+        .collect::<Vec<_>>();
+    Some(format_trace_caveat(&labels, &paths))
+}
+
+pub fn format_trace_caveat(labels: &str, paths: &[impl std::borrow::Borrow<str>]) -> String {
+    let mut line = format!("  Caveat: {labels}");
+    if !paths.is_empty() {
+        line.push_str(". Not fully read: ");
+        line.push_str(&paths.join(", "));
+        if paths.len() >= fallow_types::trace::UnreadSources::SAMPLE_LIMIT {
+            line.push_str(". Other paths can be missing.");
+        }
+    }
+    line
+}
+
+fn usage_label(used: bool, caveats: &[ReachabilityCaveat]) -> colored::ColoredString {
+    if used {
+        "USED".green().bold()
+    } else if caveats.is_empty() {
+        "UNUSED".red().bold()
+    } else {
+        "NO USE FOUND".yellow().bold()
+    }
+}
+
 fn build_export_trace_human_lines(trace: &ExportTrace) -> Vec<String> {
     let mut lines = Vec::new();
     lines.push(String::new());
     let status_icon = if trace.star_export_ambiguity.is_some() {
         "AMBIGUOUS".yellow().bold()
-    } else if trace.is_used {
-        "USED".green().bold()
     } else {
-        "UNUSED".red().bold()
+        usage_label(trace.is_used, &trace.reachability_caveats)
     };
     lines.push(format!(
         "  {status_icon} {} in {}",
@@ -84,6 +120,10 @@ fn build_export_trace_human_lines(trace: &ExportTrace) -> Vec<String> {
     lines.push(format!("  File: {reachable}{entry}"));
     lines.push(format!("  Namespace: {}", namespace_name(trace.namespace)));
     lines.push(format!("  Reason: {}", trace.reason));
+    lines.extend(trace_caveat_line(
+        &trace.reachability_caveats,
+        &trace.unread_sources,
+    ));
     for credit in &trace.plugin_credits {
         lines.push(format!(
             "  Plugin credit: {} {}",
@@ -213,11 +253,7 @@ fn build_class_member_trace_human_lines(trace: &ClassMemberTrace) -> Vec<String>
     ));
     lines.push(String::new());
 
-    let owner_status = if trace.owner_is_used {
-        "USED".green().bold()
-    } else {
-        "UNUSED".red().bold()
-    };
+    let owner_status = usage_label(trace.owner_is_used, &trace.reachability_caveats);
     let reachable = if trace.owner_file_reachable {
         "reachable".green()
     } else {
@@ -237,6 +273,10 @@ fn build_class_member_trace_human_lines(trace: &ClassMemberTrace) -> Vec<String>
         namespace_name(trace.owner_namespace)
     ));
     lines.push(format!("  Reason: {}", trace.reason));
+    lines.extend(trace_caveat_line(
+        &trace.reachability_caveats,
+        &trace.unread_sources,
+    ));
 
     push_direct_references(&mut lines, &trace.owner_direct_references);
     push_re_export_chains(&mut lines, &trace.owner_re_export_chains);
@@ -417,6 +457,10 @@ fn build_file_trace_human_lines(trace: &FileTrace) -> Vec<String> {
         "  {reachable} {}{entry}",
         trace.file.display().to_string().bold()
     ));
+    lines.extend(trace_caveat_line(
+        &trace.reachability_caveats,
+        &trace.unread_sources,
+    ));
     push_trace_sources(&mut lines, &trace.sources);
 
     push_file_trace_exports(&mut lines, trace);
@@ -442,8 +486,10 @@ fn push_file_trace_exports(lines: &mut Vec<String>, trace: &FileTrace) {
             format!("used by the {} plugin", credit.plugin)
                 .green()
                 .to_string()
-        } else {
+        } else if trace.reachability_caveats.is_empty() {
             "unused".red().to_string()
+        } else {
+            "no use found".yellow().to_string()
         };
         let type_tag = if export.is_type_only {
             " (type)".dimmed().to_string()
@@ -667,15 +713,15 @@ fn push_usage_site_lines(lines: &mut Vec<String>, page: &UsageSitePage) {
 fn build_dependency_trace_human_lines(trace: &DependencyTrace) -> Vec<String> {
     let mut lines = Vec::new();
     lines.push(String::new());
-    let status = if trace.is_used {
-        "USED".green().bold()
-    } else {
-        "UNUSED".red().bold()
-    };
+    let status = usage_label(trace.is_used, &trace.reachability_caveats);
     lines.push(format!(
         "  {status} {} ({} import(s))",
         trace.package_name.bold(),
         trace.import_count
+    ));
+    lines.extend(trace_caveat_line(
+        &trace.reachability_caveats,
+        &trace.unread_sources,
     ));
     if !trace.sources.is_empty() {
         push_trace_sources(&mut lines, &trace.sources);
@@ -1000,6 +1046,8 @@ mod tests {
         semantic: Option<SemanticSymbolTrace>,
     ) -> fallow_types::trace::ExportTrace {
         ExportTrace {
+            reachability_caveats: Vec::new(),
+            unread_sources: Vec::new(),
             file: PathBuf::from("src/impl.ts"),
             export_name: "helper".to_string(),
             namespace: fallow_types::semantic::SemanticNamespace::Type,
@@ -1087,6 +1135,8 @@ mod tests {
 
     fn type_lane_credited_member_trace(semantic: Option<SemanticSymbolTrace>) -> ClassMemberTrace {
         ClassMemberTrace {
+            reachability_caveats: Vec::new(),
+            unread_sources: Vec::new(),
             file: PathBuf::from("src/impl.ts"),
             member_name: "run".to_string(),
             member_kind: "class-method".to_string(),
@@ -1143,6 +1193,8 @@ mod tests {
     #[test]
     fn export_trace_renders_reachability_references_and_barrels() {
         let mut trace = ExportTrace {
+            reachability_caveats: Vec::new(),
+            unread_sources: Vec::new(),
             file: PathBuf::from("src/lib.ts"),
             export_name: "formatUser".to_string(),
             namespace: fallow_types::semantic::SemanticNamespace::Value,
@@ -1203,6 +1255,8 @@ mod tests {
         lane_reference.search_visibility = Some(fallow_types::trace::SearchVisibility::Renamed);
         lane_reference.search_as = Some("UserFormat".to_string());
         let trace = ExportTrace {
+            reachability_caveats: Vec::new(),
+            unread_sources: Vec::new(),
             file: PathBuf::from("src/lib.ts"),
             export_name: "formatUser".to_string(),
             namespace: fallow_types::semantic::SemanticNamespace::Value,
@@ -1261,6 +1315,8 @@ mod tests {
     #[test]
     fn class_member_trace_renders_owner_status_references_and_barrels() {
         let trace = ClassMemberTrace {
+            reachability_caveats: Vec::new(),
+            unread_sources: Vec::new(),
             file: PathBuf::from("src/controller.ts"),
             member_name: "createEstimate".to_string(),
             member_kind: "class-method".to_string(),
@@ -1315,8 +1371,7 @@ mod tests {
             imports_from: Vec::new(),
             imported_by: Vec::new(),
             re_exports: Vec::new(),
-            entry_script: None,
-            sources: Vec::new(),
+            ..FileTrace::default()
         };
 
         let rendered = plain(&build_file_trace_human_lines(&trace));
@@ -1344,8 +1399,7 @@ mod tests {
                 imported_name: "Account".to_string(),
                 exported_name: "Account".to_string(),
             }],
-            entry_script: None,
-            sources: Vec::new(),
+            ..FileTrace::default()
         };
 
         let rendered = plain(&build_file_trace_human_lines(&trace));
@@ -1376,7 +1430,7 @@ mod tests {
             tooling_without_evidence: Vec::new(),
             unused_in: Vec::new(),
             type_only_in: Vec::new(),
-            usage: None,
+            ..DependencyTrace::default()
         };
 
         let rendered = plain(&build_dependency_trace_human_lines(&trace));
@@ -1405,7 +1459,7 @@ mod tests {
             tooling_without_evidence: Vec::new(),
             unused_in: Vec::new(),
             type_only_in: Vec::new(),
-            usage: None,
+            ..DependencyTrace::default()
         };
 
         let rendered = plain(&build_dependency_trace_human_lines(&trace));
@@ -1431,7 +1485,7 @@ mod tests {
             tooling_without_evidence: Vec::new(),
             unused_in: Vec::new(),
             type_only_in: Vec::new(),
-            usage: None,
+            ..DependencyTrace::default()
         };
         trace.apply_tooling_credit(Some(fallow_types::trace::ToolingCredit {
             reason: "virtual-module-import".to_string(),
@@ -1462,7 +1516,7 @@ mod tests {
             tooling_without_evidence: Vec::new(),
             unused_in: Vec::new(),
             type_only_in: Vec::new(),
-            usage: None,
+            ..DependencyTrace::default()
         };
         trace.apply_tooling_credit(Some(fallow_types::trace::ToolingCredit {
             reason: "jsx-runtime".to_string(),
@@ -1510,7 +1564,7 @@ mod tests {
             tooling_without_evidence: Vec::new(),
             unused_in: Vec::new(),
             type_only_in: Vec::new(),
-            usage: None,
+            ..DependencyTrace::default()
         };
         trace.apply_tooling_credit(Some(fallow_types::trace::ToolingCredit {
             reason: "plugin-reference".to_string(),
@@ -1539,7 +1593,7 @@ mod tests {
             tooling_without_evidence: Vec::new(),
             unused_in: Vec::new(),
             type_only_in: Vec::new(),
-            usage: None,
+            ..DependencyTrace::default()
         };
         config_trace.apply_tooling_credit(Some(fallow_types::trace::ToolingCredit {
             reason: "plugin-config".to_string(),
@@ -1563,7 +1617,7 @@ mod tests {
             tooling_without_evidence: Vec::new(),
             unused_in: Vec::new(),
             type_only_in: Vec::new(),
-            usage: None,
+            ..DependencyTrace::default()
         };
         types_trace.apply_tooling_credit(Some(fallow_types::trace::ToolingCredit {
             reason: "types-target".to_string(),
@@ -1589,7 +1643,7 @@ mod tests {
             tooling_without_evidence: Vec::new(),
             unused_in: Vec::new(),
             type_only_in: Vec::new(),
-            usage: None,
+            ..DependencyTrace::default()
         };
         cli_trace.apply_tooling_credit(Some(fallow_types::trace::ToolingCredit {
             reason: "known-tooling-config".to_string(),
@@ -1624,7 +1678,7 @@ mod tests {
             tooling_without_evidence: Vec::new(),
             unused_in: Vec::new(),
             type_only_in: Vec::new(),
-            usage: None,
+            ..DependencyTrace::default()
         };
 
         let rendered = plain(&build_dependency_trace_human_lines(&trace));
@@ -1648,7 +1702,7 @@ mod tests {
             tooling_without_evidence: Vec::new(),
             unused_in: Vec::new(),
             type_only_in: vec![PathBuf::from("package.json")],
-            usage: None,
+            ..DependencyTrace::default()
         };
 
         let rendered = plain(&build_dependency_trace_human_lines(&trace));

@@ -65,7 +65,7 @@ expression: "json_str.replace(&format!(\"\\\"version\\\": \\\"{}\\\"\", env!(\"C
     {
       "id": "trace-unused-export",
       "command": "fallow dead-code --trace=src/index.ts:reExportedFn",
-      "reason": "verify an export is truly unused before deleting"
+      "reason": "check reachability_caveats before you remove an export that appears unused"
     }
   ],
   "exit_code": 0,

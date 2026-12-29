@@ -528,7 +528,7 @@ fn trace_unused_export_from_input(target: Option<&TraceUnusedExportInput>) -> Op
             "fallow dead-code --trace={}",
             trace_target(&target.path, &target.export_name)?
         ),
-        "verify an export is truly unused before deleting",
+        "check reachability_caveats before you remove an export that appears unused",
     ))
 }
 

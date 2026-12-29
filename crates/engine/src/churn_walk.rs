@@ -7,7 +7,13 @@ use std::sync::OnceLock;
 #[path = "churn_prefetch.rs"]
 mod prefetch;
 
-use super::{ChurnEventState, parse_git_log_events_z};
+use super::{
+    ChurnEventState, ChurnResult, SinceDuration, extend_churn_cache, parse_git_log_events_z,
+    parse_since, path_to_cache_bytes, read_churn_cache,
+};
+use crate::churn_shallow::{ChurnCoverage, is_ancestor};
+use crate::discover::SOURCE_EXTENSIONS;
+use fallow_io::path_guard::CacheTarget;
 
 /// Function pointer signature used by `set_spawn_hook` to intercept the
 /// `git log --numstat` subprocess. Lets the CLI route long-running git
@@ -41,25 +47,142 @@ const CUTOFF_FILTER_FLAG: &str = "--since-as-filter";
 /// Stops the walk at the first commit that is older than the cutoff.
 const CUTOFF_STOP_FLAG: &str = "--after";
 
+/// Health scores and coupling only read source files. Audit routing and
+/// callers of the public churn API also need paths such as JSON fixtures.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Scope<'a> {
+    All,
+    Sources(&'a [String]),
+}
+
+impl Scope<'_> {
+    pub(super) fn cache_key(self, root: &Path) -> u64 {
+        let mut bytes = path_to_cache_bytes(root);
+        if let Self::Sources(extra) = self {
+            bytes.push(0);
+            bytes.extend_from_slice(SOURCE_EXTENSIONS.join(",").as_bytes());
+            for path in extra {
+                bytes.push(0);
+                bytes.extend_from_slice(path.as_bytes());
+            }
+        }
+        xxhash_rust::xxh3::xxh3_64(&bytes)
+    }
+}
+
+pub fn analyze_health_churn<'a>(
+    root: &Path,
+    since: &SinceDuration,
+    cache_dir: &Path,
+    no_cache: bool,
+    paths: impl Iterator<Item = &'a Path>,
+) -> Option<(ChurnResult, bool)> {
+    // Package entry points can be extensionless. Keep them literal and fall
+    // back to the full walk for unrepresentable or oversized command lines.
+    let mut extra = Vec::new();
+    let mut budget = 16_384_usize;
+    for path in paths.filter(|path| {
+        !path
+            .extension()
+            .and_then(std::ffi::OsStr::to_str)
+            .is_some_and(|ext| SOURCE_EXTENSIONS.contains(&ext))
+    }) {
+        let Some(relative) = path.strip_prefix(root).ok().and_then(Path::to_str) else {
+            return super::analyze_scoped(root, since, since, cache_dir, no_cache, Scope::All);
+        };
+        let relative = relative.replace(std::path::MAIN_SEPARATOR, "/");
+        let literal = format!(":(literal){relative}");
+        let Some(remaining) = budget.checked_sub(literal.len() + 3) else {
+            return super::analyze_scoped(root, since, since, cache_dir, no_cache, Scope::All);
+        };
+        budget = remaining;
+        extra.push(literal);
+    }
+    extra.sort_unstable();
+    super::analyze_scoped(
+        root,
+        since,
+        since,
+        cache_dir,
+        no_cache,
+        Scope::Sources(&extra),
+    )
+}
+
 /// The repository that a churn walk reads.
 #[derive(Clone, Copy)]
 pub(super) struct WalkRepo<'a> {
     /// The project root.
     pub root: &'a Path,
+    pub scope: Scope<'a>,
     /// The pack folder of the object store, or `None` when it is unknown.
     /// A promisor pack in it marks a partial clone.
     pub pack_dir: Option<&'a Path>,
 }
 
+#[cfg(test)]
 impl<'a> WalkRepo<'a> {
     pub(super) const fn new(root: &'a Path, pack_dir: Option<&'a Path>) -> Self {
-        Self { root, pack_dir }
+        Self {
+            root,
+            pack_dir,
+            scope: Scope::All,
+        }
     }
 }
 
-/// What one churn `git log` writes for each commit.
+pub(super) fn try_reuse_churn_cache(
+    mut repo: WalkRepo<'_>,
+    cache_dir: &Path,
+    wanted: &ChurnCoverage,
+    clock: &crate::clock::AnalysisClock,
+) -> Option<ChurnEventState> {
+    let cache = read_churn_cache(CacheTarget::new(repo.root, cache_dir))?;
+    let have = cache.coverage();
+    // A full cache covers health too. Extend it with all paths so switching
+    // between health and audit never loses authors or forces a full rebuild.
+    let full;
+    let wanted = if matches!(repo.scope, Scope::Sources(_))
+        && have.root_key == Scope::All.cache_key(repo.root)
+    {
+        repo.scope = Scope::All;
+        full = ChurnCoverage {
+            root_key: have.root_key,
+            ..wanted.clone()
+        };
+        &full
+    } else {
+        wanted
+    };
+    // A fetch that unshallows or deepens the clone adds history below the
+    // cached commits. An extend scan never reaches that history, so only a
+    // full walk gives the same events as a cold run.
+    if !have.covers(wanted) {
+        return None;
+    }
+    if have.head_sha == wanted.head_sha {
+        return Some(cache.into_event_state(wanted.earliest_cutoff_secs));
+    }
+    if !is_ancestor(repo.root, &have.head_sha, &wanted.head_sha) {
+        return None;
+    }
+    // Extend the entry over its own window, so a narrower request does not
+    // shrink the entry that a wider request saved.
+    let cached_since = parse_since(&cache.window_token).ok()?;
+    let extended = have.extended_to(&wanted.head_sha, cached_since.window.cutoff_secs(clock));
+    if !extended.covers(wanted) {
+        return None;
+    }
+    let mut state = extend_churn_cache(repo, &cached_since, cache_dir, &extended, cache, clock)?;
+    state.retain_window(wanted.earliest_cutoff_secs);
+    Some(state)
+}
+
+/// What the churn walk requests from Git.
 #[derive(Clone, Copy)]
 enum LogOutput {
+    /// Revision selection alone, before narrowing the diff.
+    Commits,
     /// The commit header and the `--numstat` lines that the churn parser
     /// reads.
     Numstat,
@@ -87,10 +210,37 @@ pub(super) fn analyze_churn_events(
     clock: &crate::clock::AnalysisClock,
 ) -> Option<ChurnEventState> {
     let root = repo.root;
-    if repo.pack_dir.is_some_and(prefetch::has_promisor_pack) {
-        prefetch::prefetch_window_blobs(root, cutoff_secs, revisions);
+    // A path-limited revision walk can prune a merged branch that changed
+    // and reverted a source file while keeping a JSON change. Select commits
+    // with the project path first, then limit only their diffs (#7921).
+    let commits = if let Scope::Sources(extra) = repo.scope {
+        let ids = run_churn_log(root, cutoff_secs, revisions, LogOutput::Commits)?;
+        if !ids.status.success() {
+            tracing::warn!(
+                "churn revision selection failed: {}",
+                String::from_utf8_lossy(&ids.stderr)
+            );
+            return None;
+        }
+        // Git defaults to HEAD if --stdin supplies no revisions.
+        if ids.stdout.is_empty() {
+            return Some(parse_git_log_events_z(&[], root, clock.epoch_secs()));
+        }
+        Some((ids.stdout, extra))
+    } else {
+        None
+    };
+    let diff = |kind| match &commits {
+        Some((ids, extra)) => source_diffs(root, ids, kind, extra),
+        None => run_churn_log(root, cutoff_secs, revisions, kind),
+    };
+    if repo.pack_dir.is_some_and(prefetch::has_promisor_pack)
+        && let Some(raw) = diff(LogOutput::RawBlobIds)
+        && raw.status.success()
+    {
+        prefetch::prefetch_window_blobs(root, &raw.stdout);
     }
-    let output = run_churn_log(root, cutoff_secs, revisions, LogOutput::Numstat)?;
+    let output = diff(LogOutput::Numstat)?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         tracing::warn!("hotspot analysis skipped: git log failed: {stderr}");
@@ -98,7 +248,8 @@ pub(super) fn analyze_churn_events(
     }
 
     let mut state = parse_git_log_events_z(&output.stdout, root, clock.epoch_secs());
-    state.git_log_bytes = output.stdout.len() as u64;
+    state.git_log_bytes =
+        (output.stdout.len() + commits.as_ref().map_or(0, |(ids, _)| ids.len())) as u64;
     Some(state)
 }
 
@@ -152,25 +303,54 @@ fn churn_log_command(
     log_output: LogOutput,
 ) -> Command {
     let mut command = crate::git_env::git_command(root);
-    command.arg("log").arg(revisions);
-    match log_output {
+    command.current_dir(root).args(["log", revisions]);
+    diff_options(&mut command, log_output);
+    if let Some(cutoff) = cutoff_secs {
+        command.arg(format!("{cutoff_flag}=@{cutoff}"));
+    }
+    // When the project root is a subdirectory, the `.` pathspec skips commits
+    // and files outside it. It is a no-op at the toplevel.
+    command.args(["--", "."]);
+    command
+}
+
+fn diff_options(command: &mut Command, output: LogOutput) {
+    command.args(["--no-show-signature", "--no-merges"]);
+    match output {
         LogOutput::Numstat => {
             command.args(["--numstat", "-z", "--format=format:%at|%ct|%H|%aE%x00"])
         }
         LogOutput::RawBlobIds => command.args(["--raw", "--no-abbrev", "--format="]),
+        // `git rev-list` rejects an unknown flag without its name, so the
+        // cutoff fallback for Git older than 2.37 needs `git log` here.
+        LogOutput::Commits => {
+            command.arg("--format=%H");
+            return;
+        }
     };
+    // Diff paths are relative to the git toplevel. When the project root is a
+    // subdirectory, `--relative` rewrites them relative to the root. It is a
+    // no-op at the toplevel.
+    command.args(["--no-renames", "--use-mailmap", "--relative"]);
+}
+
+fn source_diffs(root: &Path, ids: &[u8], output: LogOutput, extra: &[String]) -> Option<Output> {
+    let mut command = crate::git_env::git_command(root);
     command
-        .args(["--no-merges", "--no-renames", "--use-mailmap"])
-        .current_dir(root);
-    if let Some(cutoff) = cutoff_secs {
-        command.arg(format!("{cutoff_flag}=@{cutoff}"));
-    }
-    // numstat paths are relative to the git toplevel. When the project root
-    // is a subdirectory, `--relative` rewrites them relative to the root, and
-    // the `.` pathspec skips commits and files outside it. Both are no-ops at
-    // the toplevel.
-    command.args(["--relative", "--", "."]);
+        .current_dir(root)
+        .args(["log", "--no-walk=unsorted", "--stdin"]);
+    diff_options(&mut command, output);
+    // In Git's default pathspec syntax a leading star crosses slashes.
+    // A caller's literal or glob mode would silently drop nested files.
     command
+        .env_remove("GIT_LITERAL_PATHSPECS")
+        .env_remove("GIT_GLOB_PATHSPECS")
+        .env_remove("GIT_NOGLOB_PATHSPECS")
+        .env_remove("GIT_ICASE_PATHSPECS")
+        .arg("--")
+        .args(SOURCE_EXTENSIONS.iter().map(|ext| format!("*.{ext}")))
+        .args(extra);
+    prefetch::run_with_input(&mut command, ids)
 }
 
 #[cfg(test)]
@@ -208,6 +388,87 @@ mod tests {
         git(root, &["config", "user.email", "churn@example.test"]);
         git(root, &["config", "user.name", "Churn Test"]);
         git(root, &["config", "commit.gpgsign", "false"]);
+    }
+
+    #[test]
+    fn health_limits_diffs_without_hiding_authors_from_audit() {
+        let dir = tempfile::tempdir().expect("repo");
+        let repo = dir.path();
+        init_repo(repo);
+        let root = repo.join("app");
+        std::fs::create_dir_all(root.join("src")).expect("nested project");
+        commit(repo, "outside.ts");
+        commit(repo, "app/src/view.tsx");
+        commit(repo, "app/fixture.json");
+        commit(repo, "app/cli[1]");
+        let bin = root.join("cli[1]");
+        let cache = tempfile::tempdir().expect("cache");
+        let since = parse_since("1y").expect("window");
+        let health = || {
+            super::analyze_health_churn(
+                &root,
+                &since,
+                cache.path(),
+                false,
+                std::iter::once(bin.as_path()),
+            )
+            .expect("health")
+        };
+        let (cold, hit) = health();
+        assert!(!hit);
+        assert_eq!(cold.files.len(), 2);
+        assert_eq!(cold.files[&bin].commits, 1);
+        assert_eq!(cold.files[&root.join("src/view.tsx")].lines_added, 1);
+        assert!(health().1);
+
+        commit(repo, "app/main.ts");
+        commit(repo, "app/data.json");
+        let (extended, hit) = health();
+        assert!(hit);
+        assert_eq!(extended.files.len(), 3);
+        assert_eq!(extended.files[&root.join("main.ts")].commits, 1);
+
+        let (all, hit) = analyze_churn_cached(&root, &since, cache.path(), false).expect("audit");
+        assert!(!hit, "source history cannot answer an all-file request");
+        assert_eq!(all.files.len(), 5);
+        for path in ["fixture.json", "data.json"] {
+            let file = &all.files[&root.join(path)];
+            assert_eq!(file.lines_added, 1);
+            assert_eq!(file.authors.len(), 1);
+        }
+        assert!(
+            health().1,
+            "full history also covers health at the same HEAD"
+        );
+        commit(repo, "app/next.json");
+        assert!(health().1);
+        let (audit, hit) = analyze_churn_cached(&root, &since, cache.path(), false).expect("audit");
+        assert!(hit);
+        assert_eq!(audit.files[&root.join("next.json")].authors.len(), 1);
+    }
+
+    #[test]
+    fn source_diffs_keep_reverted_edits_on_a_merged_branch() {
+        let dir = tempfile::tempdir().expect("repo");
+        let root = dir.path();
+        init_repo(root);
+        commit(root, "a.ts");
+        git(root, &["checkout", "-qb", "feature"]);
+        std::fs::write(root.join("a.ts"), "export const value = 2;\n").expect("edit");
+        git(root, &["commit", "-qam", "edit"]);
+        git(root, &["checkout", "HEAD^", "--", "a.ts"]);
+        commit(root, "feature.json");
+        git(root, &["checkout", "-q", "-"]);
+        commit(root, "other.json");
+        git(root, &["merge", "-q", "--no-edit", "feature"]);
+        let since = parse_since("1y").expect("window");
+        let (health, _) = super::analyze_health_churn(root, &since, root, true, std::iter::empty())
+            .expect("health");
+        let file = &health.files[&root.join("a.ts")];
+        assert_eq!(
+            (file.commits, file.lines_added, file.lines_deleted),
+            (3, 3, 2)
+        );
     }
 
     #[test]
@@ -294,7 +555,7 @@ mod tests {
     }
 
     #[cfg(unix)]
-    /// A blobless clone of a history in which each commit changes one file.
+    /// A blobless clone with source changes and a separate JSON file.
     /// Returns the source repository, the clone and the folder that holds both.
     fn blobless_clone() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
         let dir = tempfile::tempdir().expect("create folder");
@@ -304,6 +565,7 @@ mod tests {
         for round in 0..6 {
             commit_round(&source, round);
         }
+        commit(&source, "fixture.json");
         let bare = dir.path().join("remote.git");
         git(
             dir.path(),
@@ -339,6 +601,29 @@ mod tests {
             source,
             &["commit", "--quiet", "-m", &format!("round {round}")],
         );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn health_prefetch_leaves_the_json_blob_missing() {
+        let (_dir, _source, clone) = blobless_clone();
+        let since = parse_since("1y").expect("window");
+        let (result, _) =
+            super::analyze_health_churn(&clone, &since, &clone, true, std::iter::empty())
+                .expect("health");
+        assert_eq!(result.files.len(), 2);
+        // Only fixture.json should remain missing after both source files were diffed.
+        let objects = crate::git_env::git_command(&clone)
+            .current_dir(&clone)
+            .args(["rev-list", "--objects", "--missing=print", "HEAD"])
+            .output()
+            .expect("list objects");
+        assert!(objects.status.success());
+        let missing = String::from_utf8_lossy(&objects.stdout)
+            .lines()
+            .filter(|line| line.starts_with('?'))
+            .count();
+        assert_eq!(missing, 1);
     }
 
     // The `file://` URL of a Windows path is not a plain prefix, and a clone
@@ -420,6 +705,89 @@ mod tests {
             "fatal: unrecognized argument: --since-as-filter=@1"
         ));
         assert!(!is_unknown_cutoff_filter("fatal: bad revision 'abc'"));
+    }
+
+    #[test]
+    fn commit_selection_reports_unknown_cutoff_flag_in_stderr() {
+        let dir = tempfile::tempdir().expect("repo");
+        let root = dir.path();
+        init_repo(root);
+        commit(root, "a.ts");
+
+        let output = super::spawn_churn_log(
+            root,
+            Some(1),
+            "HEAD",
+            "--no-such-cutoff",
+            super::LogOutput::Commits,
+        )
+        .expect("spawn git");
+        assert!(!output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("--no-such-cutoff"),
+            "stderr must name the unknown cutoff flag so the --after fallback fires: {stderr}"
+        );
+    }
+
+    #[test]
+    fn commit_selection_ignores_log_show_signature() {
+        let dir = tempfile::tempdir().expect("repo");
+        let root = dir.path();
+        init_repo(root);
+        commit(root, "a.ts");
+
+        let meta = crate::git_env::git_command(root)
+            .args(["log", "-1", "--format=%T %ct", "HEAD"])
+            .output()
+            .expect("read commit metadata");
+        assert!(meta.status.success());
+        let meta = String::from_utf8_lossy(&meta.stdout);
+        let (tree, timestamp) = meta
+            .trim()
+            .split_once(' ')
+            .expect("tree and commit timestamp");
+
+        // Git rejects an unknown signature armor without starting gpg, so this
+        // test fails without `--no-show-signature` even when gpg is absent.
+        let commit_object = format!(
+            "tree {tree}\n\
+             author Churn Test <churn@example.test> {timestamp} +0000\n\
+             committer Churn Test <churn@example.test> {timestamp} +0000\n\
+             gpgsig -----BEGIN FAKE SIGNATURE-----\n \
+              fake\n \
+              -----END FAKE SIGNATURE-----\n\n\
+             signed\n"
+        );
+        let mut hash_object = crate::git_env::git_command(root);
+        hash_object.args(["hash-object", "-t", "commit", "-w", "--stdin"]);
+        let hashed = super::prefetch::run_with_input(&mut hash_object, commit_object.as_bytes())
+            .expect("hash commit");
+        assert!(hashed.status.success());
+        let signed = String::from_utf8_lossy(&hashed.stdout).trim().to_owned();
+
+        git(root, &["update-ref", "HEAD", &signed]);
+        git(root, &["config", "log.showSignature", "true"]);
+
+        let output = super::spawn_churn_log(
+            root,
+            None,
+            "HEAD",
+            super::CUTOFF_FILTER_FLAG,
+            super::LogOutput::Commits,
+        )
+        .expect("spawn git");
+        assert!(
+            output.status.success(),
+            "commit selection failed with log.showSignature=true: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), signed);
+
+        let since = parse_since("1y").expect("window");
+        let (health, _) = super::analyze_health_churn(root, &since, root, true, std::iter::empty())
+            .expect("health with log.showSignature=true");
+        assert_eq!(health.files[&root.join("a.ts")].commits, 1);
     }
 
     #[test]

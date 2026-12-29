@@ -515,7 +515,11 @@ pub fn peer_dependency_hosts(
         )
         .remove(package_name)
         .unwrap_or_default();
-    let ownership = WorkspaceOwnershipIndex::new(graph, &workspace_roots);
+    let ownership = WorkspaceOwnershipIndex::new(
+        graph,
+        &workspace_roots,
+        &fallow_config::MarkdownSources::default(),
+    );
     let used_by_workspace = collect_workspace_used_packages(graph, &workspace_roots, &ownership);
     for ws_root in &workspace_roots {
         if let Some(ws_hosts) = resolver
