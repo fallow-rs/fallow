@@ -927,10 +927,11 @@ else
 fi
 
 # Every git call of the gate refuses a bare repository that git finds on its
-# own. A directory of the analyzed tree can have the shape of a bare
-# repository, and its config could then name another work tree.
+# own and turns off core.fsmonitor. A directory of the analyzed tree can have
+# the shape of a bare repository, and its config could then name another work
+# tree or run a repository-configured fsmonitor program.
 gate_git() {
-  git -c safe.bareRepository=explicit "$@"
+  git -c safe.bareRepository=explicit -c core.fsmonitor=false "$@"
 }
 
 # The gate looks for the fallow on PATH only after it knows the targets of
@@ -1552,11 +1553,17 @@ gate_add_exec_dir() {
 }
 
 is_git_write_command() {
-  local cmd="${1//$'\r'/}" segment cd_dir="" dir value found=1 track=1 separators=';|&'
+  local cmd="$1" segment cd_dir="" dir value found=1 track=1 separators=';|&'
   local open_mark=$'\001(' close_mark=$'\001)' reset_mark=$'\001R' joined=""
   local cd_steps=0 cd_read=0 i count word option quoted subtree wrapper wrapper_dir exec_dir
   local -a saved_dirs=() pushed_dirs=() words=()
   GIT_WRITE_CANDIDATES=()
+  case "$cmd" in
+    *$'\r'*)
+      gate_replace "$cmd" $'\r' ""
+      cmd="$GATE_OUT"
+      ;;
+  esac
   # Each `cd` target is an audit candidate, also a `cd` in a subshell. A `cd`
   # in a subshell does not change the directory of the later commands, so `(`
   # saves the directory and `)` restores it. An unmatched `)` keeps it. A
@@ -2874,14 +2881,22 @@ gate_write_drop_heredocs() {
 # without such a character, which is_git_write_command did not check.
 gate_quoted_write() {
   local LC_ALL=C
-  local cmd="${1//$'\r'/}" n i=0 c next top_tag="" GW_POPPED="" tab=$'\t'
+  local gw_view="${2:-0}"
+  # Skip CR stripping during view classification when the raw length exceeds
+  # 2 * GATE_TRACK_LIMIT: even chunked replacement grows quadratically on large
+  # strings in bash 3.2, and any CRLF text whose stripped length fits within
+  # GATE_TRACK_LIMIT is at most 2 * GATE_TRACK_LIMIT bytes before CR stripping.
+  if [ "$gw_view" -eq 1 ] && [ "${#1}" -gt "$((GATE_TRACK_LIMIT * 2))" ]; then
+    return 0
+  fi
+  local cmd="$1" n i=0 c next top_tag="" GW_POPPED="" tab=$'\t'
   local quote="" param_depth=0 case_depth=0
   local tok_val="" tok_dyn=0 tok_assign=0 tok_dollar=0 tok_seen=0 tok_quoted=0 tok_split=0
   local seg_state=cmd seg_wrapper="" seg_skip=0 seg_need_arg=0 seg_after_redir=0
   local cmd_has_write=0 cmd_has_git=0 gw_hit=0 gw_deferred_write=0 gw_pipe_pending=0
   local in_hd=0 hd_idx=0 gw_hd_next_strip=0 hd_line_end hd_line hd_body_end hd_prefix hd_matched
   # The here-documents from index gw_hd_floor on belong to the open nesting level.
-  local gw_hd_floor=0 gw_view="${2:-0}"
+  local gw_hd_floor=0
   local -a quote_stack=() param_stack=() seg_stack=() tok_val_stack=() tok_meta_stack=()
   local -a gw_hd_delim=() gw_hd_strip=() gw_hd_quoted=()
   local gw_groups="" gw_group_floor=0
@@ -2902,6 +2917,12 @@ gate_quoted_write() {
   local -a gw_hd_run=() gw_hd_files=() gw_hd_pipe=()
   local gw_hd_bound=0 hd_run="" hd_files="" hd_pipe=0 hd_start=0
   local -a run_stack=() files_stack=() in_stack=() hd_files_stack=()
+  case "$cmd" in
+    *$'\r'*)
+      gate_replace "$cmd" $'\r' ""
+      cmd="$GATE_OUT"
+      ;;
+  esac
   case "$cmd" in
     *[\'\"\\\$\{\`\?\*\[\<\>]*) ;;
     *) [ "$gw_view" -ne 0 ] || return 1 ;;
@@ -4295,7 +4316,13 @@ fi
 
 set -f
 gate_strip_quoted_heredocs "$CMD"
-GATE_SCAN_CMD="${GATE_OUT//$'\r'/}"
+GATE_SCAN_CMD="$GATE_OUT"
+case "$GATE_SCAN_CMD" in
+  *$'\r'*)
+    gate_replace "$GATE_SCAN_CMD" $'\r' ""
+    GATE_SCAN_CMD="$GATE_OUT"
+    ;;
+esac
 GIT_WRITE=0
 if is_git_write_command "$GATE_SCAN_CMD"; then
   GIT_WRITE=1
