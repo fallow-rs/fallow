@@ -1348,6 +1348,9 @@ exported variable, an element of an exported list, or an argument of
   takes the place of its name.
 - Each argument takes the place of its parameter, also through a static key of
   the parameter and a destructured parameter.
+- A key of a literal argument becomes its value. A key of a name stays a key, as
+  in `base.entry`. Other code can change the object of a name, so its value in
+  the declaration never decides a result.
 - `Object.assign({}, a, { b })` becomes `{ ...a, b }` in each position. An
   exported `Object.assign(base, { b })` changes in the same way.
 
@@ -1365,12 +1368,10 @@ like a call to a function of another file. Examples:
   `path` module or `require.resolve`, and the file does not change that name;
 - another value names the target of `Object.assign(base, ..)`, or the target is
   not an object literal or a module;
-- one part of a list passes an object to a call that can change it, and another
-  part reads that object, as in `[helpers.change(base), make(base)]`. A function
-  of the file only reads its arguments when its code has no write to an object
-  and no call to another unknown function;
-- the value of a key decides the result, and the file passes its object to a call
-  that can change it;
+- the function reads a key that the argument also gives to the config, and the
+  argument is a name, as in `make(base)` for `(o) => ({ entry: o.entry })`;
+- the function passes a literal argument to a call that can change it, and also
+  reads a key of that argument;
 - a later statement, or another part of the exported value, changes a name that
   the call or the function reads;
 - a write changes the name of the function, or a parameter has the name of

@@ -337,8 +337,7 @@ fn an_unknown_key_keeps_the_object_assign_call() {
 fn a_shared_object_keeps_the_calls_of_a_list() {
     let base = "const base = { entry: './a' }; const read = (r) => ({ entry: r.entry });";
     let read_base = |code: &str| entries(&format!("{base} {code}")).contains(&Some("./a".into()));
-    // Controls: no part changes the object, or only its own statement does.
-    assert!(read_base("module.exports = [read(base), read(base)];"));
+    // Control: only its own statement changes the object.
     assert!(read_base(
         "base.mode = 'x'; module.exports = Object.assign(base, { devtool: 'y' });"
     ));
@@ -368,18 +367,30 @@ fn a_shared_object_keeps_the_calls_of_a_list() {
     }
 }
 
-/// An earlier call can change the key that selects a value.
+/// A call can change the key that selects a value, so only the key of a literal
+/// argument that the function does not pass on selects one.
 #[test]
 fn a_key_that_a_call_can_change_selects_no_value() {
-    let selects_first = |call: &str| {
+    let selects_first = |setup: &str, mode: &str, argument: &str| {
         entries(&format!(
-            "const flags = {{ dev: true }}; const ops = {{ release(o) {{ o.dev = false; }} }}; {call}
-             const make = (p) => ({{ entry: p.dev ? './a' : './b' }}); module.exports = make(flags);"
-        ))
-        .contains(&Some("./a".to_string()))
+            "const ops = {{ release(o) {{ o.dev = false; }} }}; {setup}
+             const make = (p) => ({{ mode: {mode}, entry: p.dev ? './a' : './b' }});
+             module.exports = make({argument});"
+        )) == [Some("./a".to_string())]
     };
-    assert!(selects_first(""));
-    assert!(!selects_first("ops.release(flags);"));
+    let flags = "const flags = { dev: true };";
+    assert!(selects_first("", "'x'", "{ dev: true }"));
+    assert!(!selects_first("", "ops.release(p)", "{ dev: true }"));
+    for change in [
+        "ops.release(flags);",
+        "const all = { flags }; const { flags: web } = all; ops.release(web);",
+        "for (const web of [flags]) ops.release(web);",
+    ] {
+        assert!(
+            !selects_first(&format!("{flags} {change}"), "'x'", "flags"),
+            "{change}"
+        );
+    }
 }
 
 /// Only the path helpers of Node always give a value, so only they replace a

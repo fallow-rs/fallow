@@ -261,7 +261,6 @@ fn normalize_exported_value<'a>(allocator: &'a Allocator, program: &mut Program<
         effects,
         stable_names: None,
         calls_left: MAX_CALLS,
-        unknown_calls_left: Cell::new(MAX_CALLS),
     };
     for index in 0..rewriter.program.body.len() {
         // The exported value leaves the program while the program is read.
@@ -344,8 +343,6 @@ struct ExportRewriter<'p, 'a> {
     stable_names: Option<Rc<FxHashSet<String>>>,
     /// Each call reads the program, so the number of calls has a limit.
     calls_left: usize,
-    /// The same limit for the calls that the file does not show.
-    unknown_calls_left: Cell<usize>,
     /// What the copies can still take.
     budget: CopySize,
 }
@@ -432,14 +429,13 @@ impl<'a> ExportRewriter<'_, 'a> {
                 references.visit_expression(value);
             }
         }
-        self.has_effect_on_variables(&changes, &references, &[value])
+        self.has_effect_on_variables(&changes, &references)
     }
 
     fn has_effect_on_variables(
         &self,
         changes: &ChangedNames,
         references: &ReferencedNames,
-        values: &[&Expression<'a>],
     ) -> bool {
         changes
             .names
@@ -449,12 +445,6 @@ impl<'a> ExportRewriter<'_, 'a> {
                 .0
                 .keys()
                 .any(|name| self.effects.mutators.contains(name))
-            || self.effects.shares_changed_object(
-                self.program,
-                &self.declarations,
-                values,
-                &self.unknown_calls_left,
-            )
     }
 
     /// The object that an exported `Object.assign` call gives.
@@ -606,7 +596,7 @@ impl<'a> ExportRewriter<'_, 'a> {
             return None;
         };
         if !self.stable_names().contains(id.name.as_str())
-            || self.effects.exposures.contains_key(id.name.as_str())
+            || self.effects.passed_names.contains(id.name.as_str())
         {
             return None;
         }
@@ -698,14 +688,7 @@ impl<'a> ExportRewriter<'_, 'a> {
             changes.visit_arguments(&arguments);
             let mut references = ReferencedNames::default();
             references.visit_arguments(&arguments);
-            let values: Vec<_> = arguments
-                .iter()
-                .filter_map(|argument| match argument {
-                    Argument::SpreadElement(spread) => Some(&spread.argument),
-                    argument => argument.as_expression(),
-                })
-                .collect();
-            let has_side_effect = self.has_effect_on_variables(&changes, &references, &values);
+            let has_side_effect = self.has_effect_on_variables(&changes, &references);
             self.stable_names = None;
             for argument in &mut arguments {
                 if let Some(argument) = argument.as_expression_mut()
@@ -755,8 +738,7 @@ impl<'a> ExportRewriter<'_, 'a> {
             Some(name) => self.function_copy(name)?,
             None => call.callee.get_inner_expression().clone_in(self.allocator),
         };
-        let own = [call.span, function.span()];
-        let mut resolved = self.bind_arguments(name, call, &mut function, own)?;
+        let mut resolved = self.bind_arguments(name, call, &mut function)?;
         // The readers find the locals of a function when the program has one
         // copy of it.
         let is_only_copy = !needs_literal && name.is_none_or(|name| self.has_one_reference(name));
@@ -764,7 +746,7 @@ impl<'a> ExportRewriter<'_, 'a> {
             returned_literal(&function).map(|literal| literal.clone_in(self.allocator));
         if result.is_none()
             && !is_only_copy
-            && let Some((literal, has_all_locals)) = self.returned_with_locals(&function, own)
+            && let Some((literal, has_all_locals)) = self.returned_with_locals(&function)
         {
             result = Some(literal);
             resolved &= has_all_locals;
@@ -795,7 +777,6 @@ impl<'a> ExportRewriter<'_, 'a> {
     fn returned_with_locals(
         &mut self,
         function: &Expression<'a>,
-        own: [Span; 2],
     ) -> Option<(Expression<'a>, bool)> {
         let (Statement::ReturnStatement(returned), declarations) =
             function_statements(function)?.split_last()?
@@ -814,6 +795,16 @@ impl<'a> ExportRewriter<'_, 'a> {
                 locals.push((id.name.as_str(), declarator.init.as_ref()?));
             }
         }
+        // The result has no place for a local that no other code reads, so a call
+        // in it would not run before the later code.
+        let names = locals.iter().map(|(name, _)| (*name).to_owned()).collect();
+        let effects = &self.effects;
+        if locals
+            .iter()
+            .any(|(_, init)| effects.passes_name(self.program, &self.declarations, init, &names))
+        {
+            return None;
+        }
         let counts = binding_counts(self.program, locals.iter().map(|(name, _)| *name), false);
         if counts.values().any(|count| !count.is_stable(false)) {
             return None;
@@ -824,13 +815,13 @@ impl<'a> ExportRewriter<'_, 'a> {
                 stable_names: self.stable_names(),
                 declarations: Rc::clone(&self.declarations),
                 program: self.program,
-                exposures: Rc::clone(&self.effects.exposures),
-                own,
+                follows_names: self.stage == Stage::Config,
                 steps: Cell::new(0),
             },
             values: FxHashMap::default(),
             unknown: FxHashSet::default(),
             omitted: FxHashSet::default(),
+            changing: FxHashSet::default(),
             arguments: Vec::new(),
             outer_key: None,
             is_hidden: false,
@@ -920,7 +911,6 @@ impl<'a> ExportRewriter<'_, 'a> {
         name: Option<&str>,
         call: &CallExpression<'a>,
         function: &mut Expression<'a>,
-        own: [Span; 2],
     ) -> Option<bool> {
         let params = match function {
             Expression::ArrowFunctionExpression(arrow) => arrow.params.clone_in(self.allocator),
@@ -929,6 +919,9 @@ impl<'a> ExportRewriter<'_, 'a> {
         };
         let mut names = BoundNames::default();
         names.visit_formal_parameters(&params);
+        let passes_parameter =
+            self.effects
+                .passes_name(self.program, &self.declarations, function, &names.0);
         // The copy of a declared function adds no binding to the program.
         let bindings = usize::from(name.is_some());
         let counts = binding_counts(self.program, names.0.iter().map(String::as_str), false);
@@ -941,13 +934,13 @@ impl<'a> ExportRewriter<'_, 'a> {
                 stable_names: self.stable_names(),
                 declarations: Rc::clone(&self.declarations),
                 program: self.program,
-                exposures: Rc::clone(&self.effects.exposures),
-                own,
+                follows_names: self.stage == Stage::Config,
                 steps: Cell::new(0),
             },
             values: FxHashMap::default(),
             unknown: FxHashSet::default(),
             omitted: FxHashSet::default(),
+            changing: FxHashSet::default(),
             arguments: Vec::new(),
             outer_key: None,
             is_hidden: false,
@@ -972,6 +965,9 @@ impl<'a> ExportRewriter<'_, 'a> {
         });
         let has_changed_parameter = counts.values().any(|count| !count.is_stable(false));
         binder.resolved &= !has_changed_parameter;
+        if passes_parameter {
+            binder.find_changing(function);
+        }
         binder.visit_expression(function);
         Some(binder.resolved)
     }

@@ -7,11 +7,12 @@ use oxc_allocator::{Allocator, CloneIn, TakeIn};
 use oxc_ast::ast::*;
 use oxc_ast::builder::AstBuilder;
 use oxc_ast_visit::{Visit, VisitMut, walk_mut};
-use oxc_span::{GetSpan, Span};
+use oxc_span::GetSpan;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::super::const_inline::CopySize;
 use super::super::visitors::is_object_assign_call;
+use super::effects::NameUses;
 use super::facts::{BoundNames, Declarations, referenced_names};
 use super::{MAX_NAME_HOPS, charge, splice_literal_spreads};
 
@@ -33,17 +34,15 @@ pub(super) struct KeyReader<'e, 'a> {
     pub(super) program: &'e Program<'a>,
     pub(super) declarations: Rc<Declarations>,
     pub(super) stable_names: Rc<FxHashSet<String>>,
-    /// The result of [`Effects::exposures`](super::effects::Effects).
-    pub(super) exposures: Rc<FxHashMap<String, Vec<Span>>>,
-    /// The call that this reader resolves, and the function that it calls.
-    pub(super) own: [Span; 2],
+    /// Whether the readers of the result follow a name such as `base.entry`.
+    pub(super) follows_names: bool,
     /// The number of properties read so far, with [`MAX_KEY_STEPS`] as limit.
     pub(super) steps: Cell<usize>,
 }
 
 impl<'e, 'a> KeyReader<'e, 'a> {
     /// Whether `value` is not `undefined`, so a default value has no use.
-    pub(super) fn is_defined(&self, value: &Expression<'a>, hops: u8) -> bool {
+    pub(super) fn is_defined(&self, value: &'e Expression<'a>, hops: u8) -> bool {
         match value.get_inner_expression() {
             Expression::StringLiteral(_)
             | Expression::NumericLiteral(_)
@@ -67,68 +66,153 @@ impl<'e, 'a> KeyReader<'e, 'a> {
                             .init(self.program, &id.name)
                             .is_some_and(|init| self.is_defined(init, hops - 1)))
             }
+            Expression::StaticMemberExpression(member) => hops.checked_sub(1).is_some_and(|hops| {
+                matches!(self.value(&member.object, &member.property.name, hops),
+                    KeyValue::Value(value) if self.is_defined(value, hops))
+            }),
             _ => false,
         }
     }
 
-    /// Whether a call can change the object in `name` before the own call reads
-    /// it. An outer call runs later, and the direct form of a function has the
-    /// same calls as the function.
-    fn is_exposed(&self, name: &str) -> bool {
-        let [call, function] = self.own;
-        self.exposures.get(name).is_some_and(|calls| {
-            calls
-                .iter()
-                .any(|other| !encloses(*other, call) && !encloses(function, *other))
-        })
-    }
-
     /// The value of `key` in `value`, also through the spreads of the object.
     pub(super) fn value(&self, value: &'e Expression<'a>, key: &str, hops: u8) -> KeyValue<'e, 'a> {
-        self.steps.set(self.steps.get() + 1);
-        let Some(hops) = hops.checked_sub(1) else {
-            return KeyValue::Unknown;
-        };
-        if self.steps.get() > MAX_KEY_STEPS {
-            return KeyValue::Unknown;
+        match self.find(value, None, key, hops) {
+            Found::Value { value, .. } => KeyValue::Value(value),
+            Found::Absent => KeyValue::Absent,
+            Found::Unknown => KeyValue::Unknown,
         }
-        let object = match value.get_inner_expression() {
-            Expression::ObjectExpression(object) => object,
-            Expression::Identifier(id)
-                if self.stable_names.contains(id.name.as_str()) && !self.is_exposed(&id.name) =>
-            {
-                return match self.declarations.init(self.program, &id.name) {
-                    Some(init) => self.value(init, key, hops),
-                    None => KeyValue::Unknown,
-                };
+    }
+
+    /// The object that `value` holds, through names and their keys.
+    fn object(&self, value: &'e Expression<'a>, hops: u8) -> Option<&'e ObjectExpression<'a>> {
+        self.steps.set(self.steps.get() + 1);
+        let hops = hops.checked_sub(1)?;
+        if self.steps.get() > MAX_KEY_STEPS {
+            return None;
+        }
+        match value.get_inner_expression() {
+            Expression::ObjectExpression(object) => Some(object),
+            Expression::Identifier(id) if self.stable_names.contains(id.name.as_str()) => {
+                self.object(self.declarations.init(self.program, &id.name)?, hops)
             }
-            _ => return KeyValue::Unknown,
+            Expression::StaticMemberExpression(member) => {
+                match self.value(&member.object, &member.property.name, hops) {
+                    KeyValue::Value(value) => self.object(value, hops),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Find `key` in `value`. `holder` is the name or key that holds the object
+    /// around `value`.
+    fn find(
+        &self,
+        value: &'e Expression<'a>,
+        holder: Option<&'e Expression<'a>>,
+        key: &str,
+        hops: u8,
+    ) -> Found<'e, 'a> {
+        let (Some(object), Some(hops)) = (self.object(value, hops), hops.checked_sub(1)) else {
+            return Found::Unknown;
+        };
+        let holder = match value.get_inner_expression() {
+            Expression::ObjectExpression(_) => holder,
+            _ => Some(value),
         };
         for property in object.properties.iter().rev() {
             self.steps.set(self.steps.get() + 1);
             if self.steps.get() > MAX_KEY_STEPS {
-                return KeyValue::Unknown;
+                return Found::Unknown;
             }
             if let ObjectPropertyKind::SpreadProperty(spread) = property {
-                match self.value(&spread.argument, key, hops) {
-                    KeyValue::Absent => continue,
+                match self.find(&spread.argument, holder, key, hops) {
+                    Found::Absent => continue,
                     found => return found,
                 }
             }
             match (property_name(property), property) {
                 (Some(name), _) if name != key => {}
                 (Some(_), ObjectPropertyKind::ObjectProperty(property)) => {
-                    return KeyValue::Value(&property.value);
+                    return Found::Value {
+                        value: &property.value,
+                        holder,
+                    };
                 }
-                _ => return KeyValue::Unknown,
+                _ => return Found::Unknown,
             }
         }
-        KeyValue::Absent
+        Found::Absent
+    }
+
+    /// What `object.key` stands for in the place of a parameter. The value of a
+    /// literal argument takes that place. The key of a named object stays a key,
+    /// as in `base.entry`, because other code can change the object. The readers
+    /// then give the result of a config with that key.
+    fn read_key(
+        &self,
+        allocator: &'a Allocator,
+        object: &'e Expression<'a>,
+        key: &str,
+    ) -> KeyValue<'e, 'a> {
+        let is_literal = matches!(
+            object.get_inner_expression(),
+            Expression::ObjectExpression(_)
+        );
+        let holder = match self.find(object, None, key, MAX_NAME_HOPS) {
+            Found::Value {
+                value,
+                holder: None,
+            } => return KeyValue::Value(value),
+            Found::Absent if is_literal => return KeyValue::Absent,
+            Found::Unknown => return KeyValue::Unknown,
+            Found::Value {
+                holder: Some(holder),
+                ..
+            } => holder,
+            Found::Absent => object,
+        };
+        if !self.follows_names {
+            return KeyValue::Unknown;
+        }
+        let builder = AstBuilder::new_fresh(allocator);
+        let span = holder.span();
+        let key = IdentifierName::new(span, allocator.alloc_str(key), &builder);
+        let holder = holder.clone_in(allocator);
+        let member = Expression::new_static_member_expression(span, holder, key, false, &builder);
+        KeyValue::Value(allocator.alloc(member))
+    }
+
+    /// Whether `value` is an object, or can be one.
+    fn can_be_object(&self, value: &Expression<'a>) -> bool {
+        match value.get_inner_expression() {
+            Expression::StringLiteral(_)
+            | Expression::NumericLiteral(_)
+            | Expression::BooleanLiteral(_)
+            | Expression::NullLiteral(_)
+            | Expression::TemplateLiteral(_)
+            | Expression::BinaryExpression(_)
+            | Expression::UnaryExpression(_) => false,
+            Expression::Identifier(id) => self
+                .declarations
+                .init(self.program, &id.name)
+                .is_none_or(|init| init.is_identifier_reference() || self.can_be_object(init)),
+            _ => true,
+        }
     }
 }
 
-fn encloses(outer: Span, inner: Span) -> bool {
-    outer.start <= inner.start && inner.end <= outer.end
+/// The place of a key.
+enum Found<'e, 'a> {
+    Value {
+        value: &'e Expression<'a>,
+        /// The name or key with the object that has the value. `None` for a
+        /// literal argument.
+        holder: Option<&'e Expression<'a>>,
+    },
+    Absent,
+    Unknown,
 }
 
 /// The static key of a property, or `None` for a spread and a computed key.
@@ -187,6 +271,9 @@ pub(super) struct ArgumentBinder<'e, 'a> {
     pub(super) unknown: FxHashSet<String>,
     /// The parameters that are `undefined`, because the call omits them.
     pub(super) omitted: FxHashSet<String>,
+    /// The parameters with a literal object that the function can change before
+    /// it reads a key.
+    pub(super) changing: FxHashSet<String>,
     /// Whether each use of an argument has its value, in a place that a reader
     /// can read.
     pub(super) resolved: bool,
@@ -255,7 +342,7 @@ impl<'e, 'a> ArgumentBinder<'e, 'a> {
                 value => (value, None),
             };
             let value = match static_property_name(&property.key) {
-                Some(key) => self.keys.value(argument, &key, MAX_NAME_HOPS),
+                Some(key) => self.keys.read_key(self.allocator, argument, &key),
                 None => KeyValue::Unknown,
             };
             let value = match value {
@@ -285,6 +372,22 @@ impl<'e, 'a> ArgumentBinder<'e, 'a> {
                 _ => self.resolved = false,
             }
         }
+    }
+
+    /// Find the parameters that the function passes on with an object. The call
+    /// that gets the object can change it.
+    pub(super) fn find_changing(&mut self, function: &Expression<'a>) {
+        let mut uses = NameUses::default();
+        uses.visit_expression(function);
+        let whole = uses.whole.into_iter();
+        let nested = uses.keys.into_iter().filter_map(|(name, key)| {
+            let object = self.values.get(&name)?;
+            match self.keys.value(object, &key, MAX_NAME_HOPS) {
+                KeyValue::Value(value) if self.keys.can_be_object(value) => Some(name),
+                _ => None,
+            }
+        });
+        self.changing = whole.chain(nested).collect();
     }
 
     /// What `value` reads from an argument, or `None` when it reads no argument.
@@ -328,11 +431,13 @@ impl<'e, 'a> ArgumentBinder<'e, 'a> {
         })
     }
 
-    /// Whether an argument is a call with a result that no reader reads.
-    fn is_unknown_call(&self, argument: &Expression<'a>) -> bool {
+    /// Whether an argument is a call or a key such as `base.entry`, with a value
+    /// that no reader reads.
+    fn is_unread(&self, argument: &Expression<'a>) -> bool {
         let argument = argument.get_inner_expression();
         let keys = &self.keys;
-        matches!(argument, Expression::CallExpression(call)
+        matches!(argument, Expression::StaticMemberExpression(_))
+            || matches!(argument, Expression::CallExpression(call)
             if !is_object_assign_call(argument)
                 && !keys.declarations.gives_string(&call.callee))
     }
@@ -353,8 +458,12 @@ impl<'e, 'a> ArgumentBinder<'e, 'a> {
         object: &Expression<'a>,
         key: Option<&str>,
     ) -> Option<KeyValue<'e, 'a>> {
+        if matches!(object, Expression::Identifier(id) if self.changing.contains(id.name.as_str()))
+        {
+            return Some(KeyValue::Unknown);
+        }
         Some(match (self.argument_value(object)?, key) {
-            (KeyValue::Value(object), Some(key)) => self.keys.value(object, key, MAX_NAME_HOPS),
+            (KeyValue::Value(object), Some(key)) => self.keys.read_key(self.allocator, object, key),
             _ => KeyValue::Unknown,
         })
     }
@@ -383,15 +492,21 @@ impl<'a> VisitMut<'a> for ArgumentBinder<'_, 'a> {
                 walk_mut::walk_expression(self, value);
                 self.is_hidden = was_hidden;
                 fold_choice(self.allocator, value);
-                // The readers do not read `unknown || './a'`.
-                if self.copies > copies && matches!(value, Expression::LogicalExpression(_)) {
+                // The readers do not read `unknown || './a'`, but they read the
+                // object of `unknown && { entry }`.
+                if self.copies > copies
+                    && matches!(value, Expression::LogicalExpression(logical)
+                        if logical.operator != LogicalOperator::And
+                            || !matches!(logical.right.get_inner_expression(),
+                                Expression::ObjectExpression(_)))
+                {
                     self.resolved = self.resolved && !self.argument_has_key();
                 }
                 return;
             }
         };
         self.copies += 1;
-        let is_hidden = self.is_hidden || self.is_unknown_call(argument);
+        let is_hidden = self.is_hidden || self.is_unread(argument);
         self.resolved = self.resolved && !(is_hidden && self.argument_has_key());
         if charge(self.budget, argument).is_some() {
             *value = argument.clone_in(self.allocator);
