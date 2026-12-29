@@ -332,9 +332,9 @@ impl AliasTarget<'_> {
     ///
     /// The modules that match the full path are sufficient only when one of
     /// them exports all names that the code reads. Else each module that
-    /// matches the last segment counts, unless it lacks a name that a static
-    /// import needs. A member read can be optional, or can belong to another
-    /// variable, so it excludes no module.
+    /// matches the last segment counts, unless it has none of the names that a
+    /// static import needs. A member read can be optional, or can belong to
+    /// another variable, so it excludes no module.
     fn modules(&self, graph: &ModuleGraph, found: &ImportReads<'_>) -> Vec<FileId> {
         let exports = |module: FileId, name: &str| {
             [ExportNamespace::Value, ExportNamespace::Type]
@@ -349,17 +349,14 @@ impl AliasTarget<'_> {
         if self.full.iter().any(is_sufficient) {
             return self.full.clone();
         }
-        let possible: Vec<FileId> = self
-            .last
+        let required = &found.required;
+        self.last
             .iter()
             .copied()
-            .filter(|&module| found.required.iter().all(|name| exports(module, name)))
-            .collect();
-        if possible.is_empty() {
-            self.last.clone()
-        } else {
-            possible
-        }
+            .filter(|&module| {
+                required.is_empty() || required.iter().any(|name| exports(module, name))
+            })
+            .collect()
     }
 }
 
@@ -468,17 +465,18 @@ fn module_names(path: &Path) -> impl Iterator<Item = (&str, Option<&Path>, bool)
     let stem = path.file_stem().and_then(|name| name.to_str());
     let base = stem.map(|stem| stem.strip_suffix(".d").unwrap_or(stem));
     let index = directory
-        .filter(|_| base == Some("index"))
+        .filter(|_| base.is_some_and(|base| base.split('.').next() == Some("index")))
         .and_then(|directory| Some((directory.file_name()?.to_str()?, directory.parent(), true)));
     let stem = stem.filter(|_| stem != base);
     // An alias can add a suffix: `config` can name `config.production.js`.
-    let variant = base
-        .and_then(|base| base.split_once('.'))
-        .map(|(name, _)| name)
+    let variants = base
+        .into_iter()
+        .flat_map(|base| base.match_indices('.').map(|(end, _)| &base[..end]))
         .filter(|name| !name.is_empty());
-    [file, stem, base, variant]
+    [file, stem, base]
         .into_iter()
         .flatten()
+        .chain(variants)
         .map(move |name| (name, directory, false))
         .chain(index)
 }
@@ -508,6 +506,7 @@ mod tests {
             "/p/src/Card.vue",
             "/p/src/api.client.ts",
             "/p/src/types.d.ts",
+            "/p/src/env/index.app.test.ts",
         ];
         for (specifier, expected) in [
             ("@/format", &[0, 1][..]),
@@ -516,14 +515,16 @@ mod tests {
             ("$lib/format", &[0, 1]),
             ("#format", &[0, 1]),
             ("@/format.js#part", &[0, 1]),
-            ("@app/index", &[2, 3]),
+            ("@app/index", &[2, 3, 7]),
             ("@/card", &[3]),
             ("@/ui/card/index", &[3]),
-            ("@/", &[2, 3]),
+            ("@/", &[2, 3, 7]),
             ("@/Card.vue", &[4]),
             ("~/api.client?raw", &[5]),
             ("@/types", &[6]),
             ("@/api", &[5]),
+            ("@/env", &[7]),
+            ("@/index.app", &[7]),
             ("@/form", &[]),
             ("@/format/other", &[]),
             ("@/ui/card/.", &[3]),
