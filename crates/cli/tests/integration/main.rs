@@ -248,6 +248,7 @@ mod migrate_v4_gate_tests;
 mod migrate_v4_hardening_tests;
 #[path = "../../src/migrate/v4/parity_cli_tests.rs"]
 mod migration_parity_tests;
+mod unused_return_key_tests;
 
 const EMITS_V4_ENVELOPE: bool = true;
 

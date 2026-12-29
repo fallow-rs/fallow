@@ -1235,6 +1235,13 @@ const AUDIT_COMPONENT_ROWS: &[AuditRowSpec] = &[
         "absent_component_props",
         |it| component_member_item(it, "prop_name"),
     ),
+    ("Unused return key", "unused_return_keys", |it| {
+        markdown_table_code_span(&format!(
+            "{}().{}",
+            s(it, "function_name"),
+            s(it, "key_name")
+        ))
+    }),
     ("Constant parameter", "constant_parameters", |it| {
         markdown_table_code_span(&format!(
             "{}({})",

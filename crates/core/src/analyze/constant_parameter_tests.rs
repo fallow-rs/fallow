@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -1490,4 +1491,193 @@ fn a_bare_default_export_counts_the_calls_of_the_importer() {
         ("src/main.ts", "import pad from './pad';\npad('z', 2);\n"),
     ]);
     assert!(project.findings("pad").is_empty());
+}
+
+fn return_keys(files: &[(&str, &str)]) -> Vec<(String, String)> {
+    let (_directory, root) = write_project(&private_package(), files);
+    let mut config = entry_config();
+    config["rules"] = serde_json::json!({ "unused-return-key": "warn" });
+    let config: FallowConfig = serde_json::from_value(config).expect("valid config");
+    let results = run_detectors(config.resolve(root, OutputFormat::Human, 2, true, true, None));
+    let mut keys: Vec<_> = results
+        .unused_return_keys
+        .into_iter()
+        .map(|finding| (finding.key.function_name, finding.key.key_name))
+        .collect();
+    keys.sort();
+    keys
+}
+
+#[test]
+fn return_keys_join_callers_and_count_method_reads() {
+    let keys = return_keys(&[
+        (
+            "src/factory.ts",
+            r#"
+            export async function make(flag: boolean) {
+                if (!flag) return;
+                return {
+                    x: 1, y: 2, z: 3, keep: 4, extra: 5,
+                    read() { return () => this.keep + this["extra"]; },
+                    // fallow-ignore-next-line unused-return-key
+                    reserved: true,
+                    missing: 6
+                };
+            }
+            export const pair = () => ({ a: 1, b: 2 });
+        "#,
+        ),
+        (
+            "src/barrel.ts",
+            "export { make as build, pair } from './factory';",
+        ),
+        (
+            "src/main.ts",
+            r#"
+            import { build, pair } from './barrel';
+            import './other';
+            const { x: first, y = 0 } = await build(true);
+            const obj = await build(true);
+            console.log(first, y, obj["z"], pair().a);
+        "#,
+        ),
+        (
+            "src/other.ts",
+            r"
+            import * as f from './factory';
+            (await f.make(true)).read();
+        ",
+        ),
+    ]);
+    assert_eq!(
+        keys,
+        [
+            ("make".into(), "missing".into()),
+            ("pair".into(), "b".into())
+        ]
+    );
+}
+
+#[test]
+fn one_unsupported_use_blocks_all_keys_even_with_a_known_read() {
+    let mut code =
+        String::from("export {}; const control = () => ({ a: 1, b: 2 }); control().a;\n");
+    for (index, use_site) in [
+        "consume(r)",
+        "function forward() { return r; }",
+        "export { r as exposed }",
+        "const copy = { ...r }",
+        "target = r",
+        "const array = [r]",
+        "const nested = { r }",
+        "const element = <Card data={r} />",
+        "r[name]",
+        "const {a, ...rest} = r",
+        "const { [name]: value } = r",
+        "r.a = 3",
+        "delete r.a",
+        "r.a++",
+        "r === other",
+        "const alias = r",
+        "void r",
+        "const view = () => r",
+        "const x = 'b' in r",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let body = format!("const r = f{index}(); r.a; {use_site};");
+        let body = if use_site.starts_with("export") {
+            body
+        } else {
+            format!("{{ {body} }}")
+        };
+        writeln!(
+            code,
+            "const f{index} = () => ({{ a: 1, b: 2 }}); f{index}().a; {body}"
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        return_keys(&[("src/main.ts", "import './uses';"), ("src/uses.tsx", &code)]),
+        [("control".into(), "b".into())]
+    );
+}
+
+#[test]
+fn return_keys_require_a_closed_function_and_an_actual_sibling_read() {
+    let keys = return_keys(&[(
+        "src/main.ts",
+        r#"
+        const control = () => ({ a: 1, b: 2 });
+        control()["a"];
+        export const publicFn = () => ({ a: 1, b: 2 }); publicFn().a;
+        const callback = () => ({ a: 1, b: 2 }); callback().a; register(callback);
+        function typed(): Pair { return { a: 1, b: 2 }; } typed().a;
+        const annotated: () => Pair = () => ({ a: 1, b: 2 }); annotated().a;
+        const spread = () => ({ a: 1, b: 2, ...other }); spread().a;
+        const computed = () => ({ a: 1, ["b"]: 2 }); computed().a;
+        function many() { if (x) return null; return { a: 1, b: 2 }; } many().a;
+        const unknown = () => ({ a: 1, b: 2 }); unknown().other;
+        const internal = () => ({ a: 1, read() { return this.a; } }); internal().other;
+        const shorthand = () => { function a() { return this.b; } return { a, b: 2 }; };
+        shorthand().a();
+        const dynamic = () => ({ a: 1, b: 2, read() { return this[name]; } }); dynamic().a;
+        const asyncFn = async () => ({ a: 1, b: 2 }); asyncFn().then(r => r.a);
+        const mutable = () => ({ a: 1, b: 2 }); let result = mutable(); result.a;
+        const discarded = () => ({ a: 1, b: 2 }); discarded().a; discarded();
+        const exported = () => ({ a: 1, b: 2 }); export const value = exported(); value.a;
+    "#,
+    )]);
+    assert_eq!(keys, [("control".into(), "b".into())]);
+}
+
+#[test]
+fn return_keys_follow_the_receiver_and_skip_unknown_methods() {
+    let keys = return_keys(&[
+        (
+            "src/methods.ts",
+            "export function read() { return this.b; }",
+        ),
+        (
+            "src/main.ts",
+            r"
+        import { read } from './methods';
+        const imported = () => ({ a: 1, b: 2, read }); imported().read();
+        const opaque = (read) => ({ a: 1, b: 2, read }); opaque(read).read();
+        const changed = () => {
+            let read = function () { return this.a; };
+            if (flag) read = function () { return this.b; };
+            return { a: 1, b: 2, read };
+        };
+        changed().read();
+        const known = () => {
+            function local() { return this.a; }
+            const alias = local;
+            return {
+                a: 1, b: 2, c: 3,
+                read: flag ? alias : function () { return this.b; },
+            };
+        };
+        known().read();
+        const nested = () => ({
+            a: 1, b: 2,
+            build() { return class Inner { [this.a] = this.b; static { use(this); } }; },
+        });
+        nested().build();
+        const fixed = () => ({ a: 1, b: 2 } as const); fixed().a;
+        const cast = () => ({ a: 1, b: 2 } as Pair); cast().a;
+        const checked = () => ({ a: 1, b: 2 } satisfies Pair); checked().a;
+        const factory = (() => ({ a: 1, b: 2 })) satisfies Factory; factory().a;
+        ",
+        ),
+    ]);
+    assert_eq!(
+        keys,
+        [
+            ("fixed".into(), "b".into()),
+            ("known".into(), "c".into()),
+            ("nested".into(), "b".into()),
+        ]
+    );
 }

@@ -946,6 +946,23 @@ fn collect_constant_parameters(env: &Value, out: &mut Vec<Annotation>) {
     );
 }
 
+fn collect_unused_return_keys(env: &Value, out: &mut Vec<Annotation>) {
+    push_each(
+        out,
+        env,
+        "unused_return_keys",
+        "Unused return key",
+        Anchor::line_col,
+        |it| {
+            format!(
+                "No caller of '{}' reads the returned key '{}'. Check the value for side effects before removal.",
+                s(it, "function_name"),
+                s(it, "key_name")
+            )
+        },
+    );
+}
+
 fn collect_check_components(env: &Value, out: &mut Vec<Annotation>) {
     push_each(
         out,
@@ -962,6 +979,7 @@ fn collect_check_components(env: &Value, out: &mut Vec<Annotation>) {
         },
     );
     collect_constant_parameters(env, out);
+    collect_unused_return_keys(env, out);
     push_each(
         out,
         env,

@@ -109,6 +109,7 @@ export const RULE_DEFAULTS = {
   "unused-component-prop": true,
   "absent-component-prop": true,
   "constant-parameter": true,
+  "unused-return-key": true,
   "unused-component-emit": true,
   "unused-component-input": true,
   "unused-component-output": true,
@@ -370,6 +371,10 @@ export const DIAGNOSTIC_CATEGORIES: ReadonlyArray<DiagnosticCategory> = [
   {
     "code": "constant-parameter",
     "label": "Constant Parameters"
+  },
+  {
+    "code": "unused-return-key",
+    "label": "Unused Return Keys"
   },
   {
     "code": "unused-component-emit",

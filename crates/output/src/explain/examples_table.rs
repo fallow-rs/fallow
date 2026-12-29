@@ -1439,6 +1439,18 @@ pub(super) const RULE_EXAMPLES: &[RuleExample] = &[
         ],
     },
     RuleExample {
+        rule: "unused-return-key",
+        args: &[],
+        anchor: ExampleAnchor::Line,
+        base: &[],
+        files: &[
+            file!("unused-return-key", "files", ".fallowrc.json", false),
+            file!("unused-return-key", "files", "package.json", true),
+            file!("unused-return-key", "files", "src/index.ts", false),
+            file!("unused-return-key", "files", "src/stats.ts", false),
+        ],
+    },
+    RuleExample {
         rule: "unused-server-action",
         args: &[],
         anchor: ExampleAnchor::Line,

@@ -466,12 +466,15 @@ calls of its template, of an inline script, or of another script block. The
 graph cache does not store these facts, so a change to them changes only
 `CACHE_VERSION`.
 
-Only the `constant-parameter` rule reads these facts, and the rule is off by
-default. `ResolvedConfig::reads_call_facts` is `true` when the rule is on,
-globally or in an override. Each opt-in (`--only-rules constant-parameter`, the
-`constant_parameters` filter of the API, and the `negate-condition` operator
-of `fallow mutation`) sets the rule before the session parses. When the value
-is `false`:
+`constant-parameter` and `unused-return-key` use the same call facts.
+Both rules default to `off`. A file override can enable either rule.
+The extractor records each static key of a single returned object literal.
+It tracks reads through `this` separately from caller reads.
+For each callee, one unsupported use invalidates the caller reads for the entire group.
+The loader analysis keeps its own rules for result uses.
+
+Other consumers can request call facts without either rule.
+When `ResolvedConfig::reads_call_facts` is `false`:
 
 - the parse drops the facts from each module, and a cache hit does not decode
   them;

@@ -514,6 +514,83 @@ impl ConstantParameterFinding {
     }
 }
 
+/// A key that no visible caller reads from a returned object.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct UnusedReturnKey {
+    /// File of the function.
+    #[serde(serialize_with = "serde_path::serialize")]
+    pub path: PathBuf,
+    /// Local name of the function.
+    pub function_name: String,
+    /// Property name in the returned object.
+    pub key_name: String,
+    /// One-based line of the key.
+    pub line: u32,
+    /// Zero-based byte column of the key.
+    pub col: u32,
+}
+
+impl UnusedReturnKey {
+    /// Explain the finding for a reader of the source file.
+    #[must_use]
+    pub fn message(&self) -> String {
+        format!(
+            "No caller of '{}' reads the returned key '{}'.",
+            self.function_name, self.key_name
+        )
+    }
+}
+
+/// A returned key needs manual review because its value can have side effects.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct UnusedReturnKeyFinding {
+    /// Source spelling for editor actions on escaped or numeric keys.
+    #[serde(skip)]
+    pub spelling: Option<Box<str>>,
+    /// The key and its location.
+    #[serde(flatten)]
+    pub key: UnusedReturnKey,
+    /// Stable identity of the file, function and key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finding_id: Option<String>,
+    /// Manual review and line suppression.
+    pub actions: Vec<FindingAction>,
+    /// Audit evidence for a new finding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub introduced: Option<AuditIntroduced>,
+    /// Severity after file overrides.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_effective_severity"
+    )]
+    pub effective_severity: Option<EffectiveSeverity>,
+}
+
+impl UnusedReturnKeyFinding {
+    /// Offer manual review and suppression at the key.
+    #[must_use]
+    pub fn with_actions(key: UnusedReturnKey) -> Self {
+        Self {
+            spelling: None,
+            key,
+            finding_id: None,
+            actions: vec![
+                manual_framework_fix(
+                    FixActionType::ReviewUnusedReturnKey,
+                    "Review the returned key",
+                    "Check the value for side effects before you remove the key.",
+                ),
+                suppress_line("// fallow-ignore-next-line unused-return-key"),
+            ],
+            introduced: None,
+            effective_severity: None,
+        }
+    }
+}
+
 /// The candidates of the `constant-parameter` rule that need type evidence.
 /// The static gate selects them; the type-aware pass checks them. Not part of
 /// any output.
@@ -602,6 +679,16 @@ pub fn sort_constant_parameters(findings: &mut [ConstantParameterFinding]) {
 }
 
 impl GatedFinding for ConstantParameterFinding {
+    fn effective_severity(&self) -> Option<EffectiveSeverity> {
+        self.effective_severity
+    }
+
+    fn set_effective_severity(&mut self, severity: Option<EffectiveSeverity>) {
+        self.effective_severity = severity;
+    }
+}
+
+impl GatedFinding for UnusedReturnKeyFinding {
     fn effective_severity(&self) -> Option<EffectiveSeverity> {
         self.effective_severity
     }

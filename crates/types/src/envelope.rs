@@ -209,6 +209,9 @@ pub struct CheckSummary {
     /// Absent while zero, so a run with the opt-in rule off keeps its shape.
     #[serde(default, skip_serializing_if = "zero_count")]
     pub constant_parameters: usize,
+    /// Keys that no caller reads on a returned object.
+    #[serde(default, skip_serializing_if = "zero_count")]
+    pub unused_return_keys: usize,
     /// Vue `<script setup>` emits emitted nowhere inside their own SFC.
     #[serde(default)]
     pub unused_component_emits: usize,

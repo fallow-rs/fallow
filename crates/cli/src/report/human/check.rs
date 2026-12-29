@@ -1566,6 +1566,7 @@ fn build_policy_section(lines: &mut Vec<String>, input: &SectionInput<'_>) {
         && results.unused_component_props.is_empty()
         && results.absent_component_props.is_empty()
         && results.constant_parameters.is_empty()
+        && results.unused_return_keys.is_empty()
         && results.unused_component_emits.is_empty()
         && results.unused_component_inputs.is_empty()
         && results.unused_component_outputs.is_empty()
@@ -2960,9 +2961,7 @@ fn collect_dead_code_rules(
     for t in &results.low_signal_tests {
         insert_matching_rule(rules, &t.test.path, root, resolver);
     }
-    for p in &results.constant_parameters {
-        insert_matching_rule(rules, &p.parameter.path, root, resolver);
-    }
+    caller_review::collect_caller_rules(rules, results, root, resolver);
 }
 
 fn collect_graph_rules(

@@ -500,6 +500,17 @@ pub const FINDING_RESULT_META: &[FindingResultMeta] = &[
         counts_in_total: true,
     },
     FindingResultMeta {
+        code: "unused-return-key",
+        sarif_description: "No caller reads this key of the returned object. Check its value for side effects before removal.",
+        meta_description: "No caller reads this key of the returned object. Check its value for side effects before removal.",
+        meta_docs_path: "rules/unused-return-key",
+        meta_name: "Unused return keys",
+        summary_label: "Unused return keys",
+        docs_anchor: "unused-return-keys",
+        result_key: "unused_return_keys",
+        counts_in_total: true,
+    },
+    FindingResultMeta {
         code: "unused-component-emit",
         sarif_description: "A Vue <script setup> defineEmits event is emitted nowhere in its own component",
         meta_description: "A Vue script setup defineEmits event is emitted nowhere in its own component.",

@@ -163,6 +163,11 @@ const ANALYZE_SECTIONS: &[ToolGuideSection] = &[
         detail: r#"Set only_rules to ["absent-component-prop"] to enable this default-off rule. Each candidate carries the declaration, framework, default presence and inspected caller locations. Review defaults and API intent manually; static evidence does not prove runtime unreachability. Its actions are not auto-fixable. Configured warning or error severity still controls the normal finding gates."#,
     },
     ToolGuideSection {
+        topic: "unused_return_keys",
+        summary: "Keys that no caller reads on a returned object.",
+        detail: r#"Set only_rules to ["unused-return-key"] to enable this rule. Fallow must see all callers and a read of another key. Check the value for side effects before you remove a key. No automatic fix is available."#,
+    },
+    ToolGuideSection {
         topic: "constant_parameters",
         summary: "Parameters that each visible call passes in one way.",
         detail: r#"Set only_rules to ["constant-parameter"] to enable this default-off rule. Each candidate carries the function, the parameter, the reason (identical-argument or never-passed), the value, the call count, the condition reads and up to 20 inspected calls. The rule abstains when any caller can be invisible. Review the calls and the intent manually; a test caller counts unless production mode is on. Its actions are not auto-fixable."#,

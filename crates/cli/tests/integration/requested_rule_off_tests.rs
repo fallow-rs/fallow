@@ -665,7 +665,8 @@ fn a_raised_override_of_a_dead_code_rule_removes_the_note() {
     write(
         root,
         "src/index.js",
-        "import { add } from './add.js';\nconsole.log(add(1, 5), add(2, 5));\n",
+        "import { add } from './add.js';\nconsole.log(add(1, 5), add(2, 5));\n\
+         const pair = () => ({ a: 1, b: 2 }); console.log(pair().a);\n",
     );
     write(
         root,
@@ -673,7 +674,12 @@ fn a_raised_override_of_a_dead_code_rule_removes_the_note() {
         "import { it } from 'vitest';\nimport { forTests } from './add.js';\n\
          it('is empty', () => {});\nconsole.log(forTests);\n",
     );
-    for code in ["low-signal-test", "constant-parameter", "test-only-export"] {
+    for code in [
+        "low-signal-test",
+        "constant-parameter",
+        "unused-return-key",
+        "test-only-export",
+    ] {
         let args = ["dead-code", "--only-rules", code];
         for (files, runs) in [("src/**", true), ("none/**", false)] {
             set_config(

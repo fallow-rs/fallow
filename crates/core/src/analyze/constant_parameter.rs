@@ -10,7 +10,8 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_config::ResolvedConfig;
+#[path = "unused_return_key.rs"]
+mod unused_return_key;
 use fallow_types::extract::{
     CallResultReads, CallSite, CallTarget, ExportName, FunctionCalls, FunctionContract,
     FunctionContractFacts, ImportBindingReferenceKind, ImportedName, ModuleInfo, OpaqueLoads,
@@ -263,7 +264,7 @@ struct Gate<'a> {
     reasons: FxHashMap<FnId, Reasons>,
     calls: FxHashMap<FnId, Vec<Call<'a>>>,
     /// The reads of the call results of each function, with the module of
-    /// the calls. The rule reads them when the function is a loader.
+    /// the calls. Loaders and returned objects use different read criteria.
     results: FxHashMap<FnId, Vec<(FileId, &'a CallResultReads)>>,
     /// `true` when a framework convention imports a module with no import
     /// statement somewhere in the project.
@@ -274,8 +275,8 @@ struct Gate<'a> {
     all_exports_blocked: Reasons,
 }
 
-/// Run the rule over the project.
-fn find_constant_parameters(input: &ConstantParameterInput<'_>) -> Evaluation {
+/// Resolve calls for both rules before either rule applies its own call threshold.
+fn closed_callers<'a>(input: &'a ConstantParameterInput<'a>) -> Gate<'a> {
     let mut gate = Gate::new(input);
     let broken: Vec<&ModuleInfo> = input
         .modules
@@ -293,8 +294,12 @@ fn find_constant_parameters(input: &ConstantParameterInput<'_>) -> Evaluation {
     // A loader passes the loaded value to its callers. The callers are
     // complete only after each module is scanned.
     gate.block_opaque_loads();
+    gate
+}
+
+fn find_constant_parameters(mut gate: Gate<'_>) -> Evaluation {
     let findings = gate.emit();
-    let candidates = if input.type_aware {
+    let candidates = if gate.input.type_aware {
         gate.type_candidates()
     } else {
         ConstantParameterCandidates::default()
@@ -1471,11 +1476,6 @@ fn exported_contracts<'m>(
         .collect()
 }
 
-/// `true` when the rule is on for the project or for an override.
-fn rule_enabled(config: &ResolvedConfig) -> bool {
-    config.constant_parameters_enabled()
-}
-
 /// The most modules with a parse error that the debug log names.
 const MAX_LOGGED_BROKEN_MODULES: usize = 20;
 
@@ -1525,10 +1525,12 @@ fn log_stats(stats: Option<&GateStats>) {
     }
 }
 
-/// Run the rule when it is on for any path, and store the findings.
+/// Run the enabled rules that need a complete set of callers.
 pub(super) fn populate(input: &mut super::PostDetectionInput<'_, '_>) {
     let config = input.config;
-    if !rule_enabled(config) {
+    let parameters = config.constant_parameters_enabled();
+    let return_keys = config.unused_return_keys_enabled();
+    if !parameters && !return_keys {
         return;
     }
     let matchers = super::unused_exports::compile_plugin_matchers(input.plugin_result);
@@ -1550,7 +1552,7 @@ pub(super) fn populate(input: &mut super::PostDetectionInput<'_, '_>) {
     let suppressions = input.suppressions;
     let is_suppressed =
         |file: FileId, line: u32| suppressions.is_suppressed(file, line, Rule::ConstantParameter);
-    let evaluation = find_constant_parameters(&ConstantParameterInput {
+    let caller_input = ConstantParameterInput {
         root: &config.root,
         graph: input.graph,
         modules: input.modules,
@@ -1562,9 +1564,17 @@ pub(super) fn populate(input: &mut super::PostDetectionInput<'_, '_>) {
         line_offsets_by_file: input.line_offsets_by_file,
         is_suppressed: &is_suppressed,
         excluded: input.excluded,
-        type_aware: config.type_aware.enabled,
+        type_aware: parameters && config.type_aware.enabled,
         keep_export_tags: &config.keep_export_tags,
-    });
+    };
+    let gate = closed_callers(&caller_input);
+    if return_keys {
+        input.results.unused_return_keys = gate.unused_return_keys(suppressions);
+    }
+    if !parameters {
+        return;
+    }
+    let evaluation = find_constant_parameters(gate);
     #[cfg(test)]
     tests::record(
         input.graph,

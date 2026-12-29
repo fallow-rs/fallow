@@ -373,6 +373,7 @@
             "unused-component-prop": true,
             "absent-component-prop": true,
             "constant-parameter": true,
+            "unused-return-key": true,
             "unused-component-emit": true,
             "unused-component-input": true,
             "unused-component-output": true,
@@ -579,6 +580,9 @@
               "type": "boolean"
             },
             "constant-parameter": {
+              "type": "boolean"
+            },
+            "unused-return-key": {
               "type": "boolean"
             },
             "unused-component-emit": {

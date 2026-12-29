@@ -7074,6 +7074,10 @@
           "type": "integer",
           "description": "Parameters that each visible call passes in one way, for manual review.\nAbsent while zero, so a run with the opt-in rule off keeps its shape."
         },
+        "unused_return_keys": {
+          "type": "integer",
+          "description": "Keys that no caller reads on a returned object."
+        },
         "unused_component_emits": {
           "type": "integer",
           "description": "Vue `<script setup>` emits emitted nowhere inside their own SFC."
@@ -8240,6 +8244,13 @@
           },
           "description": "Parameters that each visible call passes in one way. Off by default."
         },
+        "unused_return_keys": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/UnusedReturnKeyFinding"
+          },
+          "description": "Keys that no caller reads on a returned object. Off by default."
+        },
         "unused_component_emits": {
           "type": "array",
           "items": {
@@ -8886,6 +8897,11 @@
           "type": "string",
           "const": "review-constant-parameter",
           "description": "Review the calls, the default and the intent of a parameter that each\ncall passes in one way (manual; used by constant-parameter findings)."
+        },
+        {
+          "type": "string",
+          "const": "review-unused-return-key",
+          "description": "Check the value of an unread key for side effects."
         },
         {
           "type": "string",
@@ -56612,6 +56628,76 @@
       ],
       "description": "Why [`WorkflowPathsListing::skipped`] has a filter."
     },
+    "UnusedReturnKeyFinding": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "File of the function."
+        },
+        "function_name": {
+          "type": "string",
+          "description": "Local name of the function."
+        },
+        "key_name": {
+          "type": "string",
+          "description": "Property name in the returned object."
+        },
+        "line": {
+          "type": "integer",
+          "description": "One-based line of the key."
+        },
+        "col": {
+          "type": "integer",
+          "description": "Zero-based byte column of the key."
+        },
+        "finding_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Stable identity of the file, function and key."
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FindingAction"
+          },
+          "description": "Manual review and line suppression."
+        },
+        "introduced": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuditIntroduced"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Audit evidence for a new finding."
+        },
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Severity after file overrides."
+        }
+      },
+      "required": [
+        "path",
+        "function_name",
+        "key_name",
+        "line",
+        "col",
+        "actions"
+      ],
+      "description": "A returned key needs manual review because its value can have side effects."
+    },
     "FindingLocation": {
       "type": "object",
       "properties": {
@@ -59635,6 +59721,61 @@
       ],
       "description": "Wire-shape envelope for a [`ConstantParameter`] finding. No action is\nauto-fixable: a change of the function and each call is a refactor that\nneeds the tests, and a default that differs from the constant can change\nbehavior."
     },
+    "UnusedReturnKeyFindingDetails": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "File of the function."
+        },
+        "function_name": {
+          "type": "string",
+          "description": "Local name of the function."
+        },
+        "key_name": {
+          "type": "string",
+          "description": "Property name in the returned object."
+        },
+        "line": {
+          "type": "integer",
+          "description": "One-based line of the key."
+        },
+        "col": {
+          "type": "integer",
+          "description": "Zero-based byte column of the key."
+        },
+        "introduced": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuditIntroduced"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Audit evidence for a new finding."
+        },
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Severity after file overrides."
+        }
+      },
+      "required": [
+        "path",
+        "function_name",
+        "key_name",
+        "line",
+        "col"
+      ],
+      "description": "A returned key needs manual review because its value can have side effects."
+    },
     "UnusedComponentEmitFindingDetails": {
       "type": "object",
       "properties": {
@@ -62552,6 +62693,45 @@
             },
             "details": {
               "$ref": "#/definitions/ConstantParameterFindingDetails"
+            }
+          },
+          "required": [
+            "rule",
+            "finding_id",
+            "severity",
+            "location",
+            "actions",
+            "details"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "rule": {
+              "const": "unused-return-key"
+            },
+            "finding_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "location": {
+              "$ref": "#/definitions/FindingLocation"
+            },
+            "severity": {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            "actions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/FindingAction"
+              },
+              "description": "Manual review and line suppression."
+            },
+            "attribution": {
+              "type": "object"
+            },
+            "details": {
+              "$ref": "#/definitions/UnusedReturnKeyFindingDetails"
             }
           },
           "required": [

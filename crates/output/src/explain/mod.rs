@@ -441,6 +441,14 @@ pub const CHECK_RULES: &[RuleDef] = &[
         docs_path: "rules/absent-component-prop",
     },
     RuleDef {
+        id: "fallow/unused-return-key",
+        category: "Dead code",
+        name: "Unused return keys",
+        short: "Callers read other keys of a returned object but never read this key",
+        full: "Set `unused-return-key` to `warn` or `error` to enable this rule. The default is `off`. Fallow checks a module-level function with no declared return type and one object literal as its only return value. Fallow must see every caller, as for `constant-parameter`. One call is sufficient. Each caller must read a property by name or destructure the result without a rest element. Fallow follows these reads through `await` and a `const` binding. A method that reads a key through `this` keeps that key. Fallow skips the function if the literal contains a spread or a computed key. It also skips the function if code passes the result elsewhere, changes it, or reads a dynamic key.",
+        docs_path: "rules/unused-return-key",
+    },
+    RuleDef {
         id: "fallow/constant-parameter",
         category: "Dead code",
         name: "Constant parameters",
@@ -746,6 +754,10 @@ fn audit_rule_guide(id: &str) -> Option<RuleGuide> {
 
 fn source_dead_code_rule_guide(id: &str) -> Option<RuleGuide> {
     Some(match id {
+        "fallow/unused-return-key" => RuleGuide {
+            example: "`getStats()` returns `total` and `sorted`. The only caller reads `total`, so fallow reports `sorted`.",
+            how_to_fix: "Check the value for side effects before you remove the key. Fallow offers no automatic fix. To keep the key, put `// fallow-ignore-next-line unused-return-key` above it.",
+        },
         "fallow/unused-file" => RuleGuide {
             example: "`src/old-widget.ts` is not imported by any entry point, route, script, or config file.",
             how_to_fix: "Delete the file if nothing uses it. If a framework or tool loads it implicitly, add it to `entry`, use `supportEntry` for files loaded only by tests or tooling, or use `dynamicallyLoaded` for files loaded at runtime via computed paths.",

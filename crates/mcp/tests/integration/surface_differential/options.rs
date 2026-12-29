@@ -48,6 +48,7 @@ const CASES: &[Case] = &[
     ("rules.unused-package-import", r#""warn""#, "dead-code"),
     ("rules.missing-package-target", r#""warn""#, "dead-code"),
     ("rules.unused-export", r#""off""#, "dead-code"),
+    ("rules.unused-return-key", r#""warn""#, "dead-code"),
     ("rules.write-outside-transaction", r#""off""#, "dead-code"),
 ];
 
@@ -232,6 +233,8 @@ fn project() -> Project {
          import { closeB } from './far/b';\n\
          import { branchy } from './branchy';\n\
          import { pay } from './pay';\n\
+         const stats = () => ({ used, extra: 1 });\n\
+         console.log(stats().used);\n\
          export const run = () => [used, greet, copyA, copyB, closeA, closeB, branchy, pay];\n",
     );
     project.file(

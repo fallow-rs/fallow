@@ -557,6 +557,11 @@ pub(super) const DEAD_CODE_CATEGORIES: &[(&str, &str, &str)] = &[
         "constant-parameter",
     ),
     (
+        "Unused return keys",
+        "unused_return_keys",
+        "unused-return-key",
+    ),
+    (
         "Unused component emits",
         "unused_component_emits",
         "unused-component-emit",

@@ -22,6 +22,16 @@ The existing `symbol` kind still returns the type-aware report.
   `FALLOW_MCP_REMOTE_EXTENDS_DISABLED`.
 - **Shared concurrency limits on direct tools and `code_execute`**: direct typed calls now check the abandoned-call queue limit (`code: FALLOW_MCP_QUEUE_FULL`, message `The analysis queue is full. Retry this call.`), and direct typed calls and `code_execute` share an active concurrency semaphore of 4 slots.
 
+## Unused return keys
+
+The `unused-return-key` rule defaults to `off`. Set it in `rules`, in a file override, or with `--only-rules`.
+
+- Each finding has the rule ID `fallow/unused-return-key`. Its `details` include `function_name`, `key_name`, `path`, `line` and `col`.
+- The optional count `summary.unused_return_keys` contributes to `total_findings`. Fallow omits the count when it is zero.
+- Only this rule offers the manual action `review-unused-return-key`. A key can have side effects.
+- The parse cache stores the keys and their reads. Fallow rebuilds this cache and the duplication cache, which stores suppression indexes.
+- The dead-code report keeps its current `schema_version`. The SARIF catalog includes the rule even when the project disables it.
+
 ## Missing unique constraints in v4.2 (2026-12-28)
 
 The new rule `missing-unique-constraint` reports a Prisma or Drizzle create that runs only when a read of the same table finds no row, while no unique constraint covers the checked fields.

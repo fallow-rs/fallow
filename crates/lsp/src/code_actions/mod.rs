@@ -177,6 +177,7 @@ fn line_suppression_actions(
 ) -> Vec<CodeActionOrCommand> {
     if results.absent_component_props.is_empty()
         && results.constant_parameters.is_empty()
+        && results.unused_return_keys.is_empty()
         && results.namespace_escapes.is_empty()
         && results.test_only_exports.is_empty()
         && results.low_signal_tests.is_empty()
@@ -190,6 +191,27 @@ fn line_suppression_actions(
     let mut actions = absent_props::absent_prop_actions(results, &document);
     actions.extend(constant_parameters::constant_parameter_actions(
         results, &document,
+    ));
+    actions.extend(document.suppress_lines(
+        fallow_types::rules::Rule::UnusedReturnKey,
+        &results.unused_return_keys,
+        |finding| (&finding.key.path, finding.key.line),
+        |finding, anchor| {
+            let key = &finding.key;
+            let source = anchor.content.get(key.col as usize..)?;
+            source
+                .starts_with(finding.spelling.as_deref().unwrap_or(&key.key_name))
+                .then(|| line_suppression::Suppression {
+                    title: format!(
+                        "Keep the returned key '{}' of '{}' (suppress on this line)",
+                        key.key_name, key.function_name
+                    ),
+                    diagnostic: crate::diagnostics::unused_return_keys::diagnostic(
+                        finding,
+                        &mut crate::position::PositionMapper::default(),
+                    ),
+                })
+        },
     ));
     if let Some(root) = root {
         actions.extend(namespace_escapes::namespace_escape_actions(

@@ -192,6 +192,15 @@ fn push_component_contract_findings(results: &mut AnalysisResults, path: &Path) 
             },
         ));
     results
+        .unused_return_keys
+        .push(UnusedReturnKeyFinding::with_actions(UnusedReturnKey {
+            path: path.clone(),
+            function_name: "getStats".to_owned(),
+            key_name: "sorted".to_owned(),
+            line: REAL_LINE,
+            col: 0,
+        }));
+    results
         .constant_parameters
         .push(ConstantParameterFinding::with_actions(ConstantParameter {
             path,
@@ -847,6 +856,7 @@ fn changed_file_scope_keeps_the_expected_arrays() {
             ("unused_namespace_members", 1),
             ("unused_optional_dependencies", 2),
             ("unused_protected_class_members", 1),
+            ("unused_return_keys", 1),
             ("unused_server_actions", 1),
             ("unused_store_members", 1),
             ("unused_svelte_events", 1),
@@ -928,6 +938,7 @@ fn diff_scope_keeps_the_expected_arrays() {
             ("unused_namespace_members", 1),
             ("unused_optional_dependencies", 2),
             ("unused_protected_class_members", 1),
+            ("unused_return_keys", 1),
             ("unused_server_actions", 1),
             ("unused_store_members", 1),
             ("unused_svelte_events", 1),
@@ -1000,6 +1011,7 @@ fn workspace_scope_keeps_the_expected_arrays() {
             ("unused_namespace_members", 1),
             ("unused_optional_dependencies", 1),
             ("unused_protected_class_members", 1),
+            ("unused_return_keys", 1),
             ("unused_server_actions", 1),
             ("unused_store_members", 1),
             ("unused_svelte_events", 1),

@@ -442,6 +442,11 @@ fn apply_dead_code_finding_meta(bare_id: &str, m: &mut RuleMeta) {
 
 fn apply_source_finding_meta(bare_id: &str, m: &mut RuleMeta) -> bool {
     match bare_id {
+        "unused-return-key" => {
+            m.note = Some(
+                "Off by default. Check the value for side effects before you remove the key. No automatic fix.",
+            );
+        }
         "constant-parameter" => {
             m.note = Some(
                 "Opt-in manual review candidate; defaults to off. Inspect the calls and the intent of the parameter before changing the function. No automatic fix.",

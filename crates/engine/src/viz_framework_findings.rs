@@ -63,6 +63,11 @@ pub(super) fn build_framework_findings(
         "Constant parameter review candidate"
     );
     add!(
+        unused_return_keys,
+        "unused-return-key",
+        "Unused return key review candidate"
+    );
+    add!(
         unused_component_emits,
         "unused-component-emit",
         "Unused component event"

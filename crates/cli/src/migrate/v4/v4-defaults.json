@@ -124,6 +124,7 @@
   "unused-optional-dependency": "warn",
   "unused-package-import": "off",
   "unused-protected-class-member": "off",
+  "unused-return-key": "off",
   "unused-server-action": "warn",
   "unused-store-member": "warn",
   "unused-svelte-event": "warn",

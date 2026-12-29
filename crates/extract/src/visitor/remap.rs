@@ -32,26 +32,7 @@ impl ModuleInfoExtractor {
         }
         super::proof_sites::remap_starts(&mut self.proof_facts, &mut remap_start);
         super::proof_sites::remap_block_wrapper_starts(&mut self.proof_scan, &mut remap_start);
-        for contract in &mut self.function_contracts.declarations {
-            contract.span_start = remap_start(contract.span_start);
-            for param in &mut contract.params {
-                param.span_start = remap_start(param.span_start);
-                for key in &mut param.keys {
-                    key.span_start = remap_start(key.span_start);
-                }
-            }
-        }
-        for site in self
-            .function_contracts
-            .calls
-            .iter_mut()
-            .flat_map(|calls| calls.sites.iter_mut())
-        {
-            site.span_start = remap_start(site.span_start);
-        }
-        for escape in &mut self.function_contracts.escapes {
-            escape.span_start = remap_start(escape.span_start);
-        }
+        self.remap_contract_offsets(&mut remap_start);
         for start in self
             .callee_uses
             .iter_mut()
@@ -91,6 +72,32 @@ impl ModuleInfoExtractor {
                 write.span_start = remap_start(write.span_start);
                 write.transaction_start = remap_start(write.transaction_start);
             }
+        }
+    }
+
+    fn remap_contract_offsets(&mut self, remap_start: &mut impl FnMut(u32) -> u32) {
+        for contract in &mut self.function_contracts.declarations {
+            contract.span_start = remap_start(contract.span_start);
+            for key in &mut contract.return_keys {
+                key.span_start = remap_start(key.span_start);
+            }
+            for param in &mut contract.params {
+                param.span_start = remap_start(param.span_start);
+                for key in &mut param.keys {
+                    key.span_start = remap_start(key.span_start);
+                }
+            }
+        }
+        for site in self
+            .function_contracts
+            .calls
+            .iter_mut()
+            .flat_map(|calls| calls.sites.iter_mut())
+        {
+            site.span_start = remap_start(site.span_start);
+        }
+        for escape in &mut self.function_contracts.escapes {
+            escape.span_start = remap_start(escape.span_start);
         }
     }
 
