@@ -65,6 +65,28 @@ fn symbol_chain_bounds_resolved_hops_and_selects_directions() {
     assert_eq!(result["callers"][0]["file"], TEST);
     assert!(result.get("callees").is_none());
     assert!(result.get("callees_omitted").is_none());
+
+    args.as_object_mut().expect("arguments").remove("callers");
+    assert_eq!(tool_payload(&server.call_raw("trace", &args)), result);
+    args["callers"] = json!(false);
+    let response = server.call_raw("trace", &args);
+    assert_eq!(response["isError"], true);
+    assert_eq!(tool_payload(&response)["code"], "FALLOW_INVALID_INPUT");
+
+    args.as_object_mut().expect("arguments").remove("callees");
+    let result = tool_payload(&server.call_raw("trace", &args));
+    assert!(result.get("callers").is_none());
+    assert_eq!(result["callees_omitted"], 1);
+    args["max_output_bytes"] = json!(100);
+    let refusal = tool_payload(&server.call_raw("trace", &args));
+    assert_eq!(refusal["code"], "FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT");
+    assert!(refusal["help"].as_str().expect("help").contains("omit it"));
+    assert!(
+        refusal["narrow"]
+            .as_array()
+            .expect("parameters")
+            .contains(&json!("limit"))
+    );
 }
 
 #[test]

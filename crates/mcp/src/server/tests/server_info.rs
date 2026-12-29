@@ -88,7 +88,7 @@ fn discovery_matches_the_manifest_and_the_routing_table() {
                 let mut args = serde_json::Map::new();
                 args.insert(group.key.into(), serde_json::json!(kind));
                 let sample = match *field {
-                    "summary" => serde_json::json!(true),
+                    "summary" | "callers" | "callees" => serde_json::json!(true),
                     "only_analyses" => serde_json::json!(["dead-code"]),
                     "only_rules" => {
                         if *kind == "architecture" {
@@ -99,7 +99,7 @@ fn discovery_matches_the_manifest_and_the_routing_table() {
                     }
                     "files" => serde_json::json!(["src/index.ts"]),
                     "queries" => serde_json::json!([{ "op": "graph.modules" }]),
-                    "top" | "limit" | "min_lines" => serde_json::json!(5),
+                    "top" | "limit" | "min_lines" | "depth" => serde_json::json!(5),
                     "kind" => serde_json::json!(kind),
                     "change" => serde_json::json!("stopped"),
                     _ => serde_json::json!("sample"),

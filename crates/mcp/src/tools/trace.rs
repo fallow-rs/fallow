@@ -41,6 +41,19 @@ pub(super) fn run_trace_chain_report(
 ) -> super::embedded::Report {
     use fallow_types::trace_chain::{DEFAULT_TRACE_DEPTH, SymbolChainQuery, TraceDirections};
 
+    let directions = TraceDirections {
+        callers: params
+            .callers
+            .unwrap_or_else(|| params.callees != Some(true)),
+        callees: params
+            .callees
+            .unwrap_or_else(|| params.callers != Some(true)),
+    };
+    if !directions.callers && !directions.callees {
+        return Err(super::embedded::invalid(validation_error_body(
+            "Select at least one direction with callers or callees.",
+        )));
+    }
     let target = &params.target;
     let analysis =
         super::embedded::analysis(shared_params!(target), target.production, None, token);
@@ -48,10 +61,7 @@ pub(super) fn run_trace_chain_report(
         file: &target.file,
         symbol: &target.export_name,
         depth: params.depth.unwrap_or(DEFAULT_TRACE_DEPTH),
-        directions: TraceDirections::from_flags(
-            params.callers.unwrap_or_default(),
-            params.callees.unwrap_or_default(),
-        ),
+        directions,
     };
     let trace =
         fallow_engine::programmatic::run_trace_symbol_chain(&analysis, query, params.limit)?;
