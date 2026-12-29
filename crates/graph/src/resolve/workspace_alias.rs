@@ -255,7 +255,7 @@ pub(super) fn resolve_failed_bare_package_specifier(
     }
 }
 
-fn is_project_package(ctx: &ResolveContext<'_>, package_name: &str) -> bool {
+pub(super) fn is_project_package(ctx: &ResolveContext<'_>, package_name: &str) -> bool {
     ctx.workspace_roots.contains_key(package_name) || ctx.package_manifests.has_name(package_name)
 }
 

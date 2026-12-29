@@ -129,6 +129,7 @@ fn plugin_result_is_empty_only_when_every_field_is_empty() {
                     scope: "docs".to_string(),
                     prefix: "/".to_string(),
                     replacement: "docs".to_string(),
+                    fallback_scope: None,
                 });
         }),
         ("setup_files", |r| {

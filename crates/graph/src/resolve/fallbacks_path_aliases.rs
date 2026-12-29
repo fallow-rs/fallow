@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use super::super::application_root::is_in_nested_app;
+use super::super::declared_package::replaces_nested_alias;
 use super::super::package_aliases::is_package_alias_replacement;
 use super::super::style_context::StyleLookup;
 use super::super::types::{ResolveContext, ResolveResult, ScopedPathAlias};
@@ -49,6 +50,9 @@ pub(in crate::resolve) fn alias_match_remainder<'a>(
 /// declares the same prefix. When no workspace owns the specifier, the
 /// project-level aliases apply.
 ///
+/// An alias of a nested config does not apply in another package that declares
+/// the imported package. See [`replaces_nested_alias`].
+///
 /// An alias to another package gives no path, so it is not in the list.
 pub(in crate::resolve) fn applicable_path_aliases<'c>(
     ctx: &'c ResolveContext<'_>,
@@ -62,6 +66,7 @@ pub(in crate::resolve) fn applicable_path_aliases<'c>(
             !is_package_alias_replacement(&alias.replacement)
                 && alias_match_remainder(specifier, &alias.prefix).is_some()
                 && scope_owns_file(ctx, alias, from_file)
+                && !is_replaced_by_declared_package(ctx, from_file, specifier, (*alias).into())
         })
         .map(|alias| alias.scope.as_str())
         .max_by_key(|scope| Path::new(scope).components().count());
@@ -73,14 +78,17 @@ pub(in crate::resolve) fn applicable_path_aliases<'c>(
                 alias.scope == owner
                     && !is_package_alias_replacement(&alias.replacement)
                     && scope_owns_file(ctx, alias, from_file)
+                    && !is_replaced_by_declared_package(ctx, from_file, specifier, (*alias).into())
             })
             .map(|alias| (alias.prefix.as_str(), alias.replacement.as_str()))
             .collect(),
         None => ctx
             .path_aliases
             .iter()
-            .filter(|(_, replacement)| {
-                !replacement.starts_with("../") && !is_package_alias_replacement(replacement)
+            .filter(|alias| {
+                !alias.1.starts_with("../")
+                    && !is_package_alias_replacement(&alias.1)
+                    && !is_replaced_by_declared_package(ctx, from_file, specifier, (*alias).into())
             })
             .map(|(prefix, replacement)| (prefix.as_str(), replacement.as_str()))
             .collect(),
@@ -112,11 +120,61 @@ pub(in crate::resolve) fn matches_plugin_path_alias(
         !is_package_alias_replacement(&alias.replacement)
             && alias_match_remainder(specifier, &alias.prefix).is_some()
             && scope_owns_file(ctx, alias, from_file)
-    }) || ctx.path_aliases.iter().any(|(prefix, replacement)| {
-        !replacement.starts_with("../")
-            && !is_package_alias_replacement(replacement)
-            && alias_match_remainder(specifier, prefix).is_some()
+            && !is_replaced_by_declared_package(ctx, from_file, specifier, alias.into())
+    }) || ctx.path_aliases.iter().any(|alias| {
+        !alias.1.starts_with("../")
+            && !is_package_alias_replacement(&alias.1)
+            && alias_match_remainder(specifier, &alias.0).is_some()
+            && !is_replaced_by_declared_package(ctx, from_file, specifier, alias.into())
     })
+}
+
+/// An entry of either alias table. A project-level alias has the empty scope.
+#[derive(Clone, Copy)]
+struct AliasEntry<'a> {
+    scope: &'a str,
+    prefix: &'a str,
+    replacement: &'a str,
+}
+
+impl<'a> From<&'a ScopedPathAlias> for AliasEntry<'a> {
+    fn from(alias: &'a ScopedPathAlias) -> Self {
+        Self {
+            scope: &alias.scope,
+            prefix: &alias.prefix,
+            replacement: &alias.replacement,
+        }
+    }
+}
+
+impl<'a> From<&'a (String, String)> for AliasEntry<'a> {
+    fn from((prefix, replacement): &'a (String, String)) -> Self {
+        Self {
+            scope: "",
+            prefix,
+            replacement,
+        }
+    }
+}
+
+/// Whether `entry` matches `specifier`, but the package of `from_file` declares
+/// the imported package. See [`replaces_nested_alias`].
+fn is_replaced_by_declared_package(
+    ctx: &ResolveContext<'_>,
+    from_file: &Path,
+    specifier: &str,
+    entry: AliasEntry<'_>,
+) -> bool {
+    if alias_match_remainder(specifier, entry.prefix).is_none() {
+        return false;
+    }
+    let is_shared = ctx.scoped_path_aliases.iter().any(|nested| {
+        nested.fallback_scope.as_deref() == Some(entry.scope)
+            && nested.prefix == entry.prefix
+            && nested.replacement == entry.replacement
+    });
+    let target = ctx.root.join(entry.replacement);
+    replaces_nested_alias(ctx, from_file, specifier, (entry.scope, &target), is_shared)
 }
 
 /// Try resolving a specifier using plugin-provided path aliases.

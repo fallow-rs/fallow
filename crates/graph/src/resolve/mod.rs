@@ -20,6 +20,7 @@ mod auto_imports;
 mod base_url_directory;
 mod canonical_index;
 mod css_style_subpath;
+mod declared_package;
 mod dynamic_imports;
 mod extension_alias;
 pub(crate) mod fallbacks;
@@ -426,7 +427,8 @@ fn resolve_all_imports_inner(
     }
     work.canonicalize_calls += canonicalize_cache.distinct_paths() as u64;
 
-    apply_specifier_upgrades(&mut resolved, &mut vitest_mock_operations);
+    let keeps_package = declared_package::keeps_declared_package(&ctx, &file_paths);
+    apply_specifier_upgrades(&mut resolved, &mut vitest_mock_operations, keeps_package);
 
     missed_probes.in_scope(|| synthesize_project_edges(&mut resolved, input, &ctx));
 

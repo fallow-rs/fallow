@@ -699,12 +699,19 @@ When a plugin is active at the root, its root run also reads the configs of the
 packages below the root. `registry/nested_aliases.rs` gives each path alias of
 such a config the scope of its package. A plugin can set a smaller scope with
 `scoped_path_aliases`. A file outside the scope can also use the alias, for
-example a shared source file that the package bundles. Three cases prevent this:
+example a shared source file that the package bundles. `fallback_scope` marks
+the alias that has such a copy. Four cases prevent this:
 
 - A root config declares the same prefix.
 - The plugin sets the scope and also gives the root a default alias with that
   prefix.
 - The prefix is `/`, which names the root directory of one site.
+- The nearest `package.json` of the importing file declares the imported
+  package, and the alias does not point to the source of that package.
+  `resolve/declared_package.rs` in `crates/graph` holds this rule. It also
+  applies to a package in a subdirectory of the scope. `resolve/upgrades.rs`
+  uses it when it gives a bare import the internal target that another file has
+  for the specifier.
 
 An entry pattern is a glob while a config value is a literal path, so escape a
 value before pushing it as a pattern. Bracketed route filenames and `*` in a

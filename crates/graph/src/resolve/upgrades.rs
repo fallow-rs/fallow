@@ -7,9 +7,11 @@
 //!
 //! This pass scans all resolved imports and re-exports to find bare specifiers where
 //! at least one file resolved to `InternalModule`, then upgrades all `NpmPackage`
-//! results for that specifier to `InternalModule`. This is correct because if any
-//! tsconfig maps a specifier to a project source file, that file is the canonical
-//! origin.
+//! results for that specifier to `InternalModule`. If any tsconfig maps a specifier
+//! to a project source file, that file is the canonical origin.
+//!
+//! One exception: an importing package that declares the specifier as a dependency
+//! imports that package, not a local shim that the config of another package names.
 //!
 //! Run once after all parallel resolution completes, as the final step in
 //! [`super::resolve_all_imports`].
@@ -50,14 +52,19 @@ pub(super) struct ResolvedVitestMockOperation {
 /// to internal package results. This preserves both the canonical source destination and
 /// the package identity used by dependency diagnostics.
 ///
+/// `keeps_package` gets the importing file, the specifier and the target. When
+/// it returns true, the import keeps its package and does not use that target.
+///
 /// Note: if two tsconfigs map the same specifier to different `FileId`s, the first one
-/// encountered (by module order = `FileId` order) wins. This is deterministic but may be
-/// imprecise for that edge case , both files get connected regardless.
+/// that the importing file can use (by module order = `FileId` order) wins. This is
+/// deterministic but may be imprecise for that edge case, both files get connected
+/// regardless.
 pub(super) fn apply_specifier_upgrades(
     resolved: &mut [ResolvedModule],
     mock_operations: &mut [ResolvedVitestMockOperation],
+    keeps_package: impl Fn(FileId, &str, FileId) -> bool,
 ) {
-    let mut specifier_upgrades: FxHashMap<String, FileId> = FxHashMap::default();
+    let mut specifier_upgrades = SpecifierUpgrades::default();
     for module in resolved.iter() {
         for imp in module
             .resolved_imports
@@ -67,18 +74,14 @@ pub(super) fn apply_specifier_upgrades(
             if is_bare_specifier(&imp.info.source)
                 && let Some(file_id) = imp.target.internal_file_id()
             {
-                specifier_upgrades
-                    .entry(imp.info.source.clone())
-                    .or_insert(file_id);
+                note_upgrade(&mut specifier_upgrades, &imp.info.source, file_id);
             }
         }
         for re in &module.re_exports {
             if is_bare_specifier(&re.info.source)
                 && let Some(file_id) = re.target.internal_file_id()
             {
-                specifier_upgrades
-                    .entry(re.info.source.clone())
-                    .or_insert(file_id);
+                note_upgrade(&mut specifier_upgrades, &re.info.source, file_id);
             }
         }
     }
@@ -87,9 +90,11 @@ pub(super) fn apply_specifier_upgrades(
         if is_bare_specifier(&operation.source_specifier)
             && let Some(file_id) = operation.target.internal_file_id()
         {
-            specifier_upgrades
-                .entry(operation.source_specifier.clone())
-                .or_insert(file_id);
+            note_upgrade(
+                &mut specifier_upgrades,
+                &operation.source_specifier,
+                file_id,
+            );
         }
     }
 
@@ -98,15 +103,26 @@ pub(super) fn apply_specifier_upgrades(
     }
 
     for module in resolved.iter_mut() {
+        let importer = module.file_id;
         for imp in module
             .resolved_imports
             .iter_mut()
             .chain(module.resolved_dynamic_imports.iter_mut())
         {
-            upgrade_bare_target(&imp.info.source, &mut imp.target, &specifier_upgrades);
+            upgrade_bare_target(
+                &imp.info.source,
+                &mut imp.target,
+                &specifier_upgrades,
+                |target| keeps_package(importer, &imp.info.source, target),
+            );
         }
         for re in &mut module.re_exports {
-            upgrade_bare_target(&re.info.source, &mut re.target, &specifier_upgrades);
+            upgrade_bare_target(
+                &re.info.source,
+                &mut re.target,
+                &specifier_upgrades,
+                |target| keeps_package(importer, &re.info.source, target),
+            );
         }
     }
 
@@ -115,19 +131,39 @@ pub(super) fn apply_specifier_upgrades(
             &operation.source_specifier,
             &mut operation.target,
             &specifier_upgrades,
+            |target| keeps_package(operation.source_file, &operation.source_specifier, target),
         );
+    }
+}
+
+/// The distinct internal targets of each bare specifier, in module order.
+type SpecifierUpgrades = FxHashMap<String, Vec<FileId>>;
+
+fn note_upgrade(upgrades: &mut SpecifierUpgrades, specifier: &str, file_id: FileId) {
+    let targets = upgrades.entry(specifier.to_owned()).or_default();
+    if !targets.contains(&file_id) {
+        targets.push(file_id);
     }
 }
 
 fn upgrade_bare_target(
     source_specifier: &str,
     target: &mut ResolveResult,
-    specifier_upgrades: &FxHashMap<String, FileId>,
+    specifier_upgrades: &SpecifierUpgrades,
+    keeps_package: impl Fn(FileId) -> bool,
 ) {
     if !target.is_bare_package() {
         return;
     }
-    let Some(&file_id) = specifier_upgrades.get(source_specifier) else {
+    let Some(file_id) = specifier_upgrades
+        .get(source_specifier)
+        .and_then(|targets| {
+            targets
+                .iter()
+                .copied()
+                .find(|&target| !keeps_package(target))
+        })
+    else {
         return;
     };
 
@@ -220,7 +256,7 @@ mod tests {
     #[test]
     fn empty_modules_no_crash() {
         let mut resolved: Vec<ResolvedModule> = vec![];
-        apply_specifier_upgrades(&mut resolved, &mut []);
+        apply_specifier_upgrades(&mut resolved, &mut [], |_, _, _| false);
         assert!(resolved.is_empty());
     }
 
@@ -232,7 +268,7 @@ mod tests {
             make_import("preact", ResolveResult::InternalModule(FileId(2))),
         ];
         let mut resolved = vec![m];
-        apply_specifier_upgrades(&mut resolved, &mut []);
+        apply_specifier_upgrades(&mut resolved, &mut [], |_, _, _| false);
 
         assert!(matches!(
             resolved[0].resolved_imports[0].target,
@@ -259,7 +295,7 @@ mod tests {
         )];
 
         let mut resolved = vec![m0, m1];
-        apply_specifier_upgrades(&mut resolved, &mut []);
+        apply_specifier_upgrades(&mut resolved, &mut [], |_, _, _| false);
 
         assert!(matches!(
             resolved[0].resolved_imports[0].target,
@@ -289,7 +325,7 @@ mod tests {
         )];
 
         let mut resolved = vec![m0, m1];
-        apply_specifier_upgrades(&mut resolved, &mut []);
+        apply_specifier_upgrades(&mut resolved, &mut [], |_, _, _| false);
 
         assert!(matches!(
             &resolved[1].re_exports[0].target,
@@ -318,7 +354,7 @@ mod tests {
         ];
 
         let mut resolved = vec![m0, m1];
-        apply_specifier_upgrades(&mut resolved, &mut []);
+        apply_specifier_upgrades(&mut resolved, &mut [], |_, _, _| false);
 
         assert!(matches!(
             resolved[1].resolved_imports[0].target,
@@ -341,7 +377,7 @@ mod tests {
             make_import("react", ResolveResult::NpmPackage("react".to_string())),
         ];
         let mut resolved = vec![m];
-        apply_specifier_upgrades(&mut resolved, &mut []);
+        apply_specifier_upgrades(&mut resolved, &mut [], |_, _, _| false);
 
         assert!(matches!(
             resolved[0].resolved_imports[0].target,
@@ -368,7 +404,7 @@ mod tests {
         )];
 
         let mut resolved = vec![m0, m1];
-        apply_specifier_upgrades(&mut resolved, &mut []);
+        apply_specifier_upgrades(&mut resolved, &mut [], |_, _, _| false);
 
         assert!(matches!(
             resolved[1].resolved_imports[0].target,
@@ -391,7 +427,7 @@ mod tests {
         )];
 
         let mut resolved = vec![m0, m1];
-        apply_specifier_upgrades(&mut resolved, &mut []);
+        apply_specifier_upgrades(&mut resolved, &mut [], |_, _, _| false);
 
         assert!(matches!(
             &resolved[1].resolved_dynamic_imports[0].target,
@@ -417,7 +453,7 @@ mod tests {
         )];
 
         let mut resolved = vec![m0, m1];
-        apply_specifier_upgrades(&mut resolved, &mut []);
+        apply_specifier_upgrades(&mut resolved, &mut [], |_, _, _| false);
 
         assert!(matches!(
             resolved[1].resolved_imports[0].target,
@@ -446,7 +482,7 @@ mod tests {
         )];
 
         let mut resolved = vec![m0, m1, m2];
-        apply_specifier_upgrades(&mut resolved, &mut []);
+        apply_specifier_upgrades(&mut resolved, &mut [], |_, _, _| false);
 
         assert!(matches!(
             &resolved[2].resolved_imports[0].target,
@@ -472,7 +508,7 @@ mod tests {
         )];
 
         let mut resolved = vec![m0, m1];
-        apply_specifier_upgrades(&mut resolved, &mut []);
+        apply_specifier_upgrades(&mut resolved, &mut [], |_, _, _| false);
 
         assert!(matches!(
             &resolved[1].resolved_imports[0].target,
@@ -497,7 +533,7 @@ mod tests {
         )];
 
         let mut resolved = vec![esm_module, commonjs_module];
-        apply_specifier_upgrades(&mut resolved, &mut []);
+        apply_specifier_upgrades(&mut resolved, &mut [], |_, _, _| false);
 
         assert!(matches!(
             resolved[1].resolved_imports[0].target,
@@ -522,7 +558,7 @@ mod tests {
         )];
 
         let mut resolved = vec![commonjs_module, esm_module];
-        apply_specifier_upgrades(&mut resolved, &mut []);
+        apply_specifier_upgrades(&mut resolved, &mut [], |_, _, _| false);
 
         assert!(matches!(
             resolved[1].resolved_imports[0].target,

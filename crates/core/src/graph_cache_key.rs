@@ -427,13 +427,17 @@ fn hash_scoped_path_aliases(
     hasher: &mut rustc_hash::FxHasher,
 ) {
     use std::hash::Hash;
-    let mut keys: Vec<(String, &str, String)> = aliases
+    let mut keys: Vec<(String, &str, String, Option<String>)> = aliases
         .iter()
         .map(|alias| {
             (
                 root_relative_key(root, &root.join(&alias.scope)),
                 alias.prefix.as_str(),
                 root_relative_key(root, &root.join(&alias.replacement)),
+                alias
+                    .fallback_scope
+                    .as_ref()
+                    .map(|scope| root_relative_key(root, &root.join(scope))),
             )
         })
         .collect();
@@ -488,6 +492,7 @@ mod tests {
             scope: scope.to_string(),
             prefix: "$lib/".to_string(),
             replacement: replacement.to_string(),
+            fallback_scope: None,
         });
         plugin_config_hash(&result, std::path::Path::new("/project"))
     }

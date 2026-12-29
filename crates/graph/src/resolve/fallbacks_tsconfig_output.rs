@@ -607,6 +607,7 @@ mod tests {
             scope: "packages/ui".to_string(),
             prefix: "$lib/".to_string(),
             replacement: "packages/ui/src/components".to_string(),
+            fallback_scope: None,
         }];
         let condition_names = crate::resolve::react_native::build_condition_names(&[], &[]);
         let resolver = crate::read_trace::Resolver::new(oxc_resolver::ResolveOptions::default());

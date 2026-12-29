@@ -246,11 +246,13 @@ impl AggregatedPluginResult {
                 return false;
             };
             alias.replacement = replacement;
-            alias.scope = if alias.scope.is_empty() {
-                ws_prefix.to_string()
-            } else {
-                format!("{ws_prefix}/{}", alias.scope)
-            };
+            for scope in std::iter::once(&mut alias.scope).chain(&mut alias.fallback_scope) {
+                *scope = if scope.is_empty() {
+                    ws_prefix.to_string()
+                } else {
+                    format!("{ws_prefix}/{scope}")
+                };
+            }
             true
         });
         self.scoped_path_aliases
@@ -263,6 +265,7 @@ impl AggregatedPluginResult {
                             scope: ws_prefix.to_string(),
                             prefix,
                             replacement,
+                            fallback_scope: None,
                         })
                     }),
             );
