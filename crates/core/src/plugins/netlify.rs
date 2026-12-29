@@ -14,6 +14,10 @@ impl Plugin for NetlifyPlugin {
         "netlify"
     }
 
+    fn script_enablers(&self) -> &'static [&'static str] {
+        &["netlify", "netlify-cli"]
+    }
+
     fn is_enabled_with_files(
         &self,
         _deps: &[String],
@@ -30,6 +34,10 @@ impl Plugin for NetlifyPlugin {
 
     fn config_patterns(&self) -> &'static [&'static str] {
         &[CONFIG]
+    }
+
+    fn always_used(&self) -> &'static [&'static str] {
+        self.config_patterns()
     }
 
     fn resolve_config(&self, ast: &ParsedConfigAst<'_, '_>, _root: &Path) -> PluginResult {
