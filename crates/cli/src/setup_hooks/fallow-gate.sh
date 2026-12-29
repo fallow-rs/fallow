@@ -926,12 +926,13 @@ else
   esac
 fi
 
-# Every git call of the gate refuses a bare repository that git finds on its
-# own and turns off core.fsmonitor. A directory of the analyzed tree can have
-# the shape of a bare repository, and its config could then name another work
-# tree or run a repository-configured fsmonitor program.
+# Every git call of the gate disables the pager, lazy promisor fetches,
+# protocol helpers, bare repository auto-discovery, hooks, and core.fsmonitor.
+# It runs git under LC_ALL=C so config key matching covers non-UTF-8 names.
 gate_git() {
-  git -c safe.bareRepository=explicit -c core.fsmonitor=false "$@"
+  GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none LC_ALL=C \
+    git --no-pager -c safe.bareRepository=explicit -c core.fsmonitor=false \
+    -c core.hooksPath=/dev/null "$@"
 }
 
 # The gate looks for the fallow on PATH only after it knows the targets of
@@ -4947,9 +4948,67 @@ GATE_INDEX_NOTE="fallow-gate: the audit read the staged content, which differs f
 # Returns 0 when the index differs from the work tree in a tracked file, in the
 # repository of the directory $1. An untracked file makes no difference here. A
 # git error returns 1.
+#
+# git diff runs clean and process filters from .gitattributes,
+# .git/info/attributes, and core.attributesFile, and refreshes the index (which
+# can fire post-index-change hooks, including config-defined hook.<name>.command
+# hooks on Git 2.54+). This function lists every configured filter.* driver key
+# and hook.*.command key first and overrides each with an empty value or false
+# through --config-env before git diff runs. It also disables external diff
+# drivers, textconv, and diff.relative. Because clean filters do not run, a
+# stat-dirty file whose filter changes content (such as Git LFS) counts as
+# differing and triggers the staged audit. When the config exceeds 256 unique
+# keys or 512 total entries, this function skips git diff and returns 0 so a
+# plain commit audits the staged content.
 gate_index_differs() {
-  local status=0
-  gate_git --no-optional-locks -C "${1:-.}" diff --quiet --no-ext-diff --ignore-submodules=dirty >/dev/null 2>&1 || status=$?
+  local dir="${1:-.}" status=0
+  (
+    unset GIT_CONFIG
+    cfg_rc=0
+    gate_git --no-optional-locks -C "$dir" config -z --name-only \
+      --get-regexp '^(filter\..*\.(clean|process|smudge|required)|hook\..*\.command)$' \
+      2>/dev/null || cfg_rc=$?
+    if [ "$cfg_rc" -le 1 ]; then
+      printf 'OK\0' || true
+    fi
+  ) | (
+    key="" prev="" ok=0 added=0 total=0 max_keys=256 max_total=512
+    seen_keys=()
+    override_args=()
+    while IFS= read -r -d '' key; do
+      if [ "$key" = "OK" ]; then
+        ok=1
+        break
+      fi
+      total=$((total + 1))
+      if [ "$total" -gt "$max_total" ]; then
+        exit 1
+      fi
+      for prev in ${seen_keys[@]+"${seen_keys[@]}"}; do
+        [ "$prev" != "$key" ] || continue 2
+      done
+      seen_keys+=("$key")
+      added=$((added + 1))
+      if [ "$added" -gt "$max_keys" ]; then
+        exit 1
+      fi
+      case "$key" in
+        hook.*.command) override_args+=(--config-env="${key%.command}.enabled=GATE_GIT_FALSE") ;;
+        *.required) override_args+=(--config-env="${key}=GATE_GIT_FALSE") ;;
+        *) override_args+=(--config-env="${key}=GATE_GIT_EMPTY") ;;
+      esac
+    done
+    [ "$ok" -eq 1 ] || exit 2
+    export GATE_GIT_EMPTY="" GATE_GIT_FALSE="false"
+    diff_rc=0
+    gate_git --no-optional-locks -C "$dir" \
+      -c diff.relative=false \
+      ${override_args[@]+"${override_args[@]}"} \
+      diff --quiet --no-ext-diff --no-textconv \
+      --submodule=short --ignore-submodules=dirty \
+      >/dev/null 2>&1 || diff_rc=$?
+    exit "$diff_rc"
+  ) || status=$?
   [ "$status" -eq 1 ]
 }
 
