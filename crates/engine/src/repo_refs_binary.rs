@@ -377,6 +377,15 @@ pub(super) fn materialize_blob_entries(
     if blobs.is_empty() {
         return Ok(());
     }
+    if crate::churn::prefetch::repo_has_promisor_pack(repo_root) {
+        let mut ids: Vec<String> = blobs
+            .iter()
+            .map(|entry| entry.object_id.to_owned())
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let _ = crate::churn::prefetch::prefetch_missing_blobs(repo_root, &ids);
+    }
     let workers = if blobs.len() < PARALLEL_MATERIALIZE_THRESHOLD {
         1
     } else {
@@ -636,6 +645,25 @@ pub(super) struct BatchBlobReader {
 }
 
 impl BatchBlobReader {
+    pub(super) fn read_all(
+        repo_root: &Path,
+        entries: &[(&str, &Path)],
+    ) -> EngineResult<Vec<Vec<u8>>> {
+        if crate::churn::prefetch::repo_has_promisor_pack(repo_root) {
+            let mut ids: Vec<String> = entries.iter().map(|(id, _)| (*id).to_owned()).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            let _ = crate::churn::prefetch::prefetch_missing_blobs(repo_root, &ids);
+        }
+        let mut reader = Self::spawn(repo_root)?;
+        let mut out = Vec::with_capacity(entries.len());
+        for (object_id, path) in entries {
+            out.push(reader.read_blob(object_id, path)?);
+        }
+        reader.finish()?;
+        Ok(out)
+    }
+
     pub(super) fn spawn(repo_root: &Path) -> EngineResult<Self> {
         let mut command = git_command(repo_root);
         command

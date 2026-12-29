@@ -214,6 +214,7 @@ pub fn snapshot(
         "--porcelain=v1",
         "-z",
         "--no-renames",
+        "--ignore-submodules=dirty",
         "--untracked-files=all",
     ]);
     if start.is_none() {

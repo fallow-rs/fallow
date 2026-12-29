@@ -7,7 +7,8 @@ use rustc_hash::FxHashSet;
 
 use super::{
     ChangedFilesError, NameStatus, RenamedFile, collect_git_name_status,
-    committed_changed_files_validated, resolve_git_toplevel, validate_git_ref,
+    committed_changed_files_validated, git_command, resolve_git_toplevel, spawn_output,
+    validate_git_ref,
 };
 
 /// Get the files that the commits from the merge base of `git_ref` to `HEAD`
@@ -51,6 +52,8 @@ pub(super) fn committed_name_status(
         toplevel,
         &[
             "diff",
+            "--no-ext-diff",
+            "--no-textconv",
             "--name-status",
             "-z",
             "--find-renames",
@@ -59,4 +62,58 @@ pub(super) fn committed_name_status(
             "--",
         ],
     )
+}
+
+/// True when Git stderr indicates a missing promisor object under
+/// `GIT_NO_LAZY_FETCH=1`.
+fn is_lazy_fetch_disabled_error(stderr: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(stderr);
+    text.contains("lazy fetching disabled") || text.contains("promisor remote")
+}
+
+/// Run a `git diff` command and, if it fails because lazy fetching is disabled
+/// in a partial clone, safely prefetch the diff's missing blobs once and retry.
+pub(super) fn spawn_diff_with_promisor_retry(
+    cwd: &Path,
+    args: &[&str],
+) -> Result<std::process::Output, ChangedFilesError> {
+    let output = spawn_output(&mut git_command(cwd, args))
+        .map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
+    if output.status.success() || !is_lazy_fetch_disabled_error(&output.stderr) {
+        return Ok(output);
+    }
+    let Some(rev) = diff_revision_arg(args) else {
+        return Ok(output);
+    };
+    let raw_args = [
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--ignore-submodules=dirty",
+        "--raw",
+        "--no-renames",
+        "--no-abbrev",
+        "--end-of-options",
+        rev,
+        "--",
+    ];
+    let Ok(raw) = spawn_output(&mut git_command(cwd, &raw_args)) else {
+        return Ok(output);
+    };
+    if !raw.status.success() || !crate::churn::prefetch::prefetch_raw_diff_blobs(cwd, &raw.stdout) {
+        return Ok(output);
+    }
+    spawn_output(&mut git_command(cwd, args))
+        .map_err(|e| ChangedFilesError::GitMissing(e.to_string()))
+}
+
+/// Extract the revision or revision range passed to a `git diff` helper call.
+fn diff_revision_arg<'a>(args: &[&'a str]) -> Option<&'a str> {
+    if let Some(pos) = args.iter().position(|arg| *arg == "--end-of-options") {
+        return args.get(pos + 1).copied().filter(|arg| *arg != "--");
+    }
+    let sep = args.iter().position(|arg| *arg == "--")?;
+    sep.checked_sub(1)
+        .and_then(|idx| args.get(idx).copied())
+        .filter(|arg| !arg.starts_with('-'))
 }

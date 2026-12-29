@@ -345,6 +345,8 @@ fn first_commit_with(root: &Path, name: &str) -> Option<CommitStamp> {
         root,
         &[
             "log",
+            "--no-show-signature",
+            "--no-ext-diff",
             "--no-textconv",
             pickaxe.as_str(),
             "--reverse",

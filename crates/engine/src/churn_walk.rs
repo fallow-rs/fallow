@@ -5,7 +5,7 @@ use std::process::{Command, Output};
 use std::sync::OnceLock;
 
 #[path = "churn_prefetch.rs"]
-mod prefetch;
+pub mod prefetch;
 
 use super::{
     ChurnEventState, ChurnResult, SinceDuration, extend_churn_cache, parse_git_log_events_z,
@@ -315,7 +315,12 @@ fn churn_log_command(
 }
 
 fn diff_options(command: &mut Command, output: LogOutput) {
-    command.args(["--no-show-signature", "--no-merges"]);
+    command.args([
+        "--no-show-signature",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-merges",
+    ]);
     match output {
         LogOutput::Numstat => {
             command.args(["--numstat", "-z", "--format=format:%at|%ct|%H|%aE%x00"])
