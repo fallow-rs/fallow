@@ -1681,3 +1681,116 @@ fn return_keys_follow_the_receiver_and_skip_unknown_methods() {
         ]
     );
 }
+
+#[test]
+fn distinct_defined_literals_report_unused_default() {
+    let project = analyze(&[
+        (
+            "src/labels.ts",
+            "\
+function label(utc = false) {
+  return utc ? 'utc' : 'local';
+}
+function configure(opts = {}) {
+  return opts;
+}
+function nullable(val: string | null = 'x') {
+  return val;
+}
+function recur(n = 0): number {
+  return n > 10 ? recur(n) : n;
+}
+export function labels() {
+  return [
+    label(false), label(true),
+    configure({ a: 1 }), configure({ b: 2 }),
+    nullable(null), nullable('a'),
+    recur(1), recur(2),
+  ];
+}
+",
+        ),
+        (
+            "src/main.ts",
+            "import { labels } from './labels';\nconsole.log(labels());\n",
+        ),
+    ]);
+    assert_eq!(
+        project.findings("label"),
+        vec![(
+            "utc".to_string(),
+            ConstantParameterReason::UnusedDefault,
+            None
+        )]
+    );
+    assert_eq!(
+        project.findings("configure"),
+        vec![(
+            "opts".to_string(),
+            ConstantParameterReason::UnusedDefault,
+            None
+        )]
+    );
+    assert_eq!(
+        project.findings("nullable"),
+        vec![(
+            "val".to_string(),
+            ConstantParameterReason::UnusedDefault,
+            None
+        )]
+    );
+    assert_eq!(
+        project.findings("recur"),
+        vec![(
+            "n".to_string(),
+            ConstantParameterReason::UnusedDefault,
+            None
+        )]
+    );
+    assert!(
+        project
+            .results
+            .constant_parameters
+            .iter()
+            .all(|finding| finding.parameter.evidence.is_none()),
+        "syntactic unused-default must not carry type-aware evidence"
+    );
+}
+
+#[test]
+fn unused_default_preserves_identical_and_quiet_controls() {
+    let project = analyze(&[
+        (
+            "src/cases.ts",
+            "\
+const UNDEF = undefined;
+function same(utc = false) { return utc; }
+function omitted(utc = false) { return utc; }
+function explicitUndef(utc = false) { return utc; }
+function unknownArg(utc = false) { return utc; }
+function bindingUndef(utc = false) { return utc; }
+function optionalNoDefault(utc?: boolean) { return utc; }
+export function run(flag?: boolean) {
+  return [
+    same(false), same(false),
+    omitted(false), omitted(),
+    explicitUndef(false), explicitUndef(undefined),
+    unknownArg(false), unknownArg(flag),
+    bindingUndef(false), bindingUndef(UNDEF),
+    optionalNoDefault(false), optionalNoDefault(true),
+  ];
+}
+",
+        ),
+        (
+            "src/main.ts",
+            "import { run } from './cases';\nconsole.log(run());\n",
+        ),
+    ]);
+    assert_eq!(project.findings("same"), vec![identical("utc", "false")]);
+    assert!(project.findings("omitted").is_empty());
+    assert!(project.findings("explicitUndef").is_empty());
+    assert!(project.findings("unknownArg").is_empty());
+    assert!(project.findings("bindingUndef").is_empty());
+    assert!(project.findings("optionalNoDefault").is_empty());
+}

@@ -52,7 +52,7 @@ Reports unused exports in entry files (`package.json` `main`/`exports`, framewor
 fallow dead-code --only-rules constant-parameter --production --format json --quiet
 ```
 
-The opt-in rule reports a parameter that each visible call passes the same value, or an optional parameter that no call passes; read [the triage order](patterns.md#constant-parameters) before a change.
+The opt-in rule reports a parameter that each visible call passes the same value, an optional parameter that no call passes, or a defaulted identifier parameter where each visible call passes a defined value; read [the triage order](patterns.md#constant-parameters) before a change.
 
 ### Debug why something is flagged
 

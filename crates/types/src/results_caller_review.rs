@@ -126,9 +126,11 @@ pub enum ConstantParameterReason {
     /// The parameter is optional or has a default, and each call omits it.
     /// For an option key: no call sets the key.
     NeverPassed,
-    /// The parameter has a default, and each call passes a value whose type
-    /// excludes `undefined`, so the default never applies. Only type-aware
-    /// mode reports this reason.
+    /// The parameter has a default, and each call passes a value that cannot
+    /// be `undefined`, so the default never applies. Syntactic analysis reports
+    /// this when each call passes a defined literal or object literal;
+    /// type-aware mode also reports it when non-literal arguments have types
+    /// that exclude `undefined`.
     UnusedDefault,
 }
 
@@ -147,7 +149,8 @@ impl ConstantParameterReason {
 const IDENTICAL_EXPLANATION: &str = "Each visible call passes the same value for this parameter. Review whether the parameter is needed; static analysis does not prove that no caller outside the project exists.";
 const NEVER_SET_EXPLANATION: &str = "No visible call sets this option key, so it always has its default or is undefined. Review whether the option is needed; static analysis does not prove that no caller outside the project exists.";
 const NEVER_PASSED_EXPLANATION: &str = "No visible call passes this optional parameter, so its default always applies. Review whether the parameter is needed; static analysis does not prove that no caller outside the project exists.";
-const UNUSED_DEFAULT_EXPLANATION: &str = "Each visible call passes a value whose type excludes undefined, so the default value of this parameter never applies. Review whether the default is needed; static analysis does not prove that no caller outside the project exists.";
+const UNUSED_DEFAULT_EXPLANATION: &str = "Each visible call passes a defined value, so the default value of this parameter never applies. Review whether the default is needed; static analysis does not prove that no caller outside the project exists.";
+const UNUSED_DEFAULT_TYPE_AWARE_EXPLANATION: &str = "Each visible call passes a value whose type excludes undefined, so the default value of this parameter never applies. Review whether the default is needed; static analysis does not prove that no caller outside the project exists.";
 const TYPE_EVIDENCE_CAVEAT: &str = " The TypeScript checker gave the evidence, and a type does not prove a run-time value: an any value, a cast, or data from outside the program can break it.";
 
 /// The explanation text of a [`ConstantParameter`] finding.
@@ -157,11 +160,14 @@ pub fn constant_parameter_explanation(
     option_key: bool,
     evidence: Option<ConstantParameterEvidence>,
 ) -> String {
-    let base = match (reason, option_key) {
-        (ConstantParameterReason::NeverPassed, true) => NEVER_SET_EXPLANATION,
-        (ConstantParameterReason::NeverPassed, false) => NEVER_PASSED_EXPLANATION,
-        (ConstantParameterReason::UnusedDefault, _) => UNUSED_DEFAULT_EXPLANATION,
-        (ConstantParameterReason::IdenticalArgument, _) => IDENTICAL_EXPLANATION,
+    let base = match (reason, option_key, evidence) {
+        (ConstantParameterReason::NeverPassed, true, _) => NEVER_SET_EXPLANATION,
+        (ConstantParameterReason::NeverPassed, false, _) => NEVER_PASSED_EXPLANATION,
+        (ConstantParameterReason::UnusedDefault, _, Some(ConstantParameterEvidence::TypeAware)) => {
+            UNUSED_DEFAULT_TYPE_AWARE_EXPLANATION
+        }
+        (ConstantParameterReason::UnusedDefault, _, None) => UNUSED_DEFAULT_EXPLANATION,
+        (ConstantParameterReason::IdenticalArgument, _, _) => IDENTICAL_EXPLANATION,
     };
     match evidence {
         Some(ConstantParameterEvidence::TypeAware) => format!("{base}{TYPE_EVIDENCE_CAVEAT}"),
