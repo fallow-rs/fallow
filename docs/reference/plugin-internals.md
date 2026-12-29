@@ -1326,29 +1326,42 @@ project object. The rule applies to each list in a config, not only to
 only looks for a default export, a `module.exports` assignment and a literal.
 A new export form belongs in this module, not in a reader.
 
-The first step runs for each parse, also for the readers that accept only
-literal values:
+The rewrite runs for each parse, also for the readers that accept only literal
+values. It changes the syntax first:
 
 - `export { config as default }` and `export = config` become
   `export default config`.
 - `exports = module.exports = config` and `module.exports = exports = config`
   become `module.exports = config`.
 
-The second step runs before the constant inline pass:
+Then it changes the exported value. The value can be the export, the value of an
+exported variable, or an argument of `defineConfig` or `mergeConfig`:
 
-- An exported call to a function of the file, such as `make()`, becomes the
-  function. The readers read the value that an exported function returns. The
-  call can be the export, the value of an exported variable, or an argument of
-  `defineConfig` or `mergeConfig`.
-- Each argument takes the place of its parameter, also through
-  `parameter.key` and a destructured parameter. When an argument holds an
-  object and the function does not return a literal, or a parameter has no
-  static argument, the call stays and the argument is the config.
+- A call to a function of the file, such as `make()`, becomes the literal that
+  the function returns. When the function has more statements, the call becomes
+  the function, because the readers read the value that an exported function
+  returns. A function with a second call, or a call in a list, needs a literal.
+  Then each `const` local takes the place of its name.
+- Each argument takes the place of its parameter, also through `parameter.key`
+  and a destructured parameter.
 - `Object.assign({}, a, { b })` becomes `{ ...a, b }` in each position. An
-  exported `Object.assign(base, { b })` changes in the same way.
+  exported `Object.assign(base, { b })` changes in the same way. A file that
+  declares its own `Object` keeps the call.
 
-`find_config_objects` also follows an exported variable to its array. An
-exported name of a list that `push` or `unshift` extends has the added entries.
+A call stays when the file does not show its value:
+
+- an argument is an object or a list, and the function does not show how it uses
+  that argument. The readers then read the argument as the config;
+- a later statement changes a name that the call or the function reads;
+- a write changes the name of the function, or a parameter has the name of
+  another binding.
+
+The number of calls and the size of the copies have limits.
+
+The constant inline pass puts an exported list in the place of its name, as in
+`const configs = [a, b]; export default configs`. A list that `push` or
+`unshift` extends has the added entries. A list that a write or another method
+changes stays unread.
 
 ## Constants and functions in a script config
 

@@ -30,15 +30,26 @@ const TOOLS: &[Tool] = &[
     },
 ];
 
+/// The reader of this config accepts only literal values.
+const LITERAL_TOOL: Tool = Tool {
+    file: "docusaurus.config.js",
+    config: "{ clientModules: ['./src/used.js'], plugins: ['used-dep'] }",
+    dev_dependencies: r#""@docusaurus/core": "3.9.0""#,
+};
+
 /// The forms, with `CONFIG` in the place of the config object.
-const FORMS: &[&str] = &[
+const LITERAL_FORMS: &[&str] = &[
     "module.exports = CONFIG;",
     "const config = CONFIG; export { config as default };",
     "exports = module.exports = CONFIG;",
     "function make() { return CONFIG; } module.exports = make();",
     "const make = () => (CONFIG); export default make();",
-    "const base = CONFIG; const make = (o) => ({ ...base, mode: o.mode }); module.exports = make({ mode: 'x' });",
     "module.exports = Object.assign({}, CONFIG, { cache: false });",
+];
+
+/// The forms that name a part of the config.
+const NAMED_FORMS: &[&str] = &[
+    "const base = CONFIG; const make = (o) => ({ ...base, mode: o.mode }); module.exports = make({ mode: 'x' });",
     "const base = CONFIG; module.exports = Object.assign(base, { cache: false });",
     "const base = { cache: false }; const config = Object.assign({}, base, CONFIG); export default config;",
 ];
@@ -49,6 +60,7 @@ const LIST_FORMS: &[&str] = &[
     "const configs = [CONFIG]; module.exports = configs;",
     "const configs = [CONFIG]; export { configs as default };",
     "const configs = []; configs.push(CONFIG); module.exports = configs;",
+    "const make = () => { const config = CONFIG; return config; }; module.exports = [make(), make()];",
 ];
 
 /// Programs that hold the config object but do not export it.
@@ -114,14 +126,21 @@ fn expect_unused(tool: &Tool, forms: &[&str], files: &[&str], packages: &[&str])
 #[test]
 fn each_export_form_credits_only_what_the_config_names() {
     for tool in TOOLS {
-        expect_unused(tool, FORMS, &["unused.js"], &["unused-dep"]);
+        expect_unused(tool, LITERAL_FORMS, &["unused.js"], &["unused-dep"]);
+        expect_unused(tool, NAMED_FORMS, &["unused.js"], &["unused-dep"]);
     }
+    expect_unused(
+        &LITERAL_TOOL,
+        LITERAL_FORMS,
+        &["unused.js"],
+        &["unused-dep"],
+    );
     expect_unused(&TOOLS[0], LIST_FORMS, &["unused.js"], &["unused-dep"]);
 }
 
 #[test]
 fn a_config_that_the_file_does_not_export_gives_no_credit() {
-    for tool in TOOLS {
+    for tool in TOOLS.iter().chain([&LITERAL_TOOL]) {
         expect_unused(
             tool,
             CONTROLS,

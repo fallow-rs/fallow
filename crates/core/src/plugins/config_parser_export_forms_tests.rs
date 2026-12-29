@@ -1,5 +1,8 @@
 use std::path::Path;
 
+use oxc_ast::ast::ArrayExpression;
+use oxc_ast_visit::{Visit, walk};
+
 use super::super::{ParsedConfigAst, find_config_objects, get_nested_string_from_object};
 
 /// The `entry` of each exported config, in source order.
@@ -116,6 +119,22 @@ fn an_exported_call_reads_its_arguments_where_the_function_uses_them() {
             "function make(entry) { return { entry }; } module.exports = make('./a');",
             &["./a"],
         ),
+        (
+            "const o = { entry: './a' }; const make = (p) => ({ entry: p.entry }); module.exports = make(o);",
+            &["./a"],
+        ),
+        (
+            "const b = { entry: './a' }; const make = ({ entry = './b' }) => ({ entry }); module.exports = make({ ...b });",
+            &["./a"],
+        ),
+        (
+            "const make = ({ entry = './a' }) => ({ entry }); module.exports = make({ mode: 'x', ...{} });",
+            &["./a"],
+        ),
+        (
+            "const make = () => ({ entry: './a' }); module.exports = make({ entry: './b' });",
+            &["./a"],
+        ),
         // The returned value does not show the use of the argument, so the
         // argument stays the config.
         (
@@ -125,6 +144,41 @@ fn an_exported_call_reads_its_arguments_where_the_function_uses_them() {
         (
             "const make = (...all) => ({ ...all[0] }); module.exports = make({ entry: './a' });",
             &["./a"],
+        ),
+    ]);
+}
+
+#[test]
+fn a_change_of_a_name_keeps_the_values_that_no_longer_hold() {
+    assert_entries(&[
+        // The later write counts, not the value that the function returned.
+        (
+            "const make = () => ({ entry: './a' }); const c = make(); c.entry = './b'; module.exports = c;",
+            &["./b"],
+        ),
+        // A later statement changes a value that the function reads.
+        (
+            "const o = { entry: './a' }; const make = () => ({ ...o }); const c = make();
+             o.entry = './b'; module.exports = c;",
+            &[],
+        ),
+        // The name does not hold the declared function.
+        (
+            "function make() { return { entry: './a' }; } make = other; module.exports = make();",
+            &[],
+        ),
+        // The name does not hold the declared list.
+        (
+            "let c = [{ entry: './a' }]; c = other(); module.exports = c;",
+            &[],
+        ),
+        (
+            "const c = [{ entry: './a' }]; c.pop(); module.exports = c;",
+            &[],
+        ),
+        (
+            "const c = [{ entry: './a' }]; module.exports = () => { const c = other(); return c; };",
+            &[],
         ),
     ]);
 }
@@ -152,6 +206,15 @@ fn object_assign_gives_the_merged_config() {
             "module.exports = () => Object.assign({}, require('./base'), { entry: './a' });",
             &["./a"],
         ),
+        (
+            "const base = { entry: './a' }; const c = Object.assign(base, { entry: './b' }); module.exports = c;",
+            &["./b"],
+        ),
+        (
+            "const base = { entry: './a' }; const make = () => Object.assign(base, { entry: './b' });
+             module.exports = make();",
+            &["./b"],
+        ),
         // A later source replaces the value of an earlier one.
         (
             "module.exports = Object.assign({}, { entry: './a' }, { entry: './b' });",
@@ -162,6 +225,14 @@ fn object_assign_gives_the_merged_config() {
             &["./b"],
         ),
     ]);
+}
+
+#[test]
+fn a_local_named_object_is_not_the_global() {
+    let config = "module.exports = Object.assign({}, { entry: './a' });";
+    assert_eq!(entries(config), [Some("./a".to_string())]);
+    let shadowed = format!("const Object = {{ assign: other }}; {config}");
+    assert_eq!(entries(&shadowed), [None]);
 }
 
 #[test]
@@ -191,6 +262,16 @@ fn an_exported_name_gives_each_config_of_its_array() {
             &["./a", "./b"],
         ),
         (
+            "const make = (o) => ({ entry: './b', mode: o.mode });
+             const c = [{ entry: './a' }]; c.push(make({ mode: 'x' })); module.exports = (c);",
+            &["./a", "./b"],
+        ),
+        (
+            "const other = [{ entry: './b' }];
+             const c = [{ entry: './a' }]; c.push(...other); module.exports = c;",
+            &["./a", "./b"],
+        ),
+        (
             "const c = [{ entry: './a' }, prod && { entry: './b' }].filter(Boolean); module.exports = c;",
             &["./a"],
         ),
@@ -202,31 +283,33 @@ fn an_exported_name_gives_each_config_of_its_array() {
     ]);
 }
 
+/// Counts the array literals of a program.
+#[derive(Default)]
+struct ArrayCounter(usize);
+
+impl<'a> Visit<'a> for ArrayCounter {
+    fn visit_array_expression(&mut self, array: &ArrayExpression<'a>) {
+        self.0 += 1;
+        walk::walk_array_expression(self, array);
+    }
+}
+
 #[test]
-fn copies_of_an_argument_stay_within_the_budget() {
-    let list = vec!["'x'"; 400].join(", ");
-    let keys = (0..400)
-        .map(|key| format!("k{key}: o"))
+fn copies_of_a_value_stay_within_the_budget() {
+    // Each local holds the previous one two times, so the returned object has
+    // 2^18 arrays without a limit.
+    let locals = (1..=18)
+        .map(|n| format!("const l{n} = [l{0}, l{0}];", n - 1))
         .collect::<Vec<_>>()
-        .join(", ");
-    let source = format!("const make = (o) => ({{ {keys} }}); module.exports = make([{list}]);");
-    let copies = ParsedConfigAst::with(&source, Path::new("webpack.config.js"), |ast| {
-        ast.read(|program| {
-            let config = find_config_objects(program).into_iter().next()?;
-            Some(
-                config
-                    .properties
-                    .iter()
-                    .filter(|property| {
-                        matches!(property, oxc_ast::ast::ObjectPropertyKind::ObjectProperty(p)
-                            if matches!(p.value, oxc_ast::ast::Expression::ArrayExpression(_)))
-                    })
-                    .count(),
-            )
-        })
-    });
-    assert!(
-        copies.is_some_and(|copies| (1..=6).contains(&copies)),
-        "{copies:?}"
+        .concat();
+    let source = format!(
+        "const make = () => {{ const l0 = []; {locals} return {{ entry: './a', x: l18 }}; }};
+         module.exports = [make(), make()];"
     );
+    let arrays = ParsedConfigAst::with(&source, Path::new("webpack.config.js"), |ast| {
+        let mut counter = ArrayCounter::default();
+        counter.visit_program(ast.literal().expect("a script config"));
+        counter.0
+    });
+    assert!(arrays <= 2 * source.len(), "{arrays} arrays");
 }

@@ -396,7 +396,7 @@ impl<'a> ParsedConfigAst<'_, 'a> {
         let mut program = oxc_parser::Parser::new(allocator, self.input, source_type)
             .parse()
             .program;
-        export_forms::normalize_export_syntax(allocator, &mut program);
+        export_forms::normalize_exports(allocator, &mut program);
         program
     }
 
