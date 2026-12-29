@@ -46,6 +46,7 @@ pub(super) fn extract_destructured_names(obj_pat: &ObjectPattern<'_>) -> Vec<Str
 }
 
 pub(super) fn try_extract_property_callback_import<'a, 'b>(
+    extractor: &ModuleInfoExtractor,
     prop: &'b ObjectProperty<'a>,
 ) -> Option<(&'b ImportExpression<'a>, Vec<String>)> {
     let property_name = prop.key.static_name()?;
@@ -58,7 +59,7 @@ pub(super) fn try_extract_property_callback_import<'a, 'b>(
 
     let import_expr = extract_import_from_callable(&prop.value)?;
     let mut sources = Vec::new();
-    collect_static_import_specifiers(&import_expr.source, &mut sources);
+    extractor.collect_dynamic_import_specifiers(&import_expr.source, &mut sources);
     if sources.is_empty() {
         return None;
     }
@@ -66,6 +67,7 @@ pub(super) fn try_extract_property_callback_import<'a, 'b>(
 }
 
 pub(super) fn try_extract_method_property_callback_import<'a, 'b>(
+    extractor: &ModuleInfoExtractor,
     prop: &'b oxc_ast::ast::ObjectMethodProperty<'a>,
 ) -> Option<(&'b ImportExpression<'a>, Vec<String>)> {
     let property_name = prop.key.static_name()?;
@@ -79,7 +81,7 @@ pub(super) fn try_extract_method_property_callback_import<'a, 'b>(
     let body = prop.value.body.as_ref()?;
     let import_expr = extract_import_from_return_body(&body.statements)?;
     let mut sources = Vec::new();
-    collect_static_import_specifiers(&import_expr.source, &mut sources);
+    extractor.collect_dynamic_import_specifiers(&import_expr.source, &mut sources);
     if sources.is_empty() {
         return None;
     }
@@ -164,12 +166,13 @@ pub(super) fn is_unawaited_import(expr: &Expression<'_>) -> bool {
 }
 
 pub(super) fn try_extract_arrow_wrapped_import<'a, 'b>(
+    extractor: &ModuleInfoExtractor,
     arguments: &'b [Argument<'a>],
 ) -> Option<(&'b ImportExpression<'a>, Vec<String>)> {
     let expr = arguments.first()?.as_expression()?;
     let import_expr = extract_import_from_callable(expr)?;
     let mut sources = Vec::new();
-    collect_static_import_specifiers(&import_expr.source, &mut sources);
+    extractor.collect_dynamic_import_specifiers(&import_expr.source, &mut sources);
     if !sources.is_empty() {
         return Some((import_expr, sources));
     }
@@ -297,6 +300,7 @@ pub(super) struct ImportThenCallback {
 }
 
 pub(super) fn try_extract_import_then_callback(
+    extractor: &ModuleInfoExtractor,
     expr: &CallExpression<'_>,
 ) -> Option<ImportThenCallback> {
     let Expression::StaticMemberExpression(member) = &expr.callee else {
@@ -308,7 +312,7 @@ pub(super) fn try_extract_import_then_callback(
 
     let import_expr = namespace_import(&member.object)?;
     let mut sources = Vec::new();
-    collect_static_import_specifiers(&import_expr.source, &mut sources);
+    extractor.collect_dynamic_import_specifiers(&import_expr.source, &mut sources);
     if sources.is_empty() {
         return None;
     }

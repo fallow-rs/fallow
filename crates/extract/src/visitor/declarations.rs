@@ -27,8 +27,7 @@ use super::helpers::{
     extract_super_class_name, extract_super_class_type_args, has_angular_class_decorator,
 };
 use super::{
-    MemberAccess, ModuleInfoExtractor, collect_static_import_specifiers, destructured_static_keys,
-    extract_import_expression,
+    MemberAccess, ModuleInfoExtractor, destructured_static_keys, extract_import_expression,
 };
 
 /// What a module-scope binding holds when it names a path of the current
@@ -700,7 +699,7 @@ impl ModuleInfoExtractor {
                 continue;
             };
             let mut sources = Vec::new();
-            collect_static_import_specifiers(&import_expr.source, &mut sources);
+            self.collect_dynamic_import_specifiers(&import_expr.source, &mut sources);
             if sources.is_empty() {
                 continue;
             }

@@ -1965,6 +1965,23 @@ worktree, counts as absent. The first lines of the `.git` and `commondir`
 files are read as `BufRead::lines` reads them: a `\r` is removed only before
 a `\n`.
 
+### Run-time query on a static import path
+
+A template, or a `+` concatenation that starts with a string literal, can build
+only its query or fragment at run time, such as
+`` import(`./x.js?t=${Date.now()}`) `` or `import('./x.js?v=' + version)`. It
+gives the specifier `./x.js` and no pattern.
+The text before `?` or `#` must be a relative path with a file extension,
+because without one the `?` can be part of a directory or file name. A `/` in
+a later static text also shows a directory name, as in `./v1.0#x/`, so such a
+source stays a pattern. A source with an asset query (`raw`, `url`, `inline`,
+`worker`, `sharedworker` or `init`) stays a pattern too. A missing file is an
+`unresolved-import`, as for a constant query.
+
+The string URL of a worker or a service worker follows the same rule, as in
+`new Worker('./worker.js?v=' + version)`. A build entry point does not: esbuild
+takes its text as it is.
+
 ### Dynamic import pattern base
 
 `resolve_dynamic_patterns` matches a dynamic import pattern relative to the

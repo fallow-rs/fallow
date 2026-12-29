@@ -2374,6 +2374,79 @@ fn a_pattern_branch_of_a_conditional_import_gives_a_pattern() {
     );
 }
 
+#[test]
+fn a_runtime_query_on_a_static_path_gives_the_path() {
+    // Each source with the specifiers and the pattern prefixes that it gives.
+    for (source, specifiers, patterns) in [
+        ("import(`./x.js?t=${Date.now()}`)", &["./x.js"][..], &[][..]),
+        ("import('../x.mjs?v=' + n + '&a=1')", &["../x.mjs"], &[]),
+        ("import(`./x.ts#${n}`)", &["./x.ts"], &[]),
+        ("const u = `./x.js?t=${n}`; import(u)", &["./x.js"], &[]),
+        (
+            "import(a ? `./x.js?t=${n}` : './y')",
+            &["./x.js", "./y"],
+            &[],
+        ),
+        (
+            "const u = './b.js?t=' + n; import(flag ? './a.js' : u)",
+            &["./a.js", "./b.js"],
+            &[],
+        ),
+        (
+            "const pkg = './b.js'; import(flag ? './a.js' : pkg)",
+            &["./a.js", "./b.js"],
+            &[],
+        ),
+        (
+            "const mode = 'prod'; import(mode && './a.js')",
+            &["./a.js"],
+            &[],
+        ),
+        (
+            "const u = './b.js?t=' + n; import(flag ? './a.js' : u).then(m => m.foo)",
+            &["./a.js", "./b.js"],
+            &[],
+        ),
+        (
+            "const u = './b.js?t=' + n; const load = () => import(flag ? './a.js' : u); load()",
+            &["./a.js", "./b.js"],
+            &[],
+        ),
+        ("import(('./x.js?v=' as string) + n)", &["./x.js"], &[]),
+        ("import(prefix + './x.js?v=' + n)", &[], &[]),
+        // A fragment has no parameters.
+        ("import(`./x.js?v=${n}#a&raw`)", &["./x.js"], &[]),
+        // The path is built at run time, so the source stays a pattern.
+        ("import(`./x${n}.js`)", &[], &["./x"]),
+        ("import(`./views/${n}.js?t=${m}`)", &[], &["./views/**/"]),
+        // Without an extension, `?` can be part of a file name.
+        ("import(`./what?${n}`)", &[], &["./what[?]"]),
+        // An asset query gives text or a URL, not the module.
+        ("import(`./x.js?raw&v=${n}`)", &[], &["./x.js[?]raw&v="]),
+        ("import('./x.js?v=' + n + '&url')", &[], &["./x.js[?]v="]),
+        ("import('./x.js?v=' + n + `&raw`)", &[], &["./x.js[?]v="]),
+        // A `/` after `#` or `?` shows a directory name with a dot.
+        ("import(`./v1.0#x/${n}.ts`)", &[], &["./v1.0#x/"]),
+        ("import(`./v1.0#${n}/a.ts`)", &[], &["./v1.0#"]),
+        // A `#` at the start names a package import.
+        ("import(`#x.js?t=${n}`)", &[], &["#x.js[?]t="]),
+    ] {
+        let info = parse_source(source);
+        let found: Vec<&str> = info
+            .dynamic_imports
+            .iter()
+            .map(|import| import.source.as_str())
+            .collect();
+        assert_eq!(found, specifiers, "{source}");
+        let found: Vec<&str> = info
+            .dynamic_import_patterns
+            .iter()
+            .map(|pattern| pattern.prefix.as_str())
+            .collect();
+        assert_eq!(found, patterns, "{source}");
+    }
+}
+
 fn glob_imported_names(source: &str) -> Vec<crate::ImportedName> {
     parse_source(source)
         .dynamic_import_patterns
