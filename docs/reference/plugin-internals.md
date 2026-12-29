@@ -656,6 +656,41 @@ the runtime function name.
 
 ## Config paths read from a nested config
 
+When only the root manifest declares a tool, the root run also reads the
+configs of the packages below the root. Each plugin declares the base of the
+relative paths in its configs with `Plugin::config_base`:
+
+- `ConfigBase::ConfigFile` is the default. The registry passes the root of the
+  run. The plugin joins each path to a directory that it derives from the path
+  of the config file, for example with `normalize_config_path` or `package_dir`.
+  A default directory has no path in the config. Expo Router and TanStack
+  Router put it in the package with `path_in_package`, and Vite does the same
+  for a leading `/` in an alias.
+- `ConfigBase::WorkingDirectory` is for a tool that reads the paths from its
+  working directory, for example webpack, Rollup, Cypress and Drizzle. The
+  registry passes the directory of the package as `root`. It then makes each
+  path of the result relative to the root of the run
+  (`registry/working_dir.rs`). Such a plugin can use a raw config value as a
+  pattern.
+
+The directory of the package is the nearest directory above the config with a
+`package.json` or a `project.json` of Nx. A config with no such directory below
+the root of the run keeps the root. A config that a script names with `--config`
+always resolves from the package of the script. With `WorkingDirectory`, a
+nested config adds its patterns to the defaults and never replaces them.
+
+A script of the root that names a nested config starts the tool in the root, so
+that config keeps the root as its base.
+
+Tailwind CSS stays on `ConfigFile`. Its `content` globs name files to scan for
+class names, and a scan does not make a file used. With the package as base,
+the globs would keep unused files of the package in use.
+
+A nested config can also name a directory outside its package, for example
+`context: path.resolve(__dirname, '../..')` in webpack. The plugin keeps the
+leading `../` segments of such a path, and the registry resolves them against
+the package directory.
+
 A path read out of a config file resolves against that file's directory unless
 the config declares its own base, as webpack and rspack `context` and rsbuild
 `root` do. A webpack config in a config directory (`config/`, `build/` or

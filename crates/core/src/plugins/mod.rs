@@ -815,7 +815,9 @@ impl PathRule {
 
     #[must_use]
     fn prefixed(&self, ws_prefix: &str) -> Self {
+        let glob_prefix = globset::escape(ws_prefix);
         let prefix = |pattern: &str| {
+            let ws_prefix = glob_prefix.as_str();
             if self.parent_relative && pattern.starts_with("../") {
                 resolve_parent_relative_pattern(pattern, ws_prefix)
             } else if self.package_relative {
@@ -1436,6 +1438,11 @@ pub trait Plugin: Send + Sync {
         &[]
     }
 
+    /// The base directory of the relative paths in a config of this plugin.
+    fn config_base(&self) -> registry::ConfigBase {
+        registry::ConfigBase::ConfigFile
+    }
+
     /// Whether `resolve_script_config` adds script-only facts for a config in
     /// the package root that the normal plugin run already resolved.
     fn resolves_root_script_config(&self) -> bool {
@@ -1589,6 +1596,7 @@ macro_rules! define_plugin {
         $(, provided_dependencies: $provided_dependencies:expr)?
         $(, package_json_config_key: $pkg_key:expr)?
         $(, script_config_binaries: $script_binaries:expr)?
+        $(, config_base: $config_base:expr)?
         $(, used_exports: [$( ($pat:expr, $exports:expr) ),* $(,)?])?
         , resolve_config($ast:ident, $root:ident) $body:block
         $(, resolve_package_json($pkg:ident, $dir:ident) $pkg_body:block)?
@@ -1633,6 +1641,7 @@ macro_rules! define_plugin {
             )?
 
             $( fn script_config_binaries(&self) -> &'static [&'static str] { $script_binaries } )?
+            $( fn config_base(&self) -> crate::plugins::registry::ConfigBase { $config_base } )?
 
             fn resolve_config(
                 &self,

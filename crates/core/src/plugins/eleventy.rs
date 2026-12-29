@@ -144,6 +144,10 @@ impl Plugin for EleventyPlugin {
         result
     }
 
+    fn config_base(&self) -> super::registry::ConfigBase {
+        super::registry::ConfigBase::WorkingDirectory
+    }
+
     fn resolve_config(
         &self,
         ast: &config_parser::ParsedConfigAst<'_, '_>,

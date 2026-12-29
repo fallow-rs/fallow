@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use super::{ConfigMatchers, Plugin, PluginResult, config_scope, project_read};
+use super::working_dir::{resolve_from_working_directory, resolves_from_working_directory};
+use super::{ConfigBase, ConfigMatchers, Plugin, PluginResult, config_scope, project_read};
 use crate::plugins::config_parser::ParsedConfigAst;
 
 pub(super) fn matching_files<'a>(
@@ -32,8 +33,12 @@ pub(super) fn matching_files<'a>(
 
 #[derive(Clone, Copy)]
 pub(super) enum ConfigMode<'a> {
-    /// The index of the first file from the filesystem fallback.
-    Discovered(usize),
+    Discovered {
+        /// The index of the first file from the filesystem fallback.
+        first_fallback: usize,
+        /// The manifest of the directory that the run starts from.
+        pkg: &'a fallow_config::PackageJson,
+    },
     Script {
         production_mode: bool,
         emit_overrides: &'a [crate::scripts::TscEmitOverride],
@@ -103,13 +108,23 @@ impl ConfigMode<'_> {
                 } else {
                     plugin.resolve_script_config_with_emit(ast, root, project_root, emit_override)
                 };
+                if plugin.config_base() == ConfigBase::WorkingDirectory {
+                    result = result.relative_to_working_directory();
+                }
                 config_scope::credit_script_config_package(plugin, &mut result, root, project_root);
                 result
             }
-            Self::Discovered(first) if index >= first && root == project_root => {
+            Self::Discovered { pkg, .. }
+                if resolves_from_working_directory(plugin, ast.path, root, pkg) =>
+            {
+                resolve_from_working_directory(plugin, ast, root, project_root)
+            }
+            Self::Discovered { first_fallback, .. }
+                if index >= first_fallback && root == project_root =>
+            {
                 plugin.resolve_config(ast, root)
             }
-            Self::Discovered(_) => plugin.resolve_config_in_project(ast, root, project_root),
+            Self::Discovered { .. } => plugin.resolve_config_in_project(ast, root, project_root),
         };
         config_scope::scope_config_dependencies(plugin, &mut result, ast.path, project_root);
         result

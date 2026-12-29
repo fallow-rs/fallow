@@ -412,6 +412,7 @@ define_plugin! {
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
     virtual_module_prefixes: VIRTUAL_MODULE_PREFIXES,
+    config_base: super::registry::ConfigBase::WorkingDirectory,
     resolve_config(ast, root) {
         let config_path = ast.path;
 

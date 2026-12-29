@@ -314,6 +314,7 @@ pub(super) fn add_resolve_aliases(
     root: &std::path::Path,
 ) {
     let config_path = ast.path;
+    let site_root = std::cell::LazyCell::new(|| nested_site_root(ast, root));
     for (find, raw, is_bare) in ast.aliases_kinded(alias_path) {
         if is_bare
             && super::alias_replacement::credit_package_alias(
@@ -328,6 +329,11 @@ pub(super) fn add_resolve_aliases(
         }
         let replacement = config_parser::path_from_config_string(&raw);
         let replacement_str = config_parser::path_to_config_string(&replacement);
+        let replacement = if replacement_str.starts_with('/') {
+            from_vite_root(replacement, site_root.as_deref(), root)
+        } else {
+            replacement
+        };
         let Some(normalized) =
             config_parser::normalize_alias_target(&replacement, config_path, root).or_else(|| {
                 config_parser::parent_relative_config_path(&replacement_str, config_path, root)
@@ -336,6 +342,32 @@ pub(super) fn add_resolve_aliases(
             continue;
         };
         super::alias_replacement::push_path_alias(result, &find, normalized, config_path, root);
+    }
+}
+
+/// The directory that Vite uses as its root for a config in a nested package:
+/// the `root` option, else the package. `None` for a config of `root` itself.
+fn nested_site_root(
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    root: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    let package_dir = super::registry::nested_package_dir(ast.path, root)?;
+    let declared = ast
+        .path(&["root"])
+        .and_then(|raw| config_parser::normalize_filesystem_alias_target(raw, ast.path, root));
+    Some(declared.map_or_else(|| package_dir.to_path_buf(), |dir| root.join(dir)))
+}
+
+/// An alias target with a leading `/` as a path below `site_root`. An absolute
+/// path in the project stays as it is.
+fn from_vite_root(
+    target: std::path::PathBuf,
+    site_root: Option<&std::path::Path>,
+    root: &std::path::Path,
+) -> std::path::PathBuf {
+    match (site_root, target.strip_prefix("/")) {
+        (Some(dir), Ok(relative)) if !target.starts_with(root) => dir.join(relative),
+        _ => target,
     }
 }
 

@@ -59,6 +59,7 @@ define_plugin! {
     config_file_exports: CONFIG_FILE_EXPORTS,
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
+    config_base: super::registry::ConfigBase::WorkingDirectory,
     resolve_config(ast, root) {
         let mut result = PluginResult::default();
         crate::plugins::add_import_referenced_dependencies(&mut result, ast);
@@ -260,9 +261,10 @@ fn push_rules(
         .iter()
         .filter_map(|pointer| pointer.strip_prefix('!'))
         .filter_map(|pointer| resolve_pointer(pointer, root))
-        .filter(|(_, parent_relative)| !parent_relative)
         .map(|(pattern, _)| pattern)
         .collect();
+    // The flag also resolves the `../` segments of the excluded globs.
+    let excludes_parent = excludes.iter().any(|pattern| pattern.starts_with("../"));
     for pointer in pointers {
         if pointer.starts_with('!') || !credit(pointer) {
             continue;
@@ -271,7 +273,7 @@ fn push_rules(
             continue;
         };
         let mut rule = PathRule::from_extglob(&pattern).with_excluded_extglobs(excludes.clone());
-        rule.parent_relative = parent_relative;
+        rule.parent_relative = parent_relative || excludes_parent;
         result.entry_patterns.push(rule);
     }
 }
@@ -280,8 +282,8 @@ fn push_rules(
 ///
 /// Codegen resolves a relative pointer from its working directory, which is
 /// the package root, not the directory of the config file. A URL and an
-/// absolute path outside `root` give `None`. A relative pointer that climbs
-/// out of `root`, such as `../../shared/*.graphql` in a workspace package,
+/// absolute path outside the project give `None`. A pointer to a file of the
+/// project outside `root`, such as `../../shared/*.graphql` in a workspace package,
 /// gives a parent-relative pattern (`true`).
 fn resolve_pointer(pointer: &str, root: &Path) -> Option<(String, bool)> {
     if pointer.contains("://") {
@@ -296,7 +298,8 @@ fn resolve_pointer(pointer: &str, root: &Path) -> Option<(String, bool)> {
     }
     // A leading `/` has no drive prefix on Windows, so check the text too.
     if pointer_path.is_absolute() || pointer.starts_with('/') {
-        return None;
+        return super::config_modules::project_path_outside(&pointer_path, &root)
+            .map(|pattern| (pattern, true));
     }
     config_parser::parent_relative_path(&candidate, &root).map(|pattern| (pattern, true))
 }
