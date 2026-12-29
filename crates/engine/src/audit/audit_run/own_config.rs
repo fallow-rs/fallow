@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_config::{ResolvedConfig, Severity};
+use fallow_config::{ResolvedConfig, UsedClassMemberRule};
 use fallow_types::results::AnalysisResults;
 use rustc_hash::FxHashSet;
 
@@ -20,22 +20,45 @@ pub fn config_path_under_root(config_path: &Path, root: &Path) -> Option<PathBuf
     config_path.strip_prefix(&root).ok().map(Path::to_path_buf)
 }
 
+pub(super) fn unused_code_keys(
+    results: &AnalysisResults,
+    root: &Path,
+) -> impl Iterator<Item = String> {
+    collection_keys(&results.unused_files, root)
+        .into_iter()
+        .chain(collection_keys(&results.unused_exports, root))
+        .chain(collection_keys(&results.unused_types, root))
+        .chain(collection_keys(&results.unused_enum_members, root))
+        .chain(collection_keys(&results.unused_class_members, root))
+        .chain(collection_keys(
+            &results.unused_protected_class_members,
+            root,
+        ))
+        .chain(collection_keys(&results.unused_namespace_members, root))
+        .chain(collection_keys(&results.unused_store_members, root))
+}
+
 /// The keys for [`super::AuditKeySnapshot::own_config_unused_code`].
 ///
-/// `own` holds the results of the base pass under the config of the base
-/// commit, and `own_config` is that config. `candidates` holds the results of
-/// the base pass under the head config. The set has the unused files and
-/// unused exports that `own` reports. It also has each candidate that
-/// `own_config` keeps out of its report (an `ignorePatterns`,
-/// `ignoreFindings` or `ignoreExports` entry, or an override that turns the
-/// rule off), and each candidate export in a file that `own` reports as an
-/// unused file. The base config cannot prove that such code was in use, so a
-/// config change that only shows old unused code does not make it introduced.
+/// `own` holds the results of the base pass under the base reachability config
+/// overlaid with the head reporting options (see
+/// [`crate::resolved_run::resolve_base_own_config_run`]), and `own_config` is
+/// that resolved config. `candidates` holds the results of the base pass under
+/// the head config. The set has every unused file and unused declaration that
+/// `own` reports. It also has each candidate in a file that `own_config`
+/// excludes (`ignorePatterns` or `ignoreWorkspaces`) or that `own` reports as
+/// an unused file, each candidate member whose parent export `own` reports as
+/// unused, and each candidate class member covered by a removed
+/// `usedClassMembers` rule. The base config cannot prove that such code was in
+/// use, so a config change that only shows old unused code does not make it
+/// introduced.
 #[must_use]
 pub fn own_config_unused_code_keys(
     own: &AnalysisResults,
     own_config: &ResolvedConfig,
     candidates: &AnalysisResults,
+    base_used_class_members: &[UsedClassMemberRule],
+    head_used_class_members: &[UsedClassMemberRule],
     root: &Path,
 ) -> FxHashSet<String> {
     if !own_config.ignore_workspaces.is_empty()
@@ -43,13 +66,10 @@ pub fn own_config_unused_code_keys(
     {
         let _ = fallow_config::refresh_ignore_workspaces_snapshot(own_config);
     }
-    let mut keys: FxHashSet<String> = collection_keys(&own.unused_files, root)
-        .into_iter()
-        .chain(collection_keys(&own.unused_exports, root))
-        .collect();
+    let mut keys: FxHashSet<String> = unused_code_keys(own, root).collect();
     let files = collection_keys(&candidates.unused_files, root);
     for (finding, key) in candidates.unused_files.iter().zip(files) {
-        if hides_unused_file(own_config, relative(&finding.file.path, root)) {
+        if hides_path(own_config, relative(&finding.file.path, root)) {
             keys.insert(key);
         }
     }
@@ -60,13 +80,59 @@ pub fn own_config_unused_code_keys(
         .collect();
     let exports = collection_keys(&candidates.unused_exports, root);
     for (finding, key) in candidates.unused_exports.iter().zip(exports) {
-        let export = &finding.export;
-        let path = relative(&export.path, root);
-        if unused_files.contains(path) || hides_unused_export(own_config, path, &export.export_name)
-        {
+        let path = relative(&finding.export.path, root);
+        if unused_files.contains(path) || hides_path(own_config, path) {
             keys.insert(key);
         }
     }
+    for (finding, key) in candidates
+        .unused_types
+        .iter()
+        .zip(collection_keys(&candidates.unused_types, root))
+    {
+        let path = relative(&finding.export.path, root);
+        if unused_files.contains(path) || hides_path(own_config, path) {
+            keys.insert(key);
+        }
+    }
+    let unused_parents: FxHashSet<_> = own
+        .unused_exports
+        .iter()
+        .map(|finding| {
+            (
+                relative(&finding.export.path, root),
+                finding.export.export_name.as_str(),
+            )
+        })
+        .collect();
+    let exempt = crate::core_backend::removed_member_exemptions(
+        base_used_class_members,
+        head_used_class_members,
+    );
+    macro_rules! keep_hidden_members {
+        ($field:ident, $class:expr) => {
+            for (finding, key) in candidates
+                .$field
+                .iter()
+                .zip(collection_keys(&candidates.$field, root))
+            {
+                let member = &finding.member;
+                let path = relative(&member.path, root);
+                if unused_files.contains(path)
+                    || hides_path(own_config, path)
+                    || unused_parents.contains(&(path, member.parent_name.as_str()))
+                    || ($class && exempt(&member.member_name))
+                {
+                    keys.insert(key);
+                }
+            }
+        };
+    }
+    keep_hidden_members!(unused_enum_members, false);
+    keep_hidden_members!(unused_class_members, true);
+    keep_hidden_members!(unused_protected_class_members, true);
+    keep_hidden_members!(unused_namespace_members, false);
+    keep_hidden_members!(unused_store_members, false);
     keys
 }
 
@@ -75,33 +141,12 @@ fn relative<'a>(path: &'a Path, root: &Path) -> &'a Path {
 }
 
 /// Whether `config` keeps every finding in the file at `relative` out of its
-/// report.
+/// report via file or workspace exclusion.
 fn hides_path(config: &ResolvedConfig, relative: &Path) -> bool {
     config.is_path_ignored(relative)
         || config
             .ignore_findings
             .is_ignored_path(&config.root, relative)
-}
-
-fn hides_unused_file(config: &ResolvedConfig, relative: &Path) -> bool {
-    hides_path(config, relative)
-        || config.resolve_rules_for_path(relative).unused_files == Severity::Off
-}
-
-fn hides_unused_export(config: &ResolvedConfig, relative: &Path, name: &str) -> bool {
-    if hides_path(config, relative)
-        || config.resolve_rules_for_path(relative).unused_exports == Severity::Off
-    {
-        return true;
-    }
-    let file = relative.to_string_lossy();
-    config.compiled_ignore_exports.iter().any(|rule| {
-        rule.matcher.is_match(file.as_ref())
-            && rule
-                .exports
-                .iter()
-                .any(|export| export == "*" || export == name)
-    })
 }
 
 #[cfg(test)]
@@ -149,6 +194,8 @@ mod tests {
             &AnalysisResults::default(),
             &own_config,
             &candidates,
+            &[],
+            &[],
             root,
         );
         assert_eq!(

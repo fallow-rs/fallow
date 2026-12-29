@@ -4,8 +4,9 @@ use std::path::{Path, PathBuf};
 
 use fallow_config::{
     AnalysisRequest, AnalysisSelection, AnalysisSnapshot, CodeConfigTrust, CommandKind,
-    ConfigFallback, EnvProblem, EnvSnapshot, EnvVar, FallowConfig, PlannedAnalysis, RunCommand,
-    RunInputs, RunPlan, RunRequest, SelectionInput, Surface, parse_code_config_trust_value,
+    ConfigFallback, EnvProblem, EnvSnapshot, EnvVar, FallowConfig, IgnoreExportsUsedInFileConfig,
+    KeepExportTags, PlannedAnalysis, RunCommand, RunInputs, RunPlan, RunRequest, SelectionInput,
+    Severity, Surface, UsedClassMemberRule, WorkspaceConfig, parse_code_config_trust_value,
 };
 use fallow_types::sourced::{Given, Origin, Scope, Source, Sourced};
 
@@ -251,10 +252,134 @@ pub fn resolve_base_run_with_head_decisions(
     resolve_base_side(head, base, true)
 }
 
+/// The base-commit own-config run of an audit and the `usedClassMembers`
+/// rules from the base commit before head reporting options are overlaid.
+#[derive(Debug)]
+pub struct OwnConfigBaseRun {
+    /// The resolved base run using base reachability and head reporting rules.
+    pub run: ResolvedRun,
+    /// The `usedClassMembers` rules of the base commit's config.
+    pub base_used_class_members: Vec<UsedClassMemberRule>,
+}
+
+/// Resolve the base-commit own-config pass of an audit: base reachability and
+/// exclusion settings (`entry`, `ignorePatterns`, `ignoreWorkspaces`, plugins,
+/// workspaces) from the base commit's config, overlaid with the head config's
+/// reporting options (`rules`, `overrides`, `ignoreFindings`,
+/// `includeEntryExports`, per-workspace `includeEntryExports`, `effect`,
+/// `ignoreDecorators`, `usedClassMembers`, `showCascade`,
+/// `creditMergedNamespaces`), forcing `unused-file` and `unused-export` on and
+/// neutralizing export-suppression filters (`ignoreExports`,
+/// `ignoreExportsUsedInFile`, `keepExportTags`).
+///
+/// Running the base pass with this config reports every declaration that was
+/// already unused on the base commit under the head's reporting rules, without
+/// suppressing unrelated findings when a config option tightens. Neutralizing
+/// export-suppression filters exposes unreferenced parent exports so their
+/// members stay inherited when a later commit adds an importer.
+///
+/// # Errors
+///
+/// Returns a [`ResolveError`] when the base config does not load or validate.
+pub fn resolve_base_own_config_run(
+    head: &ResolvedRun,
+    base: BaseSide,
+    head_decisions: bool,
+) -> Result<OwnConfigBaseRun, ResolveError> {
+    let mut base_used_class_members = Vec::new();
+    let run = resolve_base_side_with_overlay(head, base, head_decisions, |config| {
+        base_used_class_members.clone_from(&config.used_class_members);
+        overlay_head_reporting_options(config, &head.file);
+    })?;
+    Ok(OwnConfigBaseRun {
+        run,
+        base_used_class_members,
+    })
+}
+
+fn overlay_head_reporting_options(base: &mut FallowConfig, head: &FallowConfig) {
+    base.rules.clone_from(&head.rules);
+    if base.rules.unused_files == Severity::Off {
+        base.rules.unused_files = Severity::Warn;
+    }
+    if base.rules.unused_exports == Severity::Off {
+        base.rules.unused_exports = Severity::Warn;
+    }
+    base.overrides = head
+        .overrides
+        .iter()
+        .cloned()
+        .map(|mut entry| {
+            if entry.rules.unused_files == Some(Severity::Off) {
+                entry.rules.unused_files = None;
+            }
+            if entry.rules.unused_exports == Some(Severity::Off) {
+                entry.rules.unused_exports = None;
+            }
+            entry
+        })
+        .collect();
+    base.ignore_findings.clone_from(&head.ignore_findings);
+    base.ignore_exports.clear();
+    base.ignore_exports_used_in_file = IgnoreExportsUsedInFileConfig::Bool(false);
+    base.keep_export_tags = KeepExportTags::from(Vec::new());
+    base.effect = head.effect;
+    base.ignore_decorators.clone_from(&head.ignore_decorators);
+    base.used_class_members.clone_from(&head.used_class_members);
+    base.include_entry_exports = head.include_entry_exports;
+    base.show_cascade = head.show_cascade;
+    base.credit_merged_namespaces = head.credit_merged_namespaces;
+    overlay_workspace_include_entry_exports(&mut base.workspaces, head.workspaces.as_ref());
+}
+
+fn overlay_workspace_include_entry_exports(
+    base: &mut Option<WorkspaceConfig>,
+    head: Option<&WorkspaceConfig>,
+) {
+    if let Some(ws) = base.as_mut() {
+        for setting in ws.settings.values_mut() {
+            setting.include_entry_exports = None;
+        }
+    }
+    if let Some(head_ws) = head {
+        for (key, head_setting) in &head_ws.settings {
+            if let Some(include_entry_exports) = head_setting.include_entry_exports {
+                base.get_or_insert_with(|| WorkspaceConfig {
+                    patterns: Vec::new(),
+                    changed_since: std::collections::BTreeMap::new(),
+                    settings: std::collections::BTreeMap::new(),
+                    unknown_keys: std::collections::BTreeMap::new(),
+                })
+                .settings
+                .entry(key.clone())
+                .or_default()
+                .include_entry_exports = Some(include_entry_exports);
+            }
+        }
+    }
+}
+
 fn resolve_base_side(
     head: &ResolvedRun,
     base: BaseSide,
     head_decisions: bool,
+) -> Result<ResolvedRun, ResolveError> {
+    resolve_base_side_with_overlay(head, base, head_decisions, |_| {})
+}
+
+struct SnapshotLoad<'a> {
+    explicit: Option<(&'a Path, Source)>,
+    snapshot: AnalysisSnapshot,
+    head_root: Option<&'a Path>,
+    install_root: Option<&'a Path>,
+    fallback_roots: Vec<PathBuf>,
+}
+
+fn resolve_base_side_with_overlay(
+    head: &ResolvedRun,
+    base: BaseSide,
+    head_decisions: bool,
+    overlay: impl FnOnce(&mut FallowConfig),
 ) -> Result<ResolvedRun, ResolveError> {
     let BaseSide {
         root,
@@ -286,13 +411,17 @@ fn resolve_base_side(
     }
     inputs.quiet = true;
     resolve_with(&inputs, rule_pack_root, |ctx, _| {
-        ctx.load_snapshot(
-            file.as_ref()
-                .map(|(path, source)| (path.as_path(), source.clone())),
-            snapshot,
-            head_root,
-            Some(head.root.value().as_path()),
-            fallback_roots,
+        ctx.load_snapshot_with_overlay(
+            SnapshotLoad {
+                explicit: file
+                    .as_ref()
+                    .map(|(path, source)| (path.as_path(), source.clone())),
+                snapshot,
+                head_root,
+                install_root: Some(head.root.value().as_path()),
+                fallback_roots,
+            },
+            overlay,
         )
     })
 }
@@ -770,20 +899,33 @@ impl Context<'_> {
     /// `explicit` is a config file with its source; `None` discovers the
     /// config from the root.
     fn load(&self, explicit: Option<(&Path, Source)>) -> Result<Loaded, ResolveError> {
-        self.load_snapshot(explicit, AnalysisSnapshot::Current, None, None, Vec::new())
+        self.load_snapshot_with_overlay(
+            SnapshotLoad {
+                explicit,
+                snapshot: AnalysisSnapshot::Current,
+                head_root: None,
+                install_root: None,
+                fallback_roots: Vec::new(),
+            },
+            |_| {},
+        )
     }
 
     /// [`Self::load`] for the given revision. The base revision of
     /// `audit --base` skips the validation that needs a folder of the
     /// change, such as the module folder of the `deep-modules` preset.
-    fn load_snapshot(
+    fn load_snapshot_with_overlay(
         &self,
-        explicit: Option<(&Path, Source)>,
-        snapshot: AnalysisSnapshot,
-        head_root: Option<&Path>,
-        install_root: Option<&Path>,
-        fallback_roots: Vec<PathBuf>,
+        load: SnapshotLoad<'_>,
+        overlay: impl FnOnce(&mut FallowConfig),
     ) -> Result<Loaded, ResolveError> {
+        let SnapshotLoad {
+            explicit,
+            snapshot,
+            head_root,
+            install_root,
+            fallback_roots,
+        } = load;
         let cache_dir = self
             .inputs
             .cache_dir
@@ -800,7 +942,7 @@ impl Context<'_> {
         .with_cache_dir(cache_dir)
         .with_fallback_roots(fallback_roots);
         let ConfigFile {
-            config,
+            mut config,
             path,
             chain,
         } = load_snapshot_config(
@@ -821,6 +963,7 @@ impl Context<'_> {
             file: path.clone(),
             message: err.to_string(),
         })?;
+        overlay(&mut config);
         let config_file = match (explicit, path) {
             (Some((_, source)), Some(path)) => Sourced::new(Some(path), source, Scope::Global),
             (None, Some(path)) => Sourced::new(

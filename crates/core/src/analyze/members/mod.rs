@@ -43,6 +43,7 @@ mod typed_property;
 
 use ancestor_heritage::{AncestorHeritage, build_ancestor_heritage};
 use class_member_allowlist::ClassMemberAllowlist;
+pub use class_member_allowlist::removed_member_exemptions;
 use lifecycle::{
     is_angular_lifecycle_method, is_react_class_static_property, is_react_lifecycle_method,
     is_runtime_protocol_method, is_thenable_class_protocol_member,

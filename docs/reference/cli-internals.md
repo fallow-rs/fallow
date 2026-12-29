@@ -554,35 +554,50 @@ incomparable scopes. A valid empty diff passes.
     `duplication`. Audit also records the sorted file paths so that it can match
     moves between changed files.
 - Audit unused code outside the changed files: under `--gate new-only`, the
-  head and base dead-code passes keep every unused file and unused export.
-  They pass `ChangeScopeOwner::CallerKeepingUnusedCode`
+  head and base dead-code passes keep unused files, exports, types and members
+  for comparison. Types and members outside the diff require a comparison
+  under the base config before they can appear in the report. They pass
+  `ChangeScopeOwner::CallerKeepingUnusedCode`
   (`crates/engine/src/change_scope.rs`), so the change scope keeps these
   findings and the run still counts as change-scoped for a baseline. The CLI
   then calls `filter_results_by_changed_files_keeping_unused_code` in
-  `crates/engine/src/changed_files.rs`.
-  `audit_run::attribute` calls `scope_unchanged_unused_code`
-  (`crates/engine/src/audit/audit_run/scope.rs`): such a finding outside the changed
-  files stays only when the base snapshot does not report its key. The base
-  pass uses the head config, so a removed entry point is not visible there.
-  When the change touches the config file of the head run,
+  `crates/engine/src/changed_files.rs`. `audit_run::attribute` calls
+  `scope_unchanged_unused_code` (`crates/engine/src/audit/audit_run/scope.rs`):
+  such a finding outside the changed files stays only when the base snapshot
+  does not report its key, and for types and members only when
+  `own_config_unused_code` did not already report the file or parent export as
+  unused. The base pass uses the head config, so a removed entry point is not
+  visible there. When the change touches the config file of the head run,
   `base_own_config_unused_code` (`crates/cli/src/audit_dead_code.rs`) runs
-  one more syntactic dead-code pass with the config of the base commit and
-  stores its unused-code keys in `AuditKeySnapshot::own_config_unused_code`.
-  `own_config_unused_code_keys` (`crates/engine/src/audit/audit_run/own_config.rs`)
-  also adds each unused file or unused export of the base pass with the head
-  config that the base config ignores (`ignorePatterns`, `ignoreFindings`,
-  `ignoreExports`, or an override that turns the rule off), and each unused
-  export in a file that the base config reports as an unused file. The base
-  config cannot prove that such code was in use. `config_path_under_root`
-  canonicalizes the config path and the root, so a relative `-c` path or a
-  path through a symlink still starts the pass.
+  one more syntactic dead-code pass via `resolve_base_own_config_run`
+  (`crates/engine/src/resolved_run/resolve.rs`) and stores its unused-code
+  keys in `AuditKeySnapshot::own_config_unused_code`. That pass keeps the
+  base commit's reachability and file-exclusion settings (`entry`,
+  `ignorePatterns`, `ignoreWorkspaces`, plugins, workspaces) while overlaying
+  the head config's reporting options (`rules`, `overrides`, `ignoreFindings`,
+  `includeEntryExports`, per-workspace `includeEntryExports`, `effect`,
+  `ignoreDecorators`, `usedClassMembers`, `showCascade`,
+  `creditMergedNamespaces`), forcing `unused-file` and `unused-export` on and
+  neutralizing `ignoreExports`, `ignoreExportsUsedInFile`, and
+  `keepExportTags`. As a result, code that was already unused on the base
+  commit under the head reporting rules (and unreferenced parent exports whose
+  members were skipped) appears directly in `own_config_unused_code`, while
+  code newly exposed by a removed entry point stays absent. `own_config_unused_code_keys`
+  (`crates/engine/src/audit/audit_run/own_config.rs`) also adds each candidate
+  of the base pass under the head config in a file excluded by the base
+  config (`ignorePatterns` or `ignoreWorkspaces`) or reported as an unused
+  file, each candidate member whose parent export was unused on base, and
+  each candidate class member covered by a removed `usedClassMembers` rule
+  (for a removed scoped rule, findings lack class ancestry, so a matching
+  name stays inherited). The base config cannot prove that such code was in
+  use. `config_path_under_root` canonicalizes the config path and the root,
+  so a relative `-c` path or a path through a symlink still starts the pass.
   `forget_unused_code_used_under_own_config` then removes each head key that
   this set lacks from the base keys. The set is `None` when the base config
-  does not load or turns `unused-files` or `unused-exports` off, so a rule
-  that the change turns on does not gate old findings. The programmatic
-  backend gives the same verdict: its audit sections use the same change
-  scope owner, and its base pass runs the same second pass with the base
-  config (`crates/engine/src/programmatic/runtime/audit_own_config.rs`).
+  does not load or the pass fails. The programmatic backend gives the same
+  verdict: its audit sections use the same change scope owner, and its base
+  pass runs the same second pass through `resolve_base_own_config_run`
+  (`crates/engine/src/programmatic/runtime/audit_own_config.rs`).
 - Audit test-file complexity: under every gate, unless the test-file gate is
   on, `audit_run::attribute` calls
   `exempt_test_file_gates` (`crates/engine/src/audit/audit_complexity.rs`) before the

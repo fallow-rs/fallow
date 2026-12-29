@@ -850,21 +850,6 @@ impl AuditSide<'_> {
     }
 }
 
-fn run_audit_subanalyses(
-    options: &AuditOptions,
-    analysis: &AnalysisOptions,
-    files: AuditFiles<'_>,
-) -> ProgrammaticResult<AuditSubanalyses> {
-    let resolved = audit_section_context(analysis)?;
-    let run = resolve_audit_run(options, analysis)?;
-    run_audit_subanalyses_in_context(
-        options,
-        analysis,
-        &resolved,
-        AuditPass::new(options, &run, files, false),
-    )
-}
-
 fn run_audit_subanalyses_in_context(
     options: &AuditOptions,
     analysis: &AnalysisOptions,

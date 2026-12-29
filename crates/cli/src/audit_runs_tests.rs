@@ -111,7 +111,9 @@ fn the_own_config_side_runs_with_the_head_dead_code_mode() {
     );
     let head_run = audit_head(&head, &[]);
 
-    let run = own_config_run(&head_run, &base, true).expect("the own-config pass runs");
+    let run = own_config_run(&head_run, &base, true)
+        .expect("the own-config pass runs")
+        .run;
 
     assert_eq!(
         run.config_file().value().as_deref(),
@@ -130,7 +132,9 @@ fn the_own_config_side_keeps_its_caches_in_the_worktree() {
     let head_run = audit_head(&head, &[("FALLOW_CACHE_DIR", shared_text)]);
     assert_eq!(head_run.settings().cache_dir.value(), &shared);
 
-    let run = own_config_run(&head_run, &base, false).expect("the own-config pass runs");
+    let run = own_config_run(&head_run, &base, false)
+        .expect("the own-config pass runs")
+        .run;
 
     assert_eq!(
         run.settings().cache_dir.value(),

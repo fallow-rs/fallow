@@ -9,8 +9,8 @@ use fallow_config::{
     AnalysisSnapshot, CommandKind, EnvSnapshot, PlannedAnalysis, RunInputs, SelectionInput, Surface,
 };
 use fallow_engine::resolved_run::{
-    BaseConfig, BaseSide, ResolveError, ResolvedRun, Runnable,
-    resolve_base_run_with_head_decisions, resolve_run,
+    BaseConfig, BaseSide, OwnConfigBaseRun, ResolveError, ResolvedRun, Runnable,
+    resolve_base_own_config_run, resolve_base_run_with_head_decisions, resolve_run,
 };
 use fallow_types::sourced::{Given, Origin};
 use rustc_hash::FxHashSet;
@@ -202,9 +202,9 @@ pub(super) fn own_config_run(
     head: &ResolvedRun,
     base_root: &Path,
     no_cache: bool,
-) -> Option<ResolvedRun> {
+) -> Option<OwnConfigBaseRun> {
     let side = worktree_side(base_root, "--base", BaseConfig::BaseCopy, no_cache);
-    resolve_base_run_with_head_decisions(head, side).ok()
+    resolve_base_own_config_run(head, side, true).ok()
 }
 
 /// The side of a worktree at `root`. Without `no_cache`, the side keeps its

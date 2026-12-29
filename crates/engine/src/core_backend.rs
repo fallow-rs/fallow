@@ -36,6 +36,7 @@ pub use fallow_core::plugins::types_package_target;
 
 // Discovery vocabulary owned by the surviving core walk, re-exported so the
 // engine boundary keeps one definition per constant.
+pub use fallow_core::analyze::removed_member_exemptions;
 pub use fallow_core::analyze::runtime_cycles;
 pub use fallow_core::analyze::{EnumMemberTarget, enum_member_readers};
 pub use fallow_core::discover::ALLOWED_HIDDEN_DIRS;

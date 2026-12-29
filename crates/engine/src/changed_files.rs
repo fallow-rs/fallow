@@ -991,16 +991,28 @@ pub fn filter_results_by_changed_files_keeping_unused_code(
     });
 }
 
-/// Run `filter` over `results`, but keep every unused file and unused export.
+/// Preserve unused declarations for comparison under the base config.
 pub(crate) fn keeping_unused_code(
     results: &mut AnalysisResults,
     filter: impl FnOnce(&mut AnalysisResults),
 ) {
-    let unused_files = std::mem::take(&mut results.unused_files);
-    let unused_exports = std::mem::take(&mut results.unused_exports);
-    filter(results);
-    results.unused_files = unused_files;
-    results.unused_exports = unused_exports;
+    macro_rules! preserve {
+        ($($field:ident),+) => {{
+            $(let $field = std::mem::take(&mut results.$field);)+
+            filter(results);
+            $(results.$field = $field;)+
+        }};
+    }
+    preserve!(
+        unused_files,
+        unused_exports,
+        unused_types,
+        unused_enum_members,
+        unused_class_members,
+        unused_protected_class_members,
+        unused_namespace_members,
+        unused_store_members
+    );
 }
 
 /// Path membership for one resolved result scope. Implementations own path

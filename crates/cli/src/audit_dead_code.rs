@@ -144,8 +144,8 @@ pub(super) fn run_audit_check_and_duplication<'a>(
 /// Run dead code analysis for the audit pipeline.
 /// Without `changed_files`, results are left unfiltered rather than filtered
 /// against an empty set, which would drop every finding. A base pass, and a
-/// head pass under `--gate new-only`, keep every unused file and unused export
-/// (see [`scope_audit_dead_code`]).
+/// head pass under `--gate new-only`, keep unused files, exports, types and
+/// members (see [`scope_audit_dead_code`]).
 fn run_audit_check<'a>(
     opts: &'a AuditOptions<'a>,
     type_aware: AuditTypeAwareOptions<'a>,
@@ -277,7 +277,7 @@ fn scope_audit_check_result(
 
 /// Scope the dead-code findings of one audit side to `changed_files`.
 ///
-/// With `keep_unused_code`, every unused file and unused export stays, also
+/// With `keep_unused_code`, unused files, exports, types and members stay
 /// outside `changed_files`. The attribution then keeps such a finding only
 /// when the base does not report it, because the change made that code unused.
 /// A `--scope` path still bounds these findings, and the `--walkthrough-file`
@@ -314,6 +314,22 @@ pub(super) fn scope_audit_dead_code(
     results
         .unused_exports
         .retain(|finding| in_report(&finding.export.path));
+    results.unused_types.retain(|f| in_report(&f.export.path));
+    results
+        .unused_enum_members
+        .retain(|f| in_report(&f.member.path));
+    results
+        .unused_class_members
+        .retain(|f| in_report(&f.member.path));
+    results
+        .unused_protected_class_members
+        .retain(|f| in_report(&f.member.path));
+    results
+        .unused_namespace_members
+        .retain(|f| in_report(&f.member.path));
+    results
+        .unused_store_members
+        .retain(|f| in_report(&f.member.path));
 }
 
 pub(super) struct BaseOwnConfigInput<'a> {
@@ -330,17 +346,16 @@ pub(super) struct BaseOwnConfigInput<'a> {
     pub(super) base_check: Option<&'a CheckResult>,
 }
 
-/// The keys of the unused files and unused exports of the base under the
+/// The keys of unused files and declarations of the base under the
 /// config of the base commit (see
 /// `fallow_engine::audit::audit_run::AuditKeySnapshot::own_config_unused_code`).
 ///
 /// This second dead-code pass runs only when the change touched the config
 /// file of the head run, with the dead-code production mode of the head run.
 /// It returns `None` when the change did not touch it, when the base config
-/// does not resolve, and when the base config turns the `unused-files` or
-/// `unused-export` rule off. Then the base pass with the head config is the
-/// only evidence. A finding of that pass in code that the
-/// base config ignores also counts as unused under the base config (see
+/// does not resolve or when the pass fails. Then the base pass with the head
+/// config is the only evidence. A finding of that pass in code that the base
+/// config ignores also counts as unused under the base config (see
 /// `fallow_engine::audit::audit_run::own_config_unused_code_keys`).
 pub(super) fn base_own_config_unused_code(
     input: &BaseOwnConfigInput<'_>,
@@ -374,8 +389,8 @@ pub(super) fn base_own_config_unused_code(
     }
     // With `--config`, the base config is the base version of that file. A
     // file that the change added has no base version, so discovery decides.
-    let run = runs::own_config_run(head, base_root, opts.flags.contains(AuditFlags::NO_CACHE))?;
-    let base_config_path = run.config_file().value().clone();
+    let own = runs::own_config_run(head, base_root, opts.flags.contains(AuditFlags::NO_CACHE))?;
+    let base_config_path = own.run.config_file().value().clone();
     let own_opts = base_run.options(opts, base_root, &base_config_path, base_cache_dir);
     // A syntactic pass reports at least the unused code of a type-aware pass,
     // so it can only make fewer head findings look introduced.
@@ -384,7 +399,7 @@ pub(super) fn base_own_config_unused_code(
         ..AuditTypeAwareOptions::default()
     };
     let pass = CheckPass {
-        run: &run,
+        run: &own.run,
         changed_since: None,
         changed_files: Some(focus),
         retain_modules_for_health: false,
@@ -394,17 +409,13 @@ pub(super) fn base_own_config_unused_code(
         delta_duplication: None,
     };
     let check = run_audit_check(&own_opts, syntactic, pass).ok()??;
-    let rules = &check.config.rules;
-    if rules.unused_files == fallow_config::Severity::Off
-        || rules.unused_exports == fallow_config::Severity::Off
-    {
-        return None;
-    }
     Some(
         fallow_engine::audit::audit_run::own_config_unused_code_keys(
             &check.results,
             &check.config,
             &base_check.results,
+            &own.base_used_class_members,
+            &base_check.config.used_class_members,
             &check.config.root,
         ),
     )
