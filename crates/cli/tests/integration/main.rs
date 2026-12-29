@@ -239,6 +239,7 @@ mod line_free_baseline_tests;
 mod list_affected_tests_tests;
 mod list_entry_weight_base_tests;
 mod list_tests;
+mod list_workflow_paths_tests;
 mod logging_tests;
 mod low_signal_test_tests;
 mod migrate_bridge_baseline_tests;

@@ -13694,7 +13694,7 @@
           "path": "project info",
           "aliases": [],
           "help_group": null,
-          "about": "List discovered entry points, files, plugins, startup import weight, and the tests that a diff affects",
+          "about": "List discovered entry points, files, plugins, startup import weight, the tests that a diff affects, and gaps in workflow path filters",
           "long_about": null,
           "hidden": false,
           "usage": "fallow project info [OPTIONS] [PATH]",
@@ -13867,6 +13867,34 @@
               "help_heading": "Sections",
               "required": false,
               "conflicts_with": [],
+              "negates": null,
+              "negated_by": null
+            },
+            {
+              "id": "workflow_paths",
+              "long": "--workflow-paths",
+              "short": null,
+              "aliases": [],
+              "value_name": null,
+              "value_names": [],
+              "value_optional": false,
+              "action": "set-true",
+              "takes_value": false,
+              "multiple": false,
+              "possible_values": [],
+              "default": null,
+              "env": null,
+              "help": "List the files that a GitHub Actions `paths` filter misses although the code that it selects imports them at runtime",
+              "long_help": "List the files that a GitHub Actions `paths` filter misses although the code that it selects imports them at runtime.\n\nFor the events of the filter, a change of only such a file does not start the workflow. The check is advisory and never changes the exit code. Fallow reads the `paths` and `paths-ignore` filters of `push`, `pull_request` and `pull_request_target` in `.github/workflows`. It reports a filter that selects most of the files that its code imports from outside the matching pattern, and misses some. A filter that misses at least as many as it selects is narrow on purpose, and only the JSON output names it. Type-only imports do not count. Imports from tests, stories, tool configs and files in a `scripts` directory do not count. The project root must be the root of the git repository. To accept a filter, put `# fallow-ignore-next-line workflow-path-gap` on the line before its `paths` key.",
+              "hidden": false,
+              "hidden_in_short_help": false,
+              "global": false,
+              "help_heading": "Sections",
+              "required": false,
+              "conflicts_with": [
+                "--affected-tests",
+                "PATH"
+              ],
               "negates": null,
               "negated_by": null
             }

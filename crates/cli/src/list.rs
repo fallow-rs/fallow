@@ -13,6 +13,8 @@ use fallow_output::{WorkspaceInfo, display_text};
 mod affected_tests;
 #[path = "list_entry_weight_base.rs"]
 mod entry_weight_base;
+#[path = "list_workflow_paths.rs"]
+mod workflow_paths;
 
 fallow_types::flag_set! {
     /// Flags for [`ListOptions`].
@@ -24,6 +26,8 @@ fallow_types::flag_set! {
         WORKSPACES,
         /// Show the startup import weight of each runtime entry point.
         ENTRY_WEIGHT,
+        /// Check the path filters of the GitHub Actions workflows.
+        WORKFLOW_PATHS,
     }
 }
 
@@ -73,6 +77,7 @@ struct ListData {
     entry_weight: Option<fallow_output::EntryWeightListing>,
     workspace_data: Option<WorkspaceData>,
     affected_tests: Option<fallow_engine::affected_tests::AffectedTests>,
+    workflow_paths: Option<fallow_output::WorkflowPathsListing>,
 }
 
 pub fn run_list(opts: &ListOptions<'_>) -> ExitCode {
@@ -118,6 +123,7 @@ pub fn run_list(opts: &ListOptions<'_>) -> ExitCode {
             boundary_data: data.boundary_data.as_ref(),
             entry_weight: data.entry_weight.as_ref(),
             affected_tests: data.affected_tests.as_ref(),
+            workflow_paths: data.workflow_paths.as_ref(),
             workspace_data: data.workspace_data.as_ref(),
         })
         .map_or_else(|code| code, |()| gate_exit(gate_failed)),
@@ -131,6 +137,7 @@ pub fn run_list(opts: &ListOptions<'_>) -> ExitCode {
                 boundary_data: data.boundary_data.as_ref(),
                 entry_weight: data.entry_weight.as_ref(),
                 affected_tests: data.affected_tests.as_ref(),
+                workflow_paths: data.workflow_paths.as_ref(),
                 workspace_data: data.workspace_data.as_ref(),
             });
             gate_exit(gate_failed)
@@ -255,6 +262,7 @@ fn benchmark_list_data_json(opts: &ListOptions<'_>) -> Result<(ListData, usize),
         boundary_data: data.boundary_data.as_ref(),
         entry_weight: data.entry_weight.as_ref(),
         affected_tests: data.affected_tests.as_ref(),
+        workflow_paths: data.workflow_paths.as_ref(),
         workspace_data: data.workspace_data.as_ref(),
     })
     .map_err(|err| {
@@ -281,6 +289,7 @@ fn collect_list_data(
         || show_all;
     let need_files = needs_file_discovery(opts.flags, show_all)
         || opts.flags.contains(ListFlags::ENTRY_WEIGHT)
+        || opts.flags.contains(ListFlags::WORKFLOW_PATHS)
         || opts.affected_tests.is_some();
     // The workspace listing opens the session for its source walk too: the
     // walk records `skipped-source-dotdir` and the other walk diagnostics,
@@ -335,6 +344,13 @@ fn collect_list_data(
         (Some(args), Some(session)) => Some(affected_tests::collect(opts, session, &args)?),
         _ => None,
     };
+    let workflow_paths = match (
+        opts.flags.contains(ListFlags::WORKFLOW_PATHS),
+        session.as_ref(),
+    ) {
+        (true, Some(session)) => Some(workflow_paths::collect(opts, session)?),
+        _ => None,
+    };
     let entry_points = if opts.flags.contains(ListFlags::ENTRY_POINTS) || show_all {
         all_entry_points.map(|entries| scoped_entry_points(entries, opts.scope.as_deref()))
     } else {
@@ -367,6 +383,7 @@ fn collect_list_data(
         entry_weight,
         workspace_data,
         affected_tests,
+        workflow_paths,
     })
 }
 
@@ -491,6 +508,7 @@ const fn should_show_all(opts: &ListOptions<'_>) -> bool {
         && !opts.flags.contains(ListFlags::BOUNDARIES)
         && !opts.flags.contains(ListFlags::WORKSPACES)
         && !opts.flags.contains(ListFlags::ENTRY_WEIGHT)
+        && !opts.flags.contains(ListFlags::WORKFLOW_PATHS)
         && opts.affected_tests.is_none()
 }
 
@@ -545,6 +563,7 @@ struct ListJsonInput<'a> {
     boundary_data: Option<&'a BoundaryData>,
     entry_weight: Option<&'a fallow_output::EntryWeightListing>,
     affected_tests: Option<&'a fallow_engine::affected_tests::AffectedTests>,
+    workflow_paths: Option<&'a fallow_output::WorkflowPathsListing>,
     workspace_data: Option<&'a WorkspaceData>,
 }
 
@@ -726,6 +745,7 @@ fn build_list_json_output_input(
         affected_tests: input
             .affected_tests
             .map(|affected| affected.listing.clone()),
+        workflow_paths: input.workflow_paths.cloned(),
         workspaces: input
             .workspace_data
             .map(|workspaces| workspace_data_to_output(opts.root, workspaces)),
@@ -773,6 +793,7 @@ struct ListHumanInput<'a> {
     boundary_data: Option<&'a BoundaryData>,
     entry_weight: Option<&'a fallow_output::EntryWeightListing>,
     affected_tests: Option<&'a fallow_engine::affected_tests::AffectedTests>,
+    workflow_paths: Option<&'a fallow_output::WorkflowPathsListing>,
     workspace_data: Option<&'a WorkspaceData>,
 }
 
@@ -825,6 +846,10 @@ fn print_list_human(input: &ListHumanInput<'_>) {
 
     if let Some(affected) = input.affected_tests {
         affected_tests::print_human(affected);
+    }
+
+    if let Some(listing) = input.workflow_paths {
+        workflow_paths::print_human(listing);
     }
 
     if let Some(ws) = workspace_data {

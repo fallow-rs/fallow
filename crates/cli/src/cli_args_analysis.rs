@@ -301,6 +301,25 @@ pub struct ListArgs {
     #[arg(long, help_heading = "Sections", requires = "affected_tests")]
     pub committed_only: bool,
 
+    /// List the files that a GitHub Actions `paths` filter misses although
+    /// the code that it selects imports them at runtime.
+    ///
+    /// For the events of the filter, a change of only such a file does not
+    /// start the workflow. The check is advisory and never changes the exit
+    /// code. Fallow reads the `paths` and
+    /// `paths-ignore` filters of `push`, `pull_request` and
+    /// `pull_request_target` in `.github/workflows`. It reports a filter that
+    /// selects most of the files that its code imports from outside the
+    /// matching pattern, and misses some. A filter that misses at least as
+    /// many as it selects is narrow on purpose, and only the JSON output
+    /// names it. Type-only imports do not count. Imports from tests, stories,
+    /// tool configs and files in a `scripts` directory do not count. The
+    /// project root must be the root of the git repository.
+    /// To accept a filter, put `# fallow-ignore-next-line workflow-path-gap`
+    /// on the line before its `paths` key.
+    #[arg(long, help_heading = "Sections", conflicts_with_all = ["affected_tests", "path"])]
+    pub workflow_paths: bool,
+
     /// Limit listed files, entry points, and entry weights to this file or
     /// directory (default: whole project). Fallow still builds the full
     /// project graph.

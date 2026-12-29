@@ -258,7 +258,7 @@ impl ModuleGraph {
     /// Whether `name` resolves in the type namespace of `target` and not in
     /// its value namespace. A name that does not resolve at all does not: the
     /// export can come from code that the graph cannot read.
-    fn names_only_a_type(&self, target: FileId, name: &str) -> bool {
+    pub(super) fn names_only_a_type(&self, target: FileId, name: &str) -> bool {
         matches!(
             self.resolve_export(target, name, ExportNamespace::Value),
             EffectiveExportResolution::Missing

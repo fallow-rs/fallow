@@ -201,6 +201,19 @@ fn workflow_files(root: &Path) -> Vec<String> {
     files
 }
 
+/// The path and the content of each GitHub Actions workflow file of the
+/// project, sorted by name. The paths are relative to the project root. The
+/// content is `None` when the file is not readable UTF-8 text.
+pub fn read_workflow_files(root: &Path) -> Vec<(String, Option<String>)> {
+    workflow_files(root)
+        .into_iter()
+        .map(|file| {
+            let content = crate::discover::project_read::read_project_file(root, &root.join(&file));
+            (file, content)
+        })
+        .collect()
+}
+
 /// A `-c` value with a quote or a pipe is inline code (a jq filter, a
 /// `python -c` program), not a config path.
 fn is_inline_code(config_arg: &str) -> bool {

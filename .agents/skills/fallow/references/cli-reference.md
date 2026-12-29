@@ -91,7 +91,7 @@ Every fallow command with its purpose and key flags. The table is regenerated fr
 | `config cache` | Inspect, prune or clear reusable audit base snapshots |  |
 | `config baselines` | `config baselines prune --only-analyses dead-code` removes fixed findings from the dead-code baseline and adds no entries | `prune --check`, `prune --only-analyses dead-code`, `prune --dead-code-baseline`, `prune --health-baseline`, `prune --duplication-baseline`, `prune --production`, `prune --include-entry-exports` |
 | `project` | Inspect project files, workspaces, boundaries, suppressions and impact |  |
-| `project info` | Inspect project structure | `--files`, `--entry-points`, `--plugins`, `--entry-weight`, `--affected-tests`, `--committed-only` |
+| `project info` | Inspect project structure | `--files`, `--entry-points`, `--plugins`, `--entry-weight`, `--affected-tests`, `--committed-only`, `--workflow-paths` |
 | `project boundaries` | Inspect boundary zones and rules | (no flags) |
 | `project workspaces` | Inspect monorepo workspaces + discovery diagnostics | (no flags) |
 | `project suppressions` | List active fallow-ignore suppression markers (read-only inventory) | `--file` |

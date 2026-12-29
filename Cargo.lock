@@ -1366,6 +1366,7 @@ dependencies = [
  "percent-encoding",
  "proptest",
  "rayon",
+ "regex",
  "rustc-hash",
  "rustix",
  "rustls",

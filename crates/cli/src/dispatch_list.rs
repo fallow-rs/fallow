@@ -21,6 +21,7 @@ pub(super) fn dispatch_list_command(command: &Command, dispatch: &DispatchContex
                 ENTRY_WEIGHT: args.entry_weight,
                 AFFECTED_TESTS: args.affected_tests,
                 COMMITTED_ONLY: args.committed_only,
+                WORKFLOW_PATHS: args.workflow_paths,
             }),
             &args.path,
         ),
@@ -48,6 +49,7 @@ fallow_types::flag_set! {
         ENTRY_WEIGHT,
         AFFECTED_TESTS,
         COMMITTED_ONLY,
+        WORKFLOW_PATHS,
     }
 }
 
@@ -116,6 +118,7 @@ fn dispatch_list(dispatch: &DispatchContext<'_>, args: &ListDispatchArgs) -> Exi
             BOUNDARIES: args.flags.contains(ListDispatchArgsFlags::BOUNDARIES),
             WORKSPACES: args.flags.contains(ListDispatchArgsFlags::WORKSPACES),
             ENTRY_WEIGHT: args.flags.contains(ListDispatchArgsFlags::ENTRY_WEIGHT),
+            WORKFLOW_PATHS: args.flags.contains(ListDispatchArgsFlags::WORKFLOW_PATHS),
         }),
         entry_weight_gate,
         entry_weight_base,

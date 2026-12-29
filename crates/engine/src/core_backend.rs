@@ -40,6 +40,8 @@ pub use fallow_core::discover::ALLOWED_HIDDEN_DIRS;
 pub use fallow_core::discover::PRODUCTION_EXCLUDE_PATTERNS;
 pub use fallow_core::discover::SOURCE_EXTENSIONS;
 pub use fallow_core::test_side::TestSideMatcher;
+pub use fallow_core::workflow_paths::read_workflow_files;
+pub use fallow_core::workflow_paths::runtime_imports;
 
 pub use fallow_core::ProgressReporter;
 pub use fallow_core::discover::ListingScope;

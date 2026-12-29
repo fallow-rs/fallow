@@ -41,6 +41,11 @@ pub struct ListOutput<Boundaries, Diagnostic> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "crate::AffectedTestsListing"))]
     pub affected_tests: Option<crate::AffectedTestsListing>,
+    /// The runtime imports that a GitHub Actions path filter misses; present
+    /// for `--workflow-paths`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "crate::WorkflowPathsListing"))]
+    pub workflow_paths: Option<crate::WorkflowPathsListing>,
     /// Number of workspace packages in the default report.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "usize"))]
