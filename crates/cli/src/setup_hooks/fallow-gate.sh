@@ -928,9 +928,9 @@ fi
 
 # Every git call of the gate disables the pager, lazy promisor fetches,
 # protocol helpers, bare repository auto-discovery, hooks, and core.fsmonitor.
-# It runs git under LC_ALL=C so config key matching covers non-UTF-8 names.
+# Do not set LC_ALL here because gate_git runs in subshells (issue #6949).
 gate_git() {
-  GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none LC_ALL=C \
+  GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none \
     git --no-pager -c safe.bareRepository=explicit -c core.fsmonitor=false \
     -c core.hooksPath=/dev/null "$@"
 }
@@ -4952,27 +4952,29 @@ GATE_INDEX_NOTE="fallow-gate: the audit read the staged content, which differs f
 # git diff runs clean and process filters from .gitattributes,
 # .git/info/attributes, and core.attributesFile, and refreshes the index (which
 # can fire post-index-change hooks, including config-defined hook.<name>.command
-# hooks on Git 2.54+). This function lists every configured filter.* driver key
-# and hook.*.command key first and overrides each with an empty value or false
-# through --config-env before git diff runs. It also disables external diff
-# drivers, textconv, and diff.relative. Because clean filters do not run, a
-# stat-dirty file whose filter changes content (such as Git LFS) counts as
-# differing and triggers the staged audit. When the config exceeds 256 unique
-# keys or 512 total entries, this function skips git diff and returns 0 so a
+# hooks on Git 2.54+). This function lists config keys with `git config -z
+# --list --name-only` (avoiding locale-sensitive regex matching on non-UTF-8
+# driver names) and overrides every filter.* driver key and hook.*.command key
+# with an empty value or false through --config-env before git diff runs. It
+# also disables external diff drivers, textconv, and diff.relative. Because
+# clean filters do not run, a stat-dirty file whose filter changes content
+# (such as Git LFS) counts as differing and triggers the staged audit. When the
+# config exceeds 4096 total entries, 512 matching filter/hook entries, or 256
+# unique filter/hook keys, this function skips git diff and returns 0 so a
 # plain commit audits the staged content.
 gate_index_differs() {
   local dir="${1:-.}" status=0
   (
     unset GIT_CONFIG
     cfg_rc=0
-    gate_git --no-optional-locks -C "$dir" config -z --name-only \
-      --get-regexp '^(filter\..*\.(clean|process|smudge|required)|hook\..*\.command)$' \
+    gate_git --no-optional-locks -C "$dir" config -z --list --name-only \
       2>/dev/null || cfg_rc=$?
-    if [ "$cfg_rc" -le 1 ]; then
+    if [ "$cfg_rc" -eq 0 ]; then
       printf 'OK\0' || true
     fi
   ) | (
-    key="" prev="" ok=0 added=0 total=0 max_keys=256 max_total=512
+    key="" prev="" ok=0 cfg_entries=0 matched=0 added=0
+    max_entries=4096 max_matched=512 max_keys=256
     seen_keys=()
     override_args=()
     while IFS= read -r -d '' key; do
@@ -4980,8 +4982,16 @@ gate_index_differs() {
         ok=1
         break
       fi
-      total=$((total + 1))
-      if [ "$total" -gt "$max_total" ]; then
+      cfg_entries=$((cfg_entries + 1))
+      if [ "$cfg_entries" -gt "$max_entries" ]; then
+        exit 1
+      fi
+      case "$key" in
+        filter.*.clean | filter.*.process | filter.*.smudge | filter.*.required | hook.*.command) ;;
+        *) continue ;;
+      esac
+      matched=$((matched + 1))
+      if [ "$matched" -gt "$max_matched" ]; then
         exit 1
       fi
       for prev in ${seen_keys[@]+"${seen_keys[@]}"}; do
