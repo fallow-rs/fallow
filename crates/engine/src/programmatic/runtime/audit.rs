@@ -379,7 +379,7 @@ impl<'a> AuditHost for ReportHost<'a> {
                 value: root.to_path_buf(),
                 origin: fallow_types::sourced::Origin::ApiOption("audit.base"),
             },
-            crate::resolved_run::BaseConfig::Head,
+            crate::resolved_run::BaseConfig::HeadOnly,
             None,
         )
     }
@@ -463,7 +463,6 @@ impl<'a> AuditHost for ReportHost<'a> {
             own_config::base_own_config_unused_code(&own_config::BaseOwnConfigInput {
                 options: self.options,
                 base_analysis: &base_analysis,
-                head_root,
                 head_run: self.run,
                 base_root,
                 focus,

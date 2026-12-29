@@ -182,6 +182,11 @@ pub enum BaseConfig {
     /// The config file of the head run. A head run without a config file
     /// gives discovery from the base root.
     Head,
+    /// The config of the head run. When the head run has no config file, the
+    /// base side has none either, also when the base has a config file that
+    /// the change deleted. An audit uses it, so that both sides run the same
+    /// checks.
+    HeadOnly,
     /// The base copy of the config file. An explicit config file under the
     /// head root gives the file at the same path under the base root. A file
     /// that the base does not have, and a discovered head config, give
@@ -267,12 +272,12 @@ fn resolve_base_side(
         snapshot,
     } = base;
     let file = base_config_file(head, &root.value, config);
+    let from_head = matches!(config, BaseConfig::Head | BaseConfig::HeadOnly);
     // A base side that loads the head config file reads its rule packs from
     // the head root, so both sides evaluate the same policy rules even when
     // the change renames or adds a rule pack file.
-    let head_root =
-        (matches!(config, BaseConfig::Head) && file.is_some()).then(|| head.root.value().as_path());
-    let fallback_roots = if matches!(config, BaseConfig::Head) {
+    let head_root = (from_head && file.is_some()).then(|| head.root.value().as_path());
+    let fallback_roots = if from_head {
         Vec::new()
     } else {
         vec![head.root.value().clone()]
@@ -291,6 +296,12 @@ fn resolve_base_side(
     }
     inputs.quiet = true;
     resolve_with(&inputs, rule_pack_root, |ctx, _| {
+        if matches!(config, BaseConfig::HeadOnly) && file.is_none() {
+            return Ok(Loaded {
+                snapshot,
+                ..ctx.decide(head.file.clone(), head.config_file.clone(), false)?
+            });
+        }
         ctx.load_snapshot(
             file.as_ref()
                 .map(|(path, source)| (path.as_path(), source.clone())),
@@ -406,8 +417,8 @@ fn base_config_file(
     let source = head.config_file.source();
     let explicit = matches!(source, Source::Given { .. });
     match rule {
-        BaseConfig::Head if explicit => Some((path.clone(), source.clone())),
-        BaseConfig::Head => Some((
+        BaseConfig::Head | BaseConfig::HeadOnly if explicit => Some((path.clone(), source.clone())),
+        BaseConfig::Head | BaseConfig::HeadOnly => Some((
             path.clone(),
             Source::Derived {
                 from: "head-config",

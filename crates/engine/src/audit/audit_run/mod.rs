@@ -70,7 +70,9 @@ use snapshot::{
     split_facts_keys, type_aware_attribution_degrade_reason, type_aware_degrade_warning,
 };
 
-use crate::audit::audit_keys::AuditComparison;
+use crate::audit::audit_keys::{
+    AuditComparison, append_compared_findings, clone_compared_findings,
+};
 use fallow_output::audit_output::{AuditAttribution, AuditSummary, AuditVerdict};
 
 /// The dead-code analysis of one audit side, as the audit reads it.
@@ -111,6 +113,19 @@ pub struct DeadCodeView<'a> {
     /// The match and eager closure of each `--critical-entry` selector, when
     /// the surface computed them (see [`AuditKeySnapshot::critical_entries`]).
     pub critical_entries: Option<&'a crate::critical_entries::CriticalEntrySide>,
+}
+
+impl DeadCodeView<'_> {
+    /// The hidden findings and then the results, in the order that gives equal
+    /// findings the same occurrence numbers as the comparison.
+    fn with_hidden(&self) -> std::borrow::Cow<'_, AnalysisResults> {
+        let Some(hidden) = self.hidden else {
+            return std::borrow::Cow::Borrowed(self.results);
+        };
+        let mut all = clone_compared_findings(hidden);
+        append_compared_findings(&mut all, &mut clone_compared_findings(self.results));
+        std::borrow::Cow::Owned(all)
+    }
 }
 
 /// The duplication analysis of one audit side, as the audit reads it.
@@ -1238,7 +1253,7 @@ fn narrow_head_findings<A: AuditAnalyses>(
         ignored,
     );
     let on_added_line = |path: &str, line: u32| {
-        run_change.any_diff(|diff| {
+        run_change.full_diff().is_some_and(|diff| {
             diff.key_for(&dead_code_root.join(path), run_change.root)
                 .is_some_and(|key| diff.line_is_added(&key, u64::from(line)))
         })

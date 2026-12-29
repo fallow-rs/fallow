@@ -1,7 +1,7 @@
 //! Attribution of `fallow_engine::programmatic::run_audit`, the audit behind the MCP typed
 //! route. It must agree with `fallow audit`: a finding that moved with a
-//! renamed file is inherited, and dependency findings are in scope only when
-//! their manifest changed.
+//! renamed file is inherited, and an old dependency finding is in scope only
+//! when its manifest changed.
 
 #![expect(
     clippy::unwrap_used,

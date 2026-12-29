@@ -333,9 +333,9 @@ pub(super) struct BaseOwnConfigInput<'a> {
 /// commit (see
 /// `fallow_engine::audit::audit_run::AuditKeySnapshot::own_config_unused_code`).
 ///
-/// This second dead-code pass runs only when the change touched a config file
-/// of the head run, with the dead-code production mode of the head run.
-/// It returns `None` when the change did not touch it, and when the base
+/// This second dead-code pass runs only when the base commit has another
+/// config than the head run, with the dead-code production mode of the head
+/// run. It returns `None` when the configs are equal, and when the base
 /// config does not resolve. Then the base pass with the head config is the
 /// only evidence. A finding of that pass in code that the base config ignores
 /// also counts as unused under the base config (see
@@ -352,13 +352,13 @@ pub(super) fn base_own_config_unused_code(
         focus,
         base_check,
     } = *input;
-    let (focus, base_check) = (focus?, base_check?);
-    if !fallow_engine::audit::audit_run::change_touches_config(head, opts.root, base_root, focus) {
-        return None;
-    }
+    let base_check = base_check?;
     // With `--config`, the base config is the base version of that file. A
     // file that the change added has no base version, so discovery decides.
     let run = runs::own_config_run(head, base_root, opts.flags.contains(AuditFlags::NO_CACHE))?;
+    if !fallow_engine::audit::audit_run::change_touches_config(head, &run, base_root, focus) {
+        return None;
+    }
     let base_config_path = run.config_file().value().clone();
     let own_opts = base_run.options(opts, base_root, &base_config_path, base_cache_dir);
     // A syntactic pass reports at least the unused code of a type-aware pass,
@@ -370,7 +370,7 @@ pub(super) fn base_own_config_unused_code(
     let pass = CheckPass {
         run: &run,
         changed_since: None,
-        changed_files: Some(focus),
+        changed_files: focus,
         retain_modules_for_health: false,
         public_api_signatures: false,
         snapshot: fallow_config::AnalysisSnapshot::Base,

@@ -23,6 +23,7 @@ pub(super) fn report_unused_code_as(base: &mut FallowConfig, head: &FallowConfig
     base.test_only_exports = head.test_only_exports;
     base.include_entry_exports = head.include_entry_exports;
     report_workspaces_as(&mut base.workspaces, head.workspaces.as_ref());
+    base.rules.clone_from(&head.rules);
     base.overrides.clear();
     report_unused_code(&mut base.rules);
 }
@@ -66,6 +67,8 @@ const fn report_unused_code(rules: &mut RulesConfig) {
     rules.unused_dependencies = Severity::Warn;
     rules.unused_dev_dependencies = Severity::Warn;
     rules.unused_optional_dependencies = Severity::Warn;
+    rules.unused_package_imports = Severity::Warn;
+    rules.stale_suppressions = Severity::Warn;
     rules.test_only_files = Severity::Warn;
     rules.test_only_exports = Severity::Warn;
     rules.test_only_dependencies = Severity::Warn;

@@ -1912,8 +1912,8 @@ const MOVABLE_KINDS: [&str; 2] = ["unused_exports", "unused_types"];
 /// finding with the same identity exists at the base commit.
 ///
 /// - In scope: a key with a path in a changed file. A dependency finding has
-///   its manifest as its path, so it is in scope only when the manifest
-///   changed. A key over several files (a clone group) is in scope when one
+///   its manifest as its path, so an old one is in scope only when the
+///   manifest changed. A key over several files (a clone group) is in scope when one
 ///   of them changed. Outside the changed files, a dead-code finding is in
 ///   scope only when the base does not have it. The default `new-only` gate
 ///   counts a finding that a change creates there, and leaves out a finding

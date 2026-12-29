@@ -61,7 +61,7 @@ impl AuditHost for AuditArtifacts<'_> {
         runs::worktree_side(
             root,
             "--base",
-            fallow_engine::resolved_run::BaseConfig::Head,
+            fallow_engine::resolved_run::BaseConfig::HeadOnly,
             self.opts.flags.contains(AuditFlags::NO_CACHE),
         )
     }

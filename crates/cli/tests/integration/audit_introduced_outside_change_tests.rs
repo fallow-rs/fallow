@@ -631,24 +631,58 @@ export type Kept = { b: number };
     }
 }
 
-/// The entry points come from a file that the config extends.
+/// The change removes `src/lib.ts` from the entry points. The edit can be in a
+/// file that the config extends, also above the audit root, and it can be the
+/// deletion of the config file.
 #[test]
-fn removing_an_entry_in_an_extended_config_introduces_the_unused_type() {
-    const CONFIG: &str = r#"{"extends": ["./base.json"], "rules": {"unused-type": "error"}}"#;
-    let tmp = change(
-        &[
-            (".fallowrc.json", CONFIG),
-            ("base.json", r#"{"entry": ["src/index.ts", "src/lib.ts"]}"#),
-            ("src/index.ts", USES_LIB),
-            ("src/lib.ts", LIB_WITH_TYPE),
-        ],
-        &[],
-        &[("base.json", r#"{"entry": ["src/index.ts"]}"#)],
-    );
+fn each_config_file_that_removes_an_entry_introduces_the_unused_type() {
+    const BOTH: &str = r#"{"entry": ["src/index.ts", "src/lib.ts"]}"#;
+    const ONE: &str = r#"{"entry": ["src/index.ts"]}"#;
+    let shape = ["unused-type src/lib.ts Shape"];
+    let introduced = |dir: &str, base: &[(&str, &str)], deleted: &[&str], head: &[_]| {
+        let (index, lib) = (format!("{dir}src/index.ts"), format!("{dir}src/lib.ts"));
+        let mut files = vec![(index.as_str(), USES_LIB), (&lib, LIB_WITH_TYPE)];
+        files.extend_from_slice(base);
+        let tmp = change(&files, &[], head);
+        for path in deleted {
+            fs::remove_file(tmp.path().join(path)).unwrap();
+        }
+        audit(&tmp.path().join(dir), &[]).introduced
+    };
 
+    let extends = (".fallowrc.json", r#"{"extends": ["./base.json"]}"#);
     assert_eq!(
-        audit(tmp.path(), &[]).introduced,
-        ["unused-type src/lib.ts Shape"]
+        introduced(
+            "",
+            &[extends, ("base.json", BOTH)],
+            &[],
+            &[("base.json", ONE)]
+        ),
+        shape,
+        "extended file"
+    );
+    let nested = [
+        ("app/package.json", r#"{"name": "nested", "private": true}"#),
+        ("app/.fallowrc.json", r#"{"extends": ["../base.json"]}"#),
+        ("base.json", BOTH),
+    ];
+    assert_eq!(
+        introduced("app/", &nested, &[], &[("base.json", ONE)]),
+        shape,
+        "extended file above the root"
+    );
+    let (deleted, notes) = ([".fallowrc.json"], [("notes.md", "No config.\n")]);
+    let fallback = ("fallow.toml", "entry = [\"src/index.ts\"]\n");
+    assert_eq!(
+        introduced("", &[(".fallowrc.json", BOTH), fallback], &deleted, &notes),
+        shape,
+        "deleted file"
+    );
+    let rules = (".fallowrc.json", r#"{"rules": {"unused-type": "off"}}"#);
+    assert_eq!(
+        introduced("", &[rules], &deleted, &notes),
+        Vec::<String>::new(),
+        "deleted file without entries"
     );
 }
 
@@ -700,6 +734,88 @@ fn a_config_edit_introduces_the_test_only_findings() {
         assert!(
             introduced.iter().any(|label| label == finding),
             "{finding}: {introduced:?}"
+        );
+    }
+}
+
+/// The config edit adds the only test that uses the export. The base already
+/// had no other use, but `unused-export` is off, so nothing failed there.
+#[test]
+fn a_config_edit_that_adds_a_test_introduces_the_test_only_export() {
+    let config = |ignored: &str| {
+        format!(
+            r#"{{"entry": ["src/index.ts"], "ignorePatterns": [{ignored}], "rules": {{"unused-export": "off", "test-only-export": "error"}}}}"#
+        )
+    };
+    let tmp = change(
+        &[
+            (".fallowrc.json", &config(r#""src/lib.test.ts""#)),
+            (
+                "package.json",
+                r#"{"name": "app", "private": true, "devDependencies": {"vitest": "1.0.0"}}"#,
+            ),
+            ("src/index.ts", USES_LIB),
+            (
+                "src/lib.ts",
+                "export const used = 1;\nexport const helper = 2;\n",
+            ),
+            (
+                "src/lib.test.ts",
+                "import { test } from \"vitest\";\nimport { helper } from \"./lib\";\ntest(\"helper\", () => { console.log(helper); });\n",
+            ),
+        ],
+        &[],
+        &[(".fallowrc.json", &config(""))],
+    );
+
+    assert_eq!(
+        audit(tmp.path(), &[]).introduced,
+        ["test-only-export src/lib.ts helper"]
+    );
+}
+
+/// The edit ignores the only file that uses `#lib`, and it makes `src/lib.ts`
+/// an entry point, so the suppression hides no finding.
+#[test]
+fn a_config_edit_introduces_the_package_import_and_the_stale_suppression() {
+    let config = |entries: &str, ignored: &str| {
+        format!(
+            r#"{{"entry": [{entries}], "ignorePatterns": [{ignored}], "rules": {{"unused-package-import": "error", "stale-suppression": "error"}}}}"#
+        )
+    };
+    let tmp = change(
+        &[
+            (
+                ".fallowrc.json",
+                &config(r#""src/index.ts", "src/main.ts""#, ""),
+            ),
+            (
+                "package.json",
+                r##"{"name": "app", "private": true, "imports": {"#lib": "./src/lib.ts"}}"##,
+            ),
+            ("src/index.ts", USES_LIB),
+            (
+                "src/lib.ts",
+                "export const used = 1;\n// fallow-ignore-next-line unused-export\nexport const old = 2;\n",
+            ),
+            (
+                "src/main.ts",
+                "import { used } from \"#lib\";\nconsole.log(used);\n",
+            ),
+        ],
+        &[],
+        &[(
+            ".fallowrc.json",
+            &config(r#""src/index.ts", "src/lib.ts""#, r#""src/main.ts""#),
+        )],
+    );
+
+    let introduced = audit(tmp.path(), &[]).introduced;
+
+    for rule in ["unused-package-import", "stale-suppression"] {
+        assert!(
+            introduced.iter().any(|label| label.starts_with(rule)),
+            "{rule}: {introduced:?}"
         );
     }
 }
@@ -906,4 +1022,78 @@ fn a_partial_diff_file_does_not_make_moved_code_look_new() {
     let result = audit(dir, &["--diff-file", "pr.diff"]);
 
     assert_eq!((result.code, result.introduced), (0, Vec::new()));
+    assert_eq!(result.inherited, ["unused-export src/b.ts shared"]);
+}
+
+/// A diff of only the new path of a renamed file shows the whole file as added.
+/// The export in it is still old code that lost its last use.
+#[test]
+fn a_partial_diff_file_does_not_make_a_renamed_export_look_moved() {
+    let uses_b = "import \"./a\";\nimport { shared } from \"./b\";\nconsole.log(shared);\n";
+    let tmp = change(
+        &[
+            (".fallowrc.json", EXPORT_RULE),
+            ("src/index.ts", uses_b),
+            ("src/a.ts", SHARED),
+            ("src/b.ts", &format!("console.log(5);\n{SHARED}")),
+        ],
+        &[("src/b.ts", "src/c.ts")],
+        &[
+            ("src/index.ts", "import \"./a\";\nimport \"./c\";\n"),
+            ("src/a.ts", "console.log(2);\n"),
+        ],
+    );
+    let dir = tmp.path();
+    fs::write(
+        dir.join("pr.diff"),
+        git_capture(dir, &["diff", "main", "--", "src/c.ts"]),
+    )
+    .unwrap();
+
+    for extra in [&[][..], &["--diff-file", "pr.diff"]] {
+        assert_eq!(
+            audit(dir, extra).introduced,
+            ["unused-export src/c.ts shared"],
+            "{extra:?}"
+        );
+    }
+}
+
+/// `src/b.ts` was an entry point, so its export is new unused code, and the
+/// export of `src/a.ts` moved to it or to `src/c.ts`. The path argument hides
+/// `src/b.ts`, but the export in `src/c.ts` stays a new one.
+#[test]
+fn a_hidden_finding_that_the_config_introduced_is_no_origin_of_moved_code() {
+    let config = |entries: &str| {
+        format!(
+            r#"{{"entry": [{entries}], "rules": {{"duplicate-export": "off", "unused-export": "error"}}}}"#
+        )
+    };
+    let tmp = change(
+        &[
+            (".fallowrc.json", &config(r#""src/index.ts", "src/b.ts""#)),
+            (
+                "src/index.ts",
+                "import \"./a\";\nimport \"./b\";\nimport \"./c\";\n",
+            ),
+            ("src/a.ts", SHARED),
+            ("src/b.ts", SHARED),
+            ("src/c.ts", "console.log(5);\n"),
+        ],
+        &[],
+        &[
+            (".fallowrc.json", &config(r#""src/index.ts""#)),
+            ("src/a.ts", "console.log(2);\n"),
+            ("src/b.ts", "export const shared = 2;\n"),
+            ("src/c.ts", &format!("console.log(5);\n{SHARED}")),
+        ],
+    );
+
+    for extra in [&[][..], &["src/c.ts"]] {
+        let introduced = audit(tmp.path(), extra).introduced;
+        assert!(
+            introduced.contains(&"unused-export src/c.ts shared".to_owned()),
+            "{extra:?}: {introduced:?}"
+        );
+    }
 }

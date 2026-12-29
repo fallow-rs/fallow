@@ -119,13 +119,13 @@ impl<'a> RunChange<'a> {
             .or_else(|| self.worktree_diff())
     }
 
-    /// Whether `test` accepts the shared diff or the worktree diff. A shared
-    /// diff can cover only a part of the change, and a shallow clone can have
-    /// no worktree diff. The second diff is read only when the first one does
-    /// not decide.
-    pub(super) fn any_diff(&self, mut test: impl FnMut(&fallow_output::DiffIndex) -> bool) -> bool {
-        self.shared.is_some_and(|shared| test(shared.index))
-            || self.worktree_diff().is_some_and(test)
+    /// The diff that has all added lines of the change: the worktree diff, or
+    /// the shared diff when git gives none, for example in a shallow clone. A
+    /// shared diff can cover only a part of the change, so it can show a
+    /// renamed file as a new file.
+    pub(super) fn full_diff(&self) -> Option<&fallow_output::DiffIndex> {
+        self.worktree_diff()
+            .or_else(|| self.shared.map(|shared| shared.index))
     }
 
     /// The introduced findings that the surface hides, with their severity.
@@ -162,22 +162,19 @@ impl<'a> RunChange<'a> {
 /// key path relative to `root`.
 fn added_line_names(change: &RunChange<'_>, root: &Path, path: &str, symbol: &str) -> bool {
     let file = root.join(path);
-    let mut source = None;
-    change.any_diff(|diff| {
-        let Some(added) = diff
-            .key_for(&file, root)
+    let Some(added) = change.full_diff().and_then(|diff| {
+        diff.key_for(&file, root)
             .and_then(|key| diff.added_lines_in(&key))
-        else {
-            return false;
-        };
-        source
-            .get_or_insert_with(|| {
-                fallow_io::read_guard::read_to_string_bounded(&file, u64::MAX).unwrap_or_default()
-            })
-            .lines()
-            .zip(1_u64..)
-            .any(|(line, number)| added.contains(&number) && line.contains(symbol))
-    })
+    }) else {
+        return false;
+    };
+    let Ok(source) = fallow_io::read_guard::read_to_string_bounded(&file, u64::MAX) else {
+        return false;
+    };
+    source
+        .lines()
+        .zip(1_u64..)
+        .any(|(line, number)| added.contains(&number) && line.contains(symbol))
 }
 
 /// Classify every head finding once against the base snapshot.

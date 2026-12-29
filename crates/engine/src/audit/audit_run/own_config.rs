@@ -22,9 +22,16 @@ fn config_path_under_root(config_path: &Path, root: &Path) -> Option<PathBuf> {
     config_path.strip_prefix(&root).ok().map(Path::to_path_buf)
 }
 
-/// Whether the change touched a config file of the head run `head`: the config
-/// file, a local file that it extends, or a file that a code config reads.
-/// `focus` holds the changed files, spelled under `base_root`.
+/// Whether the base commit has another config than the head run `head`.
+///
+/// `own` is the run that the config of the base commit gives. The function
+/// compares the text of the config file, of each local file that it extends,
+/// and of each file that a code config reads. Thus it also finds a config
+/// file that the change deleted or renamed, and one above the analysis root.
+///
+/// `focus` holds the changed files, spelled under `base_root`. A head config
+/// file that the base does not have and that is not in `focus` is untracked,
+/// for example in `.gitignore`. Then the base commit gives no evidence.
 #[must_use]
 #[expect(
     clippy::implicit_hasher,
@@ -32,14 +39,23 @@ fn config_path_under_root(config_path: &Path, root: &Path) -> Option<PathBuf> {
 )]
 pub fn change_touches_config(
     head: &ResolvedRun,
-    head_root: &Path,
+    own: &ResolvedRun,
     base_root: &Path,
-    focus: &FxHashSet<PathBuf>,
+    focus: Option<&FxHashSet<PathBuf>>,
 ) -> bool {
-    head.local_config_files().any(|path| {
-        config_path_under_root(path, head_root)
-            .is_some_and(|relative| focus.contains(&base_root.join(relative)))
-    })
+    let untracked = head
+        .config_file()
+        .value()
+        .as_deref()
+        .and_then(|path| config_path_under_root(path, head.root().value()))
+        .map(|relative| base_root.join(relative))
+        .is_some_and(|copy| !copy.exists() && !focus.is_some_and(|focus| focus.contains(&copy)));
+    let text = |run: &ResolvedRun| -> Vec<Option<Vec<u8>>> {
+        run.local_config_files()
+            .map(|path| std::fs::read(path).ok())
+            .collect()
+    };
+    !untracked && text(head) != text(own)
 }
 
 /// The keys for [`super::AuditKeySnapshot::own_config_unused_code`].
@@ -51,8 +67,7 @@ pub fn change_touches_config(
 /// reports, for each kind of [`unused_code_keys`]. It also has each candidate
 /// in a file that `own_config` ignores (`ignorePatterns`,
 /// `ignoreWorkspaces`), and each candidate in a file that `own` reports as an
-/// unused file, and each candidate that `own` reports as unused under another
-/// kind, for example an unused dependency that only a test uses now. The base config cannot prove that such code was in use, so a
+/// unused file. The base config cannot prove that such code was in use, so a
 /// config change that only shows old unused code does not make it introduced.
 #[must_use]
 pub fn own_config_unused_code_keys(
@@ -76,79 +91,15 @@ pub fn own_config_unused_code_keys(
         let path = relative(path, root);
         unused_files.contains(path) || own_config.is_path_ignored(path)
     });
-    let mut test_only = clone_compared_findings(candidates);
-    keep_unused_under_other_kind(&mut test_only, own);
     unused_code_keys(own, root)
         .chain(unused_code_keys(&unknown, root))
-        .chain(unused_code_keys(&test_only, root))
         .collect()
-}
-
-/// Keep the exports and dependencies of `candidates` that only tests or types
-/// use, when `own` reports the same export or package as unused.
-fn keep_unused_under_other_kind(candidates: &mut AnalysisResults, own: &AnalysisResults) {
-    let exports: FxHashSet<(&Path, &str)> = own
-        .unused_exports
-        .iter()
-        .map(|finding| &finding.export)
-        .chain(own.unused_types.iter().map(|finding| &finding.export))
-        .map(|export| (export.path.as_path(), export.export_name.as_str()))
-        .collect();
-    let dependencies: FxHashSet<(&Path, &str)> = own
-        .unused_dependencies
-        .iter()
-        .map(|finding| &finding.dep)
-        .chain(
-            own.unused_dev_dependencies
-                .iter()
-                .map(|finding| &finding.dep),
-        )
-        .chain(
-            own.unused_optional_dependencies
-                .iter()
-                .map(|finding| &finding.dep),
-        )
-        .map(|dep| (dep.path.as_path(), dep.package_name.as_str()))
-        .chain(own.type_only_dependencies.iter().map(|finding| {
-            (
-                finding.dep.path.as_path(),
-                finding.dep.package_name.as_str(),
-            )
-        }))
-        .chain(own.test_only_dependencies.iter().map(|finding| {
-            (
-                finding.dep.path.as_path(),
-                finding.dep.package_name.as_str(),
-            )
-        }))
-        .collect();
-    *candidates = AnalysisResults {
-        test_only_exports: std::mem::take(&mut candidates.test_only_exports),
-        test_only_dependencies: std::mem::take(&mut candidates.test_only_dependencies),
-        type_only_dependencies: std::mem::take(&mut candidates.type_only_dependencies),
-        ..AnalysisResults::default()
-    };
-    candidates.test_only_exports.retain(|finding| {
-        let export = &finding.export;
-        exports.contains(&(export.path.as_path(), export.export_name.as_str()))
-    });
-    candidates.test_only_dependencies.retain(|finding| {
-        dependencies.contains(&(
-            finding.dep.path.as_path(),
-            finding.dep.package_name.as_str(),
-        ))
-    });
-    candidates.type_only_dependencies.retain(|finding| {
-        dependencies.contains(&(
-            finding.dep.path.as_path(),
-            finding.dep.package_name.as_str(),
-        ))
-    });
 }
 
 /// The keys of the findings that a config change can introduce, because the
 /// config decides which files are entry points: unused files, exports, types,
-/// members and dependencies, and those that only tests or types use.
+/// members, dependencies and package imports, those that only tests or types
+/// use, and the suppressions that no longer hide such a finding.
 pub(super) fn unused_code_keys(
     results: &AnalysisResults,
     root: &Path,
@@ -165,6 +116,8 @@ pub(super) fn unused_code_keys(
         collection_keys(&results.unused_dependencies, root),
         collection_keys(&results.unused_dev_dependencies, root),
         collection_keys(&results.unused_optional_dependencies, root),
+        collection_keys(&results.unused_package_imports, root),
+        collection_keys(&results.stale_suppressions, root),
         collection_keys(&results.test_only_files, root),
         collection_keys(&results.test_only_exports, root),
         collection_keys(&results.test_only_dependencies, root),

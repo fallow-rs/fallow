@@ -301,7 +301,7 @@ impl AuditKeySnapshot {
         let Some(own) = self.own_config_unused_code.as_ref() else {
             return;
         };
-        let used_at_base: Vec<String> = unused_code_keys(head.results, head.root)
+        let used_at_base: Vec<String> = unused_code_keys(&head.with_hidden(), head.root)
             .filter(|key| !own.contains(key))
             .collect();
         self.forget_dead_code(&used_at_base);
@@ -400,7 +400,8 @@ impl AuditKeySnapshot {
         if self.unprovable_dead_code.is_empty() {
             return;
         }
-        let ledger = dead_code_audit_ledger(head.results, head.root, head.config, None);
+        let results = head.with_hidden();
+        let ledger = dead_code_audit_ledger(&results, head.root, head.config, None);
         let keys: Vec<String> = ledger
             .records()
             .iter()

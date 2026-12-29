@@ -17,7 +17,6 @@ pub(super) struct BaseOwnConfigInput<'a> {
     pub(super) options: &'a AuditOptions,
     /// The analysis options of the base pass with the head config.
     pub(super) base_analysis: &'a AnalysisOptions,
-    pub(super) head_root: &'a Path,
     /// The head run, for the base copy of its config file.
     pub(super) head_run: &'a ResolvedRun,
     pub(super) base_root: &'a Path,
@@ -31,9 +30,9 @@ pub(super) struct BaseOwnConfigInput<'a> {
 /// commit (see
 /// [`crate::audit::audit_run::AuditKeySnapshot::own_config_unused_code`]).
 ///
-/// This second dead-code pass runs only when the change touched a config
-/// file of the head run, as in `fallow audit`. It returns `None` when the
-/// change did not touch it, and when the base config does not load or the
+/// This second dead-code pass runs only when the base commit has another
+/// config than the head run, as in `fallow audit`. It returns `None` when the
+/// configs are equal, and when the base config does not load or the
 /// pass fails. Then the base pass with the head config is the only evidence. A
 /// finding of that pass in code that the base config ignores also counts as
 /// unused under the base config (see
@@ -41,16 +40,15 @@ pub(super) struct BaseOwnConfigInput<'a> {
 pub(super) fn base_own_config_unused_code(
     input: &BaseOwnConfigInput<'_>,
 ) -> Option<FxHashSet<String>> {
-    let focus = input.focus?;
+    let run = base_usage_run(input)?;
     if !crate::audit::audit_run::change_touches_config(
         input.head_run,
-        input.head_root,
+        &run,
         input.base_root,
-        focus,
+        input.focus,
     ) {
         return None;
     }
-    let run = base_usage_run(input)?;
     let own_config = run::runnable(&run, PlannedAnalysis::DeadCode)
         .ok()?
         .config();
@@ -74,7 +72,7 @@ pub(super) fn base_own_config_unused_code(
         ..input.options.clone()
     };
     let resolved = super::audit_section_context(&analysis).ok()?;
-    let pass = super::AuditPass::new(&options, &run, super::AuditFiles::Base(Some(focus)), false);
+    let pass = super::AuditPass::new(&options, &run, super::AuditFiles::Base(input.focus), false);
     let subanalyses =
         super::run_audit_subanalyses_in_context(&options, &analysis, &resolved, pass).ok()?;
     let dead_code = subanalyses.dead_code?;
