@@ -112,11 +112,7 @@ impl RunnerSupport {
         let root = input.root;
         let mut setup_paths = runner_paths(root, input.setup_files);
         setup_paths.retain(|path| {
-            !input
-                .plugins
-                .mocha_files()
-                .iter()
-                .any(|files| files.ordered.contains(path))
+            !input.plugins.is_mocha_ordered_file(path)
                 || ids_by_path
                     .get(path.as_path())
                     .is_none_or(|id| !entries.tests.contains(id))

@@ -19,6 +19,7 @@ use fallow_output::{
 use fallow_types::discover::{EntryPoint, EntryPointSource, FileId};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::core_backend::MochaSelection;
 use crate::session::AnalysisSession;
 
 #[path = "affected_tests_content.rs"]
@@ -336,10 +337,7 @@ enum EntryRole {
 }
 
 fn entry_role(input: &AffectedTestsInput<'_>, path: &Path, declared: &[&EntryPoint]) -> EntryRole {
-    let mocha = input.plugins.mocha_files();
-    let ordered = mocha
-        .iter()
-        .any(|files| files.ordered.iter().any(|file| file == path));
+    let ordered = input.plugins.is_mocha_ordered_file(path);
     if !ordered && support::has_test_marker(path) {
         return EntryRole::Marked;
     }
@@ -352,18 +350,11 @@ fn entry_role(input: &AffectedTestsInput<'_>, path: &Path, declared: &[&EntryPoi
         };
     }
     // A Mocha config cannot exclude a file that another runner selects.
-    let mut role = None;
-    for files in mocha {
-        match files.selects(path) {
-            Some(true) if files.exports => return EntryRole::MochaExports,
-            Some(true) => role = Some(EntryRole::Mocha),
-            Some(false) if role.is_none() && declared.iter().all(is_mocha) => {
-                role = Some(EntryRole::Excluded);
-            }
-            _ => {}
-        }
+    match input.plugins.mocha_selection(path) {
+        MochaSelection::Exports => EntryRole::MochaExports,
+        MochaSelection::Excluded if declared.iter().all(is_mocha) => EntryRole::Excluded,
+        MochaSelection::Calls | MochaSelection::Excluded => EntryRole::Mocha,
     }
-    role.unwrap_or(EntryRole::Mocha)
 }
 
 /// A script can select a test outside the default test directory.

@@ -753,6 +753,16 @@ fn pipeline_counters(
     }
 }
 
+/// How Mocha reads a file in its test directories.
+pub enum MochaSelection {
+    /// The test file declares tests with calls.
+    Calls,
+    /// The test file exports a suite.
+    Exports,
+    /// All applicable configs exclude the file.
+    Excluded,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct BackendAggregatedPluginResult {
     inner: fallow_core::plugins::AggregatedPluginResult,
@@ -819,8 +829,24 @@ impl BackendAggregatedPluginResult {
             .any(|(name, scope)| name == "mocha" && scope == package)
     }
 
-    pub(crate) fn mocha_files(&self) -> &[fallow_core::plugins::MochaFiles] {
-        &self.inner.mocha_files
+    pub fn is_mocha_ordered_file(&self, path: &Path) -> bool {
+        self.inner
+            .mocha_files
+            .iter()
+            .any(|files| files.ordered.iter().any(|file| file == path))
+    }
+
+    pub fn mocha_selection(&self, path: &Path) -> MochaSelection {
+        let mut selection = None;
+        for files in &self.inner.mocha_files {
+            match files.selects(path) {
+                Some(true) if files.exports => return MochaSelection::Exports,
+                Some(true) => selection = Some(MochaSelection::Calls),
+                Some(false) if selection.is_none() => selection = Some(MochaSelection::Excluded),
+                _ => {}
+            }
+        }
+        selection.unwrap_or(MochaSelection::Calls)
     }
 
     /// The source files that a test runner alias names as its replacement,
