@@ -71,12 +71,15 @@ pub(super) fn base_own_config_unused_code(
     let subanalyses =
         super::run_audit_subanalyses_in_context(&options, &analysis, &resolved, pass).ok()?;
     let dead_code = subanalyses.dead_code?;
-    Some(crate::audit::audit_run::own_config_unused_code_keys(
+    let mut keys = crate::audit::audit_run::own_config_unused_code_keys(
         &dead_code.output.results,
         own_config,
         input.base_results,
         &dead_code.root,
-    ))
+    );
+    let compared = resolved.compared_dead_code.into_inner().unwrap_or_default();
+    keys.extend(compared.other_workspace_moves.into_iter().flatten());
+    Some(keys)
 }
 
 /// The base run with the base copy of the head config file, by the rule of

@@ -1412,6 +1412,182 @@ fn combined_health_dead_exports_drop_after_type_aware_refinement() {
     assert_eq!(health["vital_signs"]["counts"]["dead_exports"], 1);
 }
 
+struct WorkspaceScopeRecordingHost {
+    config: fallow_config::ResolvedConfig,
+    selected_paths: Vec<PathBuf>,
+    refine_paths: Vec<PathBuf>,
+    baseline_paths: Vec<PathBuf>,
+}
+
+impl WorkspaceScopeRecordingHost {
+    fn movable_paths(results: &fallow_types::results::AnalysisResults) -> Vec<PathBuf> {
+        results
+            .unused_exports
+            .iter()
+            .map(|item| item.export.path.clone())
+            .chain(
+                results
+                    .unused_types
+                    .iter()
+                    .map(|item| item.export.path.clone()),
+            )
+            .collect()
+    }
+}
+
+impl super::DeadCodeHost for WorkspaceScopeRecordingHost {
+    type Error = String;
+
+    fn config(&self) -> &fallow_config::ResolvedConfig {
+        &self.config
+    }
+
+    fn analysis_error(&self, error: &crate::EngineError) -> Self::Error {
+        error.to_string()
+    }
+
+    fn selected(&mut self, results: &fallow_types::results::AnalysisResults) {
+        self.selected_paths = Self::movable_paths(results);
+    }
+
+    fn needs_refinement(&self) -> bool {
+        true
+    }
+
+    fn refine(
+        &mut self,
+        results: &mut fallow_types::results::AnalysisResults,
+        _graph: Option<&crate::module_graph::RetainedModuleGraph>,
+    ) -> Result<bool, Self::Error> {
+        self.refine_paths = Self::movable_paths(results);
+        Ok(true)
+    }
+
+    fn baseline(
+        &mut self,
+        results: &mut fallow_types::results::AnalysisResults,
+    ) -> Result<(), Self::Error> {
+        self.baseline_paths = Self::movable_paths(results);
+        Ok(())
+    }
+}
+
+/// Workspace scoping strips outside-workspace movable findings before
+/// `selected`, `refine`, and `baseline` run, while keeping their keys in
+/// `other_workspace_moves`.
+#[test]
+fn dead_code_pipeline_strips_outside_workspace_moves_before_refine_and_baseline() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let root = project.path();
+    write_json(
+        root.join("package.json"),
+        r#"{"name":"root","private":true,"workspaces":["packages/*"]}"#,
+    );
+    write_json(
+        root.join(".fallowrc.json"),
+        r#"{"rules":{"unused-export":"error","unused-type":"error"}}"#,
+    );
+    for name in ["a", "b"] {
+        let pkg = root.join("packages").join(name);
+        std::fs::create_dir_all(pkg.join("src")).expect("pkg src dir");
+        write_json(
+            pkg.join("package.json"),
+            &format!(r#"{{"name":"@org/{name}","main":"src/index.ts","private":true}}"#),
+        );
+        std::fs::write(
+            pkg.join("src/index.ts"),
+            "import { used } from './lib';\nconsole.log(used);\n",
+        )
+        .expect("index.ts");
+        std::fs::write(
+            pkg.join("src/lib.ts"),
+            "export const used = 1;\nexport const shared = 2;\nexport type SharedType = string;\n",
+        )
+        .expect("lib.ts");
+    }
+
+    let session = crate::session::AnalysisSession::load(root, None).expect("session loads");
+    let pkg_a_root = session.root().join("packages/a");
+    let workspace_scope = crate::workspace_scope::WorkspaceScope::from(vec![pkg_a_root.clone()]);
+    let changed_files: rustc_hash::FxHashSet<PathBuf> = [
+        session.root().join("packages/a/src/lib.ts"),
+        session.root().join("packages/b/src/lib.ts"),
+    ]
+    .into_iter()
+    .collect();
+    let change_scope = crate::change_scope::ChangeScope::resolve(
+        crate::change_scope::ChangeScopeRequest {
+            owner: crate::change_scope::ChangeScopeOwner::CallerComparingWithBase,
+            global_ref: true,
+            files: Some(&changed_files),
+            cache: None,
+            no_package_baselines: true,
+        },
+        session.config(),
+        session.workspaces(),
+    )
+    .expect("change scope resolves");
+
+    // A diff does not narrow the findings of a run that an audit compares.
+    let diff = fallow_output::DiffIndex::from_unified_diff(
+        "diff --git a/packages/a/src/lib.ts b/packages/a/src/lib.ts\n\
+         --- a/packages/a/src/lib.ts\n\
+         +++ b/packages/a/src/lib.ts\n\
+         @@ -1,2 +1,3 @@\n\
+         \x20export const used = 1;\n\
+         +export const shared = 2;\n\
+         \x20export type SharedType = string;\n",
+    );
+    for diff in [None, Some((&diff, session.root()))] {
+        let mut host = WorkspaceScopeRecordingHost {
+            config: session.config().clone(),
+            selected_paths: Vec::new(),
+            refine_paths: Vec::new(),
+            baseline_paths: Vec::new(),
+        };
+        let selection = fallow_types::finding_filter_set::Selection::Default;
+        let (artifacts, evidence) = super::DeadCodePipeline {
+            scope: crate::dead_code::DeadCodeScope {
+                workspace_roots: Some(&workspace_scope),
+                changes: Some(&change_scope),
+                diff,
+                files: None,
+            },
+            selection: &selection,
+            architecture: crate::programmatic::ArchitectureSelection::All,
+            finding_ids: None,
+            strict: false,
+            retain_for_health: false,
+        }
+        .run(super::SessionDeadCode::findings(&session), &mut host)
+        .expect("dead-code pipeline succeeds");
+
+        let final_paths = WorkspaceScopeRecordingHost::movable_paths(&artifacts.results);
+        for (stage, paths) in [
+            ("selected", &host.selected_paths),
+            ("refine", &host.refine_paths),
+            ("baseline", &host.baseline_paths),
+            ("report", &final_paths),
+        ] {
+            assert_eq!(paths.len(), 2, "{stage} must keep workspace a findings");
+            assert!(
+                paths.iter().all(|path| path.starts_with(&pkg_a_root)),
+                "{stage} leaked outside-workspace paths: {paths:?}"
+            );
+        }
+
+        let outside_moves = evidence
+            .other_workspace_moves
+            .expect("workspace move evidence");
+        for key in [
+            "unused-export:packages/b/src/lib.ts:shared",
+            "unused-type:packages/b/src/lib.ts:SharedType",
+        ] {
+            assert!(outside_moves.contains(key), "{outside_moves:?}");
+        }
+    }
+}
+
 #[test]
 fn run_dead_code_honors_graph_preserving_finding_exclusions() {
     let project = finding_exclusion_project(&["src/hidden.ts"]);

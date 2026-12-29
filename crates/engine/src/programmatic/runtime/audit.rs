@@ -515,6 +515,7 @@ impl AuditAnalyses for ProgrammaticAuditAnalyses<'_> {
                     .and_then(|meta| meta.type_aware.as_ref()),
                 syntactic_keys: self.compared.syntactic_keys.as_ref(),
                 hidden: self.compared.hidden.as_ref(),
+                other_workspace_moves: self.compared.other_workspace_moves.as_ref(),
                 public_api: None,
                 public_api_consumers: None,
                 public_api_signatures: None,

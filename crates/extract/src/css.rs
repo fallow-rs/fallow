@@ -106,11 +106,19 @@ static CSS_THEME_OPEN_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
     crate::static_regex(r"@theme(?:\s+(?:inline|static|reference|default))*\s*\{")
 });
 
-/// A `var(--custom-property)` reference, capturing the dashed-ident name without
-/// the leading `--`. Used only to credit a theme token read by another theme
-/// token inside a `@theme` interior (lightningcss skips the unknown at-rule).
-static CSS_VAR_REF_RE: LazyLock<regex::Regex> =
-    LazyLock::new(|| crate::static_regex(r"var\(\s*--([A-Za-z0-9_-]+)"));
+/// Match a whole function name, keeping the offset of the call separate
+/// from its prefix. Only the function name is ASCII case-insensitive.
+static CSS_VAR_REF_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    crate::static_regex(r"(?:^|[^a-zA-Z0-9_\x80-\u{10ffff}-])((?i-u:var)\(\s*--([A-Za-z0-9_-]+))")
+});
+
+// Before masking, comments can separate the opening parenthesis and name.
+pub(crate) fn var_calls(source: &str) -> impl Iterator<Item = &[u8]> {
+    let bytes = source.as_bytes();
+    memchr::memchr_iter(b'(', bytes)
+        .filter_map(|i| bytes.get(i.checked_sub(3)?..i))
+        .filter(|name| name.eq_ignore_ascii_case(b"var"))
+}
 
 /// A Tailwind v4 `@theme` token definition: the custom-property name WITHOUT the
 /// leading `--` (e.g. `color-brand`) and its 1-based line in the source.
@@ -193,7 +201,7 @@ fn theme_scan_from_masked(source: &str, masked: &str) -> ThemeScan {
 /// `var()` inside those regions is never matched.
 #[must_use]
 pub fn extract_css_var_reads_located(source: &str) -> Vec<(String, u32)> {
-    if !source.contains("var(") {
+    if var_calls(source).next().is_none() {
         return Vec::new();
     }
     css_var_reads_from_masked(source, &mask_theme_source(source))
@@ -222,7 +230,7 @@ fn css_var_reads_from_masked(source: &str, masked: &str) -> Vec<(String, u32)> {
     let mut last_pos = 0usize;
     let mut last_line = 1u32;
     for cap in CSS_VAR_REF_RE.captures_iter(masked) {
-        let (Some(whole), Some(name)) = (cap.get(0), cap.get(1)) else {
+        let (Some(whole), Some(name)) = (cap.get(1), cap.get(2)) else {
             continue;
         };
         if in_theme(whole.start()) {
@@ -280,7 +288,7 @@ fn collect_theme_var_reads(
     let mut last_pos = 0usize;
     let mut last_line = 1u32;
     for cap in CSS_VAR_REF_RE.captures_iter(body) {
-        let (Some(whole), Some(name)) = (cap.get(0), cap.get(1)) else {
+        let (Some(whole), Some(name)) = (cap.get(1), cap.get(2)) else {
             continue;
         };
         // Absolute byte offset of the `var(` token start in the original source
@@ -523,7 +531,7 @@ pub struct StylesheetTokens {
 pub fn scan_stylesheet_tokens(source: &str) -> StylesheetTokens {
     let has_theme = source.contains("@theme");
     let has_apply = source.contains("@apply");
-    let has_var = source.contains("var(");
+    let has_var = var_calls(source).next().is_some();
     let has_plugin = source.contains(PLUGIN_AT_RULE);
     if !(has_theme || has_apply || has_var || has_plugin) {
         return StylesheetTokens::default();
@@ -1621,6 +1629,18 @@ mod tests {
     }
 
     #[test]
+    fn mixed_case_var_locates_theme_and_regular_reads() {
+        let source = "@theme { --color-a: Var(/* theme */--Brand); }\n.a { color: VAR(/* read */--brand); --x: myVAR(--suffix); --y: --Var(--other); }";
+        let scan = scan_stylesheet_tokens(source);
+        assert_eq!(scan.theme.theme_var_reads, [("Brand".to_owned(), 1)]);
+        assert_eq!(scan.css_var_reads_located, [("brand".to_owned(), 2)]);
+        assert_eq!(
+            extract_css_var_reads_located(source),
+            scan.css_var_reads_located
+        );
+    }
+
+    #[test]
     fn css_var_reads_locate_outside_theme_and_exclude_interior() {
         // A regular-CSS `var(--color-brand)` read is located (css-var surface);
         // a read inside the `@theme` interior is the distinct theme-var surface
@@ -1659,7 +1679,7 @@ mod tests {
         // Reference: recompute each read's line via a full prefix rescan.
         let want: Vec<(String, u32)> = CSS_VAR_REF_RE
             .captures_iter(&src)
-            .filter_map(|cap| cap.get(0).zip(cap.get(1)))
+            .filter_map(|cap| cap.get(1).zip(cap.get(2)))
             .map(|(whole, name)| {
                 (
                     name.as_str().to_owned(),

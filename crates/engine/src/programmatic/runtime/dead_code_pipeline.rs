@@ -84,6 +84,9 @@ pub struct DeadCodeEvidence {
     pub finding_id_trace: Option<FindingIdTrace>,
     /// Findings before scope, rule, baseline, and architecture filters.
     pub health_results: Option<AnalysisResults>,
+    /// Keys of the movable findings outside the selected workspaces, for the
+    /// comparison of an audit.
+    pub other_workspace_moves: Option<FxHashSet<String>>,
 }
 
 impl DeadCodePipeline<'_> {
@@ -129,10 +132,18 @@ impl DeadCodePipeline<'_> {
             .needs_refinement()
             .then(|| results.unused_files.clone());
         let config = host.config();
-        dead_code::apply_scope(results, &self.scope, config);
+        let move_scope = self.scope.workspace_roots.filter(|_| {
+            self.scope
+                .changes
+                .is_some_and(crate::change_scope::ChangeScope::keeps_compared_findings)
+        });
+        dead_code::apply_scope_with_moves(results, &self.scope, config, move_scope.is_some());
         self.selection.apply(results);
         self.apply_rules(results, config);
         family.keep(results);
+        let other_workspace_moves = move_scope.map(|scope| {
+            crate::audit::audit_moved::take_outside_moves(results, &config.root, scope)
+        });
         if let Some(trace) = trace.as_mut() {
             trace.end_stage(results);
         }
@@ -186,6 +197,7 @@ impl DeadCodePipeline<'_> {
         Ok(DeadCodeEvidence {
             finding_id_trace: trace,
             health_results,
+            other_workspace_moves,
         })
     }
 

@@ -952,7 +952,10 @@ fn run_report<T>(
     let (output, evidence) = execute(pipeline, &mut host)?;
     if host.compares_with_base() {
         // A health section can run a second pass, which is not the report.
-        let _ = resolved.compared_dead_code.set(host.compared);
+        let _ = resolved.compared_dead_code.set(ComparedDeadCode {
+            other_workspace_moves: evidence.other_workspace_moves,
+            ..host.compared
+        });
     }
     Ok((
         output,

@@ -190,6 +190,7 @@ impl AuditKeySnapshot {
                 &dead_code.results.circular_dependencies,
                 dead_code.root,
             );
+            snapshot.add_other_workspace_moves(dead_code);
             snapshot.public_api = dead_code.public_api.cloned().unwrap_or_default();
             snapshot.public_api_consumers =
                 dead_code.public_api_consumers.cloned().unwrap_or_default();
@@ -257,8 +258,27 @@ impl AuditKeySnapshot {
             )
             .retain(&mut in_focus);
             snapshot.dead_code = dead_code_keys(&in_focus, dead_code.root);
+            snapshot.add_other_workspace_moves(dead_code);
         }
         snapshot
+    }
+
+    /// Add the movable findings outside the selected workspaces, so code that
+    /// moves into a selected workspace has its old key.
+    ///
+    /// The keys come from before the type-aware refinement, so they stay out
+    /// of the refined sets, where the semantic pass can prove a symbol used.
+    fn add_other_workspace_moves(&mut self, view: &DeadCodeView<'_>) {
+        let Some(moves) = view.other_workspace_moves else {
+            return;
+        };
+        if let Some(syntactic) = self.syntactic_dead_code.as_mut() {
+            syntactic.extend(moves.iter().cloned());
+        }
+        if self.type_aware_identity.is_none() {
+            self.dead_code.extend(moves.iter().cloned());
+            self.unscoped_dead_code.extend(moves.iter().cloned());
+        }
     }
 
     /// Remove `keys` from every set that the attribution compares with.

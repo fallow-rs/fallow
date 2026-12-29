@@ -134,10 +134,11 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// so editing a custom rule or its tracked env inputs invalidates base snapshots.
 /// Version 4010 includes clone keys for consecutive equal blocks before a similar block.
 /// Version 4012 stores the files and package script names using unlisted packages and binaries.
-/// Version 4013 stores the dead-code keys of every kind for the whole base. An
+/// Version 4013 keeps movable findings from other workspaces for move attribution.
+/// Version 4014 stores the dead-code keys of every kind for the whole base. An
 /// older snapshot holds only the kinds that omit the use site, so an old
 /// finding outside the changed files looks new.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4013;
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4014;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a

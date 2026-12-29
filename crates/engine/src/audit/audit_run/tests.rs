@@ -979,6 +979,7 @@ impl AuditAnalyses for StubAnalyses {
                 type_aware: None,
                 syntactic_keys: None,
                 hidden: None,
+                other_workspace_moves: None,
                 public_api: None,
                 public_api_consumers: None,
                 public_api_signatures: None,

@@ -149,6 +149,8 @@ pub struct ComparedDeadCode {
     pub(crate) syntactic_keys: Option<FxHashSet<String>>,
     /// The findings that the baseline hides.
     pub(crate) hidden: Option<fallow_types::results::AnalysisResults>,
+    /// Keys of the movable findings outside the selected workspaces.
+    pub(crate) other_workspace_moves: Option<FxHashSet<String>>,
 }
 
 impl ProgrammaticAnalysisContext {

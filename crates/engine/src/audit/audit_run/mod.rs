@@ -45,6 +45,7 @@ use fallow_types::duplication::{CloneGroup, RangeMarkerFinding};
 use fallow_types::results::AnalysisResults;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+pub use crate::audit::audit_moved::take_outside_moves;
 pub use base_files::{
     BaseFileReader, BaseRead, InMemoryBaseFiles, can_reuse_current_as_base, export_names_at_base,
     inspect_base_files_for_in_memory, is_git_ancestor, is_in_memory_base_path_candidate,
@@ -94,6 +95,10 @@ pub struct DeadCodeView<'a> {
     /// `results`. The change did not remove them, so the audit does not match
     /// their base findings with other head findings.
     pub hidden: Option<&'a AnalysisResults>,
+    /// Keys of the movable findings outside the selected workspaces, collected
+    /// before the diff, the type-aware refinement and the baseline. They tell
+    /// moved code from copied code, and are never in the report.
+    pub other_workspace_moves: Option<&'a FxHashSet<String>>,
     /// Exports-aware public-export keys, when the surface computed them.
     pub public_api: Option<&'a FxHashSet<String>>,
     /// Workspace consumers of each public export, when the surface computed

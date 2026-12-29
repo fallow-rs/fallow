@@ -234,6 +234,7 @@ pub fn compare(
                         &MovedDeadCode {
                             base: base_keys,
                             changed: &changed_paths_of(change.all_changed_files(), dead_code.root),
+                            outside_moves: dead_code.other_workspace_moves,
                             also_reported: dead_code.syntactic_keys.filter(|_| syntactic_fallback),
                             hidden: &change.hidden_introductions(dead_code),
                             added_line_names: &|path, symbol| {

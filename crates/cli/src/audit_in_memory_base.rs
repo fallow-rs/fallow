@@ -714,6 +714,7 @@ fn compute_in_memory_base_snapshot(
     let PreparedBaseDeadCode {
         results: base_results,
         config: base_config,
+        other_workspace_moves,
         public_api: base_public_api,
         public_api_consumers: base_public_api_consumers,
         critical_entries: base_critical_entries,
@@ -745,6 +746,7 @@ fn compute_in_memory_base_snapshot(
             type_aware: None,
             syntactic_keys: None,
             hidden: None,
+            other_workspace_moves: other_workspace_moves.as_ref(),
             public_api: base_public_api.as_ref(),
             public_api_consumers: base_public_api_consumers.as_ref(),
             public_api_signatures: None,
@@ -769,6 +771,7 @@ fn compute_in_memory_base_snapshot(
 struct PreparedBaseDeadCode {
     results: fallow_types::results::AnalysisResults,
     config: fallow_config::ResolvedConfig,
+    other_workspace_moves: Option<FxHashSet<String>>,
     public_api: Option<FxHashSet<String>>,
     public_api_consumers: Option<rustc_hash::FxHashMap<String, Vec<String>>>,
     critical_entries: Option<fallow_engine::critical_entries::CriticalEntrySide>,
@@ -789,7 +792,7 @@ fn prepare_base_dead_code(
             diff: None,
             files: None,
         };
-        fallow_engine::dead_code::apply_scope(&mut results, &scope, &config);
+        fallow_engine::dead_code::apply_scope_with_moves(&mut results, &scope, &config, true);
     }
 
     let health_results = opts
@@ -804,6 +807,9 @@ fn prepare_base_dead_code(
     filters.apply(&mut results);
     crate::check::rules::apply_rules(&mut results, &config);
     filters.architecture_selection.apply(&mut results);
+    let other_workspace_moves = ws_roots.map(|scope| {
+        fallow_engine::audit::audit_run::take_outside_moves(&mut results, &config.root, scope)
+    });
     let public_api = opts.flags.contains(AuditFlags::BRIEF).then(|| {
         review_deltas::public_export_keys_for(
             &base_dead_code.graph,
@@ -850,6 +856,7 @@ fn prepare_base_dead_code(
     PreparedBaseDeadCode {
         results,
         config,
+        other_workspace_moves,
         public_api,
         public_api_consumers,
         critical_entries,

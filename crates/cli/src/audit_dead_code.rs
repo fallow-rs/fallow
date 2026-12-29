@@ -378,14 +378,14 @@ pub(super) fn base_own_config_unused_code(
         delta_duplication: None,
     };
     let check = run_audit_check(&own_opts, syntactic, pass).ok()??;
-    Some(
-        fallow_engine::audit::audit_run::own_config_unused_code_keys(
-            &check.results,
-            &check.config,
-            &base_check.results,
-            &check.config.root,
-        ),
-    )
+    let mut keys = fallow_engine::audit::audit_run::own_config_unused_code_keys(
+        &check.results,
+        &check.config,
+        &base_check.results,
+        &check.config.root,
+    );
+    keys.extend(check.other_workspace_moves.into_iter().flatten());
+    Some(keys)
 }
 
 /// Run duplication analysis for the audit pipeline.
