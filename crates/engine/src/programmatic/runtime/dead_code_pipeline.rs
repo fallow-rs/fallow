@@ -139,12 +139,12 @@ impl DeadCodePipeline<'_> {
             .needs_refinement()
             .then(|| results.unused_files.clone());
         let config = host.config();
-        let export_scope = self.scope.workspace_roots.filter(|_| {
+        let move_scope = self.scope.workspace_roots.filter(|_| {
             self.scope
                 .changes
                 .is_some_and(|changes| changes.keeps_unused_code)
         });
-        self.apply_initial_scope(results, config, capture.is_some(), export_scope.is_some());
+        self.apply_initial_scope(results, config, capture.is_some(), move_scope.is_some());
         self.selection.apply(results);
         self.apply_rules(results, config);
         family.keep(results);
@@ -196,11 +196,11 @@ impl DeadCodePipeline<'_> {
                         );
                     }
                 }
-                dead_code::apply_scope_with_exports(
+                dead_code::apply_scope_with_moves(
                     results,
                     &self.scope,
                     host.config(),
-                    export_scope.is_some(),
+                    move_scope.is_some(),
                 );
                 self.selection.retain_rules(results);
             }
@@ -212,12 +212,12 @@ impl DeadCodePipeline<'_> {
         }
         host.baseline(results)?;
         self.architecture.apply(results);
-        if let Some(scope) = export_scope {
+        if let Some(scope) = move_scope {
             let root = &host.config().root;
-            let exports = UnscopedKeys::take_outside_exports(results, root, scope);
+            let moves = UnscopedKeys::take_outside_moves(results, root, scope);
             unscoped_keys
                 .get_or_insert_with(|| UnscopedKeys::from_results(results, root))
-                .other_workspace_exports = exports;
+                .other_workspace_moves = moves;
         }
         if let Some(trace) = trace.as_mut() {
             trace.end_stage(results);
@@ -234,11 +234,11 @@ impl DeadCodePipeline<'_> {
         results: &mut AnalysisResults,
         config: &ResolvedConfig,
         capture: bool,
-        keep_exports: bool,
+        keep_moves: bool,
     ) {
         if capture {
             if self.scope.workspace_roots.is_some() {
-                dead_code::apply_scope_with_exports(
+                dead_code::apply_scope_with_moves(
                     results,
                     &DeadCodeScope {
                         workspace_roots: self.scope.workspace_roots,
@@ -247,11 +247,11 @@ impl DeadCodePipeline<'_> {
                         files: None,
                     },
                     config,
-                    keep_exports,
+                    keep_moves,
                 );
             }
         } else {
-            dead_code::apply_scope_with_exports(results, &self.scope, config, keep_exports);
+            dead_code::apply_scope_with_moves(results, &self.scope, config, keep_moves);
         }
     }
 

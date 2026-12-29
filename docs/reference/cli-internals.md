@@ -529,7 +529,7 @@ incomparable scopes. A valid empty diff passes.
   inherited. A base key is a candidate when no head finding has it and its
   path is a changed or deleted file. Each base key covers one head finding,
   so a copy of moved code is introduced. A workspace audit retains the
-  keys of unused exports outside the selected workspaces on both sides.
+  keys of movable findings outside the selected workspaces on both sides.
   The old key must disappear even when the report omits its workspace.
   - Dead code: the base key has the same rule and the same parts as the head
     key, with another changed path. Only the rules in `MOVABLE_RULES` take

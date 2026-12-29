@@ -133,7 +133,7 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// Version 4009 folds code-config custom-rule digests into the config identity
 /// so editing a custom rule or its tracked env inputs invalidates base snapshots.
 /// Version 4010 includes clone keys for consecutive equal blocks before a similar block.
-/// Version 4013 keeps unused exports from other workspaces for move attribution.
+/// Version 4013 keeps movable findings from other workspaces for move attribution.
 pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4013;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds

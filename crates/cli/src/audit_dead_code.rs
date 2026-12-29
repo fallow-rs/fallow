@@ -268,7 +268,7 @@ fn scope_audit_check_result(
             &result.config.root,
         );
         if let Some(evidence) = result.unscoped_base_keys.take() {
-            keys.other_workspace_exports = evidence.other_workspace_exports;
+            keys.other_workspace_moves = evidence.other_workspace_moves;
         }
         result.unscoped_base_keys = Some(keys);
     }

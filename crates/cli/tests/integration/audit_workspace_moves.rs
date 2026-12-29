@@ -15,7 +15,7 @@ fn workspace_audit_inherits_a_move_but_gates_a_copy() {
     .unwrap();
     fs::write(
         dir.join(".fallowrc.json"),
-        r#"{"rules":{"unused-export":"error"}}"#,
+        r#"{"rules":{"unused-export":"error","unused-type":"error"}}"#,
     )
     .unwrap();
     for name in ["a", "b"] {
@@ -35,7 +35,7 @@ fn workspace_audit_inherits_a_move_but_gates_a_copy() {
     let a = dir.join("packages/a/src/lib.ts");
     let b = dir.join("packages/b/src/lib.ts");
     let used = "export const used = 2;\n";
-    let both = format!("{used}export const shared = 1;\n");
+    let both = format!("{used}export const shared = 1;\nexport type SharedType = string;\n");
     fs::write(&a, used).unwrap();
     fs::write(&b, &both).unwrap();
     git(dir, &["init", "-b", "main"]);
@@ -63,21 +63,20 @@ fn workspace_audit_inherits_a_move_but_gates_a_copy() {
         let output = run();
         let json = parse_analysis(&output);
         assert_eq!(output.code, 0, "{json}");
-        let findings = json["dead_code"]["unused_exports"].as_array().unwrap();
-        assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0]["introduced"], false);
+        for kind in ["unused_exports", "unused_types"] {
+            let findings = json["dead_code"][kind].as_array().unwrap();
+            assert_eq!(findings.len(), 1, "{json}");
+            assert_eq!(findings[0]["introduced"], false, "{json}");
+        }
     }
     fs::write(&b, format!("{both}console.log(used);\n")).unwrap();
     commit_all(dir, "keep shared in the changed source file");
     let output = run();
     let json = parse_analysis(&output);
     assert_eq!(output.code, 1, "{json}");
-    assert_eq!(
-        json["dead_code"]["unused_exports"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    assert_eq!(json["dead_code"]["unused_exports"][0]["introduced"], true);
+    for kind in ["unused_exports", "unused_types"] {
+        let findings = json["dead_code"][kind].as_array().unwrap();
+        assert_eq!(findings.len(), 1, "{json}");
+        assert_eq!(findings[0]["introduced"], true, "{json}");
+    }
 }
