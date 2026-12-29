@@ -6,7 +6,6 @@ use crate::visitor::VisitorFlags;
 
 impl ModuleInfoExtractor {
     pub(super) fn record_top_level_declaration(&mut self, decl: &Declaration<'_>) {
-        self.record_top_level_declaration_space(decl);
         match decl {
             Declaration::VariableDeclaration(var) => {
                 for declarator in &var.declarations {
@@ -42,7 +41,7 @@ impl ModuleInfoExtractor {
     /// Record whether `decl` declares a type or a value name. An `import =`
     /// and a `declare module` declare neither, so a local export of such a
     /// name keeps its value meaning.
-    fn record_top_level_declaration_space(&mut self, decl: &Declaration<'_>) {
+    pub(super) fn record_top_level_declaration_space(&mut self, decl: &Declaration<'_>) {
         match decl {
             Declaration::TSTypeAliasDeclaration(alias) => {
                 self.module_type_names.insert(alias.id.name.to_string());
@@ -602,6 +601,7 @@ impl ModuleInfoExtractor {
         declarator: &VariableDeclarator<'_>,
         init: &Expression<'_>,
     ) {
+        self.record_program_forwarder(decl, declarator, init);
         self.record_native_html_element_alias_candidate(decl, declarator, init);
         self.record_local_structural_function_from_variable_declarator(declarator, init);
         self.record_factory_return_candidate(declarator, init);
