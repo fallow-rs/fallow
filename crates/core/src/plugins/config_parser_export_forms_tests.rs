@@ -191,7 +191,10 @@ fn an_exported_name_gives_each_config_of_its_array() {
 #[test]
 fn copies_of_an_argument_stay_within_the_budget() {
     let list = vec!["'x'"; 400].join(", ");
-    let keys: String = (0..400).map(|key| format!("k{key}: o, ")).collect();
+    let keys = (0..400)
+        .map(|key| format!("k{key}: o"))
+        .collect::<Vec<_>>()
+        .join(", ");
     let source = format!("const make = (o) => ({{ {keys} }}); module.exports = make([{list}]);");
     let copies = ParsedConfigAst::with(&source, Path::new("webpack.config.js"), |ast| {
         ast.read(|program| {

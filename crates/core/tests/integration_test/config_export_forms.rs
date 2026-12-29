@@ -96,8 +96,7 @@ fn unused(tool: &Tool, form: &str) -> (Vec<String>, Vec<String>) {
 
 fn file_name(path: &Path) -> String {
     path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default()
+        .map_or_default(|name| name.to_string_lossy().into_owned())
 }
 
 fn expect_unused(tool: &Tool, forms: &[&str], files: &[&str], packages: &[&str]) {
