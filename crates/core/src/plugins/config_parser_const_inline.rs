@@ -86,9 +86,7 @@ fn inline_value_constants<'a>(
     // `configs.push({ .. }); module.exports = configs` exports the added entries.
     for statement in &mut program.body {
         if let Some(value) = super::export_forms::exported_value_mut(statement)
-            && matches!(value, Expression::Identifier(_))
-            && literals.is_partial(value)
-            && literals.resolve_array(value).is_some()
+            && literals.names_combined_list(value)
         {
             inliner.inline_exported_list(value);
         }
@@ -178,8 +176,8 @@ impl<'a, 'v> Inliner<'a, 'v> {
     }
 
     /// Replace an exported name with a copy of its list, then each name in the
-    /// list with a copy of its value. A call stays, because the readers that
-    /// follow a call also read its arguments.
+    /// list with a copy of its value. A call with an object argument stays,
+    /// because the readers that follow a call also read its arguments.
     fn inline_exported_list(&mut self, expr: &mut Expression<'a>) {
         let Some(list) = self.copy_for(expr) else {
             return;
@@ -191,7 +189,7 @@ impl<'a, 'v> Inliner<'a, 'v> {
                 .elements
                 .iter_mut()
                 .filter_map(ArrayExpressionElement::as_expression_mut)
-                .filter(|element| !matches!(element, Expression::CallExpression(_)))
+                .filter(|element| !has_object_argument(element))
             {
                 self.inline_value(element);
             }
@@ -408,6 +406,13 @@ impl<'a, 'v> Inliner<'a, 'v> {
         }
         out.push((element, copies));
     }
+}
+
+fn has_object_argument(expr: &Expression<'_>) -> bool {
+    matches!(expr, Expression::CallExpression(call)
+    if call.arguments.iter().filter_map(Argument::as_expression).any(|argument| {
+        matches!(argument.get_inner_expression(), Expression::ObjectExpression(_))
+    }))
 }
 
 /// Counts the AST nodes of a value.

@@ -180,6 +180,20 @@ fn an_exported_name_gives_each_config_of_its_array() {
             "const c = []; const b = { entry: './b' }; c.push({ entry: './a' }, b); module.exports = c;",
             &["./a", "./b"],
         ),
+        (
+            "function make(prod) { const entry = './a'; return { mode: prod, entry }; }
+             const c = [make(true), make(false)]; module.exports = c;",
+            &["./a", "./a"],
+        ),
+        (
+            "const make = () => ({ entry: './b' });
+             const c = [{ entry: './a' }]; c.push(make()); module.exports = c;",
+            &["./a", "./b"],
+        ),
+        (
+            "const c = [{ entry: './a' }, prod && { entry: './b' }].filter(Boolean); module.exports = c;",
+            &["./a"],
+        ),
         // Control: the export does not name the array.
         (
             "const c = [{ entry: './a' }]; module.exports = [{ entry: './b' }];",

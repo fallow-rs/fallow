@@ -176,6 +176,13 @@ impl<'a> Literals<'a> {
         self.is_partial_within(expr, MAX_NAME_HOPS)
     }
 
+    /// Whether `expr` names a list that `push` or `unshift` extends, or that
+    /// `.filter(Boolean)` reduces. The declaration does not show such a list.
+    pub fn names_combined_list(&self, expr: &Expression<'a>) -> bool {
+        matches!(expr, Expression::Identifier(id) if self.partial.contains(id.name.as_str()))
+            && self.resolve_array(expr).is_some()
+    }
+
     fn is_partial_within(&self, expr: &Expression<'a>, hops: u8) -> bool {
         let Some(next_hops) = hops.checked_sub(1) else {
             return false;
