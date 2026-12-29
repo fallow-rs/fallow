@@ -780,6 +780,12 @@ findings! {
         /// finding; it does withhold the `remove-enum-member` mutation.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub reachability_caveats: Vec<ReachabilityCaveat>,
+        /// Production mode only: the test-side files that read this member. The
+        /// same rule as [`UnusedExportFinding::test_importers`] applies, and the
+        /// `remove-enum-member` action is not auto-fixable when the field is
+        /// present.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub test_importers: Option<TestImporters>,
     } => source_actions::unused_enum_member();
 
     /// Wire-shape envelope for an [`UnusedMember`] finding consumed under the
@@ -897,6 +903,12 @@ findings! {
         /// withholds the `remove-dependency` write while a caveat stands.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub reachability_caveats: Vec<ReachabilityCaveat>,
+        /// Production mode only: the test-side files that import this package.
+        /// The same rule as [`UnusedExportFinding::test_importers`] applies, and
+        /// the `remove-dependency` action is not auto-fixable when the field is
+        /// present.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub test_importers: Option<TestImporters>,
     }
     /// Build the wrapper. Switches the primary fix from `remove-dependency`
     /// to `move-dependency` when the dep is imported by another workspace.
@@ -918,6 +930,12 @@ findings! {
         /// withholds the `remove-dependency` write while a caveat stands.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub reachability_caveats: Vec<ReachabilityCaveat>,
+        /// Production mode only: the test-side files that import this package.
+        /// The same rule as [`UnusedExportFinding::test_importers`] applies, and
+        /// the `remove-dependency` action is not auto-fixable when the field is
+        /// present.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub test_importers: Option<TestImporters>,
     } => build_unused_dependency_actions(&dep, "devDependencies");
 
     /// Wire-shape envelope for an [`UnusedDependency`] finding consumed under
@@ -935,6 +953,12 @@ findings! {
         /// withholds the `remove-dependency` write while a caveat stands.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub reachability_caveats: Vec<ReachabilityCaveat>,
+        /// Production mode only: the test-side files that import this package.
+        /// The same rule as [`UnusedExportFinding::test_importers`] applies, and
+        /// the `remove-dependency` action is not auto-fixable when the field is
+        /// present.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub test_importers: Option<TestImporters>,
     } => build_unused_dependency_actions(&dep, "optionalDependencies");
 }
 
@@ -1214,7 +1238,10 @@ pub use output_dead_code_confidence::{ConfidenceReason, FindingConfidence};
 
 #[path = "output_dead_code_test_importers.rs"]
 mod output_dead_code_test_importers;
-pub use output_dead_code_test_importers::{TEST_IMPORTERS_CAP, TEST_IMPORTERS_NOTE, TestImporters};
+pub use output_dead_code_test_importers::{
+    TEST_IMPORTERS_CAP, TEST_IMPORTERS_DEPENDENCY_NOTE, TEST_IMPORTERS_MEMBER_NOTE,
+    TEST_IMPORTERS_NOTE, TestImporters,
+};
 
 /// Text of the `note` on the `remove-export` action of an unused export in a
 /// form that `fallow fix` has no edit for.

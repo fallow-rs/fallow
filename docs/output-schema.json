@@ -13035,6 +13035,17 @@
             "$ref": "#/definitions/ReachabilityCaveat"
           },
           "description": "Advisory caveats on the verdict behind this finding. A dependency is\nreported unused when NO module in the project imports its specifier,\nso a module that parsed with errors can hide the import that would\nhave credited the package. Sorted, deduplicated, and omitted from the\nwire when empty. Never gates the finding, though `fallow fix`\nwithholds the `remove-dependency` write while a caveat stands."
+        },
+        "test_importers": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TestImporters"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Production mode only: the test-side files that import this package.\nThe same rule as [`UnusedExportFinding::test_importers`] applies, and\nthe `remove-dependency` action is not auto-fixable when the field is\npresent."
         }
       },
       "required": [
@@ -13121,6 +13132,17 @@
             "$ref": "#/definitions/ReachabilityCaveat"
           },
           "description": "Advisory caveats on the verdict behind this finding. A dependency is\nreported unused when NO module in the project imports its specifier,\nso a module that parsed with errors can hide the import that would\nhave credited the package. Sorted, deduplicated, and omitted from the\nwire when empty. Never gates the finding, though `fallow fix`\nwithholds the `remove-dependency` write while a caveat stands."
+        },
+        "test_importers": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TestImporters"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Production mode only: the test-side files that import this package.\nThe same rule as [`UnusedExportFinding::test_importers`] applies, and\nthe `remove-dependency` action is not auto-fixable when the field is\npresent."
         }
       },
       "required": [
@@ -13207,6 +13229,17 @@
             "$ref": "#/definitions/ReachabilityCaveat"
           },
           "description": "Advisory caveats on the verdict behind this finding. A dependency is\nreported unused when NO module in the project imports its specifier,\nso a module that parsed with errors can hide the import that would\nhave credited the package. Sorted, deduplicated, and omitted from the\nwire when empty. Never gates the finding, though `fallow fix`\nwithholds the `remove-dependency` write while a caveat stands."
+        },
+        "test_importers": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TestImporters"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Production mode only: the test-side files that import this package.\nThe same rule as [`UnusedExportFinding::test_importers`] applies, and\nthe `remove-dependency` action is not auto-fixable when the field is\npresent."
         }
       },
       "required": [
@@ -13287,6 +13320,17 @@
             "$ref": "#/definitions/ReachabilityCaveat"
           },
           "description": "Advisory caveats on the verdict behind this finding. A member's usage\nis collected by walking the member accesses of every module the run\nparsed, so a member whose only reference lives in a file the run never\nread reads as unused exactly like an export does. Sorted,\ndeduplicated, and omitted from the wire when empty. Never gates the\nfinding; it does withhold the `remove-enum-member` mutation."
+        },
+        "test_importers": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TestImporters"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Production mode only: the test-side files that read this member. The\nsame rule as [`UnusedExportFinding::test_importers`] applies, and the\n`remove-enum-member` action is not auto-fixable when the field is\npresent."
         }
       },
       "required": [
@@ -44235,7 +44279,7 @@
         "files",
         "remaining"
       ],
-      "description": "The reachable files outside the production scope that import an export."
+      "description": "The reachable files outside the production scope that use an export, an enum\nmember or a package."
     },
     "TestOnlyExportFinding": {
       "type": "object",
@@ -48577,7 +48621,7 @@
         },
         "skipped_test_importers": {
           "type": "integer",
-          "description": "Export removals withheld in production mode because a reachable test,\nstory, fixture or other file outside the production scope imports the\nexport: the removal would break that import. Each withheld export is a\n`remove_export` entry with `skip_reason: \"test_importers\"`, so this\ncounts exports, not files. Intentional and exit-code-neutral."
+          "description": "Export, enum member and dependency removals withheld in production mode\nbecause a reachable test, story, fixture or other file outside the\nproduction scope uses the export, member or package: the removal would\nbreak that file. Each withheld removal is a `remove_export`,\n`remove_enum_member` or `remove_dependency` entry with\n`skip_reason: \"test_importers\"`, so this counts removals, not files.\nIntentional and exit-code-neutral."
         },
         "skipped_kept_imports": {
           "type": "integer",
@@ -57109,6 +57153,17 @@
             "$ref": "#/definitions/ReachabilityCaveat"
           },
           "description": "Advisory caveats on the verdict behind this finding. A dependency is\nreported unused when NO module in the project imports its specifier,\nso a module that parsed with errors can hide the import that would\nhave credited the package. Sorted, deduplicated, and omitted from the\nwire when empty. Never gates the finding, though `fallow fix`\nwithholds the `remove-dependency` write while a caveat stands."
+        },
+        "test_importers": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TestImporters"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Production mode only: the test-side files that import this package.\nThe same rule as [`UnusedExportFinding::test_importers`] applies, and\nthe `remove-dependency` action is not auto-fixable when the field is\npresent."
         }
       },
       "required": [
@@ -57180,6 +57235,17 @@
             "$ref": "#/definitions/ReachabilityCaveat"
           },
           "description": "Advisory caveats on the verdict behind this finding. A dependency is\nreported unused when NO module in the project imports its specifier,\nso a module that parsed with errors can hide the import that would\nhave credited the package. Sorted, deduplicated, and omitted from the\nwire when empty. Never gates the finding, though `fallow fix`\nwithholds the `remove-dependency` write while a caveat stands."
+        },
+        "test_importers": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TestImporters"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Production mode only: the test-side files that import this package.\nThe same rule as [`UnusedExportFinding::test_importers`] applies, and\nthe `remove-dependency` action is not auto-fixable when the field is\npresent."
         }
       },
       "required": [
@@ -57251,6 +57317,17 @@
             "$ref": "#/definitions/ReachabilityCaveat"
           },
           "description": "Advisory caveats on the verdict behind this finding. A dependency is\nreported unused when NO module in the project imports its specifier,\nso a module that parsed with errors can hide the import that would\nhave credited the package. Sorted, deduplicated, and omitted from the\nwire when empty. Never gates the finding, though `fallow fix`\nwithholds the `remove-dependency` write while a caveat stands."
+        },
+        "test_importers": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TestImporters"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Production mode only: the test-side files that import this package.\nThe same rule as [`UnusedExportFinding::test_importers`] applies, and\nthe `remove-dependency` action is not auto-fixable when the field is\npresent."
         }
       },
       "required": [
@@ -57316,6 +57393,17 @@
             "$ref": "#/definitions/ReachabilityCaveat"
           },
           "description": "Advisory caveats on the verdict behind this finding. A member's usage\nis collected by walking the member accesses of every module the run\nparsed, so a member whose only reference lives in a file the run never\nread reads as unused exactly like an export does. Sorted,\ndeduplicated, and omitted from the wire when empty. Never gates the\nfinding; it does withhold the `remove-enum-member` mutation."
+        },
+        "test_importers": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TestImporters"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Production mode only: the test-side files that read this member. The\nsame rule as [`UnusedExportFinding::test_importers`] applies, and the\n`remove-enum-member` action is not auto-fixable when the field is\npresent."
         }
       },
       "required": [

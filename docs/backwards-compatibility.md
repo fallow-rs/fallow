@@ -487,6 +487,20 @@ excludes them. An incomplete scan prevents export and member removals with
 `low_confidence_incomplete_analysis`. The scan checks up to 20,000 files
 and 256 MiB of source text.
 
+In production mode, `fallow fix --production` keeps an unused enum member that
+a test-side file reads, and an unused dependency that a test-side file imports.
+The `remove_enum_member` or `remove_dependency` entry has `applied: false`,
+`skipped: true`, `skip_reason: "test_importers"` and `help`, and the
+`skipped_test_importers` count includes it. In `findings[]`, the rules
+`unused-enum-member`, `unused-dependency`, `unused-dev-dependency` and
+`unused-optional-dependency` gain the optional field `details.test_importers`,
+with the shape that `unused-export` has. The removal action then has
+`auto_fixable: false` and the reason in `note`. Before v4.2, an import of the
+enum in a test withheld each unused member with
+`skip_reason: "excluded_importer"`. That reason now applies in production mode
+only when Fallow cannot resolve the path alias of the import. A member that no
+reachable test-side file reads is now removed. `schema_version` does not change.
+
 The `root-inside-workspace` diagnostic tells you when the analysis root is
 a workspace member. Run Fallow from the workspace root to include sibling
 packages in the analysis. This advisory diagnostic does not change the exit code.

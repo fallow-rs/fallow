@@ -7,6 +7,12 @@ use fallow_types::output_dead_code::ReachabilityCaveat;
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
 
+/// The help of an enum member that a test-side file reads.
+pub(super) const TEST_READ_MEMBER_HELP: &str = "Preserved because a test, story, fixture or other file that production mode excludes reads this enum member. Change or remove that read first, then run `fallow fix --production --dry-run` and review the new preview.";
+
+/// The help of a dependency that a test-side file imports.
+pub(super) const TEST_IMPORTED_DEPENDENCY_HELP: &str = "Preserved because a test, story, fixture or other file that production mode excludes imports this package. Move the package to `devDependencies`, or change or remove that import first, then run `fallow fix --production --dry-run` and review the new preview.";
+
 impl SkipReason {
     /// Explain how to obtain a new preview without bypassing a safety skip.
     pub fn help(self) -> &'static str {

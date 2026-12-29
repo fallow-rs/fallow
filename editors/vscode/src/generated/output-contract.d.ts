@@ -4545,11 +4545,13 @@ skipped_kept_re_exports: number
  */
 skipped_shared_declarations: number
 /**
- * Export removals withheld in production mode because a reachable test,
- * story, fixture or other file outside the production scope imports the
- * export: the removal would break that import. Each withheld export is a
- * `remove_export` entry with `skip_reason: "test_importers"`, so this
- * counts exports, not files. Intentional and exit-code-neutral.
+ * Export, enum member and dependency removals withheld in production mode
+ * because a reachable test, story, fixture or other file outside the
+ * production scope uses the export, member or package: the removal would
+ * break that file. Each withheld removal is a `remove_export`,
+ * `remove_enum_member` or `remove_dependency` entry with
+ * `skip_reason: "test_importers"`, so this counts removals, not files.
+ * Intentional and exit-code-neutral.
  */
 skipped_test_importers: number
 /**
@@ -7650,7 +7652,8 @@ confidence?: (FindingConfidence | null)
 confidence_reasons?: ConfidenceReason[]
 }
 /**
- * The reachable files outside the production scope that import an export.
+ * The reachable files outside the production scope that use an export, an enum
+ * member or a package.
  */
 export interface TestImporters {
 /**
@@ -7935,6 +7938,13 @@ effective_severity?: (EffectiveSeverity | null)
  * withholds the `remove-dependency` write while a caveat stands.
  */
 reachability_caveats?: ReachabilityCaveat[]
+/**
+ * Production mode only: the test-side files that import this package.
+ * The same rule as [`UnusedExportFinding::test_importers`] applies, and
+ * the `remove-dependency` action is not auto-fixable when the field is
+ * present.
+ */
+test_importers?: (TestImporters | null)
 }
 /**
  * Wire-shape envelope for an [`UnusedDependency`] finding consumed under
@@ -7989,6 +7999,13 @@ effective_severity?: (EffectiveSeverity | null)
  * withholds the `remove-dependency` write while a caveat stands.
  */
 reachability_caveats?: ReachabilityCaveat[]
+/**
+ * Production mode only: the test-side files that import this package.
+ * The same rule as [`UnusedExportFinding::test_importers`] applies, and
+ * the `remove-dependency` action is not auto-fixable when the field is
+ * present.
+ */
+test_importers?: (TestImporters | null)
 }
 /**
  * Wire-shape envelope for an [`UnusedDependency`] finding consumed under
@@ -8042,6 +8059,13 @@ effective_severity?: (EffectiveSeverity | null)
  * withholds the `remove-dependency` write while a caveat stands.
  */
 reachability_caveats?: ReachabilityCaveat[]
+/**
+ * Production mode only: the test-side files that import this package.
+ * The same rule as [`UnusedExportFinding::test_importers`] applies, and
+ * the `remove-dependency` action is not auto-fixable when the field is
+ * present.
+ */
+test_importers?: (TestImporters | null)
 }
 /**
  * Wire-shape envelope for an [`UnusedMember`] finding consumed under the
@@ -8091,6 +8115,13 @@ effective_severity?: (EffectiveSeverity | null)
  * finding; it does withhold the `remove-enum-member` mutation.
  */
 reachability_caveats?: ReachabilityCaveat[]
+/**
+ * Production mode only: the test-side files that read this member. The
+ * same rule as [`UnusedExportFinding::test_importers`] applies, and the
+ * `remove-enum-member` action is not auto-fixable when the field is
+ * present.
+ */
+test_importers?: (TestImporters | null)
 }
 /**
  * Wire-shape envelope for an [`UnusedMember`] finding consumed under the
@@ -33806,6 +33837,13 @@ effective_severity?: (EffectiveSeverity | null)
  * withholds the `remove-dependency` write while a caveat stands.
  */
 reachability_caveats?: ReachabilityCaveat[]
+/**
+ * Production mode only: the test-side files that import this package.
+ * The same rule as [`UnusedExportFinding::test_importers`] applies, and
+ * the `remove-dependency` action is not auto-fixable when the field is
+ * present.
+ */
+test_importers?: (TestImporters | null)
 }
 /**
  * Wire-shape envelope for an [`UnusedDependency`] finding consumed under
@@ -33873,6 +33911,13 @@ effective_severity?: (EffectiveSeverity | null)
  * withholds the `remove-dependency` write while a caveat stands.
  */
 reachability_caveats?: ReachabilityCaveat[]
+/**
+ * Production mode only: the test-side files that import this package.
+ * The same rule as [`UnusedExportFinding::test_importers`] applies, and
+ * the `remove-dependency` action is not auto-fixable when the field is
+ * present.
+ */
+test_importers?: (TestImporters | null)
 }
 /**
  * Wire-shape envelope for an [`UnusedDependency`] finding consumed under
@@ -33939,6 +33984,13 @@ effective_severity?: (EffectiveSeverity | null)
  * withholds the `remove-dependency` write while a caveat stands.
  */
 reachability_caveats?: ReachabilityCaveat[]
+/**
+ * Production mode only: the test-side files that import this package.
+ * The same rule as [`UnusedExportFinding::test_importers`] applies, and
+ * the `remove-dependency` action is not auto-fixable when the field is
+ * present.
+ */
+test_importers?: (TestImporters | null)
 }
 /**
  * Wire-shape envelope for an [`UnusedMember`] finding consumed under the
@@ -34001,6 +34053,13 @@ effective_severity?: (EffectiveSeverity | null)
  * finding; it does withhold the `remove-enum-member` mutation.
  */
 reachability_caveats?: ReachabilityCaveat[]
+/**
+ * Production mode only: the test-side files that read this member. The
+ * same rule as [`UnusedExportFinding::test_importers`] applies, and the
+ * `remove-enum-member` action is not auto-fixable when the field is
+ * present.
+ */
+test_importers?: (TestImporters | null)
 }
 /**
  * Wire-shape envelope for an [`UnusedMember`] finding consumed under the

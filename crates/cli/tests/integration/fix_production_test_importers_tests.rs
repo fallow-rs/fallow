@@ -647,3 +647,392 @@ fn fix_production_protects_unread_imports_reexports_node_test_dir_and_helpers() 
         );
     }
 }
+
+/// Write an enum with one member for each kind of use, and a `package.json`
+/// with the text of `manifest`.
+fn write_enum_project(root: &Path, manifest: &str) {
+    write(root, "package.json", manifest);
+    write(
+        root,
+        "src/index.ts",
+        "import { Kind } from \"./kind\";\nconsole.log(Kind.Live);\n",
+    );
+    write(
+        root,
+        "src/kind.ts",
+        "export enum Kind {\n  Live = \"live\",\n  Probe = \"probe\",\n  Story = \"story\",\n  Dead = \"dead\",\n  Orphan = \"orphan\",\n}\n",
+    );
+}
+
+/// Write the manifest of each installed package, so no peer dependency
+/// caveat withholds a dependency removal.
+fn install(root: &Path, packages: &[&str]) {
+    for name in packages {
+        write(
+            root,
+            &format!("node_modules/{name}/package.json"),
+            &format!(r#"{{"name":"{name}","version":"1.0.0"}}"#),
+        );
+    }
+}
+
+fn write_vitest_storybook_enum_project(root: &Path) {
+    write_enum_project(
+        root,
+        r#"{
+  "name": "t",
+  "main": "src/index.ts",
+  "dependencies": {
+    "dead-dep": "1.0.0",
+    "left-pad": "1.0.0",
+    "orphan-dep": "1.0.0",
+    "story-dep": "1.0.0"
+  },
+  "devDependencies": { "vitest": "^3.0.0", "storybook": "^8.0.0", "@storybook/react": "^8.0.0" }
+}"#,
+    );
+    install(
+        root,
+        &[
+            "dead-dep",
+            "left-pad",
+            "orphan-dep",
+            "story-dep",
+            "vitest",
+            "storybook",
+            "@storybook/react",
+        ],
+    );
+    write(
+        root,
+        ".storybook/main.ts",
+        "export default { stories: ['../src/**/*.stories.tsx'] };\n",
+    );
+    write(
+        root,
+        "test/kind.test.ts",
+        "import { test } from \"vitest\";\n\
+         import leftPad from \"left-pad\";\n\
+         import { Kind } from \"../src/kind\";\n\
+         test(\"probe\", () => { leftPad(Kind.Probe, 3); });\n",
+    );
+    write(
+        root,
+        "src/Kind.stories.tsx",
+        "import decorate from \"story-dep\";\n\
+         import { Kind } from \"./kind\";\n\
+         export default { title: \"Kind\" };\n\
+         export const Primary = () => decorate(Kind.Story);\n",
+    );
+    write(
+        root,
+        "test/orphan.ts",
+        "import orphan from \"orphan-dep\";\n\
+         import { Kind } from \"../src/kind\";\n\
+         export const unused = () => orphan(Kind.Orphan);\n",
+    );
+}
+
+const PREVIEW: &[&str] = &["--production", "--dry-run", "--format", "json", "--quiet"];
+
+/// The name and the skip reason of each fix entry of `kind`, in name order.
+fn entries_of(root: &Path, kind: &str) -> Vec<(String, Option<String>)> {
+    let output = run_fallow_in_root("fix", root, PREVIEW);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let envelope = parse_json(&output);
+    let mut entries: Vec<(String, Option<String>)> = envelope["fixes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|fix| fix["type"] == kind)
+        .map(|fix| {
+            let name = fix["name"].as_str().or_else(|| fix["package"].as_str());
+            (
+                name.unwrap().to_string(),
+                fix["skip_reason"].as_str().map(str::to_string),
+            )
+        })
+        .collect();
+    entries.sort();
+    entries
+}
+
+fn planned(name: &str) -> (String, Option<String>) {
+    (name.to_string(), None)
+}
+
+fn kept(name: &str) -> (String, Option<String>) {
+    (name.to_string(), Some("test_importers".to_string()))
+}
+
+#[test]
+fn fix_production_keeps_enum_members_and_dependencies_that_tests_and_stories_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_vitest_storybook_enum_project(root);
+
+    assert_eq!(
+        entries_of(root, "remove_enum_member"),
+        [
+            planned("Dead"),
+            planned("Orphan"),
+            kept("Probe"),
+            kept("Story")
+        ],
+    );
+    assert_eq!(
+        entries_of(root, "remove_dependency"),
+        [
+            planned("dead-dep"),
+            kept("left-pad"),
+            planned("orphan-dep"),
+            kept("story-dep"),
+        ],
+    );
+
+    let report = run_fallow_in_root(
+        "dead-code",
+        root,
+        &["--production", "--format", "json", "--quiet"],
+    );
+    let envelope = crate::common::parse_analysis(&report);
+    for (key, name_key, name, importer) in [
+        (
+            "unused_enum_members",
+            "member_name",
+            "Probe",
+            Some("test/kind.test.ts"),
+        ),
+        (
+            "unused_enum_members",
+            "member_name",
+            "Story",
+            Some("src/Kind.stories.tsx"),
+        ),
+        ("unused_enum_members", "member_name", "Orphan", None),
+        (
+            "unused_dependencies",
+            "package_name",
+            "left-pad",
+            Some("test/kind.test.ts"),
+        ),
+        ("unused_dependencies", "package_name", "orphan-dep", None),
+    ] {
+        let finding = envelope[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|finding| finding[name_key] == name)
+            .unwrap_or_else(|| panic!("no finding for {name}: {envelope:#}"));
+        let importers = importer.map_or(
+            serde_json::Value::Null,
+            |file| serde_json::json!({ "files": [file], "remaining": 0 }),
+        );
+        assert_eq!(finding["test_importers"], importers, "{name}");
+        assert_eq!(
+            finding["actions"][0]["auto_fixable"],
+            importer.is_none(),
+            "{name}"
+        );
+    }
+
+    let applied =
+        crate::common::apply_fix_plan(root, &["--production", "--format", "json", "--quiet"]);
+    assert_eq!(applied.code, 0, "{}", applied.stderr);
+    assert_eq!(
+        std::fs::read_to_string(root.join("src/kind.ts")).unwrap(),
+        "export enum Kind {\n  Live = \"live\",\n  Probe = \"probe\",\n  Story = \"story\",\n}\n"
+    );
+    let manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
+    assert_eq!(
+        manifest["dependencies"],
+        serde_json::json!({ "left-pad": "1.0.0", "story-dep": "1.0.0" })
+    );
+}
+
+/// Without a test runner, a test file name and Node's `test/` folder make a
+/// file a test root. A detached helper below `tests/` is not one.
+#[test]
+fn fix_production_keeps_enum_members_and_dependencies_of_runnerless_tests() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_enum_project(
+        root,
+        r#"{
+  "name": "t",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": { "dead-dep": "1.0.0", "left-pad": "1.0.0", "orphan-dep": "1.0.0" }
+}"#,
+    );
+    write(
+        root,
+        "src/kind.test.ts",
+        "import test from \"node:test\";\n\
+         import leftPad from \"left-pad\";\n\
+         import { Kind } from \"./kind\";\n\
+         test(\"probe\", () => { leftPad(Kind.Probe, 3); });\n",
+    );
+    write(
+        root,
+        "test/story.ts",
+        "import test from \"node:test\";\n\
+         import { Kind } from \"../src/kind\";\n\
+         test(\"story\", () => { console.log(Kind.Story); });\n",
+    );
+    write(
+        root,
+        "tests/orphan.ts",
+        "import orphan from \"orphan-dep\";\n\
+         import { Kind } from \"../src/kind\";\n\
+         export const unused = () => orphan(Kind.Orphan);\n",
+    );
+
+    assert_eq!(
+        entries_of(root, "remove_enum_member"),
+        [
+            planned("Dead"),
+            planned("Orphan"),
+            kept("Probe"),
+            kept("Story")
+        ],
+    );
+    assert_eq!(
+        entries_of(root, "remove_dependency"),
+        [planned("dead-dep"), kept("left-pad"), planned("orphan-dep")],
+    );
+}
+
+/// The scan also runs when the only findings are dependencies.
+#[test]
+fn fix_production_keeps_a_test_dependency_without_other_findings() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "package.json",
+        r#"{"name":"t","main":"src/index.ts","dependencies":{"dead-dep":"1.0.0","left-pad":"1.0.0"}}"#,
+    );
+    write(root, "src/index.ts", "console.log(1);\n");
+    write(
+        root,
+        "src/index.test.ts",
+        "import leftPad from \"left-pad\";\nleftPad(\"a\", 3);\n",
+    );
+
+    assert_eq!(
+        entries_of(root, "remove_dependency"),
+        [planned("dead-dep"), kept("left-pad")],
+    );
+}
+
+/// A whole-enum read, also through a barrel or an alias, uses each member.
+#[test]
+fn fix_production_keeps_each_member_of_an_enum_that_a_test_reads_as_a_whole() {
+    for (import, read) in [
+        ("import { Kind } from \"./kind\";", "Object.values(Kind)"),
+        ("import { Sort } from \"./barrel\";", "Object.values(Sort)"),
+        (
+            "import * as kinds from \"./kind\";",
+            "Object.keys(kinds.Kind)",
+        ),
+        (
+            "import * as all from \"./barrel\";",
+            "Object.values(all.inner.Kind)",
+        ),
+        (
+            "import { Kind } from \"./kind\";\nclass Box { kinds = Kind }",
+            "Object.values(new Box().kinds)",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write_enum_project(root, r#"{"name":"t","main":"src/index.ts"}"#);
+        write(
+            root,
+            "src/barrel.ts",
+            "export { Kind as Sort } from \"./kind\";\nexport * as inner from \"./kind\";\n",
+        );
+        write(
+            root,
+            "src/kind.test.ts",
+            &format!("{import}\nconsole.log({read});\n"),
+        );
+        assert_eq!(
+            entries_of(root, "remove_enum_member"),
+            [kept("Dead"), kept("Orphan"), kept("Probe"), kept("Story")],
+            "{import}"
+        );
+    }
+}
+
+/// The test-side scan cannot follow a path alias that has no target. The
+/// import can still name the enum, so no member is removed.
+#[test]
+fn fix_production_keeps_an_enum_that_a_test_imports_through_an_unknown_alias() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_enum_project(root, r#"{"name":"t","main":"src/index.ts"}"#);
+    write(
+        root,
+        "src/kind.test.ts",
+        "import { Kind } from \"@/kind\";\nconsole.log(Kind.Probe);\n",
+    );
+    let entries = entries_of(root, "remove_enum_member");
+    assert_eq!(entries.len(), 4, "{entries:?}");
+    assert!(
+        entries
+            .iter()
+            .all(|(_, reason)| reason.as_deref() == Some("excluded_importer")),
+        "{entries:?}"
+    );
+}
+
+/// The root copy that the test loads comes from the workspace without a copy
+/// of its own.
+#[test]
+fn fix_production_does_not_credit_a_workspace_with_its_own_copy_for_a_hoisted_import() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "package.json",
+        r#"{"name":"r","private":true,"workspaces":["packages/*"]}"#,
+    );
+    for (name, dependencies) in [
+        ("a", r#"{"left-pad":"1.0.0"}"#),
+        ("b", r#"{"left-pad":"2.0.0"}"#),
+        ("c", "{}"),
+    ] {
+        write(
+            root,
+            &format!("packages/{name}/package.json"),
+            &format!(r#"{{"name":"{name}","main":"index.ts","dependencies":{dependencies}}}"#),
+        );
+        write(
+            root,
+            &format!("packages/{name}/index.ts"),
+            "console.log(1);\n",
+        );
+    }
+    install(root, &["left-pad"]);
+    install(&root.join("packages/b"), &["left-pad"]);
+    write(
+        root,
+        "packages/c/index.test.ts",
+        "import leftPad from \"left-pad\";\nleftPad(\"a\", 3);\n",
+    );
+    assert_eq!(
+        entries_of(root, "remove_dependency"),
+        [planned("left-pad"), kept("left-pad")]
+    );
+    let output = run_fallow_in_root("fix", root, PREVIEW);
+    let planned_file = parse_json(&output)["fixes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|fix| fix["type"] == "remove_dependency" && fix["skip_reason"].is_null())
+        .map(|fix| fix["file"].clone());
+    assert_eq!(planned_file, Some("packages/b/package.json".into()));
+}

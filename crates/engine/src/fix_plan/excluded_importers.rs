@@ -8,7 +8,7 @@ use fallow_graph::resolve::{
 };
 use fallow_io::read_guard::{ReadRefusal, read_bytes_inside_resolved};
 use fallow_types::discover::{DiscoveredFile, DiscoveredSymlinks, FileId};
-use fallow_types::extract::{ImportedName, ModuleInfo};
+use fallow_types::extract::{ImportedName, MemberAccess, ModuleInfo};
 use fallow_types::output_dead_code::MutationEvidence;
 use fallow_types::path_util::display_relative;
 use fallow_types::results::{AnalysisResults, UnusedMember};
@@ -19,6 +19,9 @@ use serde_json::{Value, json};
 use super::{ExportCandidates, PlanRequest, SkipReason, class_members};
 use crate::discover::SOURCE_EXTENSIONS;
 use crate::module_graph::{ImportTarget, NamedReExport, RetainedModuleGraph};
+
+/// The entry type of an enum member removal.
+pub(super) const REMOVE_ENUM_MEMBER: &str = "remove_enum_member";
 
 const MAX_FILES: usize = 20_000;
 const MAX_BYTES: u64 = 256 * 1024 * 1024;
@@ -48,6 +51,9 @@ type ImportMap = FxHashMap<PathBuf, Imports>;
 pub(super) struct Consumers {
     excluded: ImportMap,
     tests: ImportMap,
+    /// The part of `tests` whose path alias has no resolved target. The
+    /// test-side scan of a production run cannot see these imports.
+    unresolved_tests: ImportMap,
 }
 
 /// The normal export check only needs named re-exports. An excluded
@@ -251,7 +257,14 @@ impl Scan {
         let reason = match self {
             Self::Incomplete(help) => Refusal::Incomplete(help),
             Self::Complete(consumers) => {
-                let importer = [&consumers.excluded, &consumers.tests]
+                // The test-side scan names the test files that read an enum
+                // member, so a resolved import of the enum withholds nothing.
+                let tests = if kind == REMOVE_ENUM_MEMBER {
+                    &consumers.unresolved_tests
+                } else {
+                    &consumers.tests
+                };
+                let importer = [&consumers.excluded, tests]
                     .into_iter()
                     .filter_map(|map| map.get(&member.path))
                     .find_map(|imports| {
@@ -306,8 +319,8 @@ impl Refusal<'_> {
     }
 }
 
-/// The production check uses a second graph for test imports of exports.
-/// The member check still needs to see these files.
+/// The production check uses a second graph for the test uses of exports and
+/// enum members. The class member check still needs to see these files.
 fn production_graph(config: Option<&ResolvedConfig>) -> FxHashSet<PathBuf> {
     let Some(config) = config.filter(|config| config.production()) else {
         return FxHashSet::default();
@@ -563,6 +576,18 @@ fn alias_matches(path: &Path, source: &str) -> bool {
                 && path.parent().is_some_and(|dir| dir.ends_with(&suffix))))
 }
 
+/// The members that a module reads, by the local name of the object.
+fn member_reads(accesses: &[MemberAccess]) -> FxHashMap<&str, Vec<&str>> {
+    let mut reads = FxHashMap::<&str, Vec<&str>>::default();
+    for access in accesses {
+        reads
+            .entry(&access.object)
+            .or_default()
+            .push(&access.member);
+    }
+    reads
+}
+
 /// Use the graph resolver for extension substitution, directory entries,
 /// package subpaths and conditional exports. Do not populate the graph cache.
 fn resolve(
@@ -595,18 +620,14 @@ fn resolve(
     let mut consumers = Consumers::default();
     for module in project.modules {
         let importer = display_relative(base, &module.path);
-        let map = if full.contains(&module.path) {
+        let is_test = full.contains(&module.path);
+        let map = if is_test {
             &mut consumers.tests
         } else {
             &mut consumers.excluded
         };
-        let mut reads = FxHashMap::<&str, Vec<&str>>::default();
-        for access in module.member_accesses.iter() {
-            reads
-                .entry(&access.object)
-                .or_default()
-                .push(&access.member);
-        }
+        let unresolved_tests = &mut consumers.unresolved_tests;
+        let reads = member_reads(&module.member_accesses);
         let mut credit = |target: &ResolveResult, source: &str, name, local: &str| {
             let accesses = reads.get(local).map_or(&[][..], Vec::as_slice);
             if let Some(id) = target.internal_file_id() {
@@ -618,6 +639,16 @@ fn resolve(
                 for file in &files[modules.len()..] {
                     if alias_matches(&file.path, source) {
                         record(map, routes, &file.path, name, &importer, accesses);
+                        if is_test {
+                            record(
+                                unresolved_tests,
+                                routes,
+                                &file.path,
+                                name,
+                                &importer,
+                                accesses,
+                            );
+                        }
                     }
                 }
             }

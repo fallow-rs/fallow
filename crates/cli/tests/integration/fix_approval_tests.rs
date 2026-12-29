@@ -789,15 +789,52 @@ fn fix_withholds_member_access_through_an_alias_or_a_production_test() {
             "export enum Color { Red, Blue }\nexport {Color as Palette};\n",
         )
         .unwrap();
-        let source = if flags.is_empty() {
-            "import { Palette } from '../colors.js'; console.log(Palette.Blue);\n"
+        let specifier = if flags.is_empty() {
+            "../colors.js"
         } else {
-            "import { Color } from './colors.js'; console.log(Color.Blue);\n"
+            "./colors.js"
         };
+        let source =
+            format!("import {{ Palette }} from '{specifier}'; console.log(Palette.Blue);\n");
         fs::write(root.join(client), source).unwrap();
         let mut args = vec!["--dry-run", "--format", "json", "--quiet"];
         args.extend_from_slice(flags);
         let doc = parse_json(&run_fallow_in_root("fix", root, &args));
-        assert_excluded(&doc, "Blue", client);
+        if flags.is_empty() {
+            assert_excluded(&doc, "Blue", client);
+            continue;
+        }
+        let entries: Vec<&Value> = doc["fixes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|fix| fix["name"] == "Blue")
+            .collect();
+        for entry in &entries {
+            assert_eq!(entry["skip_reason"], "test_importers", "{doc}");
+            assert_eq!(entry["skipped"], true, "{doc}");
+            assert_eq!(entry["applied"], false, "{doc}");
+            assert!(entry["help"].as_str().unwrap().contains("reads this enum"));
+        }
+        assert_eq!(entries.len(), 1, "{doc}");
+        // The count includes the export `Palette`, which the test imports.
+        assert_eq!(doc["skipped_test_importers"], 2, "{doc}");
+        assert_eq!(doc["plan"]["files"], serde_json::json!([]), "{doc}");
+        let report = run_fallow_in_root(
+            "dead-code",
+            root,
+            &["--production", "--format", "json", "--quiet"],
+        );
+        let report = crate::common::parse_analysis(&report);
+        let blue = report["unused_enum_members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|finding| finding["member_name"] == "Blue")
+            .unwrap();
+        assert_eq!(
+            blue["test_importers"],
+            serde_json::json!({ "files": [client], "remaining": 0 })
+        );
     }
 }

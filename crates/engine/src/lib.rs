@@ -254,6 +254,8 @@ pub mod test_paths;
 #[cfg(feature = "analysis")]
 pub mod test_reach;
 #[cfg(feature = "analysis")]
+mod test_side_dependencies;
+#[cfg(feature = "analysis")]
 pub mod test_side_imports;
 #[cfg(feature = "analysis")]
 pub mod thread_pool;

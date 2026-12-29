@@ -166,11 +166,13 @@ pub struct FixJsonOutput<'a> {
     /// with `skip_reason: "shared_declaration_in_use"`, so this counts
     /// exports, not files. Intentional and exit-code-neutral.
     pub skipped_shared_declarations: usize,
-    /// Export removals withheld in production mode because a reachable test,
-    /// story, fixture or other file outside the production scope imports the
-    /// export: the removal would break that import. Each withheld export is a
-    /// `remove_export` entry with `skip_reason: "test_importers"`, so this
-    /// counts exports, not files. Intentional and exit-code-neutral.
+    /// Export, enum member and dependency removals withheld in production mode
+    /// because a reachable test, story, fixture or other file outside the
+    /// production scope uses the export, member or package: the removal would
+    /// break that file. Each withheld removal is a `remove_export`,
+    /// `remove_enum_member` or `remove_dependency` entry with
+    /// `skip_reason: "test_importers"`, so this counts removals, not files.
+    /// Intentional and exit-code-neutral.
     pub skipped_test_importers: usize,
     /// Export removals withheld because a file imports the export without a
     /// read of the binding, and the run cannot remove that import binding:

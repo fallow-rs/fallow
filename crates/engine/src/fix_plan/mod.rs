@@ -62,7 +62,8 @@ pub enum SkipReason {
     /// The file is generated code. Its generator writes the file again on its
     /// next run, so an edit of the file does not last.
     GeneratedSource,
-    /// A file outside the production scope imports this name.
+    /// A file outside the production scope uses this export, enum member or
+    /// package.
     TestImporters,
     /// An import that the caller cannot remove still needs this name.
     KeptImport,
@@ -604,13 +605,17 @@ fn apply_unused_enum_member_fixes(input: &mut FixApplicationInput<'_, '_>) {
     let mut enum_members_by_file: FxHashMap<PathBuf, Vec<&fallow_types::results::UnusedMember>> =
         FxHashMap::default();
     for finding in &input.results.unused_enum_members {
+        if finding.test_importers.is_some() {
+            push_test_read_enum_member_entry(input, &finding.member);
+            continue;
+        }
         if !finding.may_auto_apply_mutation() {
             push_withheld_enum_member_entry(input, finding);
             continue;
         }
         if input.excluded.withhold_member(
             input.root,
-            "remove_enum_member",
+            excluded_importers::REMOVE_ENUM_MEMBER,
             &finding.member,
             input.fixes,
         ) {
@@ -643,6 +648,32 @@ fn apply_unused_enum_member_fixes(input: &mut FixApplicationInput<'_, '_>) {
         dry_run: input.dry_run,
         fixes: input.fixes,
     });
+}
+
+/// Emit the skip entry for an enum member that a test-side file reads.
+fn push_test_read_enum_member_entry(
+    input: &mut FixApplicationInput<'_, '_>,
+    member: &fallow_types::results::UnusedMember,
+) {
+    let relative = fallow_types::path_util::display_relative(input.root, &member.path);
+    if input.dry_run && !matches!(input.output, OutputFormat::Json) {
+        let text = format!(
+            "Would keep enum member in {relative}:{} `{}.{}`: a file that production mode excludes reads it",
+            member.line, member.parent_name, member.member_name,
+        );
+        input.plan.note(&member.path, member.line as usize, text);
+    }
+    input.fixes.push(serde_json::json!({
+        "type": excluded_importers::REMOVE_ENUM_MEMBER,
+        "path": relative,
+        "line": member.line,
+        "parent": member.parent_name,
+        "name": member.member_name,
+        "applied": false,
+        "skipped": true,
+        "skip_reason": SkipReason::TestImporters.as_wire_str(),
+        "help": plan::TEST_READ_MEMBER_HELP,
+    }));
 }
 
 /// Emit the skip entry for an enum member the gate withheld. Mirrors the

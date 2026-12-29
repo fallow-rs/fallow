@@ -43,7 +43,7 @@ const SKIP_CLAUSES: [(&str, &str, &str); 10] = [
     (
         "skipped_test_importers",
         "kept ",
-        " unused export(s) that a file outside the production scope imports",
+        " unused export(s), enum member(s) or dependencies that a file outside the production scope uses",
     ),
     (
         "skipped_kept_imports",
