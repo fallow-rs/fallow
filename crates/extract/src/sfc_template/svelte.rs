@@ -817,7 +817,19 @@ fn merge_markup_attr_usage(
         if let Some(local) = attr.name.strip_prefix("let:")
             && !local.is_empty()
         {
-            element_locals.extend(extract_pattern_binding_names(local));
+            let pattern = attr
+                .value
+                .as_deref()
+                .and_then(shorthand_attribute_expression)
+                .unwrap_or(local);
+            element_locals.extend(merge_svelte_pattern_usage(
+                usage,
+                pattern,
+                imported_bindings,
+                bound_targets,
+                current,
+            ));
+            continue;
         }
         if let Some(expr) = shorthand_attribute_expression(&attr.name) {
             merge_expression_usage_allow_dollar_refs_with_bound_targets(
@@ -854,7 +866,13 @@ fn merge_markup_brace_usage(
                 .strip_prefix("@attach")
                 .or_else(|| section.strip_prefix("..."))
                 .map_or(section, str::trim);
-            if !expr.is_empty() {
+            // The attribute parser handles the binding in `let:item={alias}`.
+            let is_slot_binding = tag[..index]
+                .trim_end()
+                .strip_suffix('=')
+                .and_then(|lhs| lhs.split_whitespace().next_back())
+                .is_some_and(|name| name.starts_with("let:"));
+            if !expr.is_empty() && !is_slot_binding {
                 merge_expression_usage_allow_dollar_refs_with_bound_targets(
                     usage,
                     expr,
@@ -1016,6 +1034,15 @@ mod tests {
             &imported(&["DEFAULT_NAME", "getId", "name", "data", "id", "i"]),
         );
         assert_eq!(usage.used_bindings, imported(&["DEFAULT_NAME", "getId"]));
+    }
+
+    #[test]
+    fn each_defaults_see_slot_aliases_only_inside_the_slot() {
+        let usage = collect_template_usage(
+            "<Slot let:item={alias}>{#each rows as { value = alias, other = item }}{value}{/each}</Slot>",
+            &imported(&["alias", "item", "value"]),
+        );
+        assert_eq!(usage.used_bindings, imported(&["item"]));
     }
 
     #[test]
