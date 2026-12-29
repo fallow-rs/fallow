@@ -175,10 +175,10 @@ impl<'a> MethodReads<'_, 'a> {
                     }
                     match self.nodes.kind(scoping.symbol_declaration(symbol)) {
                         AstKind::Function(function) => {
-                            walk::walk_function(self, function, ScopeFlags::Function)
+                            walk::walk_function(self, function, ScopeFlags::Function);
                         }
                         AstKind::VariableDeclarator(var) if let Some(init) = &var.init => {
-                            pending.push(init)
+                            pending.push(init);
                         }
                         _ => return false,
                     }
