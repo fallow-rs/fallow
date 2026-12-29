@@ -253,9 +253,15 @@ impl AuditKeySnapshot {
             .map(|path| relative_key_path(path, head.root))
             .collect();
         for (key, sites) in unlisted_sites(head) {
-            if let Some(old) = self.unlisted_sites.get(&key)
-                && sites.difference(old).any(|(path, _)| focus.contains(path))
-            {
+            let Some(old) = self.unlisted_sites.get(&key) else {
+                continue;
+            };
+            let added = sites
+                .difference(old)
+                .filter(|(path, _)| focus.contains(path))
+                .count();
+            // A moved use removes one site for each site that it adds.
+            if added > old.difference(&sites).count() {
                 self.dead_code.remove(&key);
                 if let Some(syntactic) = self.syntactic_dead_code.as_mut() {
                     syntactic.remove(&key);
@@ -310,11 +316,6 @@ impl AuditKeySnapshot {
         self.skipped_projects.extend(inherited.skipped_projects);
         self.skipped_projects.sort();
         self.skipped_projects.dedup();
-        // Unscoped dead-code keys (`unlisted_dependencies`, `unlisted_binaries`,
-        // `package_cycles`, `prop_drilling_chains`) are purely syntactic and
-        // omit the use-site file. Absorb only keys absent from the primary
-        // base's unscoped set so an unrelated merge cannot hide a new import
-        // site added against the primary base.
         // For a name first seen on the inherited branch, keep the existing
         // move handling. Only compare sites for names on the primary base.
         for (key, sites) in inherited.unlisted_sites {
@@ -322,6 +323,11 @@ impl AuditKeySnapshot {
                 self.unlisted_sites.entry(key).or_default().extend(sites);
             }
         }
+        // Unscoped dead-code keys (`unlisted_dependencies`, `unlisted_binaries`,
+        // `package_cycles`, `prop_drilling_chains`) are purely syntactic and
+        // omit the use-site file. Absorb only keys absent from the primary
+        // base's unscoped set so an unrelated merge cannot hide a new import
+        // site added against the primary base.
         let inherited_unscoped: Vec<String> = inherited
             .unscoped_dead_code
             .into_iter()

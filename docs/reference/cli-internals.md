@@ -334,7 +334,12 @@ incomparable scopes. A valid empty diff passes.
     and the rename remap still sees the path as its own segment. Audit groups
     unlisted dependencies and binaries by name. It also compares their
     root-relative files and package script names so editing an existing
-    caller does not hide a new one.
+    caller does not hide a new one, while a net-zero move or script rename
+    stays inherited. A repeated use in the same file or script counts as one
+    site, and a package or binary first seen on merged `main` keeps move
+    handling. Because site counts compare net additions against removals, a
+    removed caller (including one removed on merged `main`) offsets one
+    unrelated new caller.
     A change to
     the audit key form must bump `AUDIT_BASE_SNAPSHOT_CACHE_VERSION` in
     `crates/cli/src/audit_cache.rs`. The cache key comes from the inputs of
