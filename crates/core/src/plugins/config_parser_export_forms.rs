@@ -19,6 +19,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::const_inline::{CopySize, binding_counts, clear_program_caches, copy_size};
 use super::merge_config::{is_define_config_callee, is_merge_config_callee};
+use super::multi_config::array_from_config_expression;
 use super::visitors::is_object_assign_call;
 use super::wrapped_config::find_function_declaration;
 use super::{
@@ -822,7 +823,6 @@ impl<'a> ExportRewriter<'_, 'a> {
             },
             values: FxHashMap::default(),
             unknown: FxHashSet::default(),
-            spreads_unknown: false,
             omitted: FxHashSet::default(),
             arguments: Vec::new(),
             outer_key: None,
@@ -937,6 +937,13 @@ impl<'a> ExportRewriter<'_, 'a> {
         if counts.values().any(|count| count.bindings() != bindings) {
             return None;
         }
+        // The readers find the config in `make(wrap([config]))`, but not in each
+        // other place that the function can give to the result of `wrap`.
+        let mut wrapped = WrappedLiteral::default();
+        wrapped.visit_arguments(&call.arguments);
+        if wrapped.is_found {
+            return None;
+        }
         let mut binder = ArgumentBinder {
             allocator: self.allocator,
             keys: KeyReader {
@@ -948,7 +955,6 @@ impl<'a> ExportRewriter<'_, 'a> {
             },
             values: FxHashMap::default(),
             unknown: FxHashSet::default(),
-            spreads_unknown: false,
             omitted: FxHashSet::default(),
             arguments: Vec::new(),
             outer_key: None,
@@ -972,11 +978,18 @@ impl<'a> ExportRewriter<'_, 'a> {
                 .get(name.as_str())
                 .is_some_and(|count| count.is_stable(false))
         });
-        let unknown = names
-            .0
-            .iter()
-            .filter(|name| !binder.values.contains_key(*name) && !binder.omitted.contains(*name));
-        binder.unknown.extend(unknown.cloned());
+        // No reader finds the value of a parameter that stays in the result.
+        let mut references = ReferencedNames::default();
+        references.visit_expression(function);
+        let is_missing = |name: &String| {
+            references.0.contains_key(name)
+                && !binder.values.contains_key(name)
+                && !binder.omitted.contains(name)
+                && !binder.unknown.contains(name)
+        };
+        if names.0.iter().any(is_missing) || references.0.contains_key("arguments") {
+            return None;
+        }
         let has_changed_parameter = counts.values().any(|count| !count.is_stable(false));
         binder.resolved &= !has_changed_parameter;
         // An only copy without parameters stays as it is, also its locals.
@@ -991,7 +1004,7 @@ impl<'a> ExportRewriter<'_, 'a> {
             return None;
         }
         binder.visit_expression(function);
-        (!binder.spreads_unknown).then_some(binder.resolved)
+        Some(binder.resolved)
     }
 
     /// Take the top-level `function name() {}` as a function expression.
@@ -1061,6 +1074,35 @@ fn function_statements<'e, 'a>(function: &'e Expression<'a>) -> Option<&'e [Stat
         },
         Expression::FunctionExpression(function) => Some(&function.body.as_ref()?.statements),
         _ => None,
+    }
+}
+
+/// Finds a call with an object or a list in the arguments of another call.
+/// `Object.assign` is no such call, and the keys of an object can have one.
+#[derive(Default)]
+struct WrappedLiteral {
+    is_found: bool,
+}
+
+impl<'a> Visit<'a> for WrappedLiteral {
+    fn visit_expression(&mut self, value: &Expression<'a>) {
+        let value = value.get_inner_expression();
+        match value {
+            Expression::ObjectExpression(_) | Expression::ArrayExpression(_) => {}
+            value if array_from_config_expression(value).is_some() => self.is_found = true,
+            Expression::CallExpression(call) if !is_object_assign_call(value) => {
+                self.is_found |= call.arguments.iter().any(|argument| {
+                    matches!(
+                        argument
+                            .as_expression()
+                            .map(Expression::get_inner_expression),
+                        Some(Expression::ObjectExpression(_) | Expression::ArrayExpression(_))
+                    )
+                });
+                walk::walk_call_expression(self, call);
+            }
+            _ => walk::walk_expression(self, value),
+        }
     }
 }
 

@@ -190,7 +190,7 @@ pub(super) fn find_default_export_array<'a>(
 }
 
 /// Read only returns belonging to this callback, never nested helper functions.
-fn returned_array<'a>(body: &'a FunctionBody<'a>) -> Option<&'a ArrayExpression<'a>> {
+fn returned_array<'e, 'a>(body: &'e FunctionBody<'a>) -> Option<&'e ArrayExpression<'a>> {
     body.statements
         .iter()
         .find_map(|statement| match statement {
@@ -202,7 +202,9 @@ fn returned_array<'a>(body: &'a FunctionBody<'a>) -> Option<&'a ArrayExpression<
 }
 
 /// A config provider invokes its callback once; returned callbacks are values.
-fn array_from_config_expression<'a>(expr: &'a Expression<'a>) -> Option<&'a ArrayExpression<'a>> {
+pub(super) fn array_from_config_expression<'e, 'a>(
+    expr: &'e Expression<'a>,
+) -> Option<&'e ArrayExpression<'a>> {
     match expr {
         Expression::ArrowFunctionExpression(arrow) => match &arrow.body {
             ArrowFunctionBody::FunctionBody(body) => returned_array(body),
@@ -230,7 +232,7 @@ fn array_from_config_expression<'a>(expr: &'a Expression<'a>) -> Option<&'a Arra
     }
 }
 
-fn array_from_expression<'a>(expr: &'a Expression<'a>) -> Option<&'a ArrayExpression<'a>> {
+fn array_from_expression<'e, 'a>(expr: &'e Expression<'a>) -> Option<&'e ArrayExpression<'a>> {
     match expr {
         Expression::ArrayExpression(arr) => Some(arr),
         Expression::ParenthesizedExpression(paren) => array_from_expression(&paren.expression),

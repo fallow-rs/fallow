@@ -1376,8 +1376,8 @@ like a call to a function of another file. Examples:
   object. A plain value, such as the string of `o.name`, gives no access to the
   object;
 - an argument reads a name that the function also binds;
-- the function spreads a parameter without a known value, which can replace each
-  key before it;
+- the function uses a parameter without a known value, except a string such as
+  `process.env.ENTRY`;
 - a later statement, or another part of the exported value, changes a name that
   the call or the function reads;
 - a write changes the name of the function, or a parameter has the name of

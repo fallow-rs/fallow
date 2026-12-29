@@ -375,6 +375,7 @@ fn an_unknown_value_can_replace_each_key_before_its_spread() {
         ("p = {}", "return { ...base, ...p };"),
         ("p = {}", "return Object.assign({}, base, p);"),
         ("p = {}", "const q = p || {}; return { ...base, ...q };"),
+        ("p = {}", "const q = { p }; return { ...base, ...q.p };"),
         ("n, p = more(n)", "return { ...base, ...p };"),
     ] {
         let source = format!(
@@ -412,6 +413,8 @@ fn a_function_that_can_change_its_argument_keeps_the_call() {
         "const q = { ...p }; q.in.dev = false; return { entry: p.in.dev ? './a' : './b' };",
         "const q = p.in; const w = [q]; w[0].dev = false;
          return { entry: q.dev ? './a' : './b' };",
+        "const q = p.in ?? {}; const w = { q }; w.q.dev = false;
+         return { entry: q.dev ? './a' : './b' };",
         "const q = Object.assign(p ?? {}, { dev: false });
          return { q, entry: p.dev ? './a' : './b' };",
         "const { w = p.in } = p; const q = w.x; ops.release(q);
@@ -437,6 +440,22 @@ fn a_function_that_can_change_its_argument_keeps_the_call() {
     ] {
         let found = calls(body, "{ name: 'x', entry: './a' }");
         assert_eq!(found, [Some("./a".to_string())], "{body}");
+    }
+}
+
+#[test]
+fn a_config_inside_a_nested_call_keeps_the_call() {
+    for make in [
+        "(list = []) => { const all = list; return all; }",
+        "(list) => { const all = list; return all; }",
+        "(list) => list.map((item) => ({ ...item }))",
+        "(list) => [...list]",
+    ] {
+        let found = entries(&format!(
+            "const wrap = (o) => o; const make = {make};
+             module.exports = make(wrap([{{ entry: './a' }}]));"
+        ));
+        assert_eq!(found, [Some("./a".to_string())], "{make}");
     }
 }
 

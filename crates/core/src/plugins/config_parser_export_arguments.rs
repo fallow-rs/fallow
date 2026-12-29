@@ -10,8 +10,8 @@ use oxc_ast_visit::{Visit, VisitMut, walk_mut};
 use oxc_span::GetSpan;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::super::const_inline::CopySize;
-use super::super::visitors::{is_object_assign_call, is_object_assign_callee};
+use super::super::const_inline::{CopySize, member_root};
+use super::super::visitors::is_object_assign_call;
 use super::effects::{Effects, NameUses};
 use super::facts::{BoundNames, ChangedNames, Declarations, ReferencedNames, referenced_names};
 use super::{MAX_NAME_HOPS, charge, function_statements, splice_literal_spreads};
@@ -259,12 +259,8 @@ pub(super) struct ArgumentBinder<'e, 'a> {
     pub(super) allocator: &'a Allocator,
     pub(super) keys: KeyReader<'e, 'a>,
     pub(super) values: FxHashMap<String, &'e Expression<'a>>,
-    /// The parameters with a value that is not known, and the locals that can
-    /// have the value of one.
+    /// The parameters with a string that is not known, as from `process.env`.
     pub(super) unknown: FxHashSet<String>,
-    /// Whether an object copies the keys of an unknown value, which can replace
-    /// each key before it.
-    pub(super) spreads_unknown: bool,
     /// The parameters that are `undefined`, because the call omits them.
     pub(super) omitted: FxHashSet<String>,
     /// Whether each use of an argument has its value, in a place that a reader
@@ -305,10 +301,10 @@ impl<'e, 'a> ArgumentBinder<'e, 'a> {
         };
         if let Some(value) = value {
             self.bind(&param.pattern, value, parameters);
-        } else {
-            let mut names = BoundNames::default();
-            names.visit_binding_pattern(&param.pattern);
-            self.unknown.extend(names.0);
+        } else if let BindingPattern::BindingIdentifier(id) = &param.pattern
+            && argument.or(default).is_some_and(is_string_or_undefined)
+        {
+            self.unknown.insert(id.name.to_string());
         }
     }
 
@@ -395,20 +391,6 @@ impl<'e, 'a> ArgumentBinder<'e, 'a> {
         }
     }
 
-    /// Whether `value` can give an object that is not known.
-    fn can_be_unknown(&self, value: &Expression<'a>) -> bool {
-        let value = value.get_inner_expression();
-        match value {
-            Expression::ConditionalExpression(choice) => {
-                self.can_be_unknown(&choice.consequent) || self.can_be_unknown(&choice.alternate)
-            }
-            Expression::LogicalExpression(choice) => {
-                self.can_be_unknown(&choice.left) || self.can_be_unknown(&choice.right)
-            }
-            _ => matches!(self.argument_value(value), Some(KeyValue::Unknown)),
-        }
-    }
-
     /// Whether an argument has the key of the current value. The readers then find
     /// a value in the argument itself, and must not lose it.
     pub(super) fn argument_has_key(&self) -> bool {
@@ -456,35 +438,20 @@ impl<'e, 'a> ArgumentBinder<'e, 'a> {
     }
 }
 
+/// Whether `value` is a string or `undefined`, as `process.env.ENTRY`.
+fn is_string_or_undefined(value: &Expression<'_>) -> bool {
+    let value = value.get_inner_expression();
+    matches!(
+        value,
+        Expression::TemplateLiteral(_) | Expression::BinaryExpression(_)
+    ) || member_root(value).is_some_and(|name| name == "process")
+}
+
 pub(super) fn reads_no_name(value: &Expression<'_>, names: &FxHashSet<String>) -> bool {
     referenced_names(value).is_disjoint(names)
 }
 
 impl<'a> VisitMut<'a> for ArgumentBinder<'_, 'a> {
-    fn visit_variable_declarator(&mut self, declarator: &mut VariableDeclarator<'a>) {
-        if declarator
-            .init
-            .as_ref()
-            .is_some_and(|init| self.can_be_unknown(init))
-        {
-            let mut names = BoundNames::default();
-            names.visit_binding_pattern(&declarator.id);
-            self.unknown.extend(names.0);
-        }
-        walk_mut::walk_variable_declarator(self, declarator);
-    }
-
-    fn visit_call_expression(&mut self, call: &mut CallExpression<'a>) {
-        if is_object_assign_callee(&call.callee) {
-            self.spreads_unknown |= call
-                .arguments
-                .iter()
-                .filter_map(Argument::as_expression)
-                .any(|argument| self.can_be_unknown(argument));
-        }
-        walk_mut::walk_call_expression(self, call);
-    }
-
     fn visit_expression(&mut self, value: &mut Expression<'a>) {
         let argument = match self.argument_value(value) {
             Some(KeyValue::Value(argument)) => argument,
@@ -531,10 +498,6 @@ impl<'a> VisitMut<'a> for ArgumentBinder<'_, 'a> {
             matches!(property, ObjectPropertyKind::SpreadProperty(spread)
                 if matches!(&spread.argument, Expression::Identifier(id)
                     if self.values.contains_key(id.name.as_str())))
-        });
-        self.spreads_unknown |= object.properties.iter().any(|property| {
-            matches!(property, ObjectPropertyKind::SpreadProperty(spread)
-                if self.can_be_unknown(&spread.argument))
         });
         walk_mut::walk_object_expression(self, object);
         if has_argument {
@@ -672,8 +635,14 @@ impl<'r, 'e, 'a> OwnObjects<'r, 'e, 'a> {
         }
         // The readers find a write to a literal of the function itself.
         let is_own_literal = |name: &String| {
-            let init = objects.locals.get(name).copied();
-            init.is_some_and(has_literal)
+            // `o.client ?? {}` can also be an object of an argument.
+            objects.locals.get(name).is_some_and(|init| {
+                let init = init.get_inner_expression();
+                matches!(
+                    init,
+                    Expression::ObjectExpression(_) | Expression::ArrayExpression(_)
+                ) || is_object_assign_call(init)
+            })
         };
         objects
             .used(&uses)

@@ -1179,7 +1179,7 @@ fn global_name<'e>(expr: &'e Expression<'_>) -> Option<&'e str> {
 /// The root name of an identifier or of a member chain such as
 /// `name.resolve.alias`. A binding or an assignment that holds such a value
 /// is an alias, and a write through the alias changes the root name.
-fn member_root<'e>(expr: &'e Expression<'_>) -> Option<&'e str> {
+pub(super) fn member_root<'e>(expr: &'e Expression<'_>) -> Option<&'e str> {
     let mut current = expr.without_parentheses().get_inner_expression();
     loop {
         current = match current {
