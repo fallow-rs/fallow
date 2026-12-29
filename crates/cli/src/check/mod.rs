@@ -950,7 +950,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
     if !opts.file.is_empty() || opts.finding_ids.is_some() {
         data.results.generated_files = fallow_types::results::GeneratedFiles::Targeted;
     }
-    Ok(complete_check_execution(CheckCompletionInput {
+    let mut result = complete_check_execution(CheckCompletionInput {
         package_baselines: change_scope.package_baselines(),
         opts,
         config,
@@ -964,7 +964,9 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
         syntactic_dead_code_keys,
         finding_id_query,
         health_results,
-    }))
+    });
+    result.unscoped_base_keys = evidence.unscoped_keys;
+    Ok(result)
 }
 
 /// Split the type-aware outcome into the dead-code metadata, the health

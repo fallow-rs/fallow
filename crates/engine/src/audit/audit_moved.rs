@@ -30,30 +30,65 @@ use crate::audit::audit_keys::{DeadCodeAuditLedger, unescape_key_part};
 /// compare as equal. A key part never holds this character.
 const PATH_SLOT: &str = "\0";
 
-/// The dead-code rules whose key names a symbol that a file declares:
-/// `<rule>:<path>:...:<symbol>`. Only a finding of these rules can move with
-/// its code. The key of another rule names something that is not code in the
-/// file (a dependency of a manifest, a suppression comment, a boundary
-/// target), so equal keys under two paths are two findings.
-const MOVABLE_RULES: &[&str] = &[
-    "unused-export",
-    "unused-type",
-    "unused-enum-member",
-    "unused-class-member",
-    "unused-protected-class-member",
-    "unused-namespace-member",
-    "unused-store-member",
-    "unrendered-component",
-    "unused-component-prop",
-    "unused-component-emit",
-    "unused-component-input",
-    "unused-component-output",
-    "unused-svelte-event",
-    "unused-effect-layer",
-    "unused-tagged-error",
-    "unused-server-action",
-    "unused-load-data-key",
-];
+// A movable key names a symbol declared in a file. Keep its collection
+// and path anchor here so workspace evidence follows the same rule list.
+macro_rules! movable_rules {
+    ($($rule:literal => $field:ident.$anchor:ident),+ $(,)?) => {
+        const MOVABLE_RULES: &[&str] = &[$($rule),+];
+
+        pub fn preserve_movable(
+            results: &mut fallow_types::results::AnalysisResults,
+            filter: impl FnOnce(&mut fallow_types::results::AnalysisResults),
+        ) {
+            $(let $field = std::mem::take(&mut results.$field);)+
+            filter(results);
+            $(results.$field = $field;)+
+        }
+
+        impl super::audit_run::UnscopedKeys {
+            /// Remove movable findings outside the requested workspaces before
+            /// refinement and baseline filtering. Keep their keys to distinguish
+            /// a move from a copy.
+            #[must_use]
+            pub fn take_outside_moves(
+                results: &mut fallow_types::results::AnalysisResults,
+                root: &std::path::Path,
+                scope: &crate::workspace_scope::WorkspaceScope,
+            ) -> FxHashSet<String> {
+                let mut keys = FxHashSet::default();
+                $(
+                    let outside: Vec<_> = results.$field
+                        .extract_if(.., |finding| !scope.contains(&finding.$anchor.path))
+                        .collect();
+                    if !outside.is_empty() {
+                        keys.extend(super::audit_keys::collection_keys(&outside, root));
+                    }
+                )+
+                keys
+            }
+        }
+    };
+}
+
+movable_rules! {
+    "unused-export" => unused_exports.export,
+    "unused-type" => unused_types.export,
+    "unused-enum-member" => unused_enum_members.member,
+    "unused-class-member" => unused_class_members.member,
+    "unused-protected-class-member" => unused_protected_class_members.member,
+    "unused-namespace-member" => unused_namespace_members.member,
+    "unused-store-member" => unused_store_members.member,
+    "unrendered-component" => unrendered_components.component,
+    "unused-component-prop" => unused_component_props.prop,
+    "unused-component-emit" => unused_component_emits.emit,
+    "unused-component-input" => unused_component_inputs.input,
+    "unused-component-output" => unused_component_outputs.output,
+    "unused-svelte-event" => unused_svelte_events.event,
+    "unused-effect-layer" => unused_effect_layers.layer,
+    "unused-tagged-error" => unused_tagged_errors.error,
+    "unused-server-action" => unused_server_actions.action,
+    "unused-load-data-key" => unused_load_data_keys.key,
+}
 
 /// The parts of a movable dead-code key.
 struct MovableKey<'a> {
@@ -123,6 +158,8 @@ pub struct MovedDeadCode<'a> {
     /// for example the syntactic keys of a degraded type-aware comparison. A
     /// base key in this set is not left behind.
     pub also_reported: Option<&'a FxHashSet<String>>,
+    /// A finding still in another workspace was copied, not moved.
+    pub outside_moves: Option<&'a FxHashSet<String>>,
     /// Whether the change wrote a line with `symbol` in the head file `path`.
     /// A finding without such a line is not moved code: the change made
     /// existing code unused.
@@ -170,6 +207,7 @@ pub fn moved_dead_code_keys(
     let mut left_behind: FxHashMap<String, Vec<String>> = FxHashMap::default();
     for key in input.base {
         if ledger.keys().contains(key)
+            || input.outside_moves.is_some_and(|keys| keys.contains(key))
             || input
                 .also_reported
                 .is_some_and(|reported| reported.contains(key))

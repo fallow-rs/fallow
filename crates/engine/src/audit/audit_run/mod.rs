@@ -108,14 +108,14 @@ pub struct DeadCodeView<'a> {
     pub critical_entries: Option<&'a crate::critical_entries::CriticalEntrySide>,
 }
 
-/// Keys of a whole base side whose identities do not contain the use-site file
-/// that the focus filter tests.
+/// Audit keys captured outside the narrowed report scope.
 ///
-/// A boundary-edge key is a zone pair, a cycle key is a set of files, and
-/// unlisted dependencies, unlisted binaries, package cycles and prop-drilling
-/// chains are keyed by package/binary name, package roots or origin component.
-/// So the base side must keep them before focus filtering; otherwise a finding
-/// moved from an unchanged file into the focus set looks new (#6105, #6113).
+/// On the base side, boundary edges, cycles, unlisted dependencies, unlisted
+/// binaries, package cycles, and prop-drilling chains have identities that
+/// omit the use-site file, so the base side captures them before focus
+/// filtering (#6105, #6113). On both sides of a workspace audit,
+/// `other_workspace_moves` retains movable keys outside the selected
+/// workspaces for move attribution.
 #[derive(Debug, Clone, Default)]
 pub struct UnscopedKeys {
     /// Cross-zone boundary-edge keys (`<from_zone>->-<to_zone>`).
@@ -126,6 +126,8 @@ pub struct UnscopedKeys {
     /// (`unlisted_dependencies`, `unlisted_binaries`, `package_cycles`,
     /// `prop_drilling_chains`).
     pub dead_code: FxHashSet<String>,
+    /// Movable findings outside the workspace selection, for move matching only.
+    pub other_workspace_moves: FxHashSet<String>,
 }
 
 impl UnscopedKeys {
@@ -158,6 +160,7 @@ impl UnscopedKeys {
                 root,
             ),
             dead_code,
+            other_workspace_moves: FxHashSet::default(),
         }
     }
 }

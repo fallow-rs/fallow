@@ -217,7 +217,7 @@ pub struct ChangeScope {
     global_ref: bool,
     outcome: Option<RequestOutcome>,
     /// The owner is [`ChangeScopeOwner::CallerKeepingUnusedCode`].
-    keeps_unused_code: bool,
+    pub(crate) keeps_unused_code: bool,
 }
 
 #[derive(Debug, Clone, Default)]

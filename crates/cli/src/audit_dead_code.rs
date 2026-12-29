@@ -263,11 +263,14 @@ fn scope_audit_check_result(
     keep_unused_code: bool,
 ) {
     if matches!(pass.snapshot, fallow_config::AnalysisSnapshot::Base) {
-        result.unscoped_base_keys =
-            Some(fallow_engine::audit::audit_run::UnscopedKeys::from_results(
-                &result.results,
-                &result.config.root,
-            ));
+        let mut keys = fallow_engine::audit::audit_run::UnscopedKeys::from_results(
+            &result.results,
+            &result.config.root,
+        );
+        if let Some(evidence) = result.unscoped_base_keys.take() {
+            keys.other_workspace_moves = evidence.other_workspace_moves;
+        }
+        result.unscoped_base_keys = Some(keys);
     }
     scope_audit_dead_code(opts, &mut result.results, changed_files, keep_unused_code);
 }

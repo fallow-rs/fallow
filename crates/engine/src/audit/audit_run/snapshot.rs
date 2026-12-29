@@ -181,11 +181,21 @@ impl AuditKeySnapshot {
                 boundary_edges,
                 cycles,
                 dead_code: unscoped_dead_code,
+                other_workspace_moves,
             } = dead_code
                 .unscoped_keys
                 .cloned()
                 .unwrap_or_else(|| UnscopedKeys::from_results(dead_code.results, dead_code.root));
             snapshot.unscoped_dead_code = unscoped_dead_code;
+            // Outside-workspace move keys are collected before type-aware
+            // refinement, so they stay out of refined base sets where the
+            // semantic pass can prove a symbol used.
+            if let Some(syntactic) = snapshot.syntactic_dead_code.as_mut() {
+                syntactic.extend(other_workspace_moves.iter().cloned());
+            }
+            if snapshot.type_aware_identity.is_none() {
+                snapshot.dead_code.extend(other_workspace_moves);
+            }
             snapshot.boundary_edges = boundary_edges;
             snapshot.cycles = cycles;
             snapshot.public_api = dead_code.public_api.cloned().unwrap_or_default();

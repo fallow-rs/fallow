@@ -793,7 +793,7 @@ fn prepare_base_dead_code(
             diff: None,
             files: None,
         };
-        fallow_engine::dead_code::apply_scope(&mut results, &scope, &config);
+        fallow_engine::dead_code::apply_scope_with_moves(&mut results, &scope, &config, true);
     }
 
     let health_results = opts
@@ -808,6 +808,8 @@ fn prepare_base_dead_code(
     filters.apply(&mut results);
     crate::check::rules::apply_rules(&mut results, &config);
     filters.architecture_selection.apply(&mut results);
+    let outside_moves =
+        ws_roots.map(|scope| UnscopedKeys::take_outside_moves(&mut results, &config.root, scope));
     let public_api = opts.flags.contains(AuditFlags::BRIEF).then(|| {
         review_deltas::public_export_keys_for(
             &base_dead_code.graph,
@@ -851,7 +853,8 @@ fn prepare_base_dead_code(
             )
         })
         .flatten();
-    let unscoped_keys = UnscopedKeys::from_results(&results, &config.root);
+    let mut unscoped_keys = UnscopedKeys::from_results(&results, &config.root);
+    unscoped_keys.other_workspace_moves = outside_moves.unwrap_or_default();
     scope_audit_dead_code(base_opts, &mut results, focus, true);
     scope_dependency_findings(&mut results, &config.root, focus);
     PreparedBaseDeadCode {

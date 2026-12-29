@@ -534,7 +534,13 @@ incomparable scopes. A valid empty diff passes.
   left behind, and `audit_run::compare` then makes the head finding
   inherited. A base key is a candidate when no head finding has it and its
   path is a changed or deleted file. Each base key covers one head finding,
-  so a copy of moved code is introduced.
+  so a copy of moved code is introduced. A workspace audit collects the
+  keys of movable findings (`MOVABLE_RULES`, including exports, types,
+  and members) outside the selected workspaces on both sides before diff
+  filtering, type-aware refinement, and baseline filtering. When
+  type-aware refinement runs on the base, those unrefined keys join only
+  the syntactic fallback set so newly unused code cannot match as moved.
+  The old key must disappear even when the report omits its workspace.
   - Dead code: the base key has the same rule and the same parts as the head
     key, with another changed path. Only the rules in `MOVABLE_RULES` take
     part: their key names a symbol that the file declares. A dependency, a

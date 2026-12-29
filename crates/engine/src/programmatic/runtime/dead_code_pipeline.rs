@@ -85,7 +85,8 @@ pub struct DeadCodeEvidence {
     pub finding_id_trace: Option<FindingIdTrace>,
     /// Findings before scope, rule, baseline, and architecture filters.
     pub health_results: Option<AnalysisResults>,
-    pub(super) unscoped_keys: Option<UnscopedKeys>,
+    /// Audit evidence from outside the report selection.
+    pub unscoped_keys: Option<UnscopedKeys>,
 }
 
 impl DeadCodePipeline<'_> {
@@ -102,7 +103,7 @@ impl DeadCodePipeline<'_> {
         self.run_session(request, host, ResultFamily::All, None)
     }
 
-    pub(super) fn run_session<H: DeadCodeHost>(
+    pub(in crate::programmatic::runtime) fn run_session<H: DeadCodeHost>(
         self,
         request: SessionDeadCode<'_>,
         host: &mut H,
@@ -138,37 +139,31 @@ impl DeadCodePipeline<'_> {
             .needs_refinement()
             .then(|| results.unused_files.clone());
         let config = host.config();
-        if capture.is_some() {
-            if self.scope.workspace_roots.is_some() {
-                dead_code::apply_scope(
-                    results,
-                    &DeadCodeScope {
-                        workspace_roots: self.scope.workspace_roots,
-                        changes: None,
-                        diff: None,
-                        files: None,
-                    },
-                    config,
-                );
-            }
-        } else {
-            dead_code::apply_scope(results, &self.scope, config);
-        }
+        let move_scope = self.scope.workspace_roots.filter(|_| {
+            self.scope
+                .changes
+                .is_some_and(|changes| changes.keeps_unused_code)
+        });
+        self.apply_initial_scope(results, config, capture.is_some(), move_scope.is_some());
         self.selection.apply(results);
         self.apply_rules(results, config);
         family.keep(results);
-        let unscoped_keys = capture.map(|selection| {
+        let mut unscoped_keys = capture.map(|selection| {
             let keys = unscoped_keys(selection, results, &config.root);
+            let deferred_diff = move_scope.is_none();
             dead_code::apply_scope(
                 results,
                 &DeadCodeScope {
                     workspace_roots: None,
+                    diff: deferred_diff.then_some(self.scope.diff).flatten(),
+                    files: deferred_diff.then_some(self.scope.files).flatten(),
                     ..self.scope
                 },
                 config,
             );
             keys
         });
+        self.collect_outside_moves(results, config, move_scope, &mut unscoped_keys);
         if let Some(trace) = trace.as_mut() {
             trace.end_stage(results);
         }
@@ -224,6 +219,72 @@ impl DeadCodePipeline<'_> {
             health_results,
             unscoped_keys,
         })
+    }
+
+    fn collect_outside_moves(
+        &self,
+        results: &mut AnalysisResults,
+        config: &ResolvedConfig,
+        move_scope: Option<&crate::workspace_scope::WorkspaceScope>,
+        unscoped_keys: &mut Option<UnscopedKeys>,
+    ) {
+        let Some(scope) = move_scope else {
+            return;
+        };
+        let root = &config.root;
+        let moves = UnscopedKeys::take_outside_moves(results, root, scope);
+        if self.scope.diff.is_some() || self.scope.files.is_some() {
+            dead_code::apply_scope(
+                results,
+                &DeadCodeScope {
+                    workspace_roots: None,
+                    changes: None,
+                    diff: self.scope.diff,
+                    files: self.scope.files,
+                },
+                config,
+            );
+        }
+        unscoped_keys
+            .get_or_insert_with(|| UnscopedKeys::from_results(results, root))
+            .other_workspace_moves = moves;
+    }
+
+    fn apply_initial_scope(
+        &self,
+        results: &mut AnalysisResults,
+        config: &ResolvedConfig,
+        capture: bool,
+        keep_moves: bool,
+    ) {
+        if capture {
+            if self.scope.workspace_roots.is_some() {
+                dead_code::apply_scope_with_moves(
+                    results,
+                    &DeadCodeScope {
+                        workspace_roots: self.scope.workspace_roots,
+                        changes: None,
+                        diff: None,
+                        files: None,
+                    },
+                    config,
+                    keep_moves,
+                );
+            }
+        } else if keep_moves {
+            dead_code::apply_scope_with_moves(
+                results,
+                &DeadCodeScope {
+                    diff: None,
+                    files: None,
+                    ..self.scope
+                },
+                config,
+                true,
+            );
+        } else {
+            dead_code::apply_scope(results, &self.scope, config);
+        }
     }
 
     fn apply_rules(&self, results: &mut AnalysisResults, config: &ResolvedConfig) {

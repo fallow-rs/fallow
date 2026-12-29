@@ -187,6 +187,9 @@ pub fn compare(
                         &MovedDeadCode {
                             base: base_keys,
                             changed: &changed_paths_of(change.changed_files, dead_code.root),
+                            outside_moves: dead_code
+                                .unscoped_keys
+                                .map(|keys| &keys.other_workspace_moves),
                             also_reported: dead_code.syntactic_keys.filter(|_| syntactic_fallback),
                             added_line_names: &|path, symbol| {
                                 change.diff_index().is_some_and(|index| {

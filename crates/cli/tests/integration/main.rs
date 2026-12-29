@@ -67,6 +67,7 @@ mod audit_tests;
 mod audit_unlisted_sites;
 mod audit_unprovable_base_tests;
 mod audit_workspace_link_tests;
+mod audit_workspace_moves;
 mod audit_worktree_cache_tests;
 mod audit_worsened_tests;
 mod banned_call_new_tests;
