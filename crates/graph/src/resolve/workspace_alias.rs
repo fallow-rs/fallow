@@ -21,7 +21,6 @@ use super::fallbacks::{
     find_stylesheet_in_workspace_package, nearest_package_manifest,
     try_workspace_package_exports_fallback, try_workspace_package_fallback,
 };
-use super::package_credit::package_usage_name_for_external_bare_specifier;
 use super::path_info::{extract_package_name, is_bare_specifier};
 use super::semver_range::{is_wildcard_range, npm_semver_range_matches};
 use super::style_context::{StyleLookup, is_project_stylesheet, style_lookup};
@@ -256,42 +255,8 @@ pub(super) fn resolve_failed_bare_package_specifier(
     }
 }
 
-fn is_project_package(ctx: &ResolveContext<'_>, package_name: &str) -> bool {
+pub(super) fn is_project_package(ctx: &ResolveContext<'_>, package_name: &str) -> bool {
     ctx.workspace_roots.contains_key(package_name) || ctx.package_manifests.has_name(package_name)
-}
-
-/// Whether the nearest `package.json` of `from_file` declares the package of
-/// `specifier`, and `target` is not the source of that package.
-///
-/// A target inside the workspace package of that name is its source. A
-/// `file:` or `link:` dependency can use another name than the local package,
-/// so its source is not known here and the result is `false`.
-pub(super) fn declares_other_package(
-    ctx: &ResolveContext<'_>,
-    from_file: &Path,
-    specifier: &str,
-    target: &Path,
-) -> bool {
-    let Some(package) = package_usage_name_for_external_bare_specifier(specifier) else {
-        return false;
-    };
-    let Some(manifest) = nearest_package_manifest(ctx.package_manifests, from_file)
-        .filter(|manifest| manifest.package_json.has_dependency(&package))
-    else {
-        return false;
-    };
-    if !is_project_package(ctx, &package) {
-        return !manifest
-            .package_json
-            .concrete_dependency_specs(&package)
-            .any(is_workspace_or_local_protocol);
-    }
-    let mut roots = ctx
-        .package_manifests
-        .manifests_named(&package)
-        .flat_map(|manifest| [manifest.root.as_path(), manifest.canonical_root.as_path()])
-        .chain(ctx.workspace_roots.get(package.as_str()).copied());
-    !roots.any(|root| target.starts_with(root))
 }
 
 fn classify_package_target(

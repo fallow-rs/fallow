@@ -7,6 +7,7 @@ use fallow_types::AncestorIndex;
 use rustc_hash::FxHashMap;
 
 use super::application_root::ApplicationDirs;
+use super::declared_package::UnindexedManifests;
 use super::types::PackageManifestInfo;
 
 /// The enclosing manifest that declares a dependency on a package, together
@@ -33,6 +34,7 @@ pub(super) struct PackageManifests {
     /// Positions of the manifests with an empty root, which holds every path.
     empty_roots: Vec<usize>,
     pub(super) application_dirs: ApplicationDirs,
+    pub(super) unindexed: UnindexedManifests,
 }
 
 impl PackageManifests {
@@ -63,6 +65,7 @@ impl PackageManifests {
             by_name,
             empty_roots,
             application_dirs: ApplicationDirs::default(),
+            unindexed: UnindexedManifests::default(),
         }
     }
 

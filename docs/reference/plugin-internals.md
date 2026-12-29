@@ -707,9 +707,11 @@ the alias that has such a copy. Four cases prevent this:
   prefix.
 - The prefix is `/`, which names the root directory of one site.
 - The nearest `package.json` of the importing file declares the imported
-  package, and the alias does not point into the workspace package of that name.
-  `resolve/upgrades.rs` in `crates/graph` applies the same rule when it gives a
-  bare import the internal target that another file has for the specifier.
+  package, and the alias does not point to the source of that package.
+  `resolve/declared_package.rs` in `crates/graph` holds this rule. It also
+  applies to a package in a subdirectory of the scope. `resolve/upgrades.rs`
+  uses it when it gives a bare import the internal target that another file has
+  for the specifier.
 
 An entry pattern is a glob while a config value is a literal path, so escape a
 value before pushing it as a pattern. Bracketed route filenames and `*` in a

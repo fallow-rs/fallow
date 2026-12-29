@@ -52,7 +52,7 @@ pub(super) struct ResolvedVitestMockOperation {
 /// to internal package results. This preserves both the canonical source destination and
 /// the package identity used by dependency diagnostics.
 ///
-/// `declares_other_package` gets the importing file, the specifier and the target. When
+/// `keeps_package` gets the importing file, the specifier and the target. When
 /// it returns true, the import keeps its package and does not use that target.
 ///
 /// Note: if two tsconfigs map the same specifier to different `FileId`s, the first one
@@ -62,7 +62,7 @@ pub(super) struct ResolvedVitestMockOperation {
 pub(super) fn apply_specifier_upgrades(
     resolved: &mut [ResolvedModule],
     mock_operations: &mut [ResolvedVitestMockOperation],
-    declares_other_package: impl Fn(FileId, &str, FileId) -> bool,
+    keeps_package: impl Fn(FileId, &str, FileId) -> bool,
 ) {
     let mut specifier_upgrades = SpecifierUpgrades::default();
     for module in resolved.iter() {
@@ -113,7 +113,7 @@ pub(super) fn apply_specifier_upgrades(
                 &imp.info.source,
                 &mut imp.target,
                 &specifier_upgrades,
-                |target| declares_other_package(importer, &imp.info.source, target),
+                |target| keeps_package(importer, &imp.info.source, target),
             );
         }
         for re in &mut module.re_exports {
@@ -121,7 +121,7 @@ pub(super) fn apply_specifier_upgrades(
                 &re.info.source,
                 &mut re.target,
                 &specifier_upgrades,
-                |target| declares_other_package(importer, &re.info.source, target),
+                |target| keeps_package(importer, &re.info.source, target),
             );
         }
     }
@@ -131,9 +131,7 @@ pub(super) fn apply_specifier_upgrades(
             &operation.source_specifier,
             &mut operation.target,
             &specifier_upgrades,
-            |target| {
-                declares_other_package(operation.source_file, &operation.source_specifier, target)
-            },
+            |target| keeps_package(operation.source_file, &operation.source_specifier, target),
         );
     }
 }
@@ -152,7 +150,7 @@ fn upgrade_bare_target(
     source_specifier: &str,
     target: &mut ResolveResult,
     specifier_upgrades: &SpecifierUpgrades,
-    declares_other_package: impl Fn(FileId) -> bool,
+    keeps_package: impl Fn(FileId) -> bool,
 ) {
     if !target.is_bare_package() {
         return;
@@ -163,7 +161,7 @@ fn upgrade_bare_target(
             targets
                 .iter()
                 .copied()
-                .find(|&target| !declares_other_package(target))
+                .find(|&target| !keeps_package(target))
         })
     else {
         return;

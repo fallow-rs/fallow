@@ -4,10 +4,10 @@
 use std::path::{Path, PathBuf};
 
 use super::super::application_root::is_in_nested_app;
+use super::super::declared_package::replaces_nested_alias;
 use super::super::package_aliases::is_package_alias_replacement;
 use super::super::style_context::StyleLookup;
 use super::super::types::{ResolveContext, ResolveResult, ScopedPathAlias};
-use super::super::workspace_alias::declares_other_package;
 use super::{
     extract_package_name_from_node_modules_path, try_pnpm_workspace_fallback, try_source_fallback,
 };
@@ -50,9 +50,8 @@ pub(in crate::resolve) fn alias_match_remainder<'a>(
 /// declares the same prefix. When no workspace owns the specifier, the
 /// project-level aliases apply.
 ///
-/// The copy of a nested alias for files outside its package does not apply when
-/// the package of `from_file` declares the imported package. See
-/// [`is_replaced_by_declared_package`].
+/// An alias of a nested config does not apply in another package that declares
+/// the imported package. See [`replaces_nested_alias`].
 ///
 /// An alias to another package gives no path, so it is not in the list.
 pub(in crate::resolve) fn applicable_path_aliases<'c>(
@@ -158,25 +157,24 @@ impl<'a> From<&'a (String, String)> for AliasEntry<'a> {
     }
 }
 
-/// Whether `entry` is the copy of a nested alias for files outside its package,
-/// and `from_file` imports a declared package instead.
-///
-/// The config of `apps/dash` can map `auth-kit` to a local shim. It does not
-/// build `apps/play`, so an import in `apps/play` names the package that
-/// `apps/play/package.json` declares.
+/// Whether `entry` matches `specifier`, but the package of `from_file` declares
+/// the imported package. See [`replaces_nested_alias`].
 fn is_replaced_by_declared_package(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
     entry: AliasEntry<'_>,
 ) -> bool {
-    alias_match_remainder(specifier, entry.prefix).is_some()
-        && ctx.scoped_path_aliases.iter().any(|nested| {
-            nested.fallback_scope.as_deref() == Some(entry.scope)
-                && nested.prefix == entry.prefix
-                && nested.replacement == entry.replacement
-        })
-        && declares_other_package(ctx, from_file, specifier, &ctx.root.join(entry.replacement))
+    if alias_match_remainder(specifier, entry.prefix).is_none() {
+        return false;
+    }
+    let is_shared = ctx.scoped_path_aliases.iter().any(|nested| {
+        nested.fallback_scope.as_deref() == Some(entry.scope)
+            && nested.prefix == entry.prefix
+            && nested.replacement == entry.replacement
+    });
+    let target = ctx.root.join(entry.replacement);
+    replaces_nested_alias(ctx, from_file, specifier, (entry.scope, &target), is_shared)
 }
 
 /// Try resolving a specifier using plugin-provided path aliases.

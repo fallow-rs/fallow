@@ -748,7 +748,7 @@ fn package_name_alias_stays_for_the_root_config_and_for_workspace_source() {
         r#"{"name":"repro","private":true,"workspaces":["apps/*"],"devDependencies":{"vite":"^7.0.0"}}"#,
     );
     write(root, "apps/core/package.json", r#"{"name":"core"}"#);
-    write(root, "apps/core/src/deep.ts", "export const a = 1;\n");
+    write(root, "apps/core/custom/deep.ts", "export const a = 1;\n");
     write(root, "shim.ts", "export const a = 1;\n");
     write(
         root,
@@ -758,7 +758,7 @@ fn package_name_alias_stays_for_the_root_config_and_for_workspace_source() {
     write(
         root,
         "apps/dash/vite.config.ts",
-        "import path from 'node:path';\nexport default { resolve: { alias: { 'auth-kit': path.resolve(import.meta.dirname, '../../shim.ts'), 'core': path.resolve(import.meta.dirname, '../core/src') } } };\n",
+        "import path from 'node:path';\nexport default { resolve: { alias: { 'auth-kit': path.resolve(import.meta.dirname, '../../shim.ts'), 'core': path.resolve(import.meta.dirname, '../core/custom') } } };\n",
     );
     write(
         root,
@@ -768,6 +768,78 @@ fn package_name_alias_stays_for_the_root_config_and_for_workspace_source() {
 
     assert_eq!(
         imports_of(root, "apps/play/src/index.ts"),
-        vec!["apps/core/src/deep.ts".to_string(), "shim.ts".to_string()]
+        vec![
+            "apps/core/custom/deep.ts".to_string(),
+            "shim.ts".to_string()
+        ]
     );
+}
+
+/// The package that owns an import decides, not the directory that holds it.
+/// Each case gives the importing package, its manifest and the expected target
+/// of `auth-kit`, which the config of `apps/dash` maps to its shim.
+#[test]
+fn nested_package_name_alias_follows_the_owner_of_the_import() {
+    const SHIM: &str = "apps/dash/src/shim/index.ts";
+    const DECLARES: &str = r#"{"name":"play","dependencies":{"auth-kit":"^1.0.0"}}"#;
+    let cases: [(&str, &str, &str, &[&str]); 5] = [
+        ("a package outside the workspaces", "play", DECLARES, &[]),
+        ("a package below the app", "apps/dash/play", DECLARES, &[]),
+        (
+            "an undeclared import below the app",
+            "apps/dash/play",
+            r#"{"name":"play"}"#,
+            &[SHIM],
+        ),
+        (
+            "a dependency on a renamed workspace package",
+            "apps/play",
+            r#"{"name":"play","dependencies":{"auth-kit":"workspace:real@*"}}"#,
+            &["apps/real/src/index.ts"],
+        ),
+        (
+            "an undeclared import outside the workspaces, declared at the root",
+            "play",
+            r#"{"name":"play"}"#,
+            &[SHIM],
+        ),
+    ];
+    for (case, package, manifest, expected) in cases {
+        let dir = workspace_root();
+        let root = dir.path();
+        write(
+            root,
+            "package.json",
+            // The name of the root is the name of the package, and its
+            // directory holds every file.
+            r#"{"name":"auth-kit","version":"2.0.0","private":true,"workspaces":["apps/*"],"dependencies":{"auth-kit":"^1.0.0"},"devDependencies":{"vite":"^7.0.0"}}"#,
+        );
+        auth_app(root, "dash", r#""dependencies":{"auth-kit":"^1.0.0"},"#);
+        write(
+            root,
+            "apps/dash/vite.config.ts",
+            "import path from 'node:path';\nexport default { resolve: { alias: { 'auth-kit': path.resolve(import.meta.dirname, './src/shim') } } };\n",
+        );
+        write(root, SHIM, "export const a = 1;\n");
+        write(
+            root,
+            "apps/real/package.json",
+            r#"{"name":"real","version":"1.0.0","main":"src/index.ts"}"#,
+        );
+        write(root, "apps/real/src/index.ts", "export const a = 2;\n");
+        write(root, &format!("{package}/package.json"), manifest);
+        for importer in ["apps/dash", package] {
+            write(
+                root,
+                &format!("{importer}/src/index.ts"),
+                "import { a } from 'auth-kit';\nconsole.log(a);\n",
+            );
+        }
+        assert_eq!(
+            imports_of(root, &format!("{package}/src/index.ts")),
+            expected,
+            "{case}"
+        );
+        assert_eq!(imports_of(root, "apps/dash/src/index.ts"), [SHIM], "{case}");
+    }
 }
