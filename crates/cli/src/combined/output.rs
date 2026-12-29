@@ -1328,7 +1328,7 @@ fn combined_gate_outcomes(
                 .should_fail_on_coverage_gaps
                 .then_some(result.coverage_gaps_has_error_findings)
         }),
-        parse_error: combined_parse_error_outcome(check_result, health_result),
+        parse_error: combined_parse_error_outcome(check_result, duplication_result, health_result),
     })
 }
 
@@ -1357,17 +1357,22 @@ fn combined_error_findings(
     }
 }
 
-/// The combined run's `parse-error` gate over its dead-code and health
-/// sections, shared by the exit path and the `gate_outcomes` entry. `None`
+/// The combined run's `parse-error` gate over its dead-code, duplication and
+/// health sections, shared by the exit path and the `gate_outcomes` entry. `None`
 /// unless the flag or the config key armed it. The combined run applies this
 /// gate in every output format, so the entry keeps `enforced: true`.
-pub fn combined_parse_error_outcome(
+fn combined_parse_error_outcome(
     check_result: Option<&CheckResult>,
+    duplication_result: Option<&DuplicationResult>,
     health_result: Option<&crate::health::HealthResult>,
 ) -> Option<fallow_output::GateOutcome> {
     let sections: Vec<_> = check_result
         .map(|result| (&result.config, result.workspace_diagnostics.as_slice()))
         .into_iter()
+        .chain(
+            duplication_result
+                .map(|result| (&result.config, result.workspace_diagnostics.as_slice())),
+        )
         .chain(
             health_result.map(|result| (&result.config, result.workspace_diagnostics.as_slice())),
         )

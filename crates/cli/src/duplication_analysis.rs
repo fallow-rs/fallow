@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 use fallow_engine::change_scope::{ChangeScope, ChangeScopeRequest, PackageBaselineCache};
 
-use super::{DuplicationOptions, DuplicationResult, resolve_change_scope};
+use super::{DuplicationOptions, DuplicationResult, DuplicationResultFlags, resolve_change_scope};
 
 impl DuplicationResult {
     /// The duplication analysis of this result, as `fallow audit` reads it.
@@ -24,6 +24,61 @@ impl DuplicationResult {
             threshold: self.threshold,
             config: &self.config,
         }
+    }
+}
+
+/// The `parse-error` gate of the standalone command, and the number of files
+/// that failed an armed gate.
+///
+/// `audit` and the bare run apply the gate over all their sections, so the
+/// outcome is `None` there.
+pub(super) fn parse_error_gate(
+    result: &DuplicationResult,
+    owns_exit_code: bool,
+) -> (Option<fallow_output::GateOutcome>, usize) {
+    if !result.config.fail_on_parse_error() {
+        return (None, 0);
+    }
+    let files =
+        crate::gates::parse_degraded_files(&result.config.root, &result.workspace_diagnostics);
+    let outcome = crate::gates::parse_error_outcome(owns_exit_code, true, &files);
+    (outcome, files.len())
+}
+
+/// Print the stderr reason of each failed gate that the report does not state.
+pub(super) fn print_failed_gates(
+    result: &DuplicationResult,
+    gates: Option<&fallow_output::GateOutcomes>,
+) {
+    let threshold = gates
+        .and_then(|gates| gates.get(&fallow_output::GateName::DuplicationThreshold))
+        .filter(|gate| gate.status == fallow_output::GateStatus::Fail)
+        .and_then(|gate| gate.threshold);
+    if let Some(limit) = threshold {
+        errln!(
+            "Duplication ({:.1}%) exceeds threshold ({limit:.1}%)",
+            result.report.stats.duplication_percentage
+        );
+    }
+
+    // Evaluated even when the threshold gate already failed. The duplication
+    // percentage is printed in the report, a stale baseline is not, so
+    // returning on the threshold first would exit 1 without a word about the
+    // baseline the user explicitly gated on.
+    crate::baseline_gate::gate_failed(
+        result.baseline_staleness.as_ref(),
+        result
+            .flags
+            .contains(DuplicationResultFlags::FAIL_ON_STALE_BASELINE),
+        fallow_engine::baseline::BaselineKind::Duplication,
+        &result.config.root,
+    );
+
+    if let Some(outcome) = gates
+        .and_then(|gates| gates.get(&fallow_output::GateName::ParseError))
+        .filter(|outcome| outcome.fails_run())
+    {
+        crate::gates::print_parse_error_gate_failure(&outcome.files);
     }
 }
 
@@ -119,6 +174,19 @@ pub fn shared_parse_tokens(
     } else {
         SharedParseTokens::new(&config.root, &duplication_config)
     }
+}
+
+/// The project config with the options of this run applied. The flag and the
+/// `failOnParseError` key arm one gate, so the config holds its state.
+pub(super) fn run_config(opts: &DuplicationOptions<'_>) -> ResolvedConfig {
+    let mut config = opts.run.config().clone();
+    config.duplication = super::build_duplication_config(opts, &config.duplication);
+    config.runtime.insert(fallow_types::flag_set!(
+        fallow_config::ResolvedConfigFlags {
+            FAIL_ON_PARSE_ERROR: opts.flags.contains(DuplicationFlags::FAIL_ON_PARSE_ERROR),
+        }
+    ));
+    config
 }
 
 /// Retain a copy of the unfiltered clone groups for combined health when

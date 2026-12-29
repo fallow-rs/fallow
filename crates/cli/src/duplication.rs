@@ -296,9 +296,8 @@ fn execute_duplication_inner(
 
     validate_duplication_flag_combination(opts)?;
 
-    let mut config = opts.run.config().clone();
-    let duplication_config = build_duplication_config(opts, &config.duplication);
-    config.duplication = duplication_config.clone();
+    let config = analysis::run_config(opts);
+    let duplication_config = config.duplication.clone();
 
     let (changed_files_from_since, opened_session) =
         analysis::resolve_changed_since_and_session(opts, &config, pre_discovered.is_some());
@@ -548,12 +547,16 @@ fn print_duplication_result_with_grouping(input: DuplicationResultGroupingInput<
         result.baseline_staleness.as_ref(),
         flags.contains(DuplicationResultFlags::FAIL_ON_STALE_BASELINE),
     );
+    // `audit` and the bare run apply the gate over all their sections.
+    let owns_exit_code = matches!(input.opt_out_scope, DuplicationOptOutScope::Subcommand);
+    let (parse_error, failed_parse_files) = analysis::parse_error_gate(result, owns_exit_code);
     let gate_outcomes =
         crate::gates::duplication_gate_outcomes(&crate::gates::DuplicationGateInputs {
             clones: result.clones,
             baseline_staleness: baseline_staleness.as_ref(),
             fail_on_stale_baseline: flags.contains(DuplicationResultFlags::FAIL_ON_STALE_BASELINE),
             marker_errors: result.report.marker_errors(),
+            parse_error,
         });
     let mut ctx = report::ReportContext {
         package_baselines: &result.package_baselines,
@@ -570,7 +573,7 @@ fn print_duplication_result_with_grouping(input: DuplicationResultGroupingInput<
         baseline_staleness,
         finding_id_query: None,
         gate_outcomes,
-        failed_parse_files: 0,
+        failed_parse_files,
         json_style: input.json_style,
         architecture_layout: report::ArchitectureLayout::Embedded,
     };
@@ -586,36 +589,12 @@ fn print_duplication_result_with_grouping(input: DuplicationResultGroupingInput<
         return report_code;
     }
 
-    let threshold = ctx
-        .gate_outcomes
-        .as_ref()
-        .and_then(|gates| gates.get(&fallow_output::GateName::DuplicationThreshold))
-        .filter(|gate| gate.status == fallow_output::GateStatus::Fail)
-        .and_then(|gate| gate.threshold);
-    if let Some(limit) = threshold {
-        errln!(
-            "Duplication ({:.1}%) exceeds threshold ({limit:.1}%)",
-            result.report.stats.duplication_percentage
-        );
-    }
-
-    // Evaluated even when the threshold gate already failed. The duplication
-    // percentage is printed in the report, a stale baseline is not, so
-    // returning on the threshold first would exit 1 without a word about the
-    // baseline the user explicitly gated on.
-    crate::baseline_gate::gate_failed(
-        result.baseline_staleness.as_ref(),
-        result
-            .flags
-            .contains(DuplicationResultFlags::FAIL_ON_STALE_BASELINE),
-        fallow_engine::baseline::BaselineKind::Duplication,
-        &result.config.root,
-    );
+    analysis::print_failed_gates(result, ctx.gate_outcomes.as_ref());
 
     let code = fallow_engine::programmatic::gates::exit_code(ctx.gate_outcomes.as_ref());
     // Only the standalone command owns its exit code. `audit` owns its own,
     // and the bare run prints one line for all its sections.
-    if matches!(input.opt_out_scope, DuplicationOptOutScope::Subcommand) {
+    if owns_exit_code {
         crate::gates::print_exit_reason(&crate::gates::ExitReason {
             gates: ctx.gate_outcomes.as_ref(),
             code,

@@ -222,7 +222,7 @@ const DOCTOR_OUTPUT_FILE_MESSAGE: &str = "--output-file is not valid with `fallo
 const SIMILAR_CODE_MESSAGE: &str = "<option> is not valid with this `fallow similar-code` command.";
 const FINDINGS_GATE_MESSAGE: &str = "`fallow <command>` has no findings gate, so `<option>` has no effect. Use it with dead-code, architecture, duplication, health, security, audit or the bare run.";
 const STALE_BASELINE_MESSAGE: &str = "`fallow <command>` does not compare a baseline, so `<option>` has no effect. Use it with dead-code, architecture, duplication, health, audit or the bare run.";
-const PARSE_ERROR_MESSAGE: &str = "--fail-on-parse-error is not valid with `fallow <command>`. Use it with dead-code, architecture, health, audit or the bare run.";
+const PARSE_ERROR_MESSAGE: &str = "--fail-on-parse-error is not valid with `fallow <command>`. Use it with dead-code, architecture, duplication, health, audit or the bare run.";
 const fn summary(command: &'static str) -> CommandSupport {
     supported_with_formats(
         command,
@@ -1062,6 +1062,7 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
         PARSE_ERROR_MESSAGE,
         &[
             PARSE_ERROR_GATE,
+            DUPLICATION_GATE,
             LIST_AND_INSPECT,
             SECURITY,
             DOCTOR,

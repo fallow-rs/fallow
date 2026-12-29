@@ -9,10 +9,12 @@ use fallow_output::{AuditVerdict, GateName, GateOutcome, GateOutcomes, GateStatu
 
 fn merged_parse_error(
     dead_code: Option<&DeadCodeProgrammaticOutput>,
+    duplication: Option<&DuplicationProgrammaticOutput<EngineCloneMetadata>>,
     health: Option<&HealthProgrammaticOutput>,
 ) -> Option<GateOutcome> {
     let sections = [
         dead_code.and_then(|section| section.output.gate_outcomes.as_ref()),
+        duplication.and_then(|section| section.output.gate_outcomes.as_ref()),
         health.and_then(|section| section.gate_outcomes.as_ref()),
     ];
     if !sections
@@ -24,10 +26,16 @@ fn merged_parse_error(
     }
     let root = dead_code
         .map(|check| &check.root)
+        .or_else(|| duplication.map(|section| &section.root))
         .or_else(|| health.map(|section| &section.root))?;
     let diagnostics = dead_code
         .into_iter()
         .flat_map(|section| &section.output.workspace_diagnostics)
+        .chain(
+            duplication
+                .into_iter()
+                .flat_map(|section| &section.output.workspace_diagnostics),
+        )
         .chain(
             health
                 .into_iter()
@@ -85,7 +93,10 @@ pub(in crate::programmatic::runtime) fn combined_gates(
             gates.insert(name, note);
         }
     }
-    gates.insert_if(GateName::ParseError, merged_parse_error(dead_code, health));
+    gates.insert_if(
+        GateName::ParseError,
+        merged_parse_error(dead_code, duplication, health),
+    );
     let baselines = [
         dead_code.and_then(|section| section.output.baseline_staleness),
         duplication.and_then(|section| section.output.baseline_staleness),
@@ -130,7 +141,11 @@ pub(in crate::programmatic::runtime) fn audit_gates(
             type_aware_sidecar_missing: check
                 .and_then(|out| out.gate_outcomes.as_ref())
                 .is_some_and(|gates| gates.get(&GateName::TypeAwareFallback).is_some()),
-            parse_error: merged_parse_error(output.dead_code.as_ref(), output.complexity.as_ref()),
+            parse_error: merged_parse_error(
+                output.dead_code.as_ref(),
+                output.duplication.as_ref(),
+                output.complexity.as_ref(),
+            ),
             guardrail_weakening: None,
             growth: None,
         },
