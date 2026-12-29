@@ -126,6 +126,8 @@ pub struct UnscopedKeys {
     /// (`unlisted_dependencies`, `unlisted_binaries`, `package_cycles`,
     /// `prop_drilling_chains`).
     pub dead_code: FxHashSet<String>,
+    /// Unused exports outside the workspace selection, for move matching only.
+    pub other_workspace_exports: FxHashSet<String>,
 }
 
 impl UnscopedKeys {
@@ -158,7 +160,25 @@ impl UnscopedKeys {
                 root,
             ),
             dead_code,
+            other_workspace_exports: FxHashSet::default(),
         }
+    }
+
+    /// Keep evidence on both sides of a workspace move. The matcher checks
+    /// that the old path changed and the export disappeared there (#7973).
+    #[must_use]
+    pub fn take_outside_exports(
+        results: &mut AnalysisResults,
+        root: &Path,
+        scope: &crate::workspace_scope::WorkspaceScope,
+    ) -> FxHashSet<String> {
+        let (inside, outside): (Vec<_>, Vec<_>) = std::mem::take(&mut results.unused_exports)
+            .into_iter()
+            .partition(|finding| scope.contains(&finding.export.path));
+        results.unused_exports = inside;
+        crate::audit::audit_keys::collection_keys(&outside, root)
+            .into_iter()
+            .collect()
     }
 }
 

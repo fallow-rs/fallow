@@ -173,11 +173,16 @@ impl AuditKeySnapshot {
                 boundary_edges,
                 cycles,
                 dead_code: unscoped_dead_code,
+                other_workspace_exports,
             } = dead_code
                 .unscoped_keys
                 .cloned()
                 .unwrap_or_else(|| UnscopedKeys::from_results(dead_code.results, dead_code.root));
             snapshot.unscoped_dead_code = unscoped_dead_code;
+            if let Some(syntactic) = snapshot.syntactic_dead_code.as_mut() {
+                syntactic.extend(other_workspace_exports.iter().cloned());
+            }
+            snapshot.dead_code.extend(other_workspace_exports);
             snapshot.boundary_edges = boundary_edges;
             snapshot.cycles = cycles;
             snapshot.public_api = dead_code.public_api.cloned().unwrap_or_default();

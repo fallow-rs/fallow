@@ -707,12 +707,27 @@ pub fn apply_scope(
     scope: &DeadCodeScope<'_>,
     config: &ResolvedConfig,
 ) {
+    apply_scope_with_exports(results, scope, config, false);
+}
+
+/// During a workspace audit the move matcher needs exports from the other
+/// packages after refinement and baseline filtering.
+pub fn apply_scope_with_exports(
+    results: &mut AnalysisResults,
+    scope: &DeadCodeScope<'_>,
+    config: &ResolvedConfig,
+    keep_exports: bool,
+) {
     // The component scopes read source-owned enforcement (prop-drilling chains, thin
     // wrappers, duplicate prop shapes), so the severities must resolve before filtering.
     crate::effective_severity::apply_prop_drilling_severities(results, config);
     crate::effective_severity::apply_component_shape_severities(results, config);
     if let Some(roots) = scope.workspace_roots {
+        let exports = keep_exports.then(|| std::mem::take(&mut results.unused_exports));
         filter_to_workspaces(results, roots);
+        if let Some(exports) = exports {
+            results.unused_exports = exports;
+        }
     }
     if let Some(changes) = scope.changes {
         changes.retain_dead_code(results);

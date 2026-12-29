@@ -123,6 +123,8 @@ pub struct MovedDeadCode<'a> {
     /// for example the syntactic keys of a degraded type-aware comparison. A
     /// base key in this set is not left behind.
     pub also_reported: Option<&'a FxHashSet<String>>,
+    /// An export still in another workspace was copied, not moved.
+    pub outside_exports: Option<&'a FxHashSet<String>>,
     /// Whether the change wrote a line with `symbol` in the head file `path`.
     /// A finding without such a line is not moved code: the change made
     /// existing code unused.
@@ -170,6 +172,7 @@ pub fn moved_dead_code_keys(
     let mut left_behind: FxHashMap<String, Vec<String>> = FxHashMap::default();
     for key in input.base {
         if ledger.keys().contains(key)
+            || input.outside_exports.is_some_and(|keys| keys.contains(key))
             || input
                 .also_reported
                 .is_some_and(|reported| reported.contains(key))

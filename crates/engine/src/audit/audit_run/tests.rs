@@ -1726,6 +1726,7 @@ fn snapshot_prefers_unscoped_boundary_edges_and_cycles_over_filtered_results() {
                 boundary_edges: boundary_edges.clone(),
                 cycles: cycles.clone(),
                 dead_code: dead_code.clone(),
+                ..Default::default()
             }),
             critical_entries: None,
         }),

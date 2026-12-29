@@ -85,7 +85,8 @@ pub struct DeadCodeEvidence {
     pub finding_id_trace: Option<FindingIdTrace>,
     /// Findings before scope, rule, baseline, and architecture filters.
     pub health_results: Option<AnalysisResults>,
-    pub(super) unscoped_keys: Option<UnscopedKeys>,
+    /// Audit evidence from outside the report selection.
+    pub unscoped_keys: Option<UnscopedKeys>,
 }
 
 impl DeadCodePipeline<'_> {
@@ -138,26 +139,16 @@ impl DeadCodePipeline<'_> {
             .needs_refinement()
             .then(|| results.unused_files.clone());
         let config = host.config();
-        if capture.is_some() {
-            if self.scope.workspace_roots.is_some() {
-                dead_code::apply_scope(
-                    results,
-                    &DeadCodeScope {
-                        workspace_roots: self.scope.workspace_roots,
-                        changes: None,
-                        diff: None,
-                        files: None,
-                    },
-                    config,
-                );
-            }
-        } else {
-            dead_code::apply_scope(results, &self.scope, config);
-        }
+        let export_scope = self.scope.workspace_roots.filter(|_| {
+            self.scope
+                .changes
+                .is_some_and(|changes| changes.keeps_unused_code)
+        });
+        self.apply_initial_scope(results, config, capture.is_some(), export_scope.is_some());
         self.selection.apply(results);
         self.apply_rules(results, config);
         family.keep(results);
-        let unscoped_keys = capture.map(|selection| {
+        let mut unscoped_keys = capture.map(|selection| {
             let keys = unscoped_keys(selection, results, &config.root);
             dead_code::apply_scope(
                 results,
@@ -205,7 +196,12 @@ impl DeadCodePipeline<'_> {
                         );
                     }
                 }
-                dead_code::apply_scope(results, &self.scope, host.config());
+                dead_code::apply_scope_with_exports(
+                    results,
+                    &self.scope,
+                    host.config(),
+                    export_scope.is_some(),
+                );
                 self.selection.retain_rules(results);
             }
             self.apply_rules(results, host.config());
@@ -216,6 +212,13 @@ impl DeadCodePipeline<'_> {
         }
         host.baseline(results)?;
         self.architecture.apply(results);
+        if let Some(scope) = export_scope {
+            let root = &host.config().root;
+            let exports = UnscopedKeys::take_outside_exports(results, root, scope);
+            unscoped_keys
+                .get_or_insert_with(|| UnscopedKeys::from_results(results, root))
+                .other_workspace_exports = exports;
+        }
         if let Some(trace) = trace.as_mut() {
             trace.end_stage(results);
         }
@@ -224,6 +227,32 @@ impl DeadCodePipeline<'_> {
             health_results,
             unscoped_keys,
         })
+    }
+
+    fn apply_initial_scope(
+        &self,
+        results: &mut AnalysisResults,
+        config: &ResolvedConfig,
+        capture: bool,
+        keep_exports: bool,
+    ) {
+        if capture {
+            if self.scope.workspace_roots.is_some() {
+                dead_code::apply_scope_with_exports(
+                    results,
+                    &DeadCodeScope {
+                        workspace_roots: self.scope.workspace_roots,
+                        changes: None,
+                        diff: None,
+                        files: None,
+                    },
+                    config,
+                    keep_exports,
+                );
+            }
+        } else {
+            dead_code::apply_scope_with_exports(results, &self.scope, config, keep_exports);
+        }
     }
 
     fn apply_rules(&self, results: &mut AnalysisResults, config: &ResolvedConfig) {
