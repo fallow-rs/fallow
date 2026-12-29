@@ -314,7 +314,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             {
                 self.record_binding_iteration_proof(id.name.as_str(), &element, origin, false);
             }
-            if param.accessibility.is_some() {
+            if param.has_modifier() {
                 let key = self.this_member_key(id.name.as_str());
                 self.record_typed_binding(key.as_str(), type_annotation);
             }

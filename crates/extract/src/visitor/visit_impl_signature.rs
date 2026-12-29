@@ -540,7 +540,7 @@ impl ModuleInfoExtractor {
                 continue;
             }
             for param in &method.value.params.items {
-                if param.accessibility.is_none() && !param.readonly {
+                if !param.has_modifier() {
                     continue;
                 }
                 let BindingPattern::BindingIdentifier(id) = &param.pattern else {

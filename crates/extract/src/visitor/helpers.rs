@@ -1,8 +1,8 @@
 use oxc_ast::ast::{
     Argument, ArrayExpressionElement, ArrowFunctionBody, BinaryExpression, BindingPattern,
-    CallExpression, Class, ClassElement, Expression, MethodDefinitionKind, ObjectPropertyKind,
-    PropertyDefinition, PropertyKey, Statement, TSAccessibility, TSSignature, TSType,
-    TSTypeAnnotation, TSTypeName, TSTypeParameterInstantiation,
+    CallExpression, Class, ClassElement, Expression, FormalParameter, MethodDefinitionKind,
+    ObjectPropertyKind, PropertyDefinition, PropertyKey, Statement, TSAccessibility, TSSignature,
+    TSType, TSTypeAnnotation, TSTypeName, TSTypeParameterInstantiation,
 };
 use oxc_span::{GetSpan, Span};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -1484,10 +1484,7 @@ pub fn extract_class_generic_instance_bindings(class: &Class<'_>) -> Vec<(String
             ClassElement::MethodDefinition(method) => {
                 if matches!(method.kind, MethodDefinitionKind::Constructor) {
                     for param in &method.value.params.items {
-                        let Some(accessibility) = param.accessibility else {
-                            continue;
-                        };
-                        if matches!(accessibility, TSAccessibility::Private) {
+                        if !is_exposed_parameter_property(param) {
                             continue;
                         }
                         let BindingPattern::BindingIdentifier(id) = &param.pattern else {
@@ -1567,6 +1564,12 @@ fn class_type_param_indices(class: &Class<'_>) -> FxHashMap<String, usize> {
     map
 }
 
+/// Whether a constructor parameter declares a property that code outside the
+/// class can read. `readonly` or `override` alone also declares a property.
+fn is_exposed_parameter_property(param: &FormalParameter<'_>) -> bool {
+    param.has_modifier() && param.accessibility != Some(TSAccessibility::Private)
+}
+
 /// Push instance bindings for each non-private typed constructor parameter.
 fn collect_constructor_param_bindings(
     method: &oxc_ast::ast::MethodDefinition<'_>,
@@ -1576,10 +1579,7 @@ fn collect_constructor_param_bindings(
     origins: &mut FxHashMap<String, Span>,
 ) {
     for param in &method.value.params.items {
-        let Some(accessibility) = param.accessibility else {
-            continue;
-        };
-        if matches!(accessibility, TSAccessibility::Private) {
+        if !is_exposed_parameter_property(param) {
             continue;
         }
         let BindingPattern::BindingIdentifier(id) = &param.pattern else {
