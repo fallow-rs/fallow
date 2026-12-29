@@ -63,7 +63,7 @@ pub use scope::{
     BaseCoverageInputs, base_coverage_inputs, base_focus_files, remap_focus_files, renamed_files,
     scope_dependency_findings,
 };
-pub use snapshot::{AuditKeySnapshot, branching_keys};
+pub use snapshot::{AuditKeySnapshot, UnlistedSites, branching_keys};
 use snapshot::{
     split_facts_keys, type_aware_attribution_degrade_reason, type_aware_degrade_warning,
 };
@@ -1103,7 +1103,7 @@ pub fn attribute<A: AuditAnalyses>(
         for inherited in inherited {
             snapshot.absorb_inherited(inherited);
         }
-        apply_base_gaps(analyses, snapshot, root);
+        apply_base_gaps(analyses, snapshot, root, changed_files);
     }
     scope_unchanged_unused_code_of(analyses, changed_files, base_snapshot.as_ref());
     let degrade_reason = {
@@ -1188,6 +1188,7 @@ fn apply_base_gaps<A: AuditAnalyses>(
     analyses: &mut A,
     snapshot: &mut AuditKeySnapshot,
     root: &Path,
+    changed_files: &FxHashSet<PathBuf>,
 ) {
     let unchecked = {
         let view = analyses.view();
@@ -1195,6 +1196,7 @@ fn apply_base_gaps<A: AuditAnalyses>(
             return;
         };
         snapshot.forget_unused_code_used_under_own_config(dead_code);
+        snapshot.forget_new_unlisted_sites(dead_code, changed_files);
         snapshot.inherit_unprovable_dead_code(dead_code);
         snapshot.inherit_assumed_used_types(dead_code)
     };

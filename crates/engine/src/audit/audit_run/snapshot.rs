@@ -1,7 +1,7 @@
 //! The attribution key snapshot of one audit side, and the rules that make a
 //! base snapshot comparable with the head run.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::changed_files::RenamedFile;
@@ -19,6 +19,10 @@ use crate::audit::audit_keys::{
 };
 use crate::programmatic::public_signature_coverage::PublicSignatureSide;
 use fallow_output::runtime_output::AuditProgrammaticKeySnapshot;
+
+/// Package or binary key to the files and optional package scripts using it.
+/// Line shifts in a caller do not introduce a new use.
+pub type UnlistedSites = BTreeMap<String, BTreeSet<(String, Option<String>)>>;
 
 /// Attribution keys of one audit side (the base commit, or the head run when
 /// the base pass is skipped).
@@ -51,6 +55,9 @@ pub struct AuditKeySnapshot {
     /// into `dead_code` so a moved finding from an inherited base stays
     /// inherited (#6113).
     pub unscoped_dead_code: FxHashSet<String>,
+    /// Root-relative files using each unlisted package or binary. The public
+    /// identity stays package-wide even when the change adds a second user.
+    pub unlisted_sites: UnlistedSites,
     /// Dead-code collections, by JSON key, that this side did not report
     /// because it could not prove their findings (see
     /// [`crate::unprovable::unprovable_dead_code_collections`]). A
@@ -163,6 +170,7 @@ impl AuditKeySnapshot {
                 .map_or_else(Vec::new, type_aware_gap_signature);
             snapshot.syntactic_dead_code = dead_code.syntactic_keys.cloned();
             snapshot.dead_code = dead_code_keys(dead_code.results, dead_code.root);
+            snapshot.unlisted_sites = unlisted_sites(dead_code);
             snapshot.unprovable_dead_code =
                 crate::unprovable::unprovable_dead_code_collections(dead_code.config)
                     .into_iter()
@@ -227,6 +235,41 @@ impl AuditKeySnapshot {
         snapshot
     }
 
+    /// A finding groups all uses under one key. An edit at an old site must
+    /// not hide a new use in another changed file (#7971).
+    pub(super) fn forget_new_unlisted_sites(
+        &mut self,
+        head: &DeadCodeView<'_>,
+        changed: &FxHashSet<std::path::PathBuf>,
+    ) {
+        if self.unlisted_sites.is_empty()
+            || (head.results.unlisted_dependencies.is_empty()
+                && head.results.unlisted_binaries.is_empty())
+        {
+            return;
+        }
+        let focus: FxHashSet<_> = changed
+            .iter()
+            .map(|path| relative_key_path(path, head.root))
+            .collect();
+        for (key, sites) in unlisted_sites(head) {
+            let Some(old) = self.unlisted_sites.get(&key) else {
+                continue;
+            };
+            let added = sites
+                .difference(old)
+                .filter(|(path, _)| focus.contains(path))
+                .count();
+            // A moved use removes one site for each site that it adds.
+            if added > old.difference(&sites).count() {
+                self.dead_code.remove(&key);
+                if let Some(syntactic) = self.syntactic_dead_code.as_mut() {
+                    syntactic.remove(&key);
+                }
+            }
+        }
+    }
+
     /// Whether this side reports the dead-code finding with `key`, in the
     /// refined or in the syntactic key set.
     #[must_use]
@@ -273,6 +316,13 @@ impl AuditKeySnapshot {
         self.skipped_projects.extend(inherited.skipped_projects);
         self.skipped_projects.sort();
         self.skipped_projects.dedup();
+        // For a name first seen on the inherited branch, keep the existing
+        // move handling. Only compare sites for names on the primary base.
+        for (key, sites) in inherited.unlisted_sites {
+            if self.unscoped_dead_code.contains(&key) {
+                self.unlisted_sites.entry(key).or_default().extend(sites);
+            }
+        }
         // Unscoped dead-code keys (`unlisted_dependencies`, `unlisted_binaries`,
         // `package_cycles`, `prop_drilling_chains`) are purely syntactic and
         // omit the use-site file. Absorb only keys absent from the primary
@@ -410,6 +460,12 @@ impl AuditKeySnapshot {
         if rename_map.is_empty() {
             return;
         }
+        for paths in self.unlisted_sites.values_mut() {
+            *paths = std::mem::take(paths)
+                .into_iter()
+                .map(|(path, script)| (rename_map.get(&path).cloned().unwrap_or(path), script))
+                .collect();
+        }
         self.dead_code = remap_keys_for_renames(&self.dead_code, &rename_map);
         if let Some(syntactic) = self.syntactic_dead_code.as_mut() {
             *syntactic = remap_keys_for_renames(syntactic, &rename_map);
@@ -533,6 +589,43 @@ pub fn split_facts_keys(
         .iter()
         .map(|(path, facts)| (relative_key_path(path, root), facts.clone()))
         .collect()
+}
+
+fn unlisted_sites(view: &DeadCodeView<'_>) -> UnlistedSites {
+    let mut sites = BTreeMap::new();
+    let dependencies = &view.results.unlisted_dependencies;
+    for (finding, key) in dependencies
+        .iter()
+        .zip(collection_keys(dependencies, view.root))
+    {
+        sites.insert(
+            key,
+            finding
+                .dep
+                .imported_from
+                .iter()
+                .map(|site| (relative_key_path(&site.path, view.root), None))
+                .collect(),
+        );
+    }
+    let binaries = &view.results.unlisted_binaries;
+    for (finding, key) in binaries.iter().zip(collection_keys(binaries, view.root)) {
+        sites.insert(
+            key,
+            finding
+                .binary
+                .used_in
+                .iter()
+                .map(|site| {
+                    (
+                        relative_key_path(&site.path, view.root),
+                        site.script_name.clone(),
+                    )
+                })
+                .collect(),
+        );
+    }
+    sites
 }
 
 /// Why type-aware base and head attribution cannot be compared directly, or

@@ -2574,6 +2574,7 @@ gate at the scope of the saved baseline. A valid empty diff still exits 0.
 
 ## Notable behavior changes within v4
 
+- **`fallow audit` reports new callers of already-unlisted packages and binaries as introduced** (2026-12-29, [#7971](https://github.com/fallow-rs/fallow/issues/7971)): the `new-only` gate still keys each unlisted-dependency or unlisted-binary finding by package or binary name, and also compares the root-relative caller files and `package.json` script names in the base snapshot. Editing an existing caller no longer hides a new import or binary call in another changed file or a new package script. A net-zero move between files or a package script rename stays inherited. Known limit: a removed caller (including one removed on merged `main`) offsets one unrelated new caller. The base snapshot cache version bumps so stale cached bases compute again. No `finding_id`, output field, or `schema_version` changes.
 - **The `parse-error` gate covers duplication** (2026-12-29, [#7876](https://github.com/fallow-rs/fallow/issues/7876)): `fallow duplication` accepts `--fail-on-parse-error` and reads `failOnParseError`. A bare run and an audit count the files that their duplication analysis could not parse, also with `--only-analyses duplication`. The Node.js and MCP calls apply the config key in the same way. Before, `fallow duplication` exited 2 with the flag, and an audit with `--only-analyses duplication` accepted the flag and passed. A project that sets `failOnParseError: true` can now get exit code 1 from these runs. `gate_outcomes["parse-error"].files` names the files. A run that does not arm the gate does not change. No field and no `schema_version` changes.
 - **SARIF fingerprints of escaped paths have their 3.x values again** (2026-12-27): `tools.fallow.fingerprint/v1` and `primaryLocationLineHash/v1` hash the same form of the path as fallow 3.x did. Versions 4.0.0 through 4.1.0 hashed the escaped `artifactLocation.uri`. The two values were then different for a path with a space, `#`, `%`, a non-ASCII character or another character that a URI escapes. After an upgrade from 3.x, GitHub code scanning keeps the alerts of such paths and their dismissals. After an upgrade from a version in the range 4.0.0 through 4.1.0, GitHub closes and opens the alerts of such paths one more time. `artifactLocation.uri` stays escaped. `fallowFinding/v1`, `fallowSecurity/v2` and the fingerprints of all other paths do not change.
 - **`fallow setup agent status` reports a managed MCP entry as `stale` when its launcher is missing** (2026-12-26, [#7757](https://github.com/fallow-rs/fallow/issues/7757)): a fallow-managed MCP row in `surfaces[]` now moves from `installed` to `stale` when its registered launcher does not resolve in the current shell (`node_modules/.bin/fallow-mcp` for an `npx` entry, `PATH` for a bare command name, or an executable file for a path). `detail` names the cause, and `next_actions[]` adds `mcp-launcher-missing` (plus `mcp-launcher-missing-user` when both project and user scopes have missing launchers). JSON fields, enum values, `schema_version`, and exit code 0 do not change. Foreign entries stay `foreign`, and `status` does not execute launchers.
@@ -2810,10 +2811,12 @@ These are documented for the rare CI script that depended on the old behavior. N
   suppression held the reason text. A line shift above these findings made
   them introduced. Now they stay inherited. The keys also compare by count: a
   new second finding with the key of an inherited finding is introduced, where
-  before it was inherited. An unlisted-dependency finding is the package: a
-  new import site of a package that the base already reports stays
-  inherited. The base snapshot cache moves to version 10, so an
-  old cached base is computed again.
+  before it was inherited. An unlisted-dependency finding is keyed by the
+  package. In v3, a new import site of a package that the base already
+  reported stayed inherited; in v4 (#7971), audit also compares caller files
+  and package script names so a new caller in a changed file counts as
+  introduced while a net-zero move or script rename stays inherited. The base
+  snapshot cache moves to version 10, so an old cached base is computed again.
 - **`--fail-on-findings` and `--ci` fail bare `fallow` in every output format.**
   `--help` says that `--fail-on-findings` exits 1 when issues are found, and
   that `--ci` is equal to `--format sarif --fail-on-findings --quiet`. Before,
