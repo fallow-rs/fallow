@@ -1,6 +1,6 @@
 use serde_json::{Map, Value};
 
-use super::knip_regex::{knip_regex_source, regex_to_exact_glob};
+use super::knip_regex::{NameKind, knip_regex_source, regex_to_exact_glob};
 use super::knip_scoped::{KnipScope, PRODUCTION_MARKER, append_unique, plugin_section_warning};
 use super::knip_tables::{
     KNIP_ADD_ON_ISSUE_TYPES, KNIP_MIGRATED_FIELDS, KNIP_NAMESPACE_ISSUE_TYPES, KNIP_PLUGIN_KEYS,
@@ -547,6 +547,16 @@ pub(super) fn migrate_ignore_binaries(
     migrate_ignore_names(value, field, "ignoreBinaries", config, warnings)
 }
 
+/// Both lists match the import specifier as the source file writes it.
+pub(super) fn migrate_ignore_unresolved(
+    value: &Value,
+    field: &str,
+    config: &mut JsonMap,
+    warnings: &mut Vec<MigrationWarning>,
+) -> bool {
+    migrate_ignore_names(value, field, "ignoreUnresolvedImports", config, warnings)
+}
+
 fn migrate_ignore_names(
     ignore_deps_val: &Value,
     field: &str,
@@ -554,19 +564,24 @@ fn migrate_ignore_names(
     config: &mut JsonMap,
     warnings: &mut Vec<MigrationWarning>,
 ) -> bool {
+    let kind = if target_key == "ignoreUnresolvedImports" {
+        NameKind::Specifier
+    } else {
+        NameKind::Package
+    };
     let deps = string_or_array(ignore_deps_val);
     let mut migrated = Vec::new();
     for dep in deps {
         // Knip applies an entry with the production marker only in production
         // mode. As a literal name with the marker it would match nothing.
         let (body, production_only) = match dep.strip_suffix(PRODUCTION_MARKER) {
-            Some(body) if !body.is_empty() => (body, true),
+            Some(body) if kind == NameKind::Package && !body.is_empty() => (body, true),
             _ => (dep.as_str(), false),
         };
-        let name = match knip_regex_source(body) {
-            None => body.to_string(),
+        let name = match knip_regex_source(body, kind) {
+            None => globset::escape(body),
             Some(source) => {
-                let Some(glob) = regex_to_exact_glob(source) else {
+                let Some(glob) = regex_to_exact_glob(source, kind) else {
                     warnings.push(MigrationWarning {
                         source: "knip",
                         field: field.to_string(),
@@ -1058,7 +1073,7 @@ mod tests {
 
     #[test]
     fn suppression_suggestions_use_recognized_finding_kinds() {
-        use fallow_types::suppress::{Rule, parse_suppression_target};
+        use fallow_types::suppress::parse_suppression_target;
 
         for (_, _, suggestion) in KNIP_UNMAPPABLE_FIELDS {
             let Some(suggestion) = suggestion else {
@@ -1073,19 +1088,6 @@ mod tests {
                 "suppression suggestion uses unrecognized issue kind {finding_kind:?}: {suggestion}"
             );
         }
-
-        let unresolved_suggestion = KNIP_UNMAPPABLE_FIELDS
-            .iter()
-            .find(|(field, _, _)| *field == "ignoreUnresolved")
-            .and_then(|(_, _, suggestion)| *suggestion)
-            .expect("ignoreUnresolved should include a suppression suggestion");
-        let unresolved_kind = unresolved_suggestion
-            .split_whitespace()
-            .next_back()
-            .and_then(parse_suppression_target)
-            .and_then(|target| target.finding_kind());
-
-        assert_eq!(unresolved_kind, Some(Rule::UnresolvedImport));
     }
 
     #[test]

@@ -41,11 +41,6 @@ pub(super) const KNIP_UNMAPPABLE_FIELDS: &[(&str, &str, Option<&str>)] = &[
         Some("use inline suppression comments: // fallow-ignore-next-line"),
     ),
     (
-        "ignoreUnresolved",
-        "Unresolved import filtering is not configurable in fallow",
-        Some("use inline suppression comments: // fallow-ignore-next-line unresolved-import"),
-    ),
-    (
         "tags",
         "Tag-based filtering is not supported in fallow",
         None,
@@ -98,6 +93,7 @@ pub(super) const KNIP_MIGRATED_FIELDS: &[&str] = &[
     "ignoreDependencies",
     "ignoreExportsUsedInFile",
     "ignoreIssues",
+    "ignoreUnresolved",
     "ignoreWorkspaces",
     "include",
     "includeEntryExports",

@@ -3,8 +3,9 @@ use serde_json::Value;
 use super::knip_cycles::migrate_cycles;
 use super::knip_fields::{
     keep_error_severity, migrate_exclude, migrate_ignore, migrate_ignore_binaries,
-    migrate_ignore_deps, migrate_ignore_exports_used_in_file, migrate_ignore_workspaces,
-    migrate_include, migrate_rules, warn_unhandled_root_keys, warn_unmappable_fields,
+    migrate_ignore_deps, migrate_ignore_exports_used_in_file, migrate_ignore_unresolved,
+    migrate_ignore_workspaces, migrate_include, migrate_rules, warn_unhandled_root_keys,
+    warn_unmappable_fields,
 };
 use super::knip_scoped::{
     KnipScope, WorkspaceMigration, config_marks_production_entry, migrate_entry,
@@ -56,6 +57,10 @@ pub(super) fn migrate_knip(
 
     if let Some(value) = obj.get("ignoreBinaries") {
         migrate_ignore_binaries(value, "ignoreBinaries", config, warnings);
+    }
+
+    if let Some(value) = obj.get("ignoreUnresolved") {
+        migrate_ignore_unresolved(value, "ignoreUnresolved", config, warnings);
     }
 
     if let Some(value) = obj.get("ignoreExportsUsedInFile") {
@@ -783,6 +788,44 @@ mod tests {
     }
 
     #[test]
+    fn migrate_knip_ignore_unresolved_becomes_ignore_unresolved_imports() {
+        let knip = serde_json::json!({
+            "ignoreUnresolved": ["./local-settings", "./app/[id]", "./icon.svg?raw", "^#/.*", "^virtual:", "^virtual:.+"]
+        });
+        let mut config = empty_config();
+        let mut warnings = Vec::new();
+        migrate_knip(&knip, &mut config, &mut warnings);
+        assert_eq!(
+            config["ignoreUnresolvedImports"],
+            serde_json::json!([
+                "./local-settings",
+                "./app/[[]id[]]",
+                "./icon.svg[?]raw",
+                "#/*",
+                "virtual:*"
+            ])
+        );
+        assert_eq!(warning_fields(&warnings), ["ignoreUnresolved"]);
+        assert!(warnings[0].message.contains("^virtual:.+"));
+    }
+
+    #[test]
+    fn import_specifiers_keep_literal_suffixes_and_directory_names() {
+        let knip = serde_json::json!({
+            "ignoreUnresolved": ["/icons/", "./loader!", "^dir/.+", "@scope/.*"]
+        });
+        let mut config = empty_config();
+        let mut warnings = Vec::new();
+        migrate_knip(&knip, &mut config, &mut warnings);
+        assert_eq!(
+            config["ignoreUnresolvedImports"],
+            serde_json::json!(["/icons/", "./loader!", "*@scope/*"])
+        );
+        assert_eq!(warning_fields(&warnings), ["ignoreUnresolved"]);
+        assert!(warnings[0].message.contains("^dir/.+"));
+    }
+
+    #[test]
     fn migrate_knip_workspace_unmapped_fields_warn_at_the_exact_field() {
         let knip = serde_json::json!({
             "workspaces": {
@@ -798,7 +841,11 @@ mod tests {
         let mut warnings = Vec::new();
         migrate_knip(&knip, &mut config, &mut warnings);
 
-        assert_only_default_severity(&config);
+        assert_eq!(
+            config["ignoreUnresolvedImports"],
+            serde_json::json!(["virtual:x"])
+        );
+        assert!(warnings[2].message.contains("merged"));
         assert_eq!(
             warning_fields(&warnings),
             [
@@ -940,7 +987,8 @@ mod tests {
         let mut warnings = Vec::new();
         migrate_knip(&knip, &mut config, &mut warnings);
 
-        assert_eq!(warnings.len(), 3);
+        assert_eq!(config["ignoreUnresolvedImports"], serde_json::json!(["y"]));
+        assert_eq!(warning_fields(&warnings), ["ignoreFiles", "ignoreMembers"]);
         for w in &warnings {
             assert!(
                 w.suggestion.is_some(),
