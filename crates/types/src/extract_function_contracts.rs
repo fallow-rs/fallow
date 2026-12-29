@@ -125,11 +125,20 @@ pub struct LoaderReturn {
     pub promise: bool,
 }
 
+/// A property read can pass the returned object to a method as its receiver.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, bitcode::Encode, bitcode::Decode)]
+pub struct ReturnKeyRead {
+    /// The static property name.
+    pub name: String,
+    /// The caller invokes this property with the returned object as `this`.
+    pub invokes: bool,
+}
+
 /// The static property reads of a call result or a group of results.
 #[derive(Debug, Clone, Default, PartialEq, Eq, bitcode::Encode, bitcode::Decode)]
 pub struct ReturnKeyReads {
-    /// Names that the callers read on the result.
-    pub names: Vec<String>,
+    /// Properties that the callers read on the result.
+    pub names: Vec<ReturnKeyRead>,
     /// An async function requires an `await` before each read.
     pub requires_sync: bool,
 }
@@ -179,6 +188,10 @@ pub struct ReturnKey {
     pub span_start: u32,
     /// A method reads this key through `this`.
     pub read_by_method: bool,
+    /// The extractor cannot determine how this value uses its receiver.
+    pub opaque_method: bool,
+    /// The source token when it differs from the property name.
+    pub spelling: Option<Box<str>>,
 }
 
 /// The parameter contract of a function that a module-scope binding holds:

@@ -200,8 +200,7 @@ fn line_suppression_actions(
             let key = &finding.key;
             let source = anchor.content.get(key.col as usize..)?;
             source
-                .trim_start_matches(['\'', '"'])
-                .starts_with(&key.key_name)
+                .starts_with(finding.spelling.as_deref().unwrap_or(&key.key_name))
                 .then(|| line_suppression::Suppression {
                     title: format!(
                         "Keep the returned key '{}' of '{}' (suppress on this line)",

@@ -52,6 +52,7 @@ export const LEGACY_COLLECTIONS = {
   "unrendered-component": "unrendered_components",
   "absent-component-prop": "absent_component_props",
   "constant-parameter": "constant_parameters",
+  "unused-return-key": "unused_return_keys",
   "unused-component-prop": "unused_component_props",
   "unused-component-emit": "unused_component_emits",
   "unused-component-input": "unused_component_inputs",

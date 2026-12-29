@@ -34,7 +34,7 @@ struct Case {
     add: fn(&mut AnalysisResults, PathBuf),
 }
 
-const CASES: [Case; 7] = [
+const CASES: [Case; 8] = [
     Case {
         token: "absent-component-prop",
         source: "type Props = {\n\thighlight?: boolean\n};\n",
@@ -52,6 +52,15 @@ const CASES: [Case; 7] = [
         title: "Keep parameter 'compact' of 'format' (suppress on this line)",
         reads_saved_file: true,
         add: add_constant_parameter,
+    },
+    Case {
+        token: "unused-return-key",
+        source: "return {\n  0x10: 1,\n};\n",
+        moved_anchor: Some("return {\n  0x20: 1,\n};\n"),
+        indent: "  ",
+        title: "Keep the returned key '16' of 'make' (suppress on this line)",
+        reads_saved_file: true,
+        add: add_unused_return_key,
     },
     Case {
         token: "namespace-escape",
@@ -139,6 +148,19 @@ fn add_constant_parameter(results: &mut AnalysisResults, path: PathBuf) {
             inspected_call_sites: vec![],
             explanation: String::new(),
         }));
+}
+
+fn add_unused_return_key(results: &mut AnalysisResults, path: PathBuf) {
+    use fallow_types::results::{UnusedReturnKey, UnusedReturnKeyFinding};
+    let mut finding = UnusedReturnKeyFinding::with_actions(UnusedReturnKey {
+        path,
+        function_name: "make".into(),
+        key_name: "16".into(),
+        line: FINDING_LINE,
+        col: 2,
+    });
+    finding.spelling = Some("0x10".into());
+    results.unused_return_keys.push(finding);
 }
 
 fn add_namespace_escape(results: &mut AnalysisResults, path: PathBuf) {
@@ -331,7 +353,7 @@ fn each_rule_inserts_its_comment_above_the_line_of_the_finding() {
 
 #[test]
 fn one_response_offers_the_rules_in_a_fixed_order() {
-    let source = "type Props = {\n  highlight, compact, Formats, seam\n};\n";
+    let source = "type Props = {\n  highlight, compact, Formats, seam, 0x10\n};\n";
     let project = tempfile::tempdir().expect("project");
     let path = project.path().join("app.ts");
     std::fs::write(&path, source).expect("source");
@@ -341,6 +363,7 @@ fn one_response_offers_the_rules_in_a_fixed_order() {
     }
     results.absent_component_props[0].prop.col = 2;
     results.constant_parameters[0].parameter.col = 13;
+    results.unused_return_keys[0].key.col = 37;
 
     let comments: Vec<String> = line_actions(&results, &path, FINDING_LINE - 1, source)
         .into_iter()

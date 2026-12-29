@@ -1631,3 +1631,53 @@ fn return_keys_require_a_closed_function_and_an_actual_sibling_read() {
     )]);
     assert_eq!(keys, [("control".into(), "b".into())]);
 }
+
+#[test]
+fn return_keys_follow_the_receiver_and_skip_unknown_methods() {
+    let keys = return_keys(&[
+        (
+            "src/methods.ts",
+            "export function read() { return this.b; }",
+        ),
+        (
+            "src/main.ts",
+            r"
+        import { read } from './methods';
+        const imported = () => ({ a: 1, b: 2, read }); imported().read();
+        const opaque = (read) => ({ a: 1, b: 2, read }); opaque(read).read();
+        const changed = () => {
+            let read = function () { return this.a; };
+            if (flag) read = function () { return this.b; };
+            return { a: 1, b: 2, read };
+        };
+        changed().read();
+        const known = () => {
+            function local() { return this.a; }
+            const alias = local;
+            return {
+                a: 1, b: 2, c: 3,
+                read: flag ? alias : function () { return this.b; },
+            };
+        };
+        known().read();
+        const nested = () => ({
+            a: 1, b: 2,
+            build() { return class Inner { [this.a] = this.b; static { use(this); } }; },
+        });
+        nested().build();
+        const fixed = () => ({ a: 1, b: 2 } as const); fixed().a;
+        const cast = () => ({ a: 1, b: 2 } as Pair); cast().a;
+        const checked = () => ({ a: 1, b: 2 } satisfies Pair); checked().a;
+        const factory = (() => ({ a: 1, b: 2 })) satisfies Factory; factory().a;
+        ",
+        ),
+    ]);
+    assert_eq!(
+        keys,
+        [
+            ("fixed".into(), "b".into()),
+            ("known".into(), "c".into()),
+            ("nested".into(), "b".into()),
+        ]
+    );
+}

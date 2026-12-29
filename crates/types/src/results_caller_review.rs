@@ -546,6 +546,9 @@ impl UnusedReturnKey {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct UnusedReturnKeyFinding {
+    /// Source spelling for editor actions on escaped or numeric keys.
+    #[serde(skip)]
+    pub spelling: Option<Box<str>>,
     /// The key and its location.
     #[serde(flatten)]
     pub key: UnusedReturnKey,
@@ -571,6 +574,7 @@ impl UnusedReturnKeyFinding {
     #[must_use]
     pub fn with_actions(key: UnusedReturnKey) -> Self {
         Self {
+            spelling: None,
             key,
             finding_id: None,
             actions: vec![

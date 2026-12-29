@@ -2703,7 +2703,9 @@ files and unreachable files; `--production` drops test files at discovery.
 A single caller can prove that it reads one key and ignores another.
 The detector combines the reads from all modules.
 It skips an async function if any caller reads its result without `await`.
+An explicit return type, type assertion or `satisfies` constraint can require a key. Fallow skips those objects but accepts `as const`.
 A read through `this` protects a key but cannot replace a caller read.
+If a caller invokes a method whose body Fallow cannot inspect, the method can read any key. Fallow skips that object.
 A suppression on the function or the key hides the finding.
 
 ## Framework and analysis regression boundaries

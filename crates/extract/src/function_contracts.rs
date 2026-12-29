@@ -756,27 +756,33 @@ struct BodyScan<'s, 'p> {
     non_arrow_depth: u32,
 }
 
-impl<'a> BodyScan<'_, '_> {
-    /// The parts of a class element that run in the enclosing scope.
-    fn visit_class_element_outer(&mut self, element: &ClassElement<'a>) {
+/// Decorators, heritage and computed keys run in the enclosing scope.
+fn visit_class_outer<'a>(visitor: &mut impl Visit<'a>, class: &oxc_ast::ast::Class<'a>) {
+    visitor.visit_decorators(&class.decorators);
+    if let Some(heritage) = &class.heritage {
+        visitor.visit_expression(&heritage.expression);
+    }
+    for element in &class.body.body {
         let (decorators, key) = match element {
             ClassElement::MethodDefinition(method) => (&method.decorators, &method.key),
             ClassElement::PropertyDefinition(property) => (&property.decorators, &property.key),
             ClassElement::AccessorProperty(accessor) => (&accessor.decorators, &accessor.key),
-            ClassElement::StaticBlock(_) | ClassElement::TSIndexSignature(_) => return,
+            ClassElement::StaticBlock(_) | ClassElement::TSIndexSignature(_) => continue,
         };
-        self.visit_decorators(decorators);
+        visitor.visit_decorators(decorators);
         if key.is_computed() {
-            self.visit_property_key(key);
+            visitor.visit_property_key(key);
         }
         // A parameter decorator of a method runs when the class is defined.
         if let ClassElement::MethodDefinition(method) = element {
             for param in &method.value.params.items {
-                self.visit_decorators(&param.decorators);
+                visitor.visit_decorators(&param.decorators);
             }
         }
     }
+}
 
+impl<'a> BodyScan<'_, '_> {
     /// The parts of a class element that bind their own `arguments`.
     fn visit_class_element_inner(&mut self, element: &ClassElement<'a>) {
         match element {
@@ -854,13 +860,7 @@ impl<'a> Visit<'a> for BodyScan<'_, '_> {
         // enclosing scope, so they read its `arguments`. Methods and field
         // initializers bind their own `arguments`, and their returns are not
         // returns of the scanned function.
-        self.visit_decorators(&class.decorators);
-        if let Some(heritage) = &class.heritage {
-            self.visit_expression(&heritage.expression);
-        }
-        for element in &class.body.body {
-            self.visit_class_element_outer(element);
-        }
+        visit_class_outer(self, class);
         self.function_depth += 1;
         self.non_arrow_depth += 1;
         for element in &class.body.body {

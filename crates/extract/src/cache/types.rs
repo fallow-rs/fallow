@@ -38,7 +38,8 @@ pub const CACHE_VERSION: u32 = 4080;
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
 /// reason in the commit message and the CHANGELOG.
-pub const DUPLICATION_CACHE_VERSION: u32 = 4017;
+/// 4018: the new rule changes the indexes of cached suppressions.
+pub const DUPLICATION_CACHE_VERSION: u32 = 4018;
 
 /// Default maximum cache size (256 MB). Overridable per-project via
 /// `cache.maxSizeMb` in the config file or `FALLOW_CACHE_MAX_SIZE` env var.
@@ -99,6 +100,9 @@ assert_cached_type_size!(CachedNamespaceObjectAlias, 72);
 // run that reads call facts, so a shape change needs a `CACHE_VERSION` bump.
 assert_cached_type_size!(fallow_types::extract::FunctionContractFacts, 160);
 assert_cached_type_size!(fallow_types::extract::FunctionContract, 72);
+assert_cached_type_size!(fallow_types::extract::ReturnKey, 48);
+assert_cached_type_size!(fallow_types::extract::ReturnKeyRead, 32);
+assert_cached_type_size!(fallow_types::extract::ReturnKeyReads, 32);
 assert_cached_type_size!(fallow_types::extract::ParamFact, 56);
 assert_cached_type_size!(fallow_types::extract::OptionKeyFact, 48);
 assert_cached_type_size!(fallow_types::extract::FunctionCalls, 192);

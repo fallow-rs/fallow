@@ -305,6 +305,11 @@ const DEAD_CODE_WIRING = {
     category: "constant-parameter",
     finding: constantParameter,
   },
+  "unused-return-key": {
+    field: "unused_return_keys",
+    category: "unused-return-key",
+    finding: { ...loc, function_name: "getStats", key_name: "sorted", actions: [] },
+  },
   "unused-component-emit": {
     field: "unused_component_emits",
     category: "unused-component-emit",

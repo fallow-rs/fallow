@@ -29,7 +29,7 @@ The `unused-return-key` rule defaults to `off`. Set it in `rules`, in a file ove
 - Each finding has the rule ID `fallow/unused-return-key`. Its `details` include `function_name`, `key_name`, `path`, `line` and `col`.
 - The optional count `summary.unused_return_keys` contributes to `total_findings`. Fallow omits the count when it is zero.
 - Only this rule offers the manual action `review-unused-return-key`. A key can have side effects.
-- The parse cache stores the keys and their reads. Fallow rebuilds the cache after the upgrade.
+- The parse cache stores the keys and their reads. Fallow rebuilds this cache and the duplication cache, which stores suppression indexes.
 - The dead-code report keeps its current `schema_version`. The SARIF catalog includes the rule even when the project disables it.
 
 ## Missing unique constraints in v4.2 (2026-12-28)
