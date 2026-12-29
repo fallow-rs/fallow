@@ -1429,6 +1429,9 @@ webpack, Rspack or Rsbuild is applied.
 
 - An alias from one package to another, such as `react: "preact/compat"`, credits
   the replacement package. The original name is a provided dependency.
+  If the manifest declares only `@types/react` for `react`, the resolver also
+  credits `@types/react` through a type-only edge. For `@m/ui`, the companion
+  package is `@types/m__ui`.
 - An exact key matches one import only. Examples are `react$` in webpack and
   `/^react$/` in Vite.
 - The resolver matches each path alias as a prefix. An exact key of a declared or

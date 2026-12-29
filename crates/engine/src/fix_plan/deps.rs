@@ -964,6 +964,31 @@ mod tests {
             ),
             ("@acme/tool", "1.0.0", "a&&RUN=tool custom-runner", None),
             ("tool", "1.0.0", "node ./node_modules/.bin/tool", None),
+            ("tool", "1.0.0", r"wrap .\\node_modules\\.bin\\tool", None),
+            (
+                "tool",
+                "1.0.0",
+                r"wrap .\\node_modules\\.bin\\tool.exe",
+                None,
+            ),
+            ("tool", "1.0.0", r"wrap .\node_modules\tool", None),
+            ("@org/tool", "1.0.0", "wrap ./node_modules/@org/tool", None),
+            (
+                "@acme/cli",
+                "1.0.0",
+                r"custom-runner .\node_modules\.bin\acme-build.CmD --watch",
+                Some(r#"{"name":"@acme/cli","bin":{"acme-build":"./b.js"}}"#),
+            ),
+            ("tool", "1.0.0", "custom-runner tool.exe", None),
+            ("tool", "1.0.0", "custom-runner tool.bat", None),
+            (
+                "tool",
+                "1.0.0",
+                "custom-runner ./node_modules/.bin/tool.ps1",
+                None,
+            ),
+            ("tool", "1.0.0", "custom-runner tool.com", None),
+            ("tool.cmd", "1.0.0", "custom-runner tool.cmd", None),
             ("runner", "npm:@acme/build@1", "custom-runner build", None),
             ("runner", "npm:@acme/build@1", "custom-runner runner", None),
         ] {
@@ -1148,6 +1173,18 @@ mod tests {
     fn a_dependency_whose_binary_no_script_names_is_removed() {
         for (package, script, installed) in [
             ("tool", "toolbox run ./src/tool.ts tool-extra", None),
+            ("tool", r"wrap .\scripts\tool.cmd ./scripts/tool.exe", None),
+            ("@org/tool", r"wrap .\node_modules\@other\tool", None),
+            (
+                "tool",
+                "wrap toolbox.cmd tool.cmd.js tool.js tool.cmd.exe",
+                None,
+            ),
+            (
+                "tool",
+                "wrap tool.cmd",
+                Some(r#"{"name":"tool","bin":{"other":"./b.js"}}"#),
+            ),
             (
                 "tool",
                 "custom-runner tool",

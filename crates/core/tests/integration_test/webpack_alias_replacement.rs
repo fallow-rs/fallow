@@ -500,3 +500,98 @@ fn package_alias_of_a_require_call_keeps_the_commonjs_provenance() {
         assert_eq!(findings(alias), direct, "{alias}");
     }
 }
+
+#[test]
+fn package_alias_keeps_the_runtime_export_and_the_declared_types() {
+    for (name, types) in [("react", "@types/react"), ("@m/ui", "@types/m__ui")] {
+        for usage in [
+            "import { h } from 'pkg';",
+            "import { h } from './barrel.js';",
+            "const { h } = await import('pkg');",
+            "const { h } = require('pkg');",
+        ] {
+            let dir = tempfile::tempdir().expect("temp dir");
+            let root = dir.path();
+            write(
+                &root.join("package.json"),
+                &serde_json::json!({
+                    "name": "app", "private": true, "main": "src/index.js",
+                    "workspaces": ["packages/*"], "dependencies": {"@acme/shim": "*"},
+                    "devDependencies": {"webpack": "5", types: "1", "@types/unused": "1"}
+                })
+                .to_string(),
+            );
+            write(
+                &root.join("webpack.config.js"),
+                &format!(
+                    "module.exports = {{ resolve: {{ alias: {{ '{name}': '@acme/shim' }} }} }};"
+                ),
+            );
+            if usage.contains("barrel") {
+                write(
+                    &root.join("src/barrel.js"),
+                    &format!("export {{ h }} from '{name}';"),
+                );
+            }
+            write(
+                &root.join("src/index.js"),
+                &format!("{}\nconsole.log(h);", usage.replace("pkg", name)),
+            );
+            write(
+                &root.join("packages/shim/package.json"),
+                r#"{"name":"@acme/shim","private":true,"exports":"./index.js"}"#,
+            );
+            write(
+                &root.join("packages/shim/index.js"),
+                "export const h = 1;\nexport const dead = 2;\n",
+            );
+            let mut config = create_config(root.to_path_buf());
+            config.runtime = config
+                .runtime
+                .with(ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
+            let results = crate::run(&config).expect("analysis");
+            assert_eq!(
+                unlisted_and_unresolved(&results),
+                [""; 0],
+                "{name}: {usage}"
+            );
+            assert_eq!(
+                unused_export_keys(&results, root),
+                ["packages/shim/index.js:dead"],
+                "{name}: {usage}"
+            );
+            let unused: Vec<_> = results
+                .unused_dev_dependencies
+                .iter()
+                .map(|dep| dep.dep.package_name.as_str())
+                .collect();
+            assert_eq!(unused, ["@types/unused"], "{name}: {usage}");
+        }
+    }
+}
+
+#[test]
+fn package_alias_preserves_the_original_type_import_in_production() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    write(
+        &root.join("package.json"),
+        r#"{"name":"app","main":"src/index.ts","dependencies":{"@types/react":"18","preact":"10","schema":"1"},"devDependencies":{"webpack":"5"}}"#,
+    );
+    write(
+        &root.join("webpack.config.js"),
+        "module.exports = { resolve: { alias: { react: 'preact/compat' } } };",
+    );
+    write(
+        &root.join("src/index.ts"),
+        "import { h } from 'react';\nimport type { Schema } from 'schema';\nexport const view: Schema = h();\n",
+    );
+    let config = super::common::create_production_config(root.to_path_buf());
+    let results = crate::run(&config).expect("analysis");
+    let type_only: Vec<_> = results
+        .type_only_dependencies
+        .iter()
+        .map(|dep| dep.dep.package_name.as_str())
+        .collect();
+    assert_eq!(type_only, ["schema"]);
+}
