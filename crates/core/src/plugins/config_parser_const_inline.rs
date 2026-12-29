@@ -565,7 +565,7 @@ fn static_key<'p>(prop: &'p ObjectPropertyKind<'_>) -> Option<&'p str> {
 /// overrides. JavaScript keeps the last value of a key, but the config readers
 /// take the first match. A property that only a later unresolved spread can
 /// override stays.
-pub(super) fn drop_overridden_properties(obj: &mut ObjectExpression<'_>, copied: &mut Vec<bool>) {
+fn drop_overridden_properties(obj: &mut ObjectExpression<'_>, copied: &mut Vec<bool>) {
     let mut later_keys = FxHashSet::default();
     let keep: Vec<bool> = obj
         .properties
@@ -877,6 +877,7 @@ pub(super) fn inline_program<'a>(
     program: &mut Program<'a>,
     source_len: usize,
 ) {
+    super::export_forms::normalize_config_exports(allocator, program);
     clear_program_caches();
     inline_value_constants(allocator, program, source_len);
     clear_program_caches();

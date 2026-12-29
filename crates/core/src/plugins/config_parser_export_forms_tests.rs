@@ -135,6 +135,24 @@ fn an_exported_call_reads_its_arguments_where_the_function_uses_them() {
             "const make = () => ({ entry: './a' }); module.exports = make({ entry: './b' });",
             &["./a"],
         ),
+        (
+            "const make = (o) => ({ entry: o['entry'], mode: (o)?.mode }); module.exports = make({ entry: './a' });",
+            &["./a"],
+        ),
+        (
+            "const make = (o) => ({ entry: o.entry || './b' }); module.exports = make({ entry: './a' });",
+            &["./a"],
+        ),
+        // The call hides the value, so the argument stays the config.
+        (
+            "const make = (o) => ({ entry: [o.entry].flat() }); module.exports = make({ entry: './a' });",
+            &["./a"],
+        ),
+        // A default that reads another parameter is not known.
+        (
+            "const make = ({ entry, main = entry }) => ({ entry: main }); module.exports = make({ entry: './a' });",
+            &["./a"],
+        ),
         // The returned value does not show the use of the argument, so the
         // argument stays the config.
         (
@@ -161,6 +179,28 @@ fn a_change_of_a_name_keeps_the_values_that_no_longer_hold() {
             "const o = { entry: './a' }; const make = () => ({ ...o }); const c = make();
              o.entry = './b'; module.exports = c;",
             &[],
+        ),
+        // A write to the exports, or to another name of the exported object.
+        (
+            "const make = () => ({ entry: './a' }); module.exports = make(); module.exports.entry = './b';",
+            &[],
+        ),
+        (
+            "exports = module.exports = { entry: './a' }; exports.entry = './b';",
+            &[],
+        ),
+        (
+            "let c; module.exports = c = { entry: './a' }; c.entry = './b';",
+            &[],
+        ),
+        (
+            "let c = { entry: './a' }; export { c as default }; c = other();",
+            &[],
+        ),
+        // Control: a write of another key.
+        (
+            "const make = () => ({ entry: './a' }); module.exports = make(); module.exports.make = make;",
+            &["./a"],
         ),
         // The name does not hold the declared function.
         (
@@ -227,6 +267,49 @@ fn object_assign_gives_the_merged_config() {
     ]);
 }
 
+/// The key that wins has no value that a reader can read, so the call stays
+/// and the reader finds no entry in its first argument.
+#[test]
+fn an_unknown_key_keeps_the_object_assign_call() {
+    for source in [
+        "module.exports = Object.assign({}, { entry: './a' }, { get entry() { return './b'; } });",
+        "module.exports = Object.assign({}, { entry: './a' }, { [name]: './b' });",
+        "module.exports = Object.assign({}, { entry: './a' }, ...others);",
+    ] {
+        assert_eq!(entries(source), [None], "{source}");
+    }
+    assert_entries(&[(
+        "module.exports = Object.assign({}, { entry: './a' }, { ['entry']: './b' });",
+        &["./b"],
+    )]);
+}
+
+/// The readers of a literal config follow no names, so the objects have all
+/// their keys, or the call stays.
+#[test]
+fn the_literal_program_has_no_new_spread() {
+    let spreads = |source: &str| {
+        ParsedConfigAst::with(source, Path::new("docusaurus.config.js"), |ast| {
+            let program = ast.literal().expect("a script config");
+            let config = find_config_objects(program).into_iter().next()?;
+            let entry = get_nested_string_from_object(config, &["entry"]);
+            let spreads = config.properties.iter().filter(|p| p.is_spread()).count();
+            Some((entry, spreads))
+        })
+    };
+    let entry = |entry: &str| Some((Some(entry.to_string()), 0));
+    let base = "const base = { entry: './a' };";
+    for (export, expected) in [
+        ("Object.assign(base, { mode: 'x' })", entry("./a")),
+        ("Object.assign({}, { entry: './b' }, base)", entry("./a")),
+        ("make(base)", entry("./a")),
+        ("Object.assign({}, base, require('./b'))", Some((None, 0))),
+    ] {
+        let source = format!("{base} const make = (o) => ({{ ...o }}); module.exports = {export};");
+        assert_eq!(spreads(&source), expected, "{source}");
+    }
+}
+
 #[test]
 fn a_local_named_object_is_not_the_global() {
     let config = "module.exports = Object.assign({}, { entry: './a' });";
@@ -255,6 +338,11 @@ fn an_exported_name_gives_each_config_of_its_array() {
             "function make(prod) { const entry = './a'; return { mode: prod, entry }; }
              const c = [make(true), make(false)]; module.exports = c;",
             &["./a", "./a"],
+        ),
+        (
+            "const make = (file) => { const entry = file; return { entry }; };
+             const a = make('./a'); const b = make('./b'); module.exports = [a, b];",
+            &["./a", "./b"],
         ),
         (
             "const make = () => ({ entry: './b' });

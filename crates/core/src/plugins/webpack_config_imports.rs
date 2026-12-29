@@ -13,7 +13,6 @@ use oxc_ast::ast::{
     Function, FunctionBody, ImportDeclarationSpecifier, ObjectPropertyKind, Statement,
     VariableDeclaration,
 };
-use oxc_span::GetSpan;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::config_parser::{self, ParsedConfigAst};
@@ -79,7 +78,7 @@ struct Reader<'a> {
     modules: FxHashMap<&'a str, String>,
     exports: Vec<Exported<'a>>,
     /// The expressions already followed, so that a cycle ends.
-    followed: FxHashSet<(u32, u32, Link, bool, bool)>,
+    followed: FxHashSet<(usize, Link, bool, bool)>,
     imports: Vec<(String, Link)>,
 }
 
@@ -204,10 +203,9 @@ impl<'a> Reader<'a> {
 
     fn follow(&mut self, expression: &'a Expression<'a>, at: Position) {
         let expression = expression.get_inner_expression();
-        let span = expression.span();
+        // Two copies of one returned object have the same span.
         if !self.followed.insert((
-            span.start,
-            span.end,
+            std::ptr::from_ref(expression) as usize,
             at.link,
             at.is_config,
             at.lists_configs,
