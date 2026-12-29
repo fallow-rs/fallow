@@ -56,6 +56,9 @@ new SharedWorker(`/shared.js`);
 new Worker("@app/task.js");
 new Worker("my%20worker.js");
 new Worker("no-extension");
+new Worker("./inline.js?v=" + version);
+const held = `./held.js?v=${version}`;
+new SharedWorker(held);
 new Worker("https://cdn.example/w.js");
 new Worker("blob:abc");
 new Worker("");
@@ -71,7 +74,9 @@ new Worker("");
             "./worker.js",
             "/shared.js",
             "./@app/task.js",
-            "./my worker.js"
+            "./my worker.js",
+            "./inline.js",
+            "./held.js",
         ]
     );
 }

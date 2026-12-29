@@ -786,3 +786,62 @@ fn removed_coverage_flag_names_single_run_options_only_without_a_subcommand() {
         );
     }
 }
+
+#[test]
+fn unknown_command_with_double_dash_info_flag_does_not_panic() {
+    let err = parse_host_args(
+        ["fallow", "nope", "--", "--version"]
+            .into_iter()
+            .map(std::ffi::OsString::from)
+            .collect(),
+        &[],
+    )
+    .err()
+    .expect("unknown command should fail");
+    assert_eq!(err.kind(), clap::error::ErrorKind::InvalidSubcommand);
+    assert_eq!(err.exit_code(), 2);
+    assert!(
+        err.to_string().contains("unrecognized subcommand 'nope'"),
+        "unexpected error: {err}"
+    );
+
+    // Passing a flag-shaped token directly exercises clap's full command build
+    // in `ext_dispatch::unknown`, which panicked in debug builds when `root`
+    // was not built before cloning subcommands.
+    let flag_err = crate::ext_dispatch::unknown("--version");
+    assert_eq!(flag_err.kind(), clap::error::ErrorKind::InvalidSubcommand);
+    assert_eq!(flag_err.exit_code(), 2);
+}
+
+#[test]
+fn audit_no_fail_on_findings_conflicts_with_fail_on_findings_and_ci() {
+    for argv in [
+        [
+            "fallow",
+            "audit",
+            "--no-fail-on-findings",
+            "--fail-on-findings",
+        ],
+        [
+            "fallow",
+            "--fail-on-findings",
+            "audit",
+            "--no-fail-on-findings",
+        ],
+        ["fallow", "audit", "--no-fail-on-findings", "--ci"],
+        ["fallow", "--ci", "audit", "--no-fail-on-findings"],
+    ] {
+        let err = parse_host_args(
+            argv.into_iter().map(std::ffi::OsString::from).collect(),
+            &[],
+        )
+        .err()
+        .unwrap_or_else(|| panic!("{argv:?} should conflict"));
+        assert_eq!(
+            err.kind(),
+            clap::error::ErrorKind::ArgumentConflict,
+            "{argv:?}: {err}"
+        );
+        assert_eq!(err.exit_code(), 2, "{argv:?}: {err}");
+    }
+}
