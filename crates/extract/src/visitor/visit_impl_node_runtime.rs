@@ -21,6 +21,9 @@ mod visit_babel_core;
 mod visit_commands;
 #[path = "visit_impl_esbuild_entries.rs"]
 mod visit_esbuild_entries;
+#[path = "visit_impl_express.rs"]
+mod visit_express;
+pub(in crate::visitor) use visit_express::ExpressBinding;
 #[path = "visit_impl_kit_resolver.rs"]
 mod visit_kit_resolver;
 #[path = "visit_impl_log_transports.rs"]
@@ -107,6 +110,7 @@ impl ModuleInfoExtractor {
         self.try_record_esbuild_entry_points(expr);
         self.try_record_astro_entrypoints(expr);
         self.try_record_command_call(expr);
+        self.try_record_express_packages(expr);
         self.try_record_require_of_module_path(expr);
         self.try_record_kit_resolver_reference(expr);
         self.try_record_file_read_of_module_path(expr);
@@ -320,6 +324,8 @@ impl ModuleInfoExtractor {
             ModulePathBinding::Directory
         } else if self.is_current_module_file_expression(expr) {
             ModulePathBinding::File
+        } else if self.is_working_directory(expr) {
+            ModulePathBinding::WorkingDirectory
         } else if MODULE_PATH_GLOBALS.contains(&name) {
             ModulePathBinding::Other
         } else {
@@ -401,6 +407,17 @@ impl ModuleInfoExtractor {
             }
             Expression::ParenthesizedExpression(paren) => {
                 self.is_current_module_file_expression(&paren.expression)
+            }
+            _ => false,
+        }
+    }
+
+    fn is_working_directory(&self, expr: &Expression<'_>) -> bool {
+        match expr.get_inner_expression() {
+            Expression::CallExpression(call) => self.is_process_cwd_call(call),
+            Expression::Identifier(id) => {
+                self.module_path_binding(id.name.as_str())
+                    == Some(ModulePathBinding::WorkingDirectory)
             }
             _ => false,
         }

@@ -405,3 +405,18 @@ export async function run() {
     crate::module_parse::clear_security_facts(&mut off);
     assert_eq!(format!("{on:?}"), format!("{off:?}"));
 }
+
+#[test]
+fn package_paths_use_working_directory_bindings_without_optional_scans() {
+    let source = r"
+        const express = require('express');
+        const root = process.cwd();
+        express.static(root + '/node_modules/icons/dist');
+        const fonts = `${root}/node_modules/fonts/dist`;
+        function other(root) { return root + '/node_modules/shadow/dist' }
+    ";
+    for security in [false, true] {
+        let module = parse_with_security("site.js", source, security);
+        assert_eq!(module.package_path_references(), ["icons", "fonts"]);
+    }
+}

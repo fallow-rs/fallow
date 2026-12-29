@@ -1,6 +1,8 @@
 {
   "name": "docusaurus-advanced-conventions",
   "dependencies": {
+    "page-badge": "*",
+    "example-only": "*",
     "@docusaurus/core": "^3.10.0",
     "@docusaurus/preset-classic": "^3.10.0",
     "@docusaurus/plugin-content-docs": "^3.10.0",

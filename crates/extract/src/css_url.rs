@@ -37,10 +37,12 @@ pub fn package_url_references(stripped: &str) -> Vec<String> {
         let Some(value) = cap.get(1).or_else(|| cap.get(2)).or_else(|| cap.get(3)) else {
             continue;
         };
-        if let Some(package) = package_of_url(value.as_str().trim())
-            && !packages.iter().any(|known| known == package)
+        let value = value.as_str().trim();
+        if let Some(package) = crate::node_modules_path::package(value)
+            .or_else(|| package_of_url(value).map(str::to_owned))
+            && !packages.contains(&package)
         {
-            packages.push(package.to_string());
+            packages.push(package);
         }
     }
     packages

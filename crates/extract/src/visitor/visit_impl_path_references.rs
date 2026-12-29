@@ -436,6 +436,7 @@ impl ModuleInfoExtractor {
         let Some(first_arg) = call.arguments.first().and_then(Argument::as_expression) else {
             return;
         };
+        self.record_package_path_value(first_arg);
         let Some(source) = self
             .module_relative_path(first_arg)
             .or_else(|| self.module_relative_url(first_arg))
@@ -452,13 +453,88 @@ impl ModuleInfoExtractor {
         self.push_path_reference(source, call.span, PathConsumer::AssetRead);
     }
 
-    /// Record a join on the module directory that names a script file.
+    /// A file path can be a string or the static part of a template.
+    /// A dynamic suffix must follow a complete package name.
+    pub(in crate::visitor) fn record_package_path_value(&mut self, value: &Expression<'_>) {
+        let package = match value.get_inner_expression() {
+            Expression::StringLiteral(lit) => crate::node_modules_path::package(&lit.value.text()),
+            Expression::TemplateLiteral(tpl) => {
+                let index = usize::from(
+                    tpl.quasis
+                        .first()
+                        .is_some_and(|part| part.value.raw.is_empty())
+                        && tpl
+                            .quasis
+                            .get(1)
+                            .is_some_and(|part| part.value.raw.starts_with('/'))
+                        && tpl.expressions.first().is_some_and(|expr| {
+                            self.is_current_module_dir_expression(expr)
+                                || self.is_working_directory(expr)
+                        }),
+                );
+                let Some(part) = tpl.quasis.get(index) else {
+                    return;
+                };
+                let text = part.value.raw.as_str();
+                let path = if part.tail {
+                    text
+                } else if let Some(end) = text.rfind('/') {
+                    &text[..=end]
+                } else {
+                    return;
+                };
+                crate::node_modules_path::package(path)
+            }
+            Expression::BinaryExpression(binary) if binary.operator == BinaryOperator::Addition => {
+                super::visit_vite_config::static_string_expr(&binary.right)
+                    .and_then(|text| crate::node_modules_path::package(&text))
+                    .filter(|_| {
+                        self.is_current_module_dir_expression(&binary.left)
+                            || self.is_working_directory(&binary.left)
+                    })
+            }
+            _ => None,
+        };
+        if let Some(name) = package {
+            self.push_package_path_references(vec![name]);
+        }
+    }
+
+    /// A join can name an installed package directory or a project script.
     pub(super) fn try_record_module_path_reference(&mut self, call: &CallExpression<'_>) {
-        if let Some(source) = self
-            .module_relative_join(call)
-            .and_then(|path| path.script_specifier())
+        if let Some(path) = self.module_relative_join(call) {
+            if path.parts.iter().any(|part| part == "node_modules")
+                && let Some(name) = crate::node_modules_path::package(&path.parts.join("/"))
+            {
+                self.push_package_path_references(vec![name]);
+            } else if let Some(source) = path.script_specifier() {
+                self.push_path_reference(source, call.span, PathConsumer::Unknown);
+            }
+        } else if is_join_callee(&call.callee)
+            && self.is_node_path_call(&call.callee, JOIN_FUNCTIONS)
+            && let Some(name) = Self::joined_package_name(call)
         {
-            self.push_path_reference(source, call.span, PathConsumer::Unknown);
+            self.push_package_path_references(vec![name]);
+        }
+    }
+
+    /// The package can precede a dynamic file name in a Node path call.
+    fn joined_package_name(call: &CallExpression<'_>) -> Option<String> {
+        let mut args = call.arguments.as_slice();
+        // A variable base cannot change a complete package segment that follows it.
+        if let Some((base, rest)) = args.split_first()
+            && !matches!(
+                base,
+                Argument::StringLiteral(_) | Argument::TemplateLiteral(_)
+            )
+        {
+            args = rest;
+        }
+        let parts: Vec<_> = args.iter().map_while(static_segment).collect();
+        if parts.iter().any(|part| part.contains("node_modules")) {
+            crate::node_modules_path::package(&parts.join("/"))
+        } else {
+            None
         }
     }
 

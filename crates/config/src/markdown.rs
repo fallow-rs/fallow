@@ -23,7 +23,33 @@ pub struct MarkdownRule {
 
 /// The same rules select files for discovery, extraction and duplication.
 #[derive(Clone, Debug, Default)]
-pub struct MarkdownSources(Arc<[MarkdownRule]>);
+pub struct MarkdownSources(Arc<[ScopedPage]>);
+
+/// The site owns imports even when the pages live in a sibling folder.
+#[derive(Clone, Debug)]
+struct ScopedPage {
+    base: PathBuf,
+    rule: MarkdownRule,
+}
+
+impl ScopedPage {
+    fn new(mut rule: MarkdownRule, project: &Path) -> Option<Self> {
+        let mut base = rule.root.as_path();
+        let mut pattern = rule.matcher.glob().glob();
+        if pattern.starts_with("../") {
+            while let Some(rest) = pattern.strip_prefix("../") {
+                base = base.parent().filter(|dir| dir.starts_with(project))?;
+                pattern = rest;
+            }
+            rule.matcher =
+                crate::try_compile_matcher(&crate::compile_path_glob(pattern).ok()?).ok()?;
+        }
+        Some(Self {
+            base: base.to_owned(),
+            rule,
+        })
+    }
+}
 
 impl MarkdownSources {
     /// The nearest package takes precedence. Ties follow registry order.
@@ -32,10 +58,21 @@ impl MarkdownSources {
         if self.0.is_empty() || path.extension()? != "md" {
             return None;
         }
-        self.0.iter().find(|rule| {
-            path.strip_prefix(&rule.root)
-                .is_ok_and(|relative| rule.matcher.is_match(relative))
-        })
+        self.0
+            .iter()
+            .find(|page| {
+                path.strip_prefix(&page.base)
+                    .is_ok_and(|relative| page.rule.matcher.is_match(relative))
+            })
+            .map(|page| &page.rule)
+    }
+
+    /// The package that supplies dependencies for a page outside its directory.
+    #[must_use]
+    pub fn dependency_path<'a>(&'a self, path: &'a Path) -> &'a Path {
+        self.rule(path)
+            .filter(|rule| !path.starts_with(&rule.root))
+            .map_or(path, |rule| rule.root.as_path())
     }
 
     /// The syntax of a declared Markdown page.
@@ -57,7 +94,10 @@ impl MarkdownSources {
             return 0;
         }
         let mut hash = rustc_hash::FxHasher::default();
-        for rule in self.0.iter() {
+        for ScopedPage { base, rule } in self.0.iter() {
+            if base != &rule.root {
+                base.strip_prefix(root).unwrap_or(base).hash(&mut hash);
+            }
             rule.root
                 .strip_prefix(root)
                 .unwrap_or(&rule.root)
@@ -75,7 +115,12 @@ impl ResolvedConfig {
     pub fn set_markdown_sources(&mut self, mut rules: Vec<MarkdownRule>) {
         rules.sort_by_key(|rule| std::cmp::Reverse(rule.root.components().count()));
         self.cache_config_hash ^= self.markdown_sources.cache_key(&self.root);
-        self.markdown_sources = MarkdownSources(rules.into());
+        self.markdown_sources = MarkdownSources(
+            rules
+                .into_iter()
+                .filter_map(|rule| ScopedPage::new(rule, &self.root))
+                .collect(),
+        );
         self.cache_config_hash ^= self.markdown_sources.cache_key(&self.root);
         self.duplication.markdown_sources = self.markdown_sources.clone();
     }

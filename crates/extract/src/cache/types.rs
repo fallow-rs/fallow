@@ -37,7 +37,8 @@ use crate::MemberKind;
 /// native `<component is>` selectors, and `defineProps` template credit.
 /// 4082: an `import()` with a run-time query on a static path, such as
 /// `` `./x.js?t=${Date.now()}` ``, records that path.
-pub const CACHE_VERSION: u32 = 4082;
+/// 4083: record installed package paths and Express view engines.
+pub const CACHE_VERSION: u32 = 4083;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
