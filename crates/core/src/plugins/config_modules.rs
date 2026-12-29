@@ -184,7 +184,9 @@ pub(super) fn package_dir<'a>(ast: &ParsedConfigAst<'a, '_>, root: &'a Path) -> 
     config_dir(ast, root)
         .ancestors()
         .take_while(|dir| dir.starts_with(root))
-        .find(|dir| dir.join("package.json").is_file())
+        .find(|dir| {
+            crate::discover::project_read::is_probed_file_if_cached(&dir.join("package.json"))
+        })
         .unwrap_or(root)
 }
 

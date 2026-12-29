@@ -175,32 +175,30 @@ pub(super) fn detect_enabler_typos(
 
 /// Emit one `tracing::warn!` per finding, dedup'd against the process-wide
 /// `plugin_warn_dedupe` set so combined-mode does not triple-warn.
-pub(super) fn emit_plugin_diagnostics(findings: &[PluginDiagnostic]) {
+pub(super) fn emit_plugin_diagnostics(
+    scope_hint: Option<&std::path::Path>,
+    findings: &[PluginDiagnostic],
+) {
     for finding in findings {
-        match finding {
-            PluginDiagnostic::BundledOverride { plugin } => {
-                if should_warn(format!("bundled-override::{plugin}")) {
-                    tracing::warn!(
-                        "external plugin '{plugin}' replaces the bundled plugin of the same name"
-                    );
-                }
-            }
+        let (key, message) = match finding {
+            PluginDiagnostic::BundledOverride { plugin } => (
+                format!("bundled-override::{plugin}"),
+                format!("external plugin '{plugin}' replaces the bundled plugin of the same name"),
+            ),
             PluginDiagnostic::PatternCollision { pattern, owners } => {
                 let key = format!("collision::{pattern}::{owners:?}");
-                if !should_warn(key) {
-                    continue;
-                }
                 let winner = &owners[0];
                 let others = owners[1..].join(", ");
-                tracing::warn!(
+                let joined = owners.join(", ");
+                let message = format!(
                     "plugin config_patterns collision: identical pattern \
                      '{pattern}' is claimed by plugins [{joined}]; '{winner}' \
                      runs first (registration order), others ({others}) \
                      follow. Rename one of the patterns or remove the \
                      duplicate plugin to make resolution explicit. A future \
-                     release may reject identical-pattern collisions.",
-                    joined = owners.join(", "),
+                     release may reject identical-pattern collisions."
                 );
+                (key, message)
             }
             PluginDiagnostic::EnablerTypo {
                 plugin,
@@ -208,16 +206,94 @@ pub(super) fn emit_plugin_diagnostics(findings: &[PluginDiagnostic]) {
                 suggestion,
             } => {
                 let key = format!("enabler::{plugin}::{enabler}");
-                if !should_warn(key) {
-                    continue;
-                }
-                tracing::warn!(
+                let message = format!(
                     "plugin '{plugin}' enabler '{enabler}' does not match any \
                      dependency in package.json; did you mean '{suggestion}'? \
                      The plugin will not activate. A future release may reject \
-                     unmatched enablers.",
+                     unmatched enablers."
                 );
+                (key, message)
             }
+        };
+        crate::discover::project_read::record_traced_warning(
+            scope_hint,
+            Some(key.clone()),
+            message.clone(),
+        );
+        if should_warn(key) {
+            tracing::warn!("{message}");
+        }
+    }
+}
+
+/// A missing meta-framework prerequisite: the per-process dedupe key and the
+/// warning message to emit.
+#[derive(Debug)]
+pub(super) struct MetaFrameworkWarning {
+    pub(super) dedupe_key: &'static str,
+    pub(super) message: &'static str,
+}
+
+/// Pure detection: which active meta-frameworks are missing their generated
+/// config/types directory under `root`. Separated from emission so the
+/// detection logic is unit-testable without a tracing subscriber or the
+/// process-wide dedupe set.
+///
+/// When adding a framework here, also extend `MATERIALIZED_CONTEXT_DIRS` in
+/// `fallow-cli`'s `audit.rs` with its generated dir, otherwise `fallow audit`'s
+/// base worktree will not symlink that dir and the broken-tsconfig-chain bug
+/// resurfaces on the base pass for the new framework.
+pub(super) fn missing_meta_framework_prerequisites(
+    active_plugins: &[&dyn super::Plugin],
+    root: &std::path::Path,
+) -> Vec<MetaFrameworkWarning> {
+    active_plugins
+        .iter()
+        .filter_map(|plugin| match plugin.name() {
+            "nuxt"
+                if !crate::discover::project_read::probed_exists(
+                    &root.join(".nuxt/tsconfig.json"),
+                ) =>
+            {
+                Some(MetaFrameworkWarning {
+                    dedupe_key: "meta-prereq::nuxt",
+                    message: "Nuxt project missing .nuxt/tsconfig.json: run `nuxt prepare` \
+                              before fallow for accurate analysis",
+                })
+            }
+            "astro" if !crate::discover::project_read::probed_exists(&root.join(".astro")) => {
+                Some(MetaFrameworkWarning {
+                    dedupe_key: "meta-prereq::astro",
+                    message: "Astro project missing .astro/ types: run `astro sync` \
+                              before fallow for accurate analysis",
+                })
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Warn when meta-frameworks are active but their generated configs are missing.
+///
+/// Meta-frameworks like Nuxt and Astro generate tsconfig/types files during a
+/// "prepare" step. Without these, the tsconfig extends chain breaks and
+/// extensionless imports fail wholesale (e.g. 2000+ unresolved imports).
+///
+/// Deduped per framework so combined-mode (check + duplication + health through one
+/// loader) does not re-warn. The advice is generic and does not name the root,
+/// so one line per process per framework is the right bound (issue #637).
+pub(super) fn check_meta_framework_prerequisites(
+    active_plugins: &[&dyn super::Plugin],
+    root: &std::path::Path,
+) {
+    for warning in missing_meta_framework_prerequisites(active_plugins, root) {
+        crate::discover::project_read::record_traced_warning(
+            Some(root),
+            Some(warning.dedupe_key.to_owned()),
+            warning.message.to_owned(),
+        );
+        if should_warn(warning.dedupe_key.to_owned()) {
+            tracing::warn!("{}", warning.message);
         }
     }
 }

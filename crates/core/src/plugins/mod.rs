@@ -685,7 +685,7 @@ fn normalize_entry_pattern(pattern: String) -> String {
 ///
 /// Exclusion regexes are matched against the project-relative path and should be
 /// anchored when generated dynamically so they can be safely workspace-prefixed.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct PathRule {
     pub pattern: String,
     pub exclude_globs: Vec<String>,
@@ -849,7 +849,7 @@ impl PathRule {
 }
 
 /// A file-scoped dependency provider rule contributed by a framework plugin.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProvidedDependencyRule {
     pub(crate) path: PathRule,
     exact_specifiers: Vec<String>,

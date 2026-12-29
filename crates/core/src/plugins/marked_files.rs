@@ -23,6 +23,7 @@ const GLOB_CHARACTERS: &[char] = &['*', '?', '[', ']', '{', '}', ',', '\\'];
 #[derive(Debug, Clone)]
 pub struct BasedGlob {
     dir: PathBuf,
+    pattern: String,
     matcher: PathMatcher,
 }
 
@@ -33,7 +34,7 @@ impl BasedGlob {
     /// `None` when the pattern matches no file: it does not compile, or it ends
     /// with `/` and so matches only directories. Also `None` when `..` follows a
     /// glob segment, because its matches depend on the directories on disk.
-    pub(super) fn new(dir: &Path, pattern: &str) -> Option<Self> {
+    pub(crate) fn new(dir: &Path, pattern: &str) -> Option<Self> {
         if pattern.ends_with('/') {
             return None;
         }
@@ -50,14 +51,26 @@ impl BasedGlob {
                 _ => segments.push(segment),
             }
         }
-        let glob = GlobBuilder::new(&segments.join("/"))
+        let normalized_pattern = segments.join("/");
+        let glob = GlobBuilder::new(&normalized_pattern)
             .literal_separator(true)
             .backslash_escape(true)
             .build();
         Some(Self {
             dir: dir.to_path_buf(),
+            pattern: normalized_pattern,
             matcher: fallow_config::try_compile_matcher(&glob.ok()?).ok()?,
         })
+    }
+
+    #[must_use]
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    #[must_use]
+    pub(crate) fn pattern(&self) -> &str {
+        &self.pattern
     }
 
     fn matches(&self, path: &Path) -> bool {
@@ -67,33 +80,33 @@ impl BasedGlob {
 }
 
 /// The call that marks a file for the tool.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CallMark {
     /// The end of the dotted callee path, such as `figma.connect`.
-    pub(super) callee: &'static str,
+    pub(crate) callee: &'static str,
     /// The extensions of the files that the tool parses.
-    pub(super) extensions: &'static [&'static str],
+    pub(crate) extensions: &'static [&'static str],
 }
 
 /// The leading line comment that marks a template for the tool.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TemplateMark {
     /// The ends of the file names that can hold a template.
-    pub(super) suffixes: &'static [&'static str],
+    pub(crate) suffixes: &'static [&'static str],
     /// The starts of the comments that mark a template, such as `url=`.
-    pub(super) directives: &'static [&'static str],
+    pub(crate) directives: &'static [&'static str],
 }
 
 /// The files that one run of a tool uses.
 #[derive(Debug, Clone)]
 pub struct MarkedFileRule {
-    pub(super) include: Vec<BasedGlob>,
-    pub(super) exclude: Vec<BasedGlob>,
-    pub(super) call: CallMark,
-    pub(super) template: TemplateMark,
+    pub(crate) include: Vec<BasedGlob>,
+    pub(crate) exclude: Vec<BasedGlob>,
+    pub(crate) call: CallMark,
+    pub(crate) template: TemplateMark,
     /// The directory of a run without a config, and the config file name of
     /// the tool. A directory below it with its own config has its own run.
-    pub(super) unless_config_below: Option<(PathBuf, &'static str)>,
+    pub(crate) unless_config_below: Option<(PathBuf, &'static str)>,
 }
 
 impl MarkedFileRule {

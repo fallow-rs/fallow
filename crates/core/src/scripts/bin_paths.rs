@@ -118,7 +118,18 @@ impl<'a> NodeModulesBinPath<'a> {
 }
 
 fn read_link_package(link: &Path) -> Option<String> {
-    let target = std::fs::read_link(link).ok()?;
+    let target = match std::fs::read_link(link) {
+        Ok(target) => {
+            crate::discover::project_read::record_traced_symlink(link);
+            target
+        }
+        Err(error) => {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                crate::discover::project_read::record_traced_missing(link);
+            }
+            return None;
+        }
+    };
     resolve::extract_package_from_bin_path(&target)
 }
 
@@ -135,8 +146,15 @@ pub(super) fn installed_bin(roots: &[&Path], name: &str) -> Option<InstalledBin>
     }
     let (path, metadata) = roots.iter().find_map(|root| {
         let path = root.join(BIN_DIR_SEGMENT).join(name);
-        let metadata = path.symlink_metadata().ok()?;
-        Some((path, metadata))
+        match path.symlink_metadata() {
+            Ok(metadata) => Some((path, metadata)),
+            Err(error) => {
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    crate::discover::project_read::record_traced_missing(&path);
+                }
+                None
+            }
+        }
     })?;
     if metadata.is_symlink() {
         return Some(InstalledBin {
@@ -148,6 +166,7 @@ pub(super) fn installed_bin(roots: &[&Path], name: &str) -> Option<InstalledBin>
         return None;
     }
     let bytes = fallow_io::read_guard::read_bytes_bounded_prechecked(&path, 64 * 1024).ok()?;
+    crate::discover::project_read::record_traced_file_bytes(&path, &bytes);
     let shim = std::str::from_utf8(&bytes).ok()?;
     let target = shim
         .lines()

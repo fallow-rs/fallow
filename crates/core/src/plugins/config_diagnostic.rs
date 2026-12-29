@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 /// Which workspace diagnostic kind a plugin-stage advisory becomes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PluginConfigEffect {
     /// The plugin could not read the key in full, so part of what it declares
     /// never reached the analysis.

@@ -48,7 +48,7 @@ define_plugin! {
             .is_some_and(|rank| {
                 CONFIG_FILES[..rank]
                     .iter()
-                    .any(|name| dir.join(name).is_file())
+                    .any(|name| crate::discover::project_read::is_probed_file_if_cached(&dir.join(name)))
             });
         if is_shadowed {
             return result;

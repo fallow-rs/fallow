@@ -89,7 +89,7 @@ fn root_value_path(value: &Expression<'_>) -> Option<PathBuf> {
 fn project_config(root: &Path, project_dir: &str) -> Option<(PathBuf, String)> {
     PROJECT_CONFIG_FILES.iter().find_map(|name| {
         let path = root.join(project_dir).join(name);
-        if !path.is_file() {
+        if !crate::discover::project_read::is_probed_file_if_cached(&path) {
             return None;
         }
         let source = crate::discover::project_read::read_project_file(root, &path)?;

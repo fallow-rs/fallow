@@ -64,7 +64,10 @@ impl Plugin for KarmaPlugin {
     /// Without a config file at the package root, only the default applies.
     fn resolve_package_json(&self, pkg: &PackageJson, root: &Path) -> PluginResult {
         let mut result = PluginResult::default();
-        if !CONFIG_FILES.iter().any(|name| root.join(name).is_file()) {
+        if !CONFIG_FILES
+            .iter()
+            .any(|name| crate::discover::project_read::is_probed_file_if_cached(&root.join(name)))
+        {
             credit_plugin(&mut result, &pkg.all_dependency_names(), DEFAULT_PLUGINS);
         }
         result

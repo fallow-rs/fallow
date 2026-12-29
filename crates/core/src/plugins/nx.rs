@@ -111,7 +111,7 @@ define_plugin!(
             for entry in &include_paths {
                 let expanded = expand_nx_tokens(entry, &project_root_rel);
                 let absolute = _root.join(expanded.trim_start_matches("./"));
-                if absolute.is_dir() {
+                if crate::discover::project_read::is_probed_dir_if_cached(&absolute) {
                     result.scss_include_paths.push(absolute);
                 }
             }

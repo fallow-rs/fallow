@@ -184,9 +184,11 @@ fn is_unit_marker(config_path: &Path, file_name: &str) -> bool {
     let Some(config_dir) = config_path.parent() else {
         return false;
     };
-    !["js", "cjs", "mjs", "ts", "cts", "mts"]
-        .iter()
-        .any(|ext| config_dir.join(format!("config.default.{ext}")).is_file())
+    !["js", "cjs", "mjs", "ts", "cts", "mts"].iter().any(|ext| {
+        crate::discover::project_read::is_probed_file_if_cached(
+            &config_dir.join(format!("config.default.{ext}")),
+        )
+    })
 }
 
 /// Seed the entries of the load unit at `unit_dir`, read its `package.json`,

@@ -266,7 +266,7 @@ fn credit_image_endpoint(
     };
     let is_local = value.starts_with('.')
         || value.starts_with('/')
-        || root.join(&value).is_file()
+        || crate::discover::project_read::is_probed_file_if_cached(&root.join(&value))
         || Path::new(&value).extension().is_some_and(|ext| {
             matches!(
                 ext.to_str(),
@@ -435,7 +435,8 @@ fn proves_default_convention(ast: &config_parser::ParsedConfigAst<'_, '_>, root:
 fn apply_narrow_entries(result: &mut PluginResult, src_dirs: &[String], root: &Path) {
     let any_dir_on_disk = src_dirs.iter().any(|src| {
         let base = root.join(src);
-        base.join("pages").is_dir() || base.join("layouts").is_dir()
+        crate::discover::project_read::is_probed_dir(&base.join("pages"))
+            || crate::discover::project_read::is_probed_dir(&base.join("layouts"))
     });
     if !any_dir_on_disk {
         return;
@@ -466,7 +467,7 @@ fn apply_narrow_entries(result: &mut PluginResult, src_dirs: &[String], root: &P
 
         let src_path = root.join(src);
         let pages_dir = src_path.join("pages");
-        if !pages_dir.is_dir() {
+        if !crate::discover::project_read::is_probed_dir(&pages_dir) {
             continue;
         }
         for page in super::project_glob::expand(&src_path, NARROW_PAGES_GLOB, root).paths {

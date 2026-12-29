@@ -58,7 +58,11 @@ fn installed_major(package: &str, scope: &Path, dir: &Path) -> Option<u64> {
 /// read is bounded and must resolve inside the project scope base `scope`.
 pub(super) fn installed_version(scope: &Path, dir: &Path, package: &str) -> Option<String> {
     let manifest = dir.join("node_modules").join(package).join("package.json");
-    let source = fallow_config::PackageJson::read_source_in_scope(scope, &manifest).ok()?;
+    let Ok(source) = fallow_config::PackageJson::read_source_in_scope(scope, &manifest) else {
+        crate::discover::project_read::record_traced_missing(&manifest);
+        return None;
+    };
+    crate::discover::project_read::record_traced_file_bytes(&manifest, source.as_bytes());
     let value: serde_json::Value = serde_json::from_str(&source).ok()?;
     Some(value.get("version")?.as_str()?.to_owned())
 }
@@ -69,7 +73,12 @@ fn declared_major(package: &str, dir: &Path) -> Option<u64> {
 }
 
 fn declared_range(package: &str, dir: &Path) -> Option<String> {
-    let pkg = fallow_config::PackageJson::load(&dir.join("package.json")).ok()?;
+    let manifest = dir.join("package.json");
+    let Ok(pkg) = fallow_config::PackageJson::load(&manifest) else {
+        crate::discover::project_read::record_traced_missing(&manifest);
+        return None;
+    };
+    crate::discover::project_read::record_traced_file(&manifest);
     [
         &pkg.dependencies,
         &pkg.dev_dependencies,

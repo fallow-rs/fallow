@@ -226,7 +226,7 @@ impl Plugin for SvelteKitPlugin {
     /// project that keeps its assets elsewhere is untouched.
     fn static_dir_mappings(&self, root: &Path) -> Vec<(std::path::PathBuf, String)> {
         let static_dir = root.join("static");
-        if static_dir.is_dir() {
+        if crate::discover::project_read::is_probed_dir(&static_dir) {
             vec![(static_dir, "/".to_string())]
         } else {
             vec![]

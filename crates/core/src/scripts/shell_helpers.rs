@@ -123,7 +123,11 @@ impl ShellHelperFiles {
 }
 
 fn read_command_lines(path: &Path) -> Option<CommandLines> {
-    let bytes = fallow_io::read_guard::read_regular_up_to(path, MAX_HELPER_BYTES).ok()?;
+    let Ok(bytes) = fallow_io::read_guard::read_regular_up_to(path, MAX_HELPER_BYTES) else {
+        crate::discover::project_read::record_traced_missing(path);
+        return None;
+    };
+    crate::discover::project_read::record_traced_file_bytes(path, &bytes);
     Some(script_file_commands(&String::from_utf8_lossy(&bytes)).into())
 }
 
@@ -405,7 +409,7 @@ impl<'a, 'c> HelperWalk<'a, 'c> {
             return None;
         }
         let dir = canonical_inside(&self.project_root, &start.join(rest))?;
-        dir.is_dir().then_some(dir)
+        crate::discover::project_read::is_probed_dir(&dir).then_some(dir)
     }
 
     /// The project-local shell helpers that the commands of `parsed` run. The
@@ -454,10 +458,35 @@ impl<'a, 'c> HelperWalk<'a, 'c> {
             .ok()?
             .components()
             .any(|part| part.as_os_str() == "node_modules");
-        if in_dependency || !path.is_file() {
+        if in_dependency || !crate::discover::project_read::is_probed_file(&path) {
             return None;
         }
         (!direct || is_shell_helper(&path)).then_some(path)
+    }
+}
+
+fn trace_outside_project_target(project_root: &Path, path: &Path) {
+    if !crate::discover::project_read::has_active_trace() {
+        return;
+    }
+    if !crate::discover::project_read::is_inside_scope(project_root, path) {
+        crate::discover::project_read::poison_active_traces(project_root);
+        return;
+    }
+    let scope_base = fallow_config::project_scope_base(project_root);
+    let Some(canonical) = crate::discover::project_read::canonicalize_cached(path) else {
+        crate::discover::project_read::record_traced_missing(path);
+        return;
+    };
+    if !canonical.starts_with(&scope_base) {
+        crate::discover::project_read::poison_active_traces(project_root);
+        return;
+    }
+    crate::discover::project_read::record_traced_canonical_path(path);
+    match canonical.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => crate::discover::project_read::record_traced_dir(&canonical),
+        Ok(meta) if meta.is_file() => crate::discover::project_read::record_traced_file(&canonical),
+        _ => crate::discover::project_read::poison_active_traces(project_root),
     }
 }
 
@@ -479,16 +508,28 @@ fn canonical_inside(project_root: &Path, path: &Path) -> Option<PathBuf> {
         .symlink_metadata()
         .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
     {
+        crate::discover::project_read::record_traced_missing(path);
         return None;
     }
+    crate::discover::project_read::record_traced_symlink_chain(project_root, path);
     let steps_up = path
         .components()
         .any(|component| component == std::path::Component::ParentDir);
     if steps_up && !fallow_io::read_guard::is_inside_canonical_root(project_root, path) {
+        trace_outside_project_target(project_root, path);
         return None;
     }
-    let canonical = crate::discover::project_read::canonicalize_cached(path)?;
-    canonical.starts_with(project_root).then_some(canonical)
+    let Some(canonical) = crate::discover::project_read::canonicalize_cached(path) else {
+        crate::discover::project_read::record_traced_missing(path);
+        return None;
+    };
+    if canonical.starts_with(project_root) {
+        crate::discover::project_read::record_traced_canonical_path(path);
+        Some(canonical)
+    } else {
+        trace_outside_project_target(project_root, path);
+        None
+    }
 }
 
 /// Whether a file that runs as its own command is a shell script: it has a
@@ -502,6 +543,9 @@ fn is_shell_helper(path: &Path) -> bool {
     let read = fallow_io::read_guard::open_regular_file(path)
         .and_then(|(file, _)| file.take(SHEBANG_BYTES).read_to_end(&mut head))
         .is_ok();
+    if read {
+        crate::discover::project_read::record_traced_file(path);
+    }
     let head = String::from_utf8_lossy(&head);
     read && head.lines().next().is_some_and(|first| {
         first.starts_with("#!")

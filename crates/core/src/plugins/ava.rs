@@ -129,7 +129,7 @@ impl Plugin for AvaPlugin {
         for module in ast.shallow_strings("require") {
             // Ava first looks for a project file, also without a leading `./`.
             let file = dir.join(&module);
-            if file.is_file() {
+            if crate::discover::project_read::is_probed_file_if_cached(&file) {
                 result.setup_files.push(file);
             } else {
                 credit_module(&mut result, dir, &module);

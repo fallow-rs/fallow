@@ -224,6 +224,7 @@ fn has_own_config(plugin: &dyn Plugin, dir: &Path, project_root: &Path) -> bool 
         })
     })
     .unwrap_or_else(|| {
+        crate::discover::project_read::record_traced_dir(dir);
         std::fs::read_dir(dir).is_ok_and(|entries| {
             entries.flatten().any(|entry| {
                 entry.file_type().is_ok_and(|kind| !kind.is_dir())
@@ -236,8 +237,12 @@ fn has_own_config(plugin: &dyn Plugin, dir: &Path, project_root: &Path) -> bool 
     });
     has_config_file
         || plugin.package_json_config_key().is_some_and(|key| {
-            fallow_config::PackageJson::load_inside(project_root, &dir.join("package.json"))
-                .is_ok_and(|pkg| pkg.inline_tool_config(key).is_some())
+            let manifest = dir.join("package.json");
+            let loaded = fallow_config::PackageJson::load_inside(project_root, &manifest).ok();
+            if loaded.is_some() {
+                crate::discover::project_read::record_traced_file(&manifest);
+            }
+            loaded.is_some_and(|pkg| pkg.inline_tool_config(key).is_some())
         })
 }
 
@@ -379,7 +384,9 @@ pub(super) fn nearest_package_dir<'a>(
         .parent()?
         .ancestors()
         .take_while(|dir| *dir != project_root && dir.starts_with(project_root))
-        .find(|dir| dir.join("package.json").is_file())
+        .find(|dir| {
+            crate::discover::project_read::is_probed_file_if_cached(&dir.join("package.json"))
+        })
 }
 
 const TSLIB: &str = "tslib";

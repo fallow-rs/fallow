@@ -28,7 +28,7 @@ impl Plugin for PiniaPlugin {
         let mut rules = Vec::new();
         for dir in STORE_DIRS {
             let base = root.join(dir);
-            if base.is_dir() {
+            if crate::discover::project_read::is_probed_dir_if_cached(&base) {
                 collect_store_auto_imports(root, &base, &mut rules);
             }
         }

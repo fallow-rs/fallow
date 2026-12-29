@@ -91,7 +91,7 @@ fn has_higher_precedence_sibling(config_path: &Path) -> bool {
 
     WRANGLER_CONFIG_PRECEDENCE[..current_index]
         .iter()
-        .any(|candidate| parent.join(candidate).exists())
+        .any(|candidate| crate::discover::project_read::probed_exists(&parent.join(candidate)))
 }
 
 const WRANGLER_CONFIG_PRECEDENCE: &[&str] = &["wrangler.json", "wrangler.jsonc", "wrangler.toml"];

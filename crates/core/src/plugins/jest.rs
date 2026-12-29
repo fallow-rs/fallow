@@ -462,11 +462,13 @@ fn expand_project_entry(
         if !config_parser::is_inside_root(&matched, project_root) {
             continue;
         }
-        if matched.is_dir() {
+        if crate::discover::project_read::is_probed_dir_if_cached(&matched) {
             if let Some(found) = probe_directory_for_jest_config(&matched, project_root) {
                 configs.push(found);
             }
-        } else if matched.is_file() && is_recognised_config_path(&matched, project_root) {
+        } else if crate::discover::project_read::is_probed_file_if_cached(&matched)
+            && is_recognised_config_path(&matched, project_root)
+        {
             configs.push(matched);
         }
     }
@@ -480,12 +482,14 @@ fn expand_project_entry(
 fn probe_directory_for_jest_config(dir: &Path, project_root: &Path) -> Option<PathBuf> {
     for filename in JEST_CONFIG_FILENAMES {
         let candidate = dir.join(filename);
-        if candidate.is_file() && config_parser::is_inside_root(&candidate, project_root) {
+        if crate::discover::project_read::is_probed_file_if_cached(&candidate)
+            && config_parser::is_inside_root(&candidate, project_root)
+        {
             return Some(candidate);
         }
     }
     let pkg = dir.join(PACKAGE_JSON_FILENAME);
-    if pkg.is_file()
+    if crate::discover::project_read::is_probed_file_if_cached(&pkg)
         && config_parser::is_inside_root(&pkg, project_root)
         && package_json_has_jest_key(&pkg, project_root)
     {
@@ -576,7 +580,9 @@ fn resolve_setup_path(entry: &str, root_dir: &Path, root: &Path) -> PathBuf {
 /// the package is credited.
 fn push_setup_entry(entry: &str, root_dir: &Path, root: &Path, result: &mut PluginResult) {
     let path = resolve_setup_path(entry, root_dir, root);
-    if config_parser::is_package_specifier(entry) && !path.exists() {
+    if config_parser::is_package_specifier(entry)
+        && !crate::discover::project_read::probed_exists_if_cached(&path)
+    {
         result
             .referenced_dependencies
             .push(crate::resolve::extract_package_name(entry));

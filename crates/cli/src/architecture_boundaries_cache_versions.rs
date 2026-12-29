@@ -1,59 +1,64 @@
 use super::{rust_sources_under, workspace_crate_manifests, workspace_root};
 
+// Read private constants at their definitions so the guard needs no public API.
+const V4_DISK_CACHE_VERSIONS: &[(&str, &str)] = &[
+    (
+        "crates/mutation-runner/src/mutation/journal/mod.rs",
+        "JOURNAL_FORMAT",
+    ),
+    (
+        "crates/mutation-runner/src/mutation/recorded_args/witnesses.rs",
+        "WITNESS_FORMAT",
+    ),
+    (
+        "crates/mutation-runner/src/mutation/recorded_args/mod.rs",
+        "STORE_FORMAT",
+    ),
+    ("crates/extract/src/cache/types.rs", "CACHE_VERSION"),
+    (
+        "crates/extract/src/cache/types.rs",
+        "DUPLICATION_CACHE_VERSION",
+    ),
+    ("crates/graph/src/cache/mod.rs", "GRAPH_CACHE_VERSION"),
+    (
+        "crates/core/src/plugin_cache.rs",
+        "PLUGIN_SCRIPT_CACHE_VERSION",
+    ),
+    (
+        "crates/cli/src/audit_cache.rs",
+        "AUDIT_BASE_SNAPSHOT_CACHE_VERSION",
+    ),
+    (
+        "crates/cli/src/base_worktree_sha_sidecar.rs",
+        "REUSABLE_SNAPSHOT_CACHE_VERSION",
+    ),
+    (
+        "crates/engine/src/programmatic/runtime/security.rs",
+        "SECURITY_BASE_SNAPSHOT_CACHE_VERSION",
+    ),
+    ("crates/engine/src/churn.rs", "CHURN_CACHE_VERSION"),
+    (
+        "crates/mutation-runner/src/mutation/dry_run_cache/mod.rs",
+        "FORMAT_VERSION",
+    ),
+    (
+        "crates/mutation-runner/src/mutation/result_cache/mod.rs",
+        "FORMAT_VERSION",
+    ),
+    ("crates/cli/src/impact.rs", "STORE_SCHEMA_VERSION"),
+    ("crates/engine/src/flag_age.rs", "CACHE_VERSION"),
+    (
+        "crates/engine/src/repo_refs_scope.rs",
+        "SCOPE_RULES_VERSION",
+    ),
+    (
+        "crates/similar/src/similar_code/cache.rs",
+        "VECTOR_CACHE_VERSION",
+    ),
+];
+
 #[test]
 fn disk_cache_versions_stay_out_of_the_v3_range() {
-    // Read private constants at their definitions so the guard needs no public API.
-    let versions = [
-        (
-            "crates/mutation-runner/src/mutation/journal/mod.rs",
-            "JOURNAL_FORMAT",
-        ),
-        (
-            "crates/mutation-runner/src/mutation/recorded_args/witnesses.rs",
-            "WITNESS_FORMAT",
-        ),
-        (
-            "crates/mutation-runner/src/mutation/recorded_args/mod.rs",
-            "STORE_FORMAT",
-        ),
-        ("crates/extract/src/cache/types.rs", "CACHE_VERSION"),
-        (
-            "crates/extract/src/cache/types.rs",
-            "DUPLICATION_CACHE_VERSION",
-        ),
-        ("crates/graph/src/cache/mod.rs", "GRAPH_CACHE_VERSION"),
-        (
-            "crates/cli/src/audit_cache.rs",
-            "AUDIT_BASE_SNAPSHOT_CACHE_VERSION",
-        ),
-        (
-            "crates/cli/src/base_worktree_sha_sidecar.rs",
-            "REUSABLE_SNAPSHOT_CACHE_VERSION",
-        ),
-        (
-            "crates/engine/src/programmatic/runtime/security.rs",
-            "SECURITY_BASE_SNAPSHOT_CACHE_VERSION",
-        ),
-        ("crates/engine/src/churn.rs", "CHURN_CACHE_VERSION"),
-        (
-            "crates/mutation-runner/src/mutation/dry_run_cache/mod.rs",
-            "FORMAT_VERSION",
-        ),
-        (
-            "crates/mutation-runner/src/mutation/result_cache/mod.rs",
-            "FORMAT_VERSION",
-        ),
-        ("crates/cli/src/impact.rs", "STORE_SCHEMA_VERSION"),
-        ("crates/engine/src/flag_age.rs", "CACHE_VERSION"),
-        (
-            "crates/engine/src/repo_refs_scope.rs",
-            "SCOPE_RULES_VERSION",
-        ),
-        (
-            "crates/similar/src/similar_code/cache.rs",
-            "VECTOR_CACHE_VERSION",
-        ),
-    ];
     // Shared on purpose. Both majors read these settings and saved history.
     let shared = [
         (
@@ -94,13 +99,18 @@ fn disk_cache_versions_stay_out_of_the_v3_range() {
             "FACTS_FORMAT",
         ),
     ];
-    let listed = [versions.as_slice(), shared.as_slice(), protocol.as_slice()].concat();
+    let listed = [
+        V4_DISK_CACHE_VERSIONS,
+        shared.as_slice(),
+        protocol.as_slice(),
+    ]
+    .concat();
     require_cache_inventory(&listed);
     for (path, name) in listed {
         let version = integer_constant(path, name);
         assert_eq!(
             version >= 4000,
-            versions.contains(&(path, name)),
+            V4_DISK_CACHE_VERSIONS.contains(&(path, name)),
             "{path}::{name} = {version} is in the wrong version range"
         );
     }

@@ -189,7 +189,7 @@ fn local_layer_roots(root: &Path, files: &mut LayerFiles) -> Vec<PathBuf> {
     layers
         .into_iter()
         .map(|layer| config_parser::lexical_normalize(&root.join(layer)))
-        .filter(|path| path.is_dir())
+        .filter(|path| crate::discover::project_read::is_probed_dir_if_cached(path))
         .collect()
 }
 

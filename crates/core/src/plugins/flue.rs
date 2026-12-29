@@ -90,7 +90,7 @@ impl Plugin for FluePlugin {
 fn source_root(config_dir: &Path) -> &'static str {
     SOURCE_ROOTS
         .iter()
-        .find(|name| config_dir.join(name).is_dir())
+        .find(|name| crate::discover::project_read::is_probed_dir_if_cached(&config_dir.join(name)))
         .copied()
         .unwrap_or("")
 }
