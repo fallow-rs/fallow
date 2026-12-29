@@ -47,19 +47,14 @@ struct DefinePropsScan {
 
 pub fn harvest_define_props(program: &Program<'_>) -> DefinePropsHarvest {
     let mut harvest = DefinePropsHarvest::default();
-
-    // A pass over top-level statements: find the defineProps call, its return
-    // binding (for member-access credit), the destructured prop locals (for
-    // resolved-reference credit), and defineExpose / defineModel presence.
     let mut scan = DefinePropsScan::default();
     for stmt in &program.body {
         scan_define_props_statement(stmt, &mut scan, &mut harvest);
     }
-
     if scan.prop_names.is_empty() {
+        harvest.props_return_binding = scan.props_return_binding;
         return harvest;
     }
-
     finalize_define_props(program, scan, &mut harvest);
     harvest
 }

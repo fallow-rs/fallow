@@ -1030,3 +1030,298 @@ fn immutable_template_aliases_forwarded_to_external_consumers_are_opaque() {
         );
     }
 }
+
+#[test]
+fn vue_template_text_and_unrelated_bindings_do_not_hide_absent_props() {
+    let deps = serde_json::json!({"vue":"*"});
+    let notice = "<script setup lang='ts'>const { detail = false } = defineProps<{ detail?: boolean }>();</script><template><span v-if='detail'>Details</span></template>";
+    let app = "<script setup lang='ts'>import Notice from './Notice.vue';</script><template><Notice /><p>First | Second</p><p>as function =></p><div v-for='item in items'>{{ item }}</div><button @click='() => handle()'>{{ a || b }}</button></template>";
+    let result = analyze_project(
+        deps.clone(),
+        "src/App.vue",
+        &[("src/App.vue", app), ("src/Notice.vue", notice)],
+    );
+    assert_eq!(
+        result
+            .absent_component_props
+            .iter()
+            .map(|f| f.prop.prop_name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["detail"]
+    );
+    // Quiet controls: genuine shadowing by v-for or v-slot keeps Notice uncertain.
+    for shadowed in [
+        "<script setup lang='ts'>import Notice from './Notice.vue';</script><template><div v-for='Notice in items'><Notice /></div></template>",
+        "<script setup lang='ts'>import Notice from './Notice.vue';</script><template><Slot v-slot='{ Notice }'><Notice /></Slot></template>",
+        "<script setup lang='ts'>import Notice from './Notice.vue';</script><template><Slot #default='Notice'><Notice /></Slot></template>",
+    ] {
+        assert!(
+            analyze_project(
+                deps.clone(),
+                "src/App.vue",
+                &[("src/App.vue", shadowed), ("src/Notice.vue", notice)],
+            )
+            .absent_component_props
+            .is_empty(),
+            "shadowed Vue binding must abstain: {shadowed}"
+        );
+    }
+}
+
+#[test]
+fn vue_builtin_and_unrelated_unresolved_tags_do_not_hide_absent_props() {
+    let deps = serde_json::json!({"vue":"*"});
+    let notice = "<script setup lang='ts'>const { detail = false } = defineProps<{ detail?: boolean }>();</script><template><span v-if='detail'>Details</span></template>";
+    let app = "<script setup lang='ts'>import Notice from './Notice.vue'; import Aside from './Aside.vue';</script><template><Notice /><Aside /></template>";
+    for aside in [
+        "<template><Transition><p>Ready</p></Transition></template>",
+        "<template><KeepAlive><p>Ready</p></KeepAlive></template>",
+        "<template><router-view /><v-icon /><status-dot /></template>",
+    ] {
+        let result = analyze_project(
+            deps.clone(),
+            "src/App.vue",
+            &[
+                ("src/App.vue", app),
+                ("src/Notice.vue", notice),
+                ("src/Aside.vue", aside),
+            ],
+        );
+        assert_eq!(
+            result
+                .absent_component_props
+                .iter()
+                .map(|f| f.prop.prop_name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["detail"],
+            "unrelated Vue tag must not hide Notice.detail: {aside}"
+        );
+    }
+    // Quiet controls: an unresolved tag matching Notice (direct or directory-prefixed) abstains.
+    for matching in [
+        "<template><Notice detail /></template>",
+        "<template><ui-notice detail /></template>",
+    ] {
+        assert!(
+            analyze_project(
+                deps.clone(),
+                "src/App.vue",
+                &[
+                    ("src/App.vue", app),
+                    ("src/Notice.vue", notice),
+                    ("src/Aside.vue", matching),
+                ],
+            )
+            .absent_component_props
+            .is_empty(),
+            "matching unresolved Vue tag must abstain: {matching}"
+        );
+    }
+}
+
+#[test]
+fn vue_kebab_client_namespace_and_alias_tags_stay_quiet() {
+    let deps = serde_json::json!({"vue":"*"});
+    let notice = "<script setup lang='ts'>const { detail = false } = defineProps<{ detail?: boolean }>();</script><template><span v-if='detail'>Details</span></template>";
+    let app = "<script setup lang='ts'>import Notice from './Notice.vue'; import Aside from './Aside.vue';</script><template><Notice /><Aside /></template>";
+    let kebab_app = "<script setup lang='ts'>import StatusDot from './components/status-dot.vue'; import Aside from './Aside.vue';</script><template><StatusDot /><Aside /></template>";
+    for aside in [
+        "<template><StatusDot detail /></template>",
+        "<template><status-dot detail /></template>",
+    ] {
+        assert!(
+            analyze_project(
+                deps.clone(),
+                "src/App.vue",
+                &[
+                    ("src/App.vue", kebab_app),
+                    ("src/components/status-dot.vue", notice),
+                    ("src/Aside.vue", aside),
+                ],
+            )
+            .absent_component_props
+            .is_empty(),
+            "kebab-case Vue file matched by unresolved tag must abstain: {aside}"
+        );
+    }
+    // Mode-suffixed `.client.vue` file matched by unresolved `<Notice detail />`.
+    let client_app = "<script setup lang='ts'>import Notice from './Notice.client.vue'; import Aside from './Aside.vue';</script><template><Notice /><Aside /></template>";
+    assert!(
+        analyze_project(
+            deps.clone(),
+            "src/App.vue",
+            &[
+                ("src/App.vue", client_app),
+                ("src/Notice.client.vue", notice),
+                ("src/Aside.vue", "<template><Notice detail /></template>"),
+            ],
+        )
+        .absent_component_props
+        .is_empty(),
+        "mode-suffixed .client.vue matched by unresolved tag must abstain"
+    );
+    // Namespace component tag `<UI.Alert detail />` and local script alias `const Lazy = X; <Lazy detail />`.
+    assert!(
+        analyze_project(
+            deps.clone(),
+            "src/App.vue",
+            &[
+                ("src/App.vue", app),
+                ("src/Notice.vue", notice),
+                ("src/ui.ts", "export { default as Alert } from './Notice.vue';"),
+                (
+                    "src/Aside.vue",
+                    "<script setup lang='ts'>import * as UI from './ui';</script><template><UI.Alert detail /></template>",
+                ),
+            ],
+        )
+        .absent_component_props
+        .is_empty(),
+        "namespace component tag supplying detail must stay quiet"
+    );
+    assert!(
+        analyze_project(
+            deps,
+            "src/App.vue",
+            &[
+                ("src/App.vue", app),
+                ("src/Notice.vue", notice),
+                (
+                    "src/Aside.vue",
+                    "<script setup lang='ts'>import X from './Notice.vue'; const Lazy = X;</script><template><Lazy detail /></template>",
+                ),
+            ],
+        )
+        .absent_component_props
+        .is_empty(),
+        "local script alias supplying detail must stay quiet"
+    );
+}
+
+#[test]
+fn vue_native_only_component_is_preserves_absent_props() {
+    let deps = serde_json::json!({"vue":"*"});
+    let notice = "<script setup lang='ts'>const { detail = false } = defineProps<{ detail?: boolean }>();</script><template><span v-if='detail'>Details</span></template>";
+    let app = "<script setup lang='ts'>import Notice from './Notice.vue'; import Aside from './Aside.vue';</script><template><Notice /><Aside /></template>";
+    for aside in [
+        "<script setup lang='ts'>const compact = Math.random() > 0.5;</script><template><component :is=\"compact ? 'label' : 'span'\">Title</component></template>",
+        "<template><component is='button' /></template>",
+        "<template><component :is=\"'button'\" /></template>",
+    ] {
+        let result = analyze_project(
+            deps.clone(),
+            "src/App.vue",
+            &[
+                ("src/App.vue", app),
+                ("src/Notice.vue", notice),
+                ("src/Aside.vue", aside),
+            ],
+        );
+        assert_eq!(
+            result
+                .absent_component_props
+                .iter()
+                .map(|f| f.prop.prop_name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["detail"],
+            "native-only <component is> must not hide Notice.detail: {aside}"
+        );
+    }
+    // Quiet controls: dynamic component, custom tag, or v-bind spread on <component> abstains.
+    for dynamic_aside in [
+        "<script setup lang='ts'>const tag = getTag();</script><template><component :is='tag' /></template>",
+        "<template><component is='vue:Notice' /></template>",
+        "<template><component :is=\"'label'\" v-bind='attrs' /></template>",
+    ] {
+        assert!(
+            analyze_project(
+                deps.clone(),
+                "src/App.vue",
+                &[
+                    ("src/App.vue", app),
+                    ("src/Notice.vue", notice),
+                    ("src/Aside.vue", dynamic_aside),
+                ],
+            )
+            .absent_component_props
+            .is_empty(),
+            "dynamic <component is> must abstain: {dynamic_aside}"
+        );
+    }
+}
+
+#[test]
+fn vue_local_interface_and_static_props_member_reads_report_exact_props() {
+    let deps = serde_json::json!({"vue":"*"});
+    let app = "<script setup lang='ts'>import Notice from './Notice.vue';</script><template><Notice label='Hi' /></template>";
+    // Issue #7904: bare template read and static props.detail read with local interface.
+    for notice in [
+        "<script setup lang='ts'>interface Props { label: string; detail?: boolean; spare?: string; } const props = defineProps<Props>(); const title = props.label;</script><template><span v-if='detail'>{{ title }}</span></template>",
+        "<script setup lang='ts'>interface Props { label: string; detail?: boolean; spare?: string; } const props = defineProps<Props>(); const title = props.label;</script><template><span v-if='props.detail'>{{ title }}</span></template>",
+    ] {
+        let result = analyze_project(
+            deps.clone(),
+            "src/App.vue",
+            &[("src/App.vue", app), ("src/Notice.vue", notice)],
+        );
+        assert_eq!(
+            result
+                .absent_component_props
+                .iter()
+                .map(|f| f.prop.prop_name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["detail"],
+            "only read optional prop detail should be reported: {notice}"
+        );
+    }
+    // Issue #7905: inline defineProps with static props.detail reports absent detail and unused spare.
+    let inline_notice = "<script setup lang='ts'>const props = defineProps<{ detail?: boolean; spare?: string }>();</script><template><span v-if='props.detail'>Details</span></template>";
+    let inline_app = "<script setup lang='ts'>import Notice from './Notice.vue';</script><template><Notice /></template>";
+    let result = analyze_project(
+        deps.clone(),
+        "src/App.vue",
+        &[
+            ("src/App.vue", inline_app),
+            ("src/Notice.vue", inline_notice),
+        ],
+    );
+    assert_eq!(
+        result
+            .absent_component_props
+            .iter()
+            .map(|f| f.prop.prop_name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["detail"]
+    );
+    assert_eq!(
+        result
+            .unused_component_props
+            .iter()
+            .map(|p| p.prop.prop_name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["spare"]
+    );
+    // Quiet controls: whole-object uses in template or script, and shadowed script bindings, remain quiet.
+    for quiet_notice in [
+        "<script setup lang='ts'>const props = defineProps<{ detail?: boolean; spare?: string }>();</script><template><pre>{{ JSON.stringify(props) }}</pre></template>",
+        "<script setup lang='ts'>const props = defineProps<{ detail?: boolean; spare?: string }>();</script><template><div v-bind='props' /></template>",
+        "<script setup lang='ts'>interface Props { label: string; detail?: boolean; } const props = defineProps<Props>(); const refs = toRefs(props);</script><template><span v-if='detail'>{{ refs }}</span></template>",
+        "<script setup lang='ts'>interface Props { label: string; detail?: boolean; } const props = defineProps<Props>();</script><template><div v-bind='$attrs' /><span v-if='props.detail'>Details</span></template>",
+        "<script setup lang='ts'>interface Props { detail?: boolean; } const props = defineProps<Props>(); const detail = 'static';</script><template><b>{{ detail }}</b></template>",
+        "<script setup lang='ts'>import { detail } from './d'; interface Props { detail?: boolean; } const props = defineProps<Props>();</script><template><b>{{ detail }}</b></template>",
+    ] {
+        let quiet = analyze_project(
+            deps.clone(),
+            "src/App.vue",
+            &[
+                ("src/App.vue", app),
+                ("src/Notice.vue", quiet_notice),
+                ("src/d.ts", "export const detail = 'static';"),
+            ],
+        );
+        assert!(
+            quiet.absent_component_props.is_empty() && quiet.unused_component_props.is_empty(),
+            "whole-object props use, $attrs fallthrough, or shadowed script binding must remain quiet: {quiet_notice}"
+        );
+    }
+}

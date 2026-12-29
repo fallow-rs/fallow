@@ -33,7 +33,9 @@ use crate::MemberKind;
 /// 4078: store the DO NOT EDIT directive for text reports.
 /// 4079: record references in Svelte block defaults.
 /// 4080: record returned object keys and static reads of call results.
-pub const CACHE_VERSION: u32 = 4080;
+/// 4081: refine Vue component-contract template shadowing, built-in tags,
+/// native `<component is>` selectors, and `defineProps` template credit.
+pub const CACHE_VERSION: u32 = 4081;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the

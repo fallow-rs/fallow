@@ -431,6 +431,11 @@ impl<'a> ContractIndex<'a> {
                         }
                         self.surface(target, blocked);
                     }
+                } else if framework == ComponentFramework::Vue
+                    && matches!(reference, ComponentReference::Import { .. })
+                    && !local.contains('.')
+                {
+                    self.block_vue_unresolved_tag(local, blocked);
                 } else {
                     self.block_framework(framework, blocked);
                     if let Some(module) = self.resolved.get(&file) {
@@ -451,6 +456,41 @@ impl<'a> ContractIndex<'a> {
                 blocked.extend(self.declarations.keys().cloned());
             }
             ComponentReference::Local { .. } => {}
+        }
+    }
+
+    /// Constrain an unresolved Vue template tag (such as `<router-view />` or
+    /// an auto-imported tag) to matching custom-element selectors and Vue
+    /// components whose normalized file or directory name matches the tag.
+    fn block_vue_unresolved_tag(&self, tag: &str, blocked: &mut FxHashSet<ComponentId>) {
+        if let Some(ids) = self.selectors.get(&tag.to_ascii_lowercase()) {
+            blocked.extend(ids.iter().cloned());
+        }
+        let tag_camel = kebab_to_camel(tag);
+        for (id, props) in &self.declarations {
+            if !props
+                .iter()
+                .any(|prop| prop.framework == ComponentFramework::Vue)
+            {
+                continue;
+            }
+            let comp_name = if id.name.is_empty() {
+                self.input.graph.module(id.file).and_then(|node| {
+                    let stem = strip_vue_mode_suffix(node.path.file_stem()?.to_str()?);
+                    if stem.eq_ignore_ascii_case("index") {
+                        node.path.parent()?.file_name()?.to_str()
+                    } else {
+                        Some(stem)
+                    }
+                })
+            } else {
+                Some(id.name.as_str())
+            };
+            if let Some(comp_name) = comp_name
+                && vue_tag_matches_component_name(&tag_camel, &kebab_to_camel(comp_name))
+            {
+                blocked.insert(id.clone());
+            }
         }
     }
 
@@ -742,6 +782,52 @@ fn emit_findings(
             .then(a.prop_name.cmp(&b.prop_name))
     });
     findings
+}
+
+fn strip_vue_mode_suffix(stem: &str) -> &str {
+    for suffix in [
+        ".client", ".server", ".global", ".island", ".async", ".lazy",
+    ] {
+        if let Some(base) = stem.strip_suffix(suffix) {
+            return base;
+        }
+    }
+    stem
+}
+
+fn kebab_to_camel(tag: &str) -> String {
+    let mut out = String::with_capacity(tag.len());
+    let mut upper_next = false;
+    for ch in tag.chars() {
+        if ch == '-' {
+            upper_next = true;
+        } else if upper_next {
+            out.push(ch.to_ascii_uppercase());
+            upper_next = false;
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn vue_tag_matches_component_name(tag_camel: &str, comp_name: &str) -> bool {
+    if comp_name.is_empty() {
+        return false;
+    }
+    if tag_camel.eq_ignore_ascii_case(comp_name) {
+        return true;
+    }
+    if tag_camel.len() > comp_name.len() {
+        let prefix_len = tag_camel.len() - comp_name.len();
+        if tag_camel.is_char_boundary(prefix_len)
+            && tag_camel.as_bytes()[prefix_len].is_ascii_uppercase()
+            && tag_camel[prefix_len..].eq_ignore_ascii_case(comp_name)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn framework_name(framework: ComponentFramework) -> &'static str {
