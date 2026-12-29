@@ -68,6 +68,7 @@ pub use fallbacks::extract_package_name_from_node_modules_path;
 pub use inline_loaders::InlineLoaderRequest;
 pub use output_entry::{
     directory_index_entry, output_entry_to_source_path, output_entry_to_source_path_where,
+    output_source_dirs,
 };
 pub use package_aliases::{is_package_alias_replacement, package_alias_replacement};
 pub use path_info::{

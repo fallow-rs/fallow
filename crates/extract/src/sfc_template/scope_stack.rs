@@ -30,6 +30,11 @@ impl<K: Copy + PartialEq> ScopeStack<K> {
         &self.locals
     }
 
+    /// The locals that a new branch of the scope at `index` can see.
+    pub(super) fn outer_locals(&self, index: usize) -> &[String] {
+        &self.locals[..self.frames[index].1]
+    }
+
     /// The number of open scopes, the root scope included.
     pub(super) fn depth(&self) -> usize {
         self.frames.len()

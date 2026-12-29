@@ -31,7 +31,8 @@ use crate::MemberKind;
 /// 4076: upgrade Oxc to 0.164 (`ToJsString` numeric key formatting and AST changes).
 /// 4077: record the metadata type of a setter with a decorated parameter.
 /// 4078: store the DO NOT EDIT directive for text reports.
-pub const CACHE_VERSION: u32 = 4078;
+/// 4079: record references in Svelte block defaults.
+pub const CACHE_VERSION: u32 = 4079;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
