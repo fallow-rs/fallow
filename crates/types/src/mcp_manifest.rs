@@ -327,6 +327,10 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
                 "fallow dead-code --trace-dependency <package> --format json --quiet",
             ),
             (
+                "symbol-chain",
+                "fallow trace <file:export> --format json --quiet",
+            ),
+            (
                 "clone",
                 "fallow duplication --trace <file:line> --format json --quiet",
             ),
@@ -887,6 +891,15 @@ pub const CAPABILITY_PARITY: &[CapabilityParityRow] = &[
         mcp_tool: Some("inspect"),
         omission_note: Some(
             "Export usage trace. No napi export; the trace family is CLI, MCP, and api only (and emits an un-enveloped programmatic shape, see the plan-028 schema-conformance note).",
+        ),
+    },
+    CapabilityParityRow {
+        capability: "syntactic symbol chain",
+        api_runner: Some("run_trace_symbol_chain"),
+        napi_export: None,
+        mcp_tool: Some("trace"),
+        omission_note: Some(
+            "The CLI, Rust API and MCP expose symbol chains. The Node addon has no trace export.",
         ),
     },
     CapabilityParityRow {

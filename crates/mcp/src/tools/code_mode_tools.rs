@@ -66,6 +66,7 @@ pub(super) enum CodeModeTool {
     ImportPath,
     ErrorTrace,
     Symbol,
+    SymbolChain,
     SymbolImpact,
     Suppressions,
     Decision,
@@ -103,6 +104,7 @@ impl CodeModeTool {
         (Self::ImportPath, "import-path"),
         (Self::ErrorTrace, "error"),
         (Self::Symbol, "symbol"),
+        (Self::SymbolChain, "symbol-chain"),
         (Self::SymbolImpact, "symbol-impact"),
         (Self::Suppressions, "suppressions"),
         (Self::Decision, "decision-surface"),
@@ -227,6 +229,7 @@ impl CodeModeTool {
             | Self::ImportPath
             | Self::ErrorTrace
             | Self::Symbol
+            | Self::SymbolChain
             | Self::SymbolImpact => "trace",
             Self::Audit | Self::Decision | Self::Brief => "audit",
             Self::FallowExplain => "explain",
@@ -376,6 +379,7 @@ fn api_route(tool: CodeModeTool) -> Option<ApiRoute> {
         CodeModeTool::Guard => report_route!(crate::tools::guard::run_guard_report),
         CodeModeTool::Target => report_route!(crate::tools::inspect_target::inspect_target_report),
         CodeModeTool::Symbol => report_route!(crate::tools::semantic::run_symbol_trace_report),
+        CodeModeTool::SymbolChain => report_route!(crate::tools::trace::run_trace_chain_report),
         CodeModeTool::SymbolImpact => {
             report_route!(crate::tools::semantic::run_symbol_impact_report)
         }
@@ -1060,7 +1064,7 @@ mod tests {
             CodeModeTool::ChangedDeadCode => {
                 serde_json::json!({ "root": root, "changed_since": "HEAD" })
             }
-            CodeModeTool::TraceExport => {
+            CodeModeTool::TraceExport | CodeModeTool::SymbolChain => {
                 serde_json::json!({ "root": root, "file": "src/orphan.ts", "export_name": "orphan" })
             }
             CodeModeTool::ImportPath => {

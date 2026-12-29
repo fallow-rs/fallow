@@ -83,6 +83,11 @@ const NARROW_PARAMS: &[(&str, &str, &[&str])] = &[
     ("coverage", "", &["top", "workspace"]),
     ("project", "", &["changed_since", "files", "workspace"]),
     ("security", "", &["changed_since", "files", "workspace"]),
+    (
+        "trace",
+        "symbol-chain",
+        &["limit", "depth", "callers", "callees"],
+    ),
     ("trace", "", &["limit"]),
 ];
 

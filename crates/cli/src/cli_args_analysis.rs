@@ -183,14 +183,13 @@ pub struct TraceArgs {
     #[arg(long, requires = "dependency", help_heading = "Output")]
     pub sites: bool,
 
-    /// With `--dependency`, maximum usage sites per page (1 to 500,
-    /// default: 50). Enables paged usage sites.
+    /// Limit resolved callees to N hops (default 50, zero for all).
+    /// With `--dependency`, request a page of 1 to 500 usage sites (default 50).
     #[arg(
         long,
         value_name = "N",
-        requires = "dependency",
-        value_parser = clap::value_parser!(u16).range(1..=500),
-        help_heading = "Output",
+        conflicts_with = "path",
+        help_heading = "Output"
     )]
     pub limit: Option<u16>,
 

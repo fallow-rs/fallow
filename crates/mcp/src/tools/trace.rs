@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use crate::params::{
-    TraceCloneParams, TraceDependencyParams, TraceErrorParams, TraceExportParams, TraceFileParams,
-    TraceImportPathParams,
+    TraceChainParams, TraceCloneParams, TraceDependencyParams, TraceErrorParams, TraceExportParams,
+    TraceFileParams, TraceImportPathParams,
 };
 
 use fallow_engine::programmatic::run::EnvSnapshot;
@@ -29,6 +29,44 @@ use super::{
     run_inputs::{ToolProduction, TypedTool, typed_call},
     typed_validation_error_body, validation_error_body,
 };
+
+pub async fn run_trace_chain_tool(params: TraceChainParams) -> Result<CallToolResult, McpError> {
+    let limit = params.max_output_bytes;
+    super::embedded::call("trace", params, limit, run_trace_chain_report).await
+}
+
+pub(super) fn run_trace_chain_report(
+    params: &TraceChainParams,
+    token: super::embedded::Token,
+) -> super::embedded::Report {
+    use fallow_types::trace_chain::{DEFAULT_TRACE_DEPTH, SymbolChainQuery, TraceDirections};
+
+    let directions = TraceDirections {
+        callers: params
+            .callers
+            .unwrap_or_else(|| params.callees != Some(true)),
+        callees: params
+            .callees
+            .unwrap_or_else(|| params.callers != Some(true)),
+    };
+    if !directions.callers && !directions.callees {
+        return Err(super::embedded::invalid(validation_error_body(
+            "Select at least one direction with callers or callees.",
+        )));
+    }
+    let target = &params.target;
+    let analysis =
+        super::embedded::analysis(shared_params!(target), target.production, None, token);
+    let query = SymbolChainQuery {
+        file: &target.file,
+        symbol: &target.export_name,
+        depth: params.depth.unwrap_or(DEFAULT_TRACE_DEPTH),
+        directions,
+    };
+    let trace =
+        fallow_engine::programmatic::run_trace_symbol_chain(&analysis, query, params.limit)?;
+    fallow_output::serialize_trace_json_output(trace, None).map_err(super::embedded::serialization)
+}
 
 fn export_report(options: &TraceExportOptions) -> super::embedded::Report {
     use fallow_engine::programmatic::inspect::{FocusedTrace, run_focused_trace};

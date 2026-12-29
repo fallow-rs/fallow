@@ -5379,7 +5379,7 @@
           "name": "--limit",
           "type": "string",
           "required": false,
-          "description": "With `--dependency`, maximum usage sites per page (1 to 500, default: 50). Enables paged usage sites"
+          "description": "Limit resolved callees to N hops (default 50, zero for all). With `--dependency`, request a page of 1 to 500 usage sites (default 50)"
         },
         {
           "name": "--cursor",
@@ -12595,6 +12595,7 @@
           "error": "fallow trace error - --format json --quiet",
           "import-path": "fallow trace --path <from> <to> --format json --quiet",
           "symbol": "fallow dead-code --type-aware --trace <file:export> --format json --quiet",
+          "symbol-chain": "fallow trace <file:export> --format json --quiet",
           "symbol-impact": "fallow dead-code --type-aware --symbol-impact <file:export-or-class.member> --format json --quiet"
         },
         "key_params": [

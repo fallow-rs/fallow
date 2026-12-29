@@ -111,8 +111,8 @@ pub use suppressions::run_list_suppressions;
 pub use telemetry_consent::install_test_idle_timing as install_test_telemetry_consent_idle_timing;
 pub use telemetry_consent::offer_after_call as offer_telemetry_consent;
 pub use trace::{
-    run_trace_clone_tool, run_trace_dependency_tool, run_trace_error_tool, run_trace_export_tool,
-    run_trace_file_tool, run_trace_import_path_tool,
+    run_trace_chain_tool, run_trace_clone_tool, run_trace_dependency_tool, run_trace_error_tool,
+    run_trace_export_tool, run_trace_file_tool, run_trace_import_path_tool,
 };
 
 use std::io;
@@ -1294,19 +1294,20 @@ struct OverLimit<'a> {
     total: usize,
 }
 
-fn tool_accepts_max_output_bytes(public_tool: &str) -> bool {
-    matches!(
-        public_tool,
-        "inspect"
-            | "security"
-            | "similar_code"
-            | "fix_preview"
-            | "fix_apply"
-            | "guard"
-            | "coverage"
-            | "project"
-            | "code_execute"
-    )
+fn tool_accepts_max_output_bytes(public_tool: &str, kind: &str) -> bool {
+    (public_tool, kind) == ("trace", "symbol-chain")
+        || matches!(
+            public_tool,
+            "inspect"
+                | "security"
+                | "similar_code"
+                | "fix_preview"
+                | "fix_apply"
+                | "guard"
+                | "coverage"
+                | "project"
+                | "code_execute"
+        )
 }
 
 /// The recovery hint for an over-limit refusal on either the CLI route or the
@@ -1314,6 +1315,7 @@ fn tool_accepts_max_output_bytes(public_tool: &str) -> bool {
 fn over_limit_help(
     context: &str,
     public_tool: &str,
+    kind: &str,
     max_output_bytes: usize,
     has_narrow: bool,
 ) -> String {
@@ -1323,7 +1325,7 @@ fn over_limit_help(
         "Narrow the requested analysis (filters, a workspace scope, a smaller rule set)."
     };
     let server_cap = server_output_limit();
-    let accepts_cap = context == "subprocess" || tool_accepts_max_output_bytes(public_tool);
+    let accepts_cap = context == "subprocess" || tool_accepts_max_output_bytes(public_tool, kind);
     let cap = if !accepts_cap {
         format!("{public_tool} does not accept max_output_bytes.")
     } else if max_output_bytes < server_cap {
@@ -1377,7 +1379,7 @@ fn over_limit_result(over: &OverLimit<'_>, max_output_bytes: usize) -> CallToolR
         "message": format!(
             "{source} {stream} produced {total} bytes, over the {max_output_bytes}-byte cap"
         ),
-        "help": over_limit_help(context, public, max_output_bytes, narrow.is_some()),
+        "help": over_limit_help(context, public, kind, max_output_bytes, narrow.is_some()),
     });
     if let (Some(params), Some(fields)) = (narrow, body.as_object_mut()) {
         fields.insert("narrow".to_string(), serde_json::json!(params));

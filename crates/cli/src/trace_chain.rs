@@ -35,6 +35,8 @@ pub struct TraceChainOptions<'a> {
     pub callees: bool,
     /// Chain depth bound (already resolved to a concrete value by the caller).
     pub depth: u32,
+    /// Maximum resolved callee hops. Zero returns all hops.
+    pub limit: Option<u16>,
 }
 
 /// Run the symbol-level call-chain trace and emit its own output surface.
@@ -46,20 +48,6 @@ pub fn run_trace(opts: &TraceChainOptions<'_>) -> ExitCode {
         );
     };
 
-    // Default to walking BOTH directions when neither flag is set, so a bare
-    // `fallow trace <symbol>` is useful without remembering the flags.
-    let directions = if !opts.callers && !opts.callees {
-        TraceDirections {
-            callers: true,
-            callees: true,
-        }
-    } else {
-        TraceDirections {
-            callers: opts.callers,
-            callees: opts.callees,
-        }
-    };
-
     let run = match (opts.resolve)() {
         Ok(run) => run,
         Err(code) => return code,
@@ -68,14 +56,15 @@ pub fn run_trace(opts: &TraceChainOptions<'_>) -> ExitCode {
         Ok(runnable) => runnable.open_session(),
         Err(code) => return code,
     };
-    let trace = match fallow_engine::trace_chain::trace_symbol_chain_with_session(
+    let trace = match fallow_engine::trace_chain::trace_symbol_chain_with_limit(
         &session,
         SymbolChainQuery {
             file: &file,
             symbol: &symbol,
             depth: opts.depth,
-            directions,
+            directions: TraceDirections::from_flags(opts.callers, opts.callees),
         },
+        opts.limit,
     ) {
         Ok(Some(trace)) => trace,
         Ok(None) => {
@@ -162,6 +151,9 @@ fn print_human(trace: &SymbolChainTrace, quiet: bool) {
                 hop.local_name,
                 if hop.type_only { " [type-only]" } else { "" }
             );
+        }
+        if let Some(omitted) = trace.callees_omitted {
+            outln!("  Fallow omitted {omitted} more. Use --limit 0 to show all resolved callees.");
         }
         outln!();
     }

@@ -20,7 +20,7 @@ Set `findings_gate: false` to keep explicit gates active and report default verd
 | `analyze` | analysis | free | `fallow --format json --quiet` | `kind`, `summary`, `files`, `only_rules`, `skip_rules`, `only_analyses`, `skip_analyses`, `changed_since`, `findings_gate`, `fail_on_findings`, `report_only` | Find unused exports, duplicate code, import cycles, complexity hotspots or feature flags. |
 | `audit` | analysis | free | `fallow audit --format json --quiet` | `kind`, `summary`, `base`, `only_analyses`, `skip_analyses`, `findings_gate`, `fail_on_findings`, `report_only` | Review a diff and check gates against a Git base. |
 | `inspect` | trace | free | `fallow inspect --format json --quiet` | `kind`, `target`, `file`, `queries` | Inspect a file or exported symbol and its consumers. |
-| `trace` | trace | free | `fallow dead-code --type-aware --trace <file:export> --format json --quiet` | `kind`, `file` | Trace type-aware symbols, import paths, dependencies, clones or errors. For syntactic file or export traces, use `inspect`. |
+| `trace` | trace | free | `fallow dead-code --type-aware --trace <file:export> --format json --quiet` | `kind`, `file` | Trace symbol chains, type-aware symbols, import paths, dependencies, clones or errors. |
 | `guard` | analysis | free | `fallow guard --format json --quiet` | `files` | Check architecture rules before you edit files. |
 | `fix_preview` | fix | free | `fallow fix --dry-run --format json --quiet` | `root` | Preview safe fixes for unused code without changing files. |
 | `fix_apply` | fix | free | `fallow fix --plan <file> --format json --quiet` | `plan`, `root` | Apply approved fixes to source files. |
@@ -64,6 +64,14 @@ Read `fallow://explain/{rule}` when you need only the reference document. `expla
 | `fallow://tools/{name}` | `tool-guide` | template | `application/json` | Per-flag detail for one MCP tool (payload shapes, unit vocabularies, suppression placements) kept out of its tools/list description; name is the wire tool name. Not every tool has a guide |
 | `fallow://explain/{rule}` | `explain-rule` | template | `application/json` | Explain document for one rule (same payload as fallow explain <rule> --format json): name, summary, rationale, example, fix guidance, docs URL |
 <!-- generated:mcp-resources:end -->
+
+## Trace callers and callees
+
+Call `trace` with `{"kind":"symbol-chain","file":"src/lib.ts","export_name":"parse","callers":true,"depth":1}` for direct callers.
+Set `callees` alone to true for module imports and unresolved calls.
+Omit both flags to trace both directions to depth two.
+The default `limit` is 50 resolved callee hops. Read `callees_omitted` for the omitted count.
+Set `limit` to zero for all resolved hops.
 
 ## How type-aware proof relates to the root trace
 

@@ -20,7 +20,7 @@ fn required(tool: &str, kind: &str) -> Value {
         ("inspect", "target") => json!({ "target": { "type": "file", "file": "src/lib.ts" } }),
         ("inspect", "file" | "impact-closure") => json!({ "file": "src/lib.ts" }),
         ("inspect", "query") => json!({ "queries": [{ "op": "graph.modules" }] }),
-        ("inspect", "export") | ("trace", "symbol" | "symbol-impact") => {
+        ("inspect", "export") | ("trace", "symbol" | "symbol-chain" | "symbol-impact") => {
             json!({ "file": "src/lib.ts", "export_name": "used" })
         }
         ("trace", "import-path") => json!({ "from": "src/index.ts", "to": "src/lib.ts" }),

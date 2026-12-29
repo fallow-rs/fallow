@@ -11,6 +11,60 @@ use serde_json::Value;
 
 const FIXTURE: &str = "trace-chain-depth";
 
+#[test]
+fn large_chains_keep_direct_imports_and_report_omitted_hops() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let names = (0..51).map(|i| format!("n{i:02}")).collect::<Vec<_>>();
+    let exports = format!("export const {} = 1;", names.join(" = 1, "));
+    for (file, source) in [
+        ("package.json", r#"{"name":"hub","main":"index.ts"}"#),
+        ("index.ts", "import { run } from './hub'; run();"),
+        (
+            "hub.ts",
+            "import { x } from './z'; export function run() { console.log(x); }",
+        ),
+        (
+            "z.ts",
+            &format!(
+                "import {{ {} }} from './a'; export const x = n00;",
+                names.join(", ")
+            ),
+        ),
+        ("a.ts", &exports),
+    ] {
+        std::fs::write(root.join(file), source).unwrap();
+    }
+
+    let run = |extra: &[&str]| {
+        let mut args = vec!["hub.ts:run", "--format", "json", "--quiet"];
+        args.extend_from_slice(extra);
+        parse_json(&run_fallow_in_root("trace", root, &args))
+    };
+    let default = run(&[]);
+    let callees = hops(&default, "callees");
+    assert_eq!(callees.len(), 50);
+    assert_eq!(callees[0], "1 z.ts x");
+    assert_eq!(callees[49], "2 a.ts n48");
+    assert_eq!(default["callees_omitted"], 2);
+    assert_eq!(hops(&default, "callers"), ["1 index.ts run"]);
+    assert_eq!(default["unresolved_callees"][0]["callee"], "console.log");
+
+    let all = run(&["--limit", "0"]);
+    assert_eq!(hops(&all, "callees").len(), 52);
+    assert!(all.get("callees_omitted").is_none());
+    let direct = run(&["--depth", "1", "--limit", "1", "--callees"]);
+    assert_eq!(hops(&direct, "callees"), ["1 z.ts x"]);
+    assert!(direct.get("callees_omitted").is_none());
+    assert!(direct.get("callers").is_none());
+    let human = run_fallow_in_root("trace", root, &["hub.ts:run", "--limit", "1", "--quiet"]);
+    assert!(
+        human.stdout.contains("51") && human.stdout.contains("--limit 0"),
+        "{}",
+        human.stdout
+    );
+}
+
 fn trace(target: &str, extra: &[&str]) -> Value {
     let mut args = vec![target, "--format", "json", "--quiet", "--no-cache"];
     args.extend_from_slice(extra);

@@ -20,8 +20,8 @@ use crate::params::{
     HealthParams, ImpactClosureParams, InspectSimilarCodeParams, InspectTargetParams,
     ListBoundariesParams, ListSuppressionsParams, MutationInspectParams, MutationPlanParams,
     MutationTasksParams, ProjectInfoParams, SecurityCandidatesParams, SemanticImpactParams,
-    SemanticSymbolParams, TraceCloneParams, TraceDependencyParams, TraceErrorParams,
-    TraceExportParams, TraceFileParams, TraceImportPathParams,
+    SemanticSymbolParams, TraceChainParams, TraceCloneParams, TraceDependencyParams,
+    TraceErrorParams, TraceExportParams, TraceFileParams, TraceImportPathParams,
 };
 use crate::routes::{Arguments, GROUPS, group};
 use crate::tools::{
@@ -35,10 +35,11 @@ use crate::tools::{
     run_graph_query, run_guard, run_health, run_impact_closure, run_inspect_similar_code,
     run_list_boundaries, run_list_suppressions, run_mutation_inspect, run_mutation_plan,
     run_mutation_tasks, run_project_info, run_rust_call, run_security_candidates,
-    run_submit_feedback_confirmed, run_symbol_impact, run_symbol_trace, run_trace_clone_tool,
-    run_trace_dependency_tool, run_trace_error_tool, run_trace_export_tool, run_trace_file_tool,
-    run_trace_import_path_tool, rust_manifest, track_call, unsupported_tool_body,
-    with_call_concurrency, with_mixed_root_warning, with_request_cancellation,
+    run_submit_feedback_confirmed, run_symbol_impact, run_symbol_trace, run_trace_chain_tool,
+    run_trace_clone_tool, run_trace_dependency_tool, run_trace_error_tool, run_trace_export_tool,
+    run_trace_file_tool, run_trace_import_path_tool, rust_manifest, track_call,
+    unsupported_tool_body, with_call_concurrency, with_mixed_root_warning,
+    with_request_cancellation,
 };
 
 mod rust_dispatch;
@@ -307,6 +308,7 @@ impl FallowMcp {
                         ("inspect", "impact-closure") => invoke!(impact_closure),
                         ("inspect", "query") => invoke!(graph_query),
                         ("trace", "symbol") => invoke!(trace_symbol),
+                        ("trace", "symbol-chain") => invoke!(trace_chain),
                         ("trace", "import-path") => invoke!(trace_import_path),
                         ("trace", "dependency") => invoke!(trace_dependency),
                         ("trace", "clone") => invoke!(trace_clone),
@@ -435,6 +437,12 @@ impl FallowMcp {
         params: Parameters<SemanticSymbolParams>,
     ) -> Result<CallToolResult, McpError> {
         run_symbol_trace(params.0).await
+    }
+    async fn trace_chain(
+        &self,
+        params: Parameters<TraceChainParams>,
+    ) -> Result<CallToolResult, McpError> {
+        run_trace_chain_tool(params.0).await
     }
     async fn trace_import_path(
         &self,
@@ -670,7 +678,7 @@ impl FallowMcp {
         self.dispatch("analyze", params.0).await
     }
 
-    /// Review a diff and check gates against a Git base. To check the whole project, use analyze. Set kind to report (default), brief or decision-surface. See fallow://tools/audit for diff_risk.
+    /// Check a Git diff and gates. Choose report (default), brief or decision-surface. See fallow://tools/audit for diff_risk.
     #[tool(
         meta = large_result_meta(),
         annotations(
@@ -683,7 +691,7 @@ impl FallowMcp {
         self.dispatch("audit", params.0).await
     }
 
-    /// Trace file or export consumers before deletion, impact-closure, graph/fact queries (kind query) or target report (default). For type-aware symbols, use trace.
+    /// Inspect a target (default), file or export consumers, impact closure or graph queries. Use trace for call chains.
     #[tool(
         meta = large_result_meta(),
         annotations(
@@ -696,7 +704,7 @@ impl FallowMcp {
         self.dispatch("inspect", params.0).await
     }
 
-    /// Trace import paths, dependencies, clones, errors or TS symbols. For syntactic export/file traces use inspect with kind "export" or "file". Symbol kinds require type-aware analysis.
+    /// Use symbol-chain for callers and imports. Trace TypeScript symbols, impact, paths, packages, clones or errors.
     #[tool(annotations(
         read_only_hint = true,
         destructive_hint = false,
@@ -818,7 +826,7 @@ impl FallowMcp {
         self.dispatch("coverage", params.0).await
     }
 
-    /// List project entry points, plugins, architecture boundaries or suppressions. The default kind is info. Set production to true to exclude tests and dev files. For boundary violations, use analyze with kind architecture. See fallow://tools/project.
+    /// List entry points, plugins, boundaries or suppressions (default info). Set production to exclude tests and dev files. For violations use analyze. See fallow://tools/project.
     #[tool(
         meta = large_result_meta(),
         annotations(
@@ -912,7 +920,7 @@ const TOOL_INSTRUCTIONS: &[(&str, &str)] = &[
     ),
     (
         "trace",
-        "Trace type-aware symbols, import paths, dependencies, clones or errors",
+        "Trace symbol chains, type-aware symbols, import paths, dependencies, clones or errors",
     ),
     ("guard", "Check architecture rules before you edit files"),
     (

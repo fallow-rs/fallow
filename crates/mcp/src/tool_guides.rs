@@ -417,7 +417,7 @@ fn guide(tool: &'static str, detail: &'static str, sections: &[&[ToolGuideSectio
     ToolGuide { tool, sections }
 }
 
-pub const TRACE_HINT: &str = r#"For syntactic traces, call inspect with {kind:"export",file,export_name} or {kind:"file",file}. For a syntactic target report, set type_aware to false and omit type_aware_projects and type_aware_require. The trace kinds symbol and symbol-impact need the TypeScript companion. Other trace kinds are import-path, dependency, clone and error."#;
+pub const TRACE_HINT: &str = r#"For callers and module imports, use {kind:"symbol-chain",file,export_name}. Set callers or callees to true to select one direction. Depth defaults to 2. Set limit to cap resolved callees (default 50, zero for all). Read callees_omitted for the omitted count. For syntactic consumer traces, call inspect with {kind:"export",file,export_name} or {kind:"file",file}. For a syntactic target report, set type_aware to false and omit type_aware_projects and type_aware_require. The trace kinds symbol and symbol-impact need the TypeScript companion. Other trace kinds are import-path, dependency, clone and error."#;
 
 pub const MUTATION_HINT: &str = r#"Use kind "plan" with changed_since, paths or all to list mutants without running tests. The paths list accepts files and directories. Planning saves no report. Use "inspect" with mutant_id or "tasks" for open tasks after a completed run. Both read the last report by default. Use the same root and config as the run. Set report to a saved report path to select another run. Only "inspect" also accepts a saved plan JSON path in report."#;
 

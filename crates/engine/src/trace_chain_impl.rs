@@ -52,6 +52,7 @@ pub fn trace_symbol_chain(
     modules: &[ModuleInfo],
     root: &Path,
     query: SymbolChainQuery<'_>,
+    limit: u16,
 ) -> Option<SymbolChainTrace> {
     let SymbolChainQuery {
         file,
@@ -90,7 +91,7 @@ pub fn trace_symbol_chain(
             (Vec::new(), Vec::new())
         }
     });
-    let (callees, unresolved_callees) = match callees_walk {
+    let (mut callees, unresolved_callees) = match callees_walk {
         Some((resolved, unresolved)) => (Some(resolved), Some(unresolved)),
         None => (None, None),
     };
@@ -103,6 +104,17 @@ pub fn trace_symbol_chain(
         unresolved_callees.as_deref(),
     );
 
+    // Keep the full counts in the summary. The sorted prefix puts direct imports first.
+    let limit = usize::from(limit);
+    let callees_omitted = callees.as_mut().and_then(|hops| {
+        if limit == 0 || hops.len() <= limit {
+            return None;
+        }
+        let omitted = hops.len() - limit;
+        hops.truncate(limit);
+        Some(omitted)
+    });
+
     Some(SymbolChainTrace {
         file: rel_file,
         symbol: symbol.to_string(),
@@ -111,6 +123,7 @@ pub fn trace_symbol_chain(
         best_effort: true,
         callers,
         callees,
+        callees_omitted,
         unresolved_callees,
         star_export_ambiguity,
         reason,

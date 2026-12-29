@@ -18358,6 +18358,10 @@ callers?: (ChainHop[] | null)
  */
 callees?: (ChainHop[] | null)
 /**
+ * Number of resolved hops beyond the limit. Absent when the list is complete.
+ */
+callees_omitted?: (number | null)
+/**
  * Callees referenced at a call site in the symbol's module that the
  * syntactic walk could NOT resolve to an import-symbol edge (locals,
  * globals, dynamic dispatch, re-bound callees). Reported, never dropped.
