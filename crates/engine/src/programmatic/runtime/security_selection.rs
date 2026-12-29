@@ -8,12 +8,13 @@ use fallow_types::results::SecurityFinding;
 use super::SecurityOptions;
 use super::{SecurityFlags, input_error};
 
+/// Count the matches that `--candidates` would add to this report.
 /// Stop if the v4 defaults alone would turn a failed v3 gate into a pass.
 pub(super) fn select_findings(
     opts: &SecurityOptions<'_>,
     config: &ResolvedConfig,
     findings: &mut Vec<SecurityFinding>,
-) -> super::ProgrammaticResult<()> {
+) -> super::ProgrammaticResult<usize> {
     let categories = fallow_types::rules::resolve_rule_names(
         config.security.candidates.iter().map(String::as_str),
         fallow_types::rules::RuleSurface::Security,
@@ -23,17 +24,17 @@ pub(super) fn select_findings(
     let check_severity = !fail_on_any && fallow_security::security_rules_can_error(config);
     let mut removed_failure = false;
     let mut retained_failure = false;
+    let all = opts.flags.contains(SecurityFlags::CANDIDATES);
+    let mut omitted = 0;
     findings.retain(|finding| {
-        let keep = report_security_finding(
-            finding,
-            categories,
-            opts.flags.contains(SecurityFlags::CANDIDATES),
-        );
-        if !opts.flags.contains(SecurityFlags::CANDIDATES)
-            && (keep || report_security_finding(finding, categories, true))
-            && (fail_on_any
-                || (check_severity
-                    && resolve_security_finding_severity(config, finding) == Severity::Error))
+        let keep = report_security_finding(finding, categories, all);
+        if all || (!keep && !report_security_finding(finding, categories, true)) {
+            return keep;
+        }
+        omitted += usize::from(!keep);
+        if fail_on_any
+            || (check_severity
+                && resolve_security_finding_severity(config, finding) == Severity::Error)
         {
             removed_failure |= !keep;
             retained_failure |= keep;
@@ -45,5 +46,5 @@ pub(super) fn select_findings(
             "The v4 security defaults would omit all findings that fail this gate. Use --candidates to keep the v3 scan or set security.candidates to select categories.",
         ));
     }
-    Ok(())
+    Ok(omitted)
 }

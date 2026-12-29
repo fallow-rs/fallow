@@ -17411,6 +17411,10 @@
           },
           "description": "Opt-in attack-surface inventory from untrusted entry points to reachable\nsinks. Present only when `--surface` was requested."
         },
+        "matches_without_source_evidence": {
+          "type": "integer",
+          "description": "Fallow omitted these matches because they lack source evidence.\nUse `--candidates` to include them. Older reports omit this field."
+        },
         "unresolved_edge_files": {
           "type": "integer",
           "description": "In-band blind spot: number of `\"use client\"` files whose transitive\nimport cone contains a dynamic `import()` the reachability BFS could not\nfollow. A leak hidden behind such an edge would not be reported, so a\nzero finding count with a non-zero value here is NOT a clean bill."
@@ -18864,6 +18868,10 @@
         "by_runtime_state": {
           "description": "Fixed runtime coverage counts for runtime-state triage signals.",
           "$ref": "#/definitions/SecurityRuntimeStateCounts"
+        },
+        "matches_without_source_evidence": {
+          "type": "integer",
+          "description": "Fallow omitted these matches because they lack source evidence.\nUse `--candidates` to include them. Older reports omit this field."
         },
         "unresolved_edge_files": {
           "type": "integer",

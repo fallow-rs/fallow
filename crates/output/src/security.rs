@@ -135,6 +135,10 @@ pub struct SecurityOutput<Config, Gate> {
     /// sinks. Present only when `--surface` was requested.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attack_surface: Option<Vec<SecurityAttackSurfaceEntry>>,
+    /// Fallow omitted these matches because they lack source evidence.
+    /// Use `--candidates` to include them. Older reports omit this field.
+    #[serde(default)]
+    pub matches_without_source_evidence: usize,
     /// In-band blind spot: number of `"use client"` files whose transitive
     /// import cone contains a dynamic `import()` the reachability BFS could not
     /// follow. A leak hidden behind such an edge would not be reported, so a
@@ -276,6 +280,8 @@ struct SavedSecurityFullPayload {
     _security_findings: Vec<SecurityFinding>,
     #[serde(rename = "attack_surface", default)]
     _attack_surface: Option<Vec<SecurityAttackSurfaceEntry>>,
+    #[serde(rename = "matches_without_source_evidence", default)]
+    _matches_without_source_evidence: usize,
     #[serde(rename = "unresolved_edge_files")]
     _unresolved_edge_files: usize,
     #[serde(rename = "unresolved_callee_sites")]
@@ -346,6 +352,19 @@ fn parse_saved_security<T: DeserializeOwned>(
     })
 }
 
+/// Explain the count in a text report. Use the format of the report for the option name.
+#[must_use]
+pub fn security_omission_notice(count: usize, option: &str) -> Option<String> {
+    let (noun, pronoun) = match count {
+        0 => return None,
+        1 => ("match", "it"),
+        _ => ("matches", "them"),
+    };
+    Some(format!(
+        "Fallow omitted {count} {noun} without source evidence. Use {option} to include {pronoun}."
+    ))
+}
+
 /// Build the compact aggregate payload for `fallow security --summary --format json`.
 #[must_use]
 pub fn build_security_summary<Config, Gate>(
@@ -363,6 +382,7 @@ pub fn build_security_summary<Config, Gate>(
         by_category: counts.category,
         by_reachability: counts.reachability,
         by_runtime_state: counts.runtime_state,
+        matches_without_source_evidence: output.matches_without_source_evidence,
         unresolved_edge_files: output.unresolved_edge_files,
         unresolved_callee_sites: output.unresolved_callee_sites,
         attack_surface_entries: output.attack_surface.as_ref().map_or(0, Vec::len),
@@ -538,6 +558,10 @@ pub struct SecuritySummary {
     pub by_reachability: SecurityReachabilityCounts,
     /// Fixed runtime coverage counts for runtime-state triage signals.
     pub by_runtime_state: SecurityRuntimeStateCounts,
+    /// Fallow omitted these matches because they lack source evidence.
+    /// Use `--candidates` to include them. Older reports omit this field.
+    #[serde(default)]
+    pub matches_without_source_evidence: usize,
     /// Number of client files whose dynamic imports could not be followed.
     pub unresolved_edge_files: usize,
     /// Number of sink-shaped callees that could not be statically flattened.
@@ -818,6 +842,7 @@ mod tests {
             )],
             security_findings: Vec::new(),
             attack_surface: None,
+            matches_without_source_evidence: 4,
             unresolved_edge_files: 2,
             unresolved_callee_sites: 3,
             unresolved_callee_diagnostics: None,
@@ -829,6 +854,7 @@ mod tests {
         assert_eq!(value["kind"], "security");
         assert_eq!(value["schema_version"], 1);
         assert_eq!(value["summary"]["security_findings"], 0);
+        assert_eq!(value["summary"]["matches_without_source_evidence"], 4);
         assert_eq!(value["summary"]["unresolved_edge_files"], 2);
         assert_eq!(value["summary"]["unresolved_callee_sites"], 3);
         assert_eq!(value["workspace_diagnostics"][0]["path"], "package.json");
@@ -839,6 +865,10 @@ mod tests {
     fn saved_security_validator_accepts_current_full_and_summary_payloads() {
         let full = current_security_envelope();
         validate_saved_security_envelope(&full).expect("current full security envelope");
+
+        let mut invalid = full;
+        invalid["matches_without_source_evidence"] = json!(-1);
+        assert!(validate_saved_security_envelope(&invalid).is_err());
 
         let mut summary = current_security_envelope();
         summary
@@ -859,12 +889,20 @@ mod tests {
             by_category: BTreeMap::new(),
             by_reachability: SecurityReachabilityCounts::default(),
             by_runtime_state: SecurityRuntimeStateCounts::default(),
+            matches_without_source_evidence: 0,
             unresolved_edge_files: 0,
             unresolved_callee_sites: 0,
             attack_surface_entries: 0,
         })
         .expect("security summary");
         validate_saved_security_envelope(&summary).expect("current summary security envelope");
+        summary["summary"]
+            .as_object_mut()
+            .expect("summary")
+            .remove("matches_without_source_evidence");
+        validate_saved_security_envelope(&summary).expect("older summary without the count");
+        summary["summary"]["matches_without_source_evidence"] = json!("invalid");
+        assert!(validate_saved_security_envelope(&summary).is_err());
     }
 
     #[test]

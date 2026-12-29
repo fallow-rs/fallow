@@ -641,7 +641,7 @@ fn build_security_pr_comment_artifacts(
             .gates
             .iter()
             .any(|gate| gate.status == PrDecisionConclusion::Failure);
-    let is_clean = summary.candidate_count == 0 && summary.total_findings == 0 && !has_failed_gate;
+    let is_clean = summary.is_empty() && !has_failed_gate;
     let conclusion = if has_failed_gate {
         PrDecisionConclusion::Failure
     } else if is_clean {
@@ -681,12 +681,16 @@ fn build_security_pr_sidecars(
     extra_gates: &[PrDecisionGate],
     mutation: Option<&MutationCiView>,
 ) -> (PrDecisionSurface, PrDetailsArtifact) {
-    let is_clean = summary.candidate_count == 0 && summary.total_findings == 0 && !has_failed_gate;
+    let mut observed = count_label(summary.candidate_count, "candidate", "candidates");
+    if summary.omitted_matches > 0 {
+        let omitted = count_label(summary.omitted_matches, "omitted match", "omitted matches");
+        let _ = write!(observed, ", {omitted}");
+    }
     let mut gates = vec![PrDecisionGate {
         id: "security".to_owned(),
         label: command_title("security").to_owned(),
         status: conclusion,
-        observed: count_label(summary.candidate_count, "candidate", "candidates"),
+        observed,
         threshold: None,
         scope: "security".to_owned(),
     }];
@@ -696,11 +700,17 @@ fn build_security_pr_sidecars(
         "Security gate failed".to_owned()
     } else if has_failed_gate {
         "Quality gate failed".to_owned()
-    } else if is_clean {
-        evidence
-            .title()
-            .unwrap_or("No security candidates matched")
-            .to_owned()
+    } else if summary.candidate_count == 0
+        && let Some(title) = evidence.title()
+    {
+        title.to_owned()
+    } else if summary.candidate_count == 0 && summary.omitted_matches > 0 {
+        format!(
+            "Fallow omitted {} without source evidence",
+            count_label(summary.omitted_matches, "match", "matches")
+        )
+    } else if summary.is_empty() {
+        "No security candidates matched".to_owned()
     } else {
         format!(
             "{} matched",
@@ -1899,6 +1909,23 @@ mod tests {
             PrDecisionConclusion::Neutral
         );
         assert_eq!(incomplete_decision.title, "Quality gate not complete");
+
+        let mut omitted = clean.clone();
+        omitted["matches_without_source_evidence"] = serde_json::json!(1);
+        let (_, decision, _) = build_security_pr_comment_artifacts(
+            Provider::Github,
+            &omitted,
+            PrCommentStatus {
+                evidence: RunEvidence::Incomplete,
+                ..PrCommentStatus::default()
+            },
+            None,
+            PrCommentLayout::Default,
+            50,
+        );
+        assert_eq!(decision.title, "Quality gate not complete");
+        assert_eq!(decision.gates[0].observed, "0 candidates, 1 omitted match");
+        assert_eq!(decision.conclusion, PrDecisionConclusion::Neutral);
 
         let mutation = mutation_view();
         let (with_mutation, mutation_decision, _) = build_security_pr_comment_artifacts(

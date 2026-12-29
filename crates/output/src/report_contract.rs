@@ -348,6 +348,7 @@ fn action_field_definitions() -> BTreeMap<String, String> {
 }
 
 fn security_field_definitions() -> BTreeMap<String, String> {
+    let omitted = "Number of matches that Fallow omitted for lack of source evidence. Use `--candidates` to include them.";
     BTreeMap::from([
         (
             "version".to_string(),
@@ -404,6 +405,8 @@ fn security_field_definitions() -> BTreeMap<String, String> {
             "summary.by_runtime_state".to_string(),
             "Fixed production-runtime coverage state counts for summary JSON.".to_string(),
         ),
+        ("matches_without_source_evidence".to_string(), omitted.to_string()),
+        ("summary.matches_without_source_evidence".to_string(), omitted.to_string()),
         (
             "unresolved_edge_files".to_string(),
             "Number of client files whose import cone contains dynamic edges the graph could not follow."
@@ -935,6 +938,12 @@ mod tests {
         }]);
         assert_eq!(meta.docs.as_deref(), Some(SECURITY_DOCS));
         assert!(meta.field_definitions.contains_key("security_findings[]"));
+        for field in [
+            "matches_without_source_evidence",
+            "summary.matches_without_source_evidence",
+        ] {
+            assert!(meta.field_definitions[field].contains("--candidates"));
+        }
         assert!(meta.metrics.is_empty());
         assert_eq!(
             meta.rules["security/example"].docs.as_deref(),

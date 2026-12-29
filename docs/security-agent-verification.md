@@ -17,6 +17,11 @@ Use `--candidates` to report every match of enabled rules. To widen the
 evidence scope for selected rules, list their codes or groups in
 `security.candidates`.
 
+Check `matches_without_source_evidence` in the full report or
+`summary.matches_without_source_evidence` with `--summary`.
+A positive count means that fallow omitted matches for lack of source evidence.
+Run `fallow security --candidates` to include them.
+
 Configure severity in `rules`. An explicit `off` disables the rule.
 The `security-sinks` group covers sink checks and `server-leaks` covers
 `client-server-leak` and `server-only-import`. Enable `hardcoded-secret` or

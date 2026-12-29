@@ -2,6 +2,21 @@
 
 Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 
+## Omitted security matches (2026-12-29)
+
+`fallow security` adds `matches_without_source_evidence` to the JSON report.
+With `--summary`, read `summary.matches_without_source_evidence`.
+The count includes only matches that `--candidates` would add.
+With `--candidates`, the count is zero.
+Older reports lack the field and remain valid.
+`fallow report --changed-files` keeps the count from the original scan.
+The saved report has no paths for omitted matches.
+The count does not affect the findings, gate verdicts or exit codes.
+
+When the scan only omits matches, Fallow now posts a PR comment.
+The comment sets `is_clean` to `false` and `check_summary` to `warn`.
+The PR decision changes from `success` to `neutral`.
+
 ## Symbol traces (2026-12-29)
 
 `fallow trace FILE:SYMBOL` returns the first 50 resolved callee hops by default.
