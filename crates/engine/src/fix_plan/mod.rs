@@ -27,7 +27,7 @@ mod suggestion;
 mod unplanned;
 pub use document::plan_at;
 use exports::{ExportCandidates, blocked_export_names};
-pub use hidden_readers::HiddenReader;
+pub use hidden_readers::HiddenReaders;
 use plan::FixPlan;
 pub use plan::{CapturedHashes, SkippedFile};
 use snapshot_input::{read_source_snapshot, withdraw_dropped_fixes};
@@ -146,7 +146,7 @@ pub struct GraphFacts {
     pub project_locals: Vec<(PathBuf, String)>,
     /// The unused exports that an unreachable file reads or that an
     /// unresolved import can name. The fixer keeps them.
-    pub hidden_readers: Vec<HiddenReader>,
+    pub hidden_readers: HiddenReaders,
 }
 
 impl GraphFacts {
@@ -258,7 +258,7 @@ impl<'a> PlanRequest<'a> {
             re_exports: Vec::new(),
             package_imports: Vec::new(),
             project_locals: Vec::new(),
-            hidden_readers: Vec::new(),
+            hidden_readers: HiddenReaders::new(),
         };
         Self {
             root,
@@ -624,7 +624,7 @@ fn apply_unused_export_fixes(
 /// the JSON stream says what was not done and why.
 fn apply_unused_enum_member_fixes(
     input: &mut FixApplicationInput<'_, '_>,
-    hidden_readers: &[HiddenReader],
+    hidden_readers: &HiddenReaders,
 ) {
     if input.results.unused_enum_members.is_empty() {
         return;
@@ -660,7 +660,7 @@ fn apply_unused_enum_member_fixes(
     let blocked = blocked_export_names(input.results);
     let foldable = |path: &Path, name: &str| {
         !blocked.contains(&(path, name))
-            && !hidden_readers.iter().any(|hidden| hidden.keeps(path, name))
+            && hidden_readers.get(path, name).is_none()
             && unused_exports
                 .values
                 .get(path)

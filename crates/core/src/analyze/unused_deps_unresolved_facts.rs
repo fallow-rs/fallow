@@ -14,7 +14,9 @@ use super::unresolved_filters::{
 };
 use super::{LineOffsetsMap, byte_offset_to_line_col, compile_provided_dependency_rules};
 use crate::plugins::{CheckedAliasPrefix, ProvidedDependencyRule};
-use crate::resolve::{ResolveResult, ResolvedModule, ResolvedSourceEdge, is_path_alias};
+use crate::resolve::{
+    ResolveResult, ResolvedModule, ResolvedSourceEdge, has_url_scheme, is_bare_specifier,
+};
 use crate::results::{UnresolvedImport, UnresolvedImportFact};
 use crate::suppress::SuppressionContext;
 
@@ -73,10 +75,9 @@ fn unresolved_import_location(
     }
 }
 
-/// What an edge reads from its target. A dynamic import can read each export.
-fn imported_name(edge: &ResolvedSourceEdge<'_>, is_dynamic: bool) -> ImportedName {
+/// What an edge reads from its target.
+fn imported_name(edge: &ResolvedSourceEdge<'_>) -> ImportedName {
     match edge {
-        ResolvedSourceEdge::Import(_) if is_dynamic => ImportedName::Namespace,
         ResolvedSourceEdge::Import(import) => match import.info.imported_name() {
             ImportedName::Named(name) => ImportedName::Named(name.to_owned()),
             ImportedName::Default => ImportedName::Default,
@@ -89,6 +90,12 @@ fn imported_name(edge: &ResolvedSourceEdge<'_>, is_dynamic: bool) -> ImportedNam
             name => ImportedName::Named(name.to_owned()),
         },
     }
+}
+
+/// Whether an alias config can map `spec` to a file. A relative path, an
+/// absolute path and a URL need no alias config.
+fn can_be_alias(spec: &str) -> bool {
+    is_bare_specifier(spec) && !has_url_scheme(spec)
 }
 
 /// The facts of one module, without duplicates.
@@ -145,10 +152,7 @@ pub fn find_unresolved_imports(input: &UnresolvedImportInput<'_>) -> UnresolvedI
             seen: FxHashSet::default(),
             facts: Vec::new(),
         };
-        let dynamic_start = module.resolved_imports.len();
-        let dynamic = dynamic_start..dynamic_start + module.resolved_dynamic_imports.len();
-        for (position, edge) in module.all_resolved_source_edges().enumerate() {
-            let imported = || imported_name(&edge, dynamic.contains(&position));
+        for edge in module.all_resolved_source_edges() {
             let spec = match edge.target() {
                 ResolveResult::Unresolvable(spec) => spec.as_str(),
                 // An alias such as `@app/*` has the form of a package name.
@@ -158,7 +162,7 @@ pub fn find_unresolved_imports(input: &UnresolvedImportInput<'_>) -> UnresolvedI
                         && !is_builtin_module(spec)
                         && !spec_is_provided(spec, &module.path, edge.is_type_only(), &filters)
                     {
-                        facts.add(spec, imported(), false, true);
+                        facts.add(spec, imported_name(&edge), false, true);
                     }
                     continue;
                 }
@@ -177,13 +181,13 @@ pub fn find_unresolved_imports(input: &UnresolvedImportInput<'_>) -> UnresolvedI
                         .find(|target| target.specifier == *spec)
                         .is_some_and(|target| gitignored.ignores_missing_paths(&target.paths))
                 {
-                    if is_path_alias(spec) {
-                        facts.add(spec, imported(), false, true);
+                    if can_be_alias(spec) {
+                        facts.add(spec, imported_name(&edge), false, true);
                     }
                     continue;
                 }
             }
-            facts.add(spec, imported(), true, is_path_alias(spec));
+            facts.add(spec, imported_name(&edge), true, can_be_alias(spec));
             if is_known {
                 continue;
             }

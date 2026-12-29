@@ -683,7 +683,7 @@ fn residual_skip_warnings(input: &FixJsonOutput<'_>, catalog_skipped: usize) -> 
             prefix: "Kept ",
             singular: "unused export",
             plural: "unused exports",
-            suffix: " that a file still imports without a read of the binding, where fix cannot remove that import. Remove the import, and each `export { }` entry that uses it, by hand (run with --format json for each entry), then re-run `fallow fix`.",
+            suffix: " that an import still needs, where fix cannot change that import. Run with `--format json` to see the reason and the next step for each entry.",
         },
     ]
 }

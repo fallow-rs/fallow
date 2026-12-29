@@ -122,6 +122,22 @@ fn fix_keeps_only_the_export_that_an_unreachable_file_reads() {
         "export const pad = 1;\nexport const spare = 2;\n",
     );
     let barrel = ("src/barrel.ts", "export * from './format';\n");
+    let own_barrel = format!(
+        "import {{ pad as own }} from './barrel';\n{}console.log(own);\n",
+        format.1
+    );
+    assert_eq!(
+        preview(
+            &[
+                index,
+                barrel,
+                UNUSED_FILE_OFF,
+                ("src/format.ts", &own_barrel)
+            ],
+            &[]
+        ),
+        ["pad: kept_import", "spare: removed"]
+    );
     for reader in [
         "import * as ns from './format';\nconsole.log(ns.pad);\n",
         "const ns = await import('./format');\nconsole.log(ns.pad);\nexport {};\n",
@@ -190,6 +206,9 @@ fn fix_keeps_an_export_that_an_unresolved_path_alias_can_name() {
     for (import, expected) in [
         ("import { pad } from '@/format';", &kept[..]),
         ("import { pad } from '@/lib';", &kept),
+        ("import { pad } from '$lib/format';", &kept),
+        ("import { pad } from '@/format.js#part';", &kept),
+        ("const { pad } = await import('@/format');", &kept),
         // This alias has the form of a package name.
         ("import { pad } from '@app/format';", &kept),
         (
