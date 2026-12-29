@@ -79,10 +79,8 @@ fn unresolved_import_location(
 fn reads(edge: &ResolvedSourceEdge<'_>, module: &ResolvedModule) -> Vec<UnresolvedRead> {
     let read = match edge {
         ResolvedSourceEdge::Import(import) => match import.info.imported_name() {
-            ImportedName::Named(name) => {
-                named_read(name, edge.is_type_only() || is_call(&import.info))
-            }
-            ImportedName::Default => named_read("default", edge.is_type_only()),
+            ImportedName::Named(name) => import_read(module, &import.info, name),
+            ImportedName::Default => import_read(module, &import.info, "default"),
             ImportedName::Namespace => {
                 return namespace_reads(module, &import.info);
             }
@@ -94,19 +92,27 @@ fn reads(edge: &ResolvedSourceEdge<'_>, module: &ResolvedModule) -> Vec<Unresolv
         ) {
             ("*", "*") => UnresolvedRead::Star,
             ("*", _) => UnresolvedRead::Namespace,
-            (name, _) => named_read(name, edge.is_type_only()),
+            (name, _) if edge.is_type_only() => UnresolvedRead::Member(name.to_owned()),
+            (name, _) => UnresolvedRead::Name(name.to_owned()),
         },
     };
     vec![read]
 }
 
-/// The read of one export. The target can lack an optional one: a declaration
-/// in another file can supply a type.
-fn named_read(name: &str, is_optional: bool) -> UnresolvedRead {
-    if is_optional {
-        UnresolvedRead::Member(name.to_owned())
+/// The read of the export `name` by an import binding. A declaration in another
+/// file can supply a type, so the target can lack a name that the code uses
+/// only as a type.
+fn import_read(module: &ResolvedModule, import: &ImportInfo, name: &str) -> UnresolvedRead {
+    let is_in = |bindings: &[String]| bindings.iter().any(|local| local == import.local_name());
+    let name = name.to_owned();
+    if import.is_type_only || is_call(import) {
+        UnresolvedRead::Member(name)
+    } else if is_in(&module.value_referenced_import_bindings) {
+        UnresolvedRead::Value(name)
+    } else if is_in(&module.type_referenced_import_bindings) {
+        UnresolvedRead::Member(name)
     } else {
-        UnresolvedRead::Name(name.to_owned())
+        UnresolvedRead::Name(name)
     }
 }
 

@@ -181,6 +181,8 @@ struct ImportReads<'a> {
     reads: ModuleReads<'a>,
     /// The names that the target must export.
     required: Vec<&'a str>,
+    /// The names that the code reads at run time. A type does not supply them.
+    values: FxHashSet<&'a str>,
 }
 
 /// A re-export that gives an export of its source module another reader.
@@ -206,6 +208,11 @@ impl<'a> AliasReads<'a> {
         for fact in facts.iter().filter(|fact| fact.can_be_alias) {
             let found = by_import.entry((&fact.path, &fact.specifier)).or_default();
             match &fact.read {
+                UnresolvedRead::Value(name) => {
+                    found.required.push(name);
+                    found.values.insert(name);
+                    found.reads.named.entry(name).or_insert(fact);
+                }
                 UnresolvedRead::Name(name) => {
                     found.required.push(name);
                     found.reads.named.entry(name).or_insert(fact);
@@ -337,12 +344,11 @@ impl AliasTarget<'_> {
     /// can belong to another variable, so it excludes no module.
     fn modules(&self, graph: &ModuleGraph, found: &ImportReads<'_>) -> Vec<FileId> {
         let exports = |module: FileId, name: &str| {
-            [ExportNamespace::Value, ExportNamespace::Type]
-                .into_iter()
-                .any(|namespace| {
-                    graph.resolve_export(module, name, namespace)
-                        != EffectiveExportResolution::Missing
-                })
+            let has = |namespace| {
+                graph.resolve_export(module, name, namespace) != EffectiveExportResolution::Missing
+            };
+            has(ExportNamespace::Value)
+                || (!found.values.contains(name) && has(ExportNamespace::Type))
         };
         let is_sufficient =
             |&module: &FileId| found.reads.named.keys().all(|name| exports(module, name));
