@@ -279,6 +279,8 @@ fn core_backend_fallow_core_calls_are_explicitly_allowlisted() {
         // The `graph.cycles` query and the circular-dependency rule read the
         // same compiler options.
         "fallow_core::analyze::runtime_cycles",
+        // Audit uses the class member detector's matcher for removed exemptions.
+        "fallow_core::analyze::removed_member_exemptions",
         // The production fix safety scan credits enum members by the rules of
         // the unused-member check.
         "fallow_core::analyze::{EnumMemberTarget, enum_member_readers}",
