@@ -55,8 +55,9 @@ case "${FALLOW_SUMMARY_SCOPE:-all}" in
 esac
 
 # Renders the sticky comment and checks its marker and footer. fallow picks
-# the marker: FALLOW_COMMENT_ID when set, else fallow-results with the
-# workspace suffix. COMMENT_MARKER_ID keeps that marker for the post step.
+# the marker: FALLOW_COMMENT_ID when set, else fallow-results (or
+# fallow-security for security) with the workspace suffix. COMMENT_MARKER_ID
+# keeps that marker for the post step.
 # The action and the template pass an empty FALLOW_COMMENT_ID when the user
 # sets no id. Unset it, so that an older fallow also uses its default marker.
 [ -n "${FALLOW_COMMENT_ID:-}" ] || unset FALLOW_COMMENT_ID

@@ -87,7 +87,7 @@ inputs:
     required: false
     default: '.'
   comment:
-    description: 'Post results as a sticky PR comment (requires pull-requests: write). With default `check-run: auto`, also posts a native Fallow Check Run on pull requests (requires checks: write). Set `check-run: false` to post only the comment.'
+    description: 'Post results as a sticky PR comment (requires pull-requests: write). With default `check-run: auto`, also posts a native Fallow Check Run on pull requests (requires checks: write, skipped for fix and security). Set `check-run: false` to post only the comment.'
     required: false
     default: 'false'
   check-run:
@@ -135,7 +135,7 @@ inputs:
     required: false
     default: 'default'
   comment-id:
-    description: 'Sticky-comment marker id, embedded in the HTML comment that identifies fallow''s comment for upsert. Defaults to ''fallow-results'', auto-suffixed with the workspace name when running scoped to a single workspace package.'
+    description: 'Sticky-comment marker id, embedded in the HTML comment that identifies fallow''s comment for upsert. Defaults to ''fallow-results'' (or ''fallow-security'' for command: security), auto-suffixed with the workspace name when running scoped to a single workspace package.'
     required: false
     default: ''
   summary-scope:
@@ -604,15 +604,14 @@ runs:
       id: fallow-token
       if: >-
         github.event_name == 'pull_request' &&
-        inputs.command != 'security' &&
         (inputs.comment == 'true' ||
-          (inputs.check-run == 'true' && inputs.command != 'fix') ||
-          (inputs.review-comments == 'true' && inputs.command != 'fix'))
+          (inputs.check-run == 'true' && inputs.command != 'fix' && inputs.command != 'security') ||
+          (inputs.review-comments == 'true' && inputs.command != 'fix' && inputs.command != 'security'))
       shell: bash
       env:
         BRANDED_TOKEN: ${{ inputs.branded-token }}
         BROKER_URL: ${{ inputs.broker-url }}
-        BROKER_STICKY_COMMENT: ${{ inputs.comment == 'true' || (inputs.review-comments == 'true' && inputs.command != 'fix') }}
+        BROKER_STICKY_COMMENT: ${{ inputs.comment == 'true' || (inputs.review-comments == 'true' && inputs.command != 'fix' && inputs.command != 'security') }}
       run: bash "${GITHUB_ACTION_PATH}/action/scripts/broker-token.sh"
 
     # `restore-keys` are literal string-prefix matches, so `inputs.root` cannot
@@ -839,7 +838,6 @@ runs:
       if: >-
         inputs.comment == 'true' &&
         github.event_name == 'pull_request' &&
-        inputs.command != 'security' &&
         always() &&
         steps.analyze.outputs.findings != ''
       shell: bash

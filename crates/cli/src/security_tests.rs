@@ -1450,7 +1450,7 @@ fn print_security_github_matches_replay_for_failed_passed_and_stood_down_gates()
         for format in [OutputFormat::GithubAnnotations, OutputFormat::GithubSummary] {
             let opts = run_opts(&root, format, false);
             let (direct, result) =
-                crate::report::sink::capture(|| print_security_github(&opts, &output));
+                crate::report::sink::capture(|| print_security_github(&opts, &output, 0));
             assert!(result.is_ok(), "{label} {format:?} failed");
 
             let (replayed, _) = crate::report::sink::capture(|| match format {

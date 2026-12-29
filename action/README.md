@@ -185,7 +185,7 @@ When you upgrade from v3 with `sarif: true`, run v4 once on the default branch a
 
 Inline review comments target the current PR file state (`side: RIGHT`). Findings on deleted lines are not modeled yet. fallow's diagnostics are current-state oriented in normal use.
 
-Sticky PR comments are posted through `fallow ci post-pr-comment`, so lookup, retry, create/update, and clean-run skip policy live in Rust instead of the shell wrapper.
+Sticky PR comments are posted through `fallow ci post-pr-comment`, so lookup, retry, create/update, and clean-run skip policy live in Rust instead of the shell wrapper. By default, `command: security` uses the `fallow-security` marker id so its sticky comment does not overwrite an `audit` or `dead-code` comment (`fallow-results`) on the same pull request. Set `comment-id` to override the marker id.
 
 Clean pull requests do not create a new sticky PR comment. If a previous fallow sticky comment exists, the action updates it to the clean result so stale warnings disappear.
 
