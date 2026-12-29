@@ -1325,6 +1325,9 @@ project object. The rule applies to each list in a config, not only to
 `config_parser_export_forms.rs` rewrites the parsed config once, so a reader
 only looks for a default export, a `module.exports` assignment and a literal.
 A new export form belongs in this module, not in a reader.
+`config_parser_export_arguments.rs` puts the arguments of a call in the place of
+the parameters. `config_parser_export_facts.rs` finds the names that the file
+changes.
 
 The syntax changes first:
 
@@ -1356,6 +1359,9 @@ A call stays when the file does not show its value. The readers then read it
 like a call to a function of another file. Examples:
 
 - the function hides an argument, as in `[options.entry].flat()`;
+- an argument for a parameter with a default can be `undefined`, as in
+  `process.env.ENTRY`;
+- another value reads the target of `Object.assign(base, ..)`;
 - a later statement, or another part of the exported value, changes a name that
   the call or the function reads;
 - a write changes the name of the function, or a parameter has the name of

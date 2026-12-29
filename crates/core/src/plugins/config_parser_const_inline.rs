@@ -83,16 +83,15 @@ fn inline_value_constants<'a>(
     let literals = Literals::of_program(allocator, program);
     let mut inliner = Inliner::new(allocator, &literals, source_len);
     inliner.visit_program(program);
-    let exported: Vec<_> = (0..program.body.len())
-        .filter_map(|index| {
-            let list = exported_list_name(&mut program.body[index])?.to_owned();
-            Some((index, inliner.exported_list(program, &list)?))
-        })
-        .collect();
-    for (index, list) in exported {
-        if let Some(value) = exported_list_mut(&mut program.body[index]) {
-            *value = list;
-        }
+    // The readers use the first export.
+    let index = (0..program.body.len())
+        .find(|index| super::export_forms::exported_value_mut(&mut program.body[*index]).is_some());
+    if let Some(index) = index
+        && let Some(name) = exported_list_name(&mut program.body[index]).map(str::to_owned)
+        && let Some(list) = inliner.exported_list(program, &name)
+        && let Some(value) = exported_list_mut(&mut program.body[index])
+    {
+        *value = list;
     }
 }
 

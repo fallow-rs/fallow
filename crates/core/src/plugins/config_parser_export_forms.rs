@@ -17,7 +17,7 @@ use oxc_ast_visit::{Visit, VisitMut, walk, walk_mut};
 use oxc_span::GetSpan;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::const_inline::{binding_counts, clear_program_caches, mutated_receiver, node_count};
+use super::const_inline::{binding_counts, clear_program_caches, node_count};
 use super::merge_config::{is_define_config_callee, is_merge_config_callee};
 use super::visitors::is_object_assign_call;
 use super::wrapped_config::find_function_declaration;
@@ -26,16 +26,22 @@ use super::{
     top_level_variable_declarations, with_budget,
 };
 
+#[path = "config_parser_export_arguments.rs"]
+mod arguments;
+#[path = "config_parser_export_facts.rs"]
+mod facts;
+use arguments::{ArgumentBinder, KeyReader, has_known_keys, keep_last_keys, property_name};
+use facts::{
+    BoundNames, ChangedNames, Declarations, ReferencedNames, adding_call, changed_names_from,
+    changes_object, is_exports_target, last_changes, last_references, referenced_names,
+};
+
 /// The maximum number of names that lead from the export to its value, as in
 /// `const a = make(); const b = a; export default b`.
 const MAX_NAME_HOPS: u8 = 4;
 
 /// The maximum number of calls that one program resolves.
 const MAX_CALLS: usize = 64;
-
-/// The most object properties that one call reads to find the values of its
-/// parameters.
-const MAX_KEY_STEPS: usize = 16_384;
 
 /// Which rewrites a pass can make.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -236,6 +242,7 @@ fn normalize_exported_value<'a>(allocator: &'a Allocator, program: &mut Program<
     let mut references = ReferencedNames::default();
     references.visit_program(program);
     let declarations = Rc::new(Declarations::new(program));
+    let last_references = last_references(program);
     let last_changes = assigns_objects.then(|| last_changes(program));
     let mut rewriter = ExportRewriter {
         allocator,
@@ -247,7 +254,7 @@ fn normalize_exported_value<'a>(allocator: &'a Allocator, program: &mut Program<
         assigns_objects,
         references: references.0,
         declarations,
-        inner_changes: FxHashSet::default(),
+        last_references,
         stable_names: None,
         calls_left: MAX_CALLS,
     };
@@ -258,15 +265,16 @@ fn normalize_exported_value<'a>(allocator: &'a Allocator, program: &mut Program<
         else {
             continue;
         };
-        rewriter.inner_changes.clear();
-        rewriter.enter(&value);
+        rewriter.stable_names = None;
         let at = Position {
             statement: index,
             depth: MAX_CONFIG_WRAPPER_DEPTH,
             hops: MAX_NAME_HOPS,
             needs_literal: stage == Stage::Literal,
         };
-        rewriter.rewrite(&mut value, at);
+        if !rewriter.has_side_effect(&value) {
+            rewriter.rewrite(&mut value, at);
+        }
         if let Some(slot) = exported_value_mut(&mut rewriter.program.body[index]) {
             *slot = value;
         }
@@ -284,99 +292,6 @@ fn normalize_exported_value<'a>(allocator: &'a Allocator, program: &mut Program<
             flattener.visit_statement(statement);
         }
     }
-}
-
-/// Where the top-level statements declare and extend the names of a program.
-#[derive(Default)]
-struct Declarations {
-    functions: FxHashSet<String>,
-    /// The statement of the first variable with each name.
-    variables: FxHashMap<String, usize>,
-    /// The `name.push(...)` and `name.unshift(...)` statements of each name.
-    additions: FxHashMap<String, Vec<usize>>,
-}
-
-impl Declarations {
-    fn new(program: &Program<'_>) -> Self {
-        let mut found = Self::default();
-        for (index, statement) in program.body.iter().enumerate() {
-            let declaration = match statement {
-                Statement::VariableDeclaration(declaration) => declaration,
-                Statement::FunctionDeclaration(function) => {
-                    found.add_function(function);
-                    continue;
-                }
-                Statement::ExportDeclaration(export) => match &export.declaration {
-                    Declaration::VariableDeclaration(declaration) => declaration,
-                    Declaration::FunctionDeclaration(function) => {
-                        found.add_function(function);
-                        continue;
-                    }
-                    _ => continue,
-                },
-                statement => {
-                    if let Some(name) = extended_list(statement) {
-                        let additions = found.additions.entry(name.to_owned()).or_default();
-                        additions.push(index);
-                    }
-                    continue;
-                }
-            };
-            for declarator in &declaration.declarations {
-                if let BindingPattern::BindingIdentifier(id) = &declarator.id {
-                    let name = id.name.to_string();
-                    found.variables.entry(name).or_insert(index);
-                }
-            }
-        }
-        found
-    }
-
-    fn add_function(&mut self, function: &Function<'_>) {
-        if let Some(id) = &function.id {
-            self.functions.insert(id.name.to_string());
-        }
-    }
-
-    /// The init of the variable `name`.
-    fn init<'e, 'a>(&self, program: &'e Program<'a>, name: &str) -> Option<&'e Expression<'a>> {
-        let declaration = match &program.body[*self.variables.get(name)?] {
-            Statement::VariableDeclaration(declaration) => declaration,
-            Statement::ExportDeclaration(export) => match &export.declaration {
-                Declaration::VariableDeclaration(declaration) => declaration,
-                _ => return None,
-            },
-            _ => return None,
-        };
-        declaration
-            .declarations
-            .iter()
-            .find(|declarator| {
-                matches!(&declarator.id, BindingPattern::BindingIdentifier(id) if id.name == name)
-            })?
-            .init
-            .as_ref()
-    }
-}
-
-/// The index of the last statement that changes each name.
-fn last_changes(program: &Program<'_>) -> FxHashMap<String, usize> {
-    let mut last = FxHashMap::default();
-    for (index, statement) in program.body.iter().enumerate() {
-        let mut changes = ChangedNames::default();
-        changes.visit_statement(statement);
-        last.extend(changes.names.into_iter().map(|name| (name, index)));
-    }
-    last
-}
-
-/// Whether the program declares its own `Object`, or writes to the global one.
-fn changes_object(program: &Program<'_>) -> bool {
-    let mut names = BoundNames::default();
-    names.visit_program(program);
-    let mut changes = ChangedNames::default();
-    changes.visit_program(program);
-    names.0.contains("Object") || changes.names.contains("Object")
 }
 
 /// The value of `export default value` or `module.exports = value`.
@@ -417,8 +332,8 @@ struct ExportRewriter<'p, 'a> {
     /// The number of references to each name in the whole program.
     references: FxHashMap<String, usize>,
     declarations: Rc<Declarations>,
-    /// The names that the current export and its variables change themselves.
-    inner_changes: FxHashSet<String>,
+    /// The last statement that names each name, and how often it does.
+    last_references: FxHashMap<String, (usize, usize)>,
     /// The variables that already have their new value, or that must stay.
     rewritten: FxHashSet<String>,
     /// The result of [`Self::stable_names`] for the current export.
@@ -496,22 +411,37 @@ impl<'a> ExportRewriter<'_, 'a> {
         }
     }
 
-    /// Note the names that a value changes, when the value leaves the program.
-    /// An `Object.assign` call that is the whole value can change its target.
-    fn enter(&mut self, value: &Expression<'a>) {
+    /// Whether a value changes a top-level variable while JavaScript evaluates
+    /// it. An `Object.assign` call that is the whole value can change its target.
+    fn has_side_effect(&self, value: &Expression<'a>) -> bool {
         let mut changes = ChangedNames::default();
+        let mut references = ReferencedNames::default();
         match value.get_inner_expression() {
             Expression::CallExpression(call) if is_object_assign_call(value) => {
                 changes.visit_arguments(&call.arguments);
+                references.visit_arguments(&call.arguments);
             }
-            value => changes.visit_expression(value),
+            value => {
+                changes.visit_expression(value);
+                references.visit_expression(value);
+            }
         }
-        self.enter_changes(changes);
+        self.has_effect_on_variables(&changes, &references)
     }
 
-    fn enter_changes(&mut self, changes: ChangedNames) {
-        self.inner_changes.extend(changes.names);
-        self.stable_names = None;
+    fn has_effect_on_variables(
+        &self,
+        changes: &ChangedNames,
+        references: &ReferencedNames,
+    ) -> bool {
+        changes
+            .names
+            .iter()
+            .any(|name| self.declarations.variables.contains_key(name))
+            || references
+                .0
+                .keys()
+                .any(|name| self.declarations.mutators.contains(name))
     }
 
     /// The object that an exported `Object.assign` call gives.
@@ -524,8 +454,29 @@ impl<'a> ExportRewriter<'_, 'a> {
         if self.changes_after(value, statement) {
             return None;
         }
+        if !self.can_change_target(value, statement) {
+            return None;
+        }
         charge(&mut self.budget, value)?;
         self.complete_literal(value.clone_in(self.allocator))
+    }
+
+    /// Whether no other value reads the target of an `Object.assign` call after
+    /// the call. The new form of the call does not change the target.
+    fn can_change_target(&self, value: &Expression<'a>, statement: usize) -> bool {
+        let Expression::CallExpression(call) = value else {
+            return false;
+        };
+        let Some(target) = call.arguments.first().and_then(Argument::as_expression) else {
+            return false;
+        };
+        let Expression::Identifier(id) = target.get_inner_expression() else {
+            return true;
+        };
+        let is_alias = self
+            .variable_init(&id.name)
+            .is_some_and(|init| init.is_identifier_reference() || init.is_member_expression());
+        !is_alias && self.last_references.get(id.name.as_str()) == Some(&(statement, 1))
     }
 
     fn is_local_function(&self, callee: &Expression<'a>) -> bool {
@@ -564,7 +515,7 @@ impl<'a> ExportRewriter<'_, 'a> {
         }
         let names: FxHashSet<String> = binding_counts(self.program, constants, false)
             .into_iter()
-            .filter(|(name, count)| count.is_stable(false) && !self.inner_changes.contains(*name))
+            .filter(|(_, count)| count.is_stable(false))
             .map(|(name, _)| name.to_owned())
             .collect();
         let names = Rc::new(names);
@@ -669,15 +620,21 @@ impl<'a> ExportRewriter<'_, 'a> {
         if at.hops == 0 || !self.rewritten.insert(name.to_owned()) {
             return;
         }
-        let Some(&statement) = self.declarations.variables.get(name) else {
+        let declarations = Rc::clone(&self.declarations);
+        let Some(&(statement, _)) = declarations.variables.get(name) else {
             return;
         };
-        let Some(mut init) = variable_init_in(&mut self.program.body[statement], name)
+        let init = declarations.init(self.program, name);
+        if init.is_none_or(|init| self.has_side_effect(init)) {
+            return;
+        }
+        let Some(mut init) = declarations
+            .init_mut(self.program, name)
             .map(|init| init.take_in(&self.allocator))
         else {
             return;
         };
-        self.enter(&init);
+        self.stable_names = None;
         let call = matches!(init.get_inner_expression(), Expression::CallExpression(_))
             .then(|| init.clone_in(self.allocator));
         let at = Position {
@@ -694,7 +651,7 @@ impl<'a> ExportRewriter<'_, 'a> {
             init = call;
         }
         let is_list = matches!(init.get_inner_expression(), Expression::ArrayExpression(_));
-        if let Some(slot) = variable_init_in(&mut self.program.body[statement], name) {
+        if let Some(slot) = declarations.init_mut(self.program, name) {
             *slot = init;
         }
         if is_list {
@@ -715,9 +672,14 @@ impl<'a> ExportRewriter<'_, 'a> {
             );
             let mut changes = ChangedNames::default();
             changes.visit_arguments(&arguments);
-            self.enter_changes(changes);
+            let mut references = ReferencedNames::default();
+            references.visit_arguments(&arguments);
+            let has_side_effect = self.has_effect_on_variables(&changes, &references);
+            self.stable_names = None;
             for argument in &mut arguments {
-                if let Some(argument) = argument.as_expression_mut() {
+                if let Some(argument) = argument.as_expression_mut()
+                    && !has_side_effect
+                {
                     let at = Position {
                         statement: index,
                         ..at
@@ -733,8 +695,7 @@ impl<'a> ExportRewriter<'_, 'a> {
 
     /// Whether `statement` or a later one changes a name in `value`.
     fn changes_after(&self, value: &Expression<'a>, statement: usize) -> bool {
-        let mut changed = changed_names_from(self.program, statement);
-        changed.extend(self.inner_changes.iter().cloned());
+        let changed = changed_names_from(self.program, statement);
         !changed.is_empty() && !referenced_names(value).is_disjoint(&changed)
     }
 
@@ -834,9 +795,11 @@ impl<'a> ExportRewriter<'_, 'a> {
             },
             values: FxHashMap::default(),
             unknown: FxHashSet::default(),
+            omitted: FxHashSet::default(),
             arguments: Vec::new(),
             outer_key: None,
             is_hidden: false,
+            copies: 0,
             resolved: true,
             budget: &mut self.budget,
         };
@@ -940,9 +903,11 @@ impl<'a> ExportRewriter<'_, 'a> {
             },
             values: FxHashMap::default(),
             unknown: FxHashSet::default(),
+            omitted: FxHashSet::default(),
             arguments: Vec::new(),
             outer_key: None,
             is_hidden: false,
+            copies: 0,
             resolved: params.rest.is_none() && !call.arguments.iter().any(Argument::is_spread),
             budget: &mut self.budget,
         };
@@ -969,6 +934,7 @@ impl<'a> ExportRewriter<'_, 'a> {
 
     /// Take the top-level `function name() {}` as a function expression.
     fn take_declared_function(&mut self, name: &str) -> Option<Expression<'a>> {
+        self.calls_left = self.calls_left.checked_sub(1)?;
         let function = self.function_copy(name)?;
         self.remove_function(name);
         Some(function)
@@ -976,11 +942,10 @@ impl<'a> ExportRewriter<'_, 'a> {
 
     /// Remove the body of the function `name`. The name keeps its binding.
     fn remove_function(&mut self, name: &str) {
+        if let Some(init) = self.declarations.init_mut(self.program, name) {
+            let _ = init.take_in(&self.allocator);
+        }
         for statement in &mut self.program.body {
-            if let Some(init) = variable_init_in(statement, name) {
-                let _ = init.take_in(&self.allocator);
-                break;
-            }
             let function = match statement {
                 Statement::FunctionDeclaration(function) => function,
                 Statement::ExportDeclaration(export) => match &mut export.declaration {
@@ -1049,561 +1014,6 @@ fn returned_literal<'e, 'a>(function: &'e Expression<'a>) -> Option<&'e Expressi
             returned.argument.as_ref().filter(|value| is_literal(value))
         }
         _ => None,
-    }
-}
-
-/// The init of the variable `name` that `statement` declares.
-fn variable_init_in<'p, 'a>(
-    statement: &'p mut Statement<'a>,
-    name: &str,
-) -> Option<&'p mut Expression<'a>> {
-    let declaration = match statement {
-        Statement::VariableDeclaration(declaration) => declaration,
-        Statement::ExportDeclaration(export) => match &mut export.declaration {
-            Declaration::VariableDeclaration(declaration) => declaration,
-            _ => return None,
-        },
-        _ => return None,
-    };
-    declaration.declarations.iter_mut().find_map(|declarator| {
-        let is_named = matches!(&declarator.id,
-            BindingPattern::BindingIdentifier(id) if id.name == name);
-        is_named.then_some(declarator.init.as_mut()).flatten()
-    })
-}
-
-/// The list in a `name.push(...)` or `name.unshift(...)` statement.
-fn extended_list<'e>(statement: &'e Statement<'_>) -> Option<&'e str> {
-    let Statement::ExpressionStatement(statement) = statement else {
-        return None;
-    };
-    let Expression::CallExpression(call) = &statement.expression else {
-        return None;
-    };
-    let Expression::StaticMemberExpression(member) = &call.callee else {
-        return None;
-    };
-    match &member.object {
-        Expression::Identifier(id)
-            if matches!(member.property.name.as_str(), "push" | "unshift") =>
-        {
-            Some(id.name.as_str())
-        }
-        _ => None,
-    }
-}
-
-/// The call of a statement that [`extended_list`] accepts.
-fn adding_call<'p, 'a>(statement: &'p mut Statement<'a>) -> Option<&'p mut CallExpression<'a>> {
-    match statement {
-        Statement::ExpressionStatement(statement) => match &mut statement.expression {
-            Expression::CallExpression(call) => Some(call),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-/// The names that `value` reads.
-fn referenced_names(value: &Expression<'_>) -> FxHashSet<String> {
-    let mut names = ReferencedNames::default();
-    names.visit_expression(value);
-    names.0.into_keys().collect()
-}
-
-/// The number of references to each name.
-#[derive(Default)]
-struct ReferencedNames(FxHashMap<String, usize>);
-
-impl<'a> Visit<'a> for ReferencedNames {
-    fn visit_identifier_reference(&mut self, id: &IdentifierReference<'a>) {
-        *self.0.entry(id.name.to_string()).or_default() += 1;
-    }
-}
-
-#[derive(Default)]
-struct BoundNames(FxHashSet<String>);
-
-impl<'a> Visit<'a> for BoundNames {
-    fn visit_binding_identifier(&mut self, id: &BindingIdentifier<'a>) {
-        self.0.insert(id.name.to_string());
-    }
-}
-
-/// The names that `statement` and the later statements change, with a write or
-/// a mutating call. The value that a caller took from `statement` does not count.
-fn changed_names_from(program: &Program<'_>, statement: usize) -> FxHashSet<String> {
-    let mut changes = ChangedNames::default();
-    for later in program.body.iter().skip(statement) {
-        changes.visit_statement(later);
-    }
-    changes.names
-}
-
-#[derive(Default)]
-struct ChangedNames {
-    names: FxHashSet<String>,
-    /// The names that an assignment gives a new value, and the names that lose
-    /// a key through `delete`.
-    reassigned: FxHashSet<String>,
-    /// The keys of `exports` and `module.exports` that a write changes.
-    export_keys: FxHashSet<String>,
-    /// Whether a write or a mutating call changes another key of the exports.
-    has_unknown_export_key: bool,
-    is_delete: bool,
-    write_depth: usize,
-}
-
-impl<'a> Visit<'a> for ChangedNames {
-    fn visit_identifier_reference(&mut self, id: &IdentifierReference<'a>) {
-        if self.is_delete {
-            self.reassigned.insert(id.name.to_string());
-        }
-        if self.write_depth > 0 {
-            self.names.insert(id.name.to_string());
-        }
-    }
-
-    fn visit_static_member_expression(&mut self, member: &StaticMemberExpression<'a>) {
-        if self.write_depth > 0 && is_exports(&member.object) {
-            self.export_keys.insert(member.property.name.to_string());
-        }
-        walk::walk_static_member_expression(self, member);
-    }
-
-    fn visit_computed_member_expression(&mut self, member: &ComputedMemberExpression<'a>) {
-        self.has_unknown_export_key |= self.write_depth > 0 && is_exports(&member.object);
-        walk::walk_computed_member_expression(self, member);
-    }
-
-    fn visit_assignment_target(&mut self, target: &AssignmentTarget<'a>) {
-        if let AssignmentTarget::AssignmentTargetIdentifier(id) = target {
-            self.reassigned.insert(id.name.to_string());
-        }
-        self.write_depth += 1;
-        walk::walk_assignment_target(self, target);
-        self.write_depth -= 1;
-    }
-
-    fn visit_update_expression(&mut self, expression: &UpdateExpression<'a>) {
-        self.write_depth += 1;
-        walk::walk_update_expression(self, expression);
-        self.write_depth -= 1;
-    }
-
-    fn visit_unary_expression(&mut self, expression: &UnaryExpression<'a>) {
-        let writes = usize::from(expression.operator == UnaryOperator::Delete);
-        self.write_depth += writes;
-        let was_delete = std::mem::replace(&mut self.is_delete, writes > 0);
-        walk::walk_unary_expression(self, expression);
-        self.is_delete = was_delete;
-        self.write_depth -= writes;
-    }
-
-    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
-        if let Some(name) = mutated_receiver(call) {
-            self.has_unknown_export_key |= matches!(name, "exports" | "module");
-            self.names.insert(name.to_owned());
-        }
-        walk::walk_call_expression(self, call);
-    }
-}
-
-/// Whether `target` is `exports`, `module.exports` or one key of them.
-fn is_exports_target(target: &AssignmentTarget<'_>) -> bool {
-    match target {
-        AssignmentTarget::AssignmentTargetIdentifier(id) => id.name == "exports",
-        AssignmentTarget::StaticMemberExpression(member) => {
-            is_module_exports_target(target) || is_exports(&member.object)
-        }
-        _ => false,
-    }
-}
-
-fn is_exports(value: &Expression<'_>) -> bool {
-    match value.get_inner_expression() {
-        Expression::Identifier(id) => id.name == "exports",
-        Expression::StaticMemberExpression(member) => {
-            member.property.name == "exports"
-                && matches!(&member.object, Expression::Identifier(id) if id.name == "module")
-        }
-        _ => false,
-    }
-}
-
-/// The value of one key of an argument.
-enum KeyValue<'e, 'a> {
-    Value(&'e Expression<'a>),
-    /// The object does not have the key.
-    Absent,
-    /// The file does not show the value.
-    Unknown,
-}
-
-/// Reads the keys of an object through the constants of the program.
-struct KeyReader<'e, 'a> {
-    program: &'e Program<'a>,
-    declarations: Rc<Declarations>,
-    stable_names: Rc<FxHashSet<String>>,
-    /// The number of properties read so far, with [`MAX_KEY_STEPS`] as limit.
-    steps: Cell<usize>,
-}
-
-impl<'e, 'a> KeyReader<'e, 'a> {
-    /// The value of `key` in `value`, also through the spreads of the object.
-    fn value(&self, value: &'e Expression<'a>, key: &str, hops: u8) -> KeyValue<'e, 'a> {
-        let Some(hops) = hops.checked_sub(1) else {
-            return KeyValue::Unknown;
-        };
-        let object = match value.get_inner_expression() {
-            Expression::ObjectExpression(object) => object,
-            Expression::Identifier(id) if self.stable_names.contains(id.name.as_str()) => {
-                return match self.declarations.init(self.program, &id.name) {
-                    Some(init) => self.value(init, key, hops),
-                    None => KeyValue::Unknown,
-                };
-            }
-            _ => return KeyValue::Unknown,
-        };
-        for property in object.properties.iter().rev() {
-            self.steps.set(self.steps.get() + 1);
-            if self.steps.get() > MAX_KEY_STEPS {
-                return KeyValue::Unknown;
-            }
-            if let ObjectPropertyKind::SpreadProperty(spread) = property {
-                match self.value(&spread.argument, key, hops) {
-                    KeyValue::Absent => continue,
-                    found => return found,
-                }
-            }
-            match (property_name(property), property) {
-                (Some(name), _) if name != key => {}
-                (Some(_), ObjectPropertyKind::ObjectProperty(property)) => {
-                    return KeyValue::Value(&property.value);
-                }
-                _ => return KeyValue::Unknown,
-            }
-        }
-        KeyValue::Absent
-    }
-}
-
-/// The static key of a property, or `None` for a spread and a computed key.
-fn property_name(property: &ObjectPropertyKind<'_>) -> Option<String> {
-    match property {
-        ObjectPropertyKind::ObjectProperty(property) => static_property_name(&property.key),
-        ObjectPropertyKind::MethodProperty(property) => static_property_name(&property.key),
-        ObjectPropertyKind::SpreadProperty(_) => None,
-    }
-}
-
-/// Whether the readers can see each key of `object`. A getter gives a value
-/// that they do not read, and a computed key can replace each other key.
-fn has_known_keys(object: &ObjectExpression<'_>) -> bool {
-    object.properties.iter().all(|property| match property {
-        ObjectPropertyKind::SpreadProperty(_) => true,
-        ObjectPropertyKind::ObjectProperty(property) => {
-            static_property_name(&property.key).is_some()
-        }
-        ObjectPropertyKind::MethodProperty(property) => {
-            property.kind == ObjectMethodKind::Method
-                && static_property_name(&property.key).is_some()
-        }
-    })
-}
-
-/// Remove each property that a later property with the same key replaces.
-fn keep_last_keys(object: &mut ObjectExpression<'_>) {
-    let mut later_keys = FxHashSet::default();
-    let mut keep: Vec<bool> = object
-        .properties
-        .iter()
-        .rev()
-        .map(|property| property_name(property).is_none_or(|name| later_keys.insert(name)))
-        .collect();
-    object.properties.retain(|_| keep.pop().unwrap_or(true));
-}
-
-/// The static name of a key. `__proto__` is no key, because it sets the
-/// prototype, which can have each other key.
-fn static_property_name(key: &PropertyKey<'_>) -> Option<String> {
-    let name = key.static_name()?;
-    name.as_str()
-        .filter(|name| *name != "__proto__")
-        .map(str::to_owned)
-}
-
-/// Puts a copy of the argument in the place of each parameter name, and a copy
-/// of the value of `argument.key` in the place of `parameter.key`. The copies
-/// take their number of nodes from `budget`.
-struct ArgumentBinder<'e, 'a> {
-    allocator: &'a Allocator,
-    keys: KeyReader<'e, 'a>,
-    values: FxHashMap<String, &'e Expression<'a>>,
-    /// The parameters with a value that is not known.
-    unknown: FxHashSet<String>,
-    /// Whether each use of an argument has its value, in a place that a reader
-    /// can read.
-    resolved: bool,
-    /// The objects that the call passes.
-    arguments: Vec<&'e Expression<'a>>,
-    /// The key of the outer object that has the current value.
-    outer_key: Option<String>,
-    /// Whether an expression such as `[o.entry].flat()` hides the current value.
-    is_hidden: bool,
-    budget: &'e mut usize,
-}
-
-impl<'e, 'a> ArgumentBinder<'e, 'a> {
-    /// Bind the parameter to its argument, or to its default value.
-    fn bind_parameter(
-        &mut self,
-        param: &'e FormalParameter<'a>,
-        index: usize,
-        parameters: &FxHashSet<String>,
-    ) {
-        let argument = self.arguments.get(index).copied();
-        let default = param.initializer.as_deref();
-        let value = match (argument, default) {
-            (Some(argument), Some(_)) if is_undefined(argument) => None,
-            (Some(argument), _) => Some(argument),
-            // JavaScript gives `undefined`, and a pattern then throws.
-            (None, None) => return,
-            (None, Some(default)) => Some(default).filter(|value| reads_no_name(value, parameters)),
-        };
-        if let Some(value) = value {
-            self.bind(&param.pattern, value, parameters);
-        } else {
-            let mut names = BoundNames::default();
-            names.visit_binding_pattern(&param.pattern);
-            self.unknown.extend(names.0);
-        }
-    }
-
-    fn bind(
-        &mut self,
-        pattern: &'e BindingPattern<'a>,
-        argument: &'e Expression<'a>,
-        parameters: &FxHashSet<String>,
-    ) {
-        let pattern = match pattern {
-            BindingPattern::BindingIdentifier(id) => {
-                self.values.insert(id.name.to_string(), argument);
-                return;
-            }
-            BindingPattern::ObjectPattern(pattern) if pattern.rest.is_none() => pattern,
-            _ => {
-                self.resolved = false;
-                return;
-            }
-        };
-        for property in &pattern.properties {
-            let (local, default) = match &property.value {
-                BindingPattern::AssignmentPattern(value) => (&value.left, Some(&value.right)),
-                value => (value, None),
-            };
-            let value = match static_property_name(&property.key) {
-                Some(key) => self.keys.value(argument, &key, MAX_NAME_HOPS),
-                None => KeyValue::Unknown,
-            };
-            let value = match value {
-                KeyValue::Value(value) if !is_undefined(value) => Some(value),
-                // A default can read another parameter.
-                KeyValue::Absent
-                    if default.is_none_or(|default| reads_no_name(default, parameters)) =>
-                {
-                    default
-                }
-                _ => {
-                    self.resolved = false;
-                    continue;
-                }
-            };
-            match (local, value) {
-                (BindingPattern::BindingIdentifier(id), Some(value)) => {
-                    self.values.insert(id.name.to_string(), value);
-                }
-                (BindingPattern::BindingIdentifier(_), None) => {}
-                _ => self.resolved = false,
-            }
-        }
-    }
-
-    /// What `value` reads from an argument, or `None` when it reads no argument.
-    fn argument_value(&self, value: &Expression<'a>) -> Option<KeyValue<'e, 'a>> {
-        match value.get_inner_expression() {
-            Expression::Identifier(id) => {
-                let name = id.name.as_str();
-                if self.unknown.contains(name) {
-                    return Some(KeyValue::Unknown);
-                }
-                self.values.get(name).copied().map(KeyValue::Value)
-            }
-            Expression::StaticMemberExpression(member) => {
-                self.key_of(&member.object, Some(member.property.name.as_str()))
-            }
-            Expression::ComputedMemberExpression(member) => self.computed_key(member),
-            Expression::ChainExpression(chain) => match &chain.expression {
-                ChainElement::StaticMemberExpression(member) => {
-                    self.key_of(&member.object, Some(member.property.name.as_str()))
-                }
-                ChainElement::ComputedMemberExpression(member) => self.computed_key(member),
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-
-    /// Whether the readers lose a value that they find in the argument itself.
-    /// The function hides the value, and the argument has it at the same key.
-    fn loses_value(&self) -> bool {
-        self.is_hidden
-            && self.outer_key.as_ref().is_none_or(|key| {
-                self.arguments.iter().any(|argument| {
-                    !matches!(
-                        self.keys.value(argument, key, MAX_NAME_HOPS),
-                        KeyValue::Absent
-                    )
-                })
-            })
-    }
-
-    fn computed_key(&self, member: &ComputedMemberExpression<'a>) -> Option<KeyValue<'e, 'a>> {
-        let key = match member.expression.get_inner_expression() {
-            Expression::StringLiteral(key) => key.value.as_str(),
-            _ => None,
-        };
-        self.key_of(&member.object, key)
-    }
-
-    fn key_of(&self, object: &Expression<'a>, key: Option<&str>) -> Option<KeyValue<'e, 'a>> {
-        Some(match (self.argument_value(object)?, key) {
-            (KeyValue::Value(object), Some(key)) => self.keys.value(object, key, MAX_NAME_HOPS),
-            _ => KeyValue::Unknown,
-        })
-    }
-}
-
-fn reads_no_name(value: &Expression<'_>, names: &FxHashSet<String>) -> bool {
-    referenced_names(value).is_disjoint(names)
-}
-
-fn is_undefined(value: &Expression<'_>) -> bool {
-    matches!(value.get_inner_expression(), Expression::Identifier(id) if id.name == "undefined")
-}
-
-impl<'a> VisitMut<'a> for ArgumentBinder<'_, 'a> {
-    fn visit_expression(&mut self, value: &mut Expression<'a>) {
-        let argument = match self.argument_value(value) {
-            Some(KeyValue::Value(argument)) => argument,
-            found => {
-                let is_unknown = matches!(found, Some(KeyValue::Unknown))
-                    || matches!(value, Expression::Identifier(id) if id.name == "arguments");
-                self.resolved &= !is_unknown;
-                let was_hidden = self.is_hidden;
-                self.is_hidden |= hides_values(value);
-                walk_mut::walk_expression(self, value);
-                self.is_hidden = was_hidden;
-                fold_choice(self.allocator, value);
-                return;
-            }
-        };
-        self.resolved &= !self.loses_value();
-        if charge(self.budget, argument).is_some() {
-            *value = argument.clone_in(self.allocator);
-        } else {
-            self.resolved = false;
-        }
-    }
-
-    fn visit_object_expression(&mut self, object: &mut ObjectExpression<'a>) {
-        let has_argument = object.properties.iter().any(|property| {
-            matches!(property, ObjectPropertyKind::SpreadProperty(spread)
-                if matches!(&spread.argument, Expression::Identifier(id)
-                    if self.values.contains_key(id.name.as_str())))
-        });
-        walk_mut::walk_object_expression(self, object);
-        if has_argument {
-            splice_literal_spreads(self.allocator, object);
-        }
-    }
-
-    fn visit_object_property(&mut self, property: &mut ObjectProperty<'a>) {
-        let is_outer = self.outer_key.is_none();
-        if is_outer {
-            self.outer_key = static_property_name(&property.key);
-        }
-        walk_mut::walk_object_property(self, property);
-        if is_outer {
-            self.outer_key = None;
-        }
-        property.shorthand &= matches!(property.value, Expression::Identifier(_));
-    }
-}
-
-/// Whether no reader finds a value inside `value`. A condition does not give
-/// its operands as a value, so it hides nothing.
-fn hides_values(value: &Expression<'_>) -> bool {
-    match value.get_inner_expression() {
-        Expression::ObjectExpression(_)
-        | Expression::ArrayExpression(_)
-        | Expression::ArrowFunctionExpression(_)
-        | Expression::FunctionExpression(_)
-        | Expression::ConditionalExpression(_)
-        | Expression::LogicalExpression(_)
-        | Expression::UnaryExpression(_) => false,
-        Expression::BinaryExpression(binary) => !binary.operator.is_equality(),
-        value => !is_object_assign_call(value),
-    }
-}
-
-/// Reduce `'./a' || './b'` and `'./a' ? './a' : './b'` to the operand that
-/// JavaScript selects.
-fn fold_choice<'a>(allocator: &'a Allocator, value: &mut Expression<'a>) {
-    let operand = match value {
-        Expression::LogicalExpression(logical) => {
-            let Some(condition) = Condition::of(&logical.left) else {
-                return;
-            };
-            let takes_left = match logical.operator {
-                LogicalOperator::Or => condition == Condition::Truthy,
-                LogicalOperator::And => condition != Condition::Truthy,
-                LogicalOperator::Coalesce => condition != Condition::Nullish,
-            };
-            if takes_left {
-                &mut logical.left
-            } else {
-                &mut logical.right
-            }
-        }
-        Expression::ConditionalExpression(conditional) => match Condition::of(&conditional.test) {
-            Some(Condition::Truthy) => &mut conditional.consequent,
-            Some(_) => &mut conditional.alternate,
-            None => return,
-        },
-        _ => return,
-    };
-    *value = operand.take_in(&allocator);
-}
-
-/// What a literal is as a condition.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Condition {
-    Truthy,
-    Falsy,
-    Nullish,
-}
-
-impl Condition {
-    fn of(value: &Expression<'_>) -> Option<Self> {
-        let is_truthy = match value.get_inner_expression() {
-            Expression::ObjectExpression(_) | Expression::ArrayExpression(_) => true,
-            Expression::StringLiteral(text) => !text.value.is_empty(),
-            Expression::BooleanLiteral(flag) => flag.value,
-            Expression::NullLiteral(_) => return Some(Self::Nullish),
-            _ => return None,
-        };
-        Some(if is_truthy { Self::Truthy } else { Self::Falsy })
     }
 }
 

@@ -157,6 +157,23 @@ fn an_exported_call_reads_its_arguments_where_the_function_uses_them() {
             "const make = ({ entry }, main = entry) => ({ entry: main }); module.exports = make({ entry: './a' });",
             &["./a"],
         ),
+        // The argument can be `undefined`, and then the default counts.
+        (
+            "const make = ({ entry, main = entry }) => ({ entry: main });
+             module.exports = make({ entry: './a', main: process.env.ENTRY });",
+            &["./a"],
+        ),
+        (
+            "const make = ({ entry, other }, last) => ({ entry: last ?? other ?? entry });
+             module.exports = make({ entry: './a' });",
+            &["./a"],
+        ),
+        // The value of `||` is not known.
+        (
+            "const make = ({ entry }, main = process.env.ENTRY) => ({ entry: main || entry });
+             module.exports = make({ entry: './a' });",
+            &["./a"],
+        ),
         // The default of an omitted parameter.
         (
             "const make = (o, entry = './a') => ({ ...o, entry }); module.exports = make({ entry: './b' });",
@@ -260,7 +277,7 @@ fn object_assign_gives_the_merged_config() {
             &["./b"],
         ),
         (
-            "const base = { entry: './a' }; const make = () => Object.assign(base, { entry: './b' });
+            "const base = { entry: './a' }; const make = () => Object.assign({}, base, { entry: './b' });
              module.exports = make();",
             &["./b"],
         ),
@@ -284,6 +301,11 @@ fn a_change_inside_the_exported_value_keeps_the_call() {
         format!("module.exports = {list};"),
         format!("const c = {list}; module.exports = c;"),
         format!("const c = []; c.push(...{list}); module.exports = c;"),
+        "const c = Object.assign(o, { entry: './b' }); module.exports = [c, make(o)];".to_string(),
+        "const c = Object.assign(o, { entry: './b' }); module.exports = [c, { ...o }];".to_string(),
+        "const p = o; module.exports = [Object.assign(p, { entry: './b' }), make(o)];".to_string(),
+        "function change(c) { c.entry = './b'; return c; } module.exports = [change(o), make(o)];"
+            .to_string(),
     ] {
         let found = entries(&format!("{make} {export}"));
         assert!(
@@ -343,6 +365,7 @@ fn a_changed_object_global_gives_no_merged_config() {
     for change in [
         "const Object = { assign: other };",
         "Object.assign = other;",
+        "globalThis.Object.assign = other;",
     ] {
         assert_eq!(entries(&format!("{change} {config}")), [None], "{change}");
     }
