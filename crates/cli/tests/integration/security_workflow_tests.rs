@@ -894,6 +894,50 @@ export const config = settings;"#,
 }
 
 #[test]
+fn client_leak_defaults_keep_sensitive_imports_after_ordinary_reads() {
+    let dir = tempfile::tempdir().expect("project");
+    let root = dir.path();
+    write_line_move_project(
+        root,
+        r#""use client";
+import { port } from "./config.js";
+import { db } from "./db.js";
+export const config = [port, db];"#,
+    );
+    std::fs::write(
+        root.join("src/config.js"),
+        "export const port = process.env.PORT;",
+    )
+    .expect("config");
+    std::fs::write(
+        root.join("src/db.js"),
+        "export const db = process.env.DATABASE_URL;",
+    )
+    .expect("database");
+    std::fs::write(
+        root.join("src/other.js"),
+        r#""use client";
+import { db } from "./db.js";
+export const config = [process.env.PORT, db];"#,
+    )
+    .expect("other client");
+
+    let findings = scan_security(root, &[], 0);
+    assert_eq!(findings.len(), 2);
+    for finding in &findings {
+        assert_eq!(
+            finding["details"]["trace"][1]["secret_reads"][0]["name"],
+            "process.env.DATABASE_URL"
+        );
+    }
+    assert_eq!(scan_security(root, &["--candidates"], 0), findings);
+    assert_eq!(
+        scan_security(root, &["--only-rules", "client-server-leak"], 0),
+        findings
+    );
+}
+
+#[test]
 fn security_reports_omitted_matches_when_no_candidates_remain() {
     let dir = tempfile::tempdir().expect("project");
     let root = dir.path();
