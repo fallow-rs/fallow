@@ -185,26 +185,38 @@ pub fn output_source_dirs<'a>(
         .ancestors()
         .find(|dir| is_output(dir))
         .and_then(|dir| {
-            let root = if dir.file_name().is_some_and(is_format)
-                && let Some(parent) = dir.parent().filter(|parent| is_output(parent))
+            let mut root = dir;
+            while root.file_name().is_some_and(is_format)
+                && let Some(parent) = root.parent().filter(|parent| is_output(parent))
             {
-                parent
-            } else {
-                dir
-            };
+                root = parent;
+            }
             let suffix = directory.strip_prefix(root).ok()?;
-            Some((root, suffix))
+            // An absolute import can name a package such as `packages/build`
+            // that publishes its files directly under `esm`.
+            let package_source = if directory.is_absolute() && root != dir {
+                Some(
+                    dir.with_file_name("src")
+                        .join(directory.strip_prefix(dir).ok()?),
+                )
+            } else {
+                None
+            };
+            Some((root, suffix, package_source))
         });
-    output.into_iter().flat_map(move |(root, suffix)| {
-        let mut parts = suffix.components();
-        let flat = parts
-            .next()
-            .filter(|part| is_format(part.as_os_str()))
-            .map(|_| parts.as_path());
-        std::iter::once(suffix)
-            .chain(flat)
-            .map(move |path| root.with_file_name("src").join(path))
-    })
+    output
+        .into_iter()
+        .flat_map(move |(root, suffix, package_source)| {
+            let mut parts = suffix.components();
+            let flat = parts
+                .next()
+                .filter(|part| is_format(part.as_os_str()))
+                .map(|_| parts.as_path());
+            std::iter::once(suffix)
+                .chain(flat)
+                .map(move |path| root.with_file_name("src").join(path))
+                .chain(package_source)
+        })
 }
 
 /// Map an output entry to a source file with the same stem.
@@ -289,6 +301,7 @@ mod tests {
         write(&root.join("ui/src/esm/feature.ts"));
         for (entry, expected) in [
             ("./ui/dist/esm/feature.js", "ui/src/esm/feature.ts"),
+            ("./ui/dist/cjs/esm/feature.cjs", "ui/src/esm/feature.ts"),
             ("./ui/build/cjs/feature.d.cts", "ui/src/feature.ts"),
             ("./ui/dist/commonjs/feature.js", "ui/src/feature.ts"),
             (

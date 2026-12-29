@@ -88,6 +88,8 @@ fn nested_output_formats_keep_only_the_matching_source_entries() {
             "./foo":"./dist/cjs/foo.cjs",
             "./bar":"./build/esm/bar.mjs",
             "./tools/*":"./build/cjs/tools/*.js",
+            "./commands/*":"./lib/esm/commands/*.js",
+            "./adapters/*":"./dist/cjs/esm/adapters/*.cjs",
             "./view/*":"./dist/esm/view/*.js"
         }}"#,
     )
@@ -97,6 +99,8 @@ fn nested_output_formats_keep_only_the_matching_source_entries() {
         "src/foo.ts",
         "src/bar/index.ts",
         "src/tools/one.ts",
+        "src/commands/run.ts",
+        "src/esm/adapters/client.ts",
         "src/esm/view/card.ts",
         "src/view/card.ts",
         "src/internal.ts",
@@ -147,6 +151,21 @@ fn svelte_package_wildcards_use_only_the_library_tree() {
                 "exports":{"./*":"./dist/*.svelte"}}"#,
         ),
         ("packages/chart/src/Plot.svelte", "<div/>"),
+        ("packages/chart/src/lib/Chart.svelte", "<div/>"),
+        (
+            "packages/dual/package.json",
+            r#"{"name":"dual","exports":{".":{"svelte":"./dist/esm/index.js"},
+                "./adapters/*":"./dist/esm/adapters/*.js"}}"#,
+        ),
+        ("packages/dual/src/index.ts", "export const entry = 1;"),
+        (
+            "packages/dual/src/adapters/client.ts",
+            "export const client = 1;",
+        ),
+        (
+            "packages/dual/src/lib/private.ts",
+            "export const hidden = 1;",
+        ),
         (
             "packages/plain/package.json",
             r#"{"name":"plain","exports":{"./icons/*":"./dist/icons/*"}}"#,
@@ -170,6 +189,7 @@ fn svelte_package_wildcards_use_only_the_library_tree() {
     assert_eq!(
         unused,
         [
+            "packages/dual/src/lib/private.ts",
             "packages/plain/src/lib/icons/private.ts",
             "packages/ui/src/Demo.svelte",
             "packages/ui/src/icons/demo.ts",

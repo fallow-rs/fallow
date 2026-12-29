@@ -4,7 +4,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::template_usage::TemplateUsage;
 
-use super::scanners::{scan_bracket_section, scan_curly_section, scan_html_tag};
+use super::scanners::{each_key_start, scan_bracket_section, scan_curly_section, scan_html_tag};
 use super::scope_stack::ScopeStack;
 use super::shared::{
     HTML_COMMENT_RE, ParsedAttr, extract_pattern_binding_names, merge_component_tag_usage,
@@ -485,10 +485,9 @@ fn split_each_key(bindings: &str) -> (&str, Option<&str>) {
         _ => None,
     }
     .map_or(0, |(_, end)| end);
-    let Some(offset) = body[start..].find('(') else {
+    let Some(key) = each_key_start(body, start) else {
         return (bindings, None);
     };
-    let key = start + offset;
     (body[..key].trim_end(), Some(body[key + 1..].trim()))
 }
 
@@ -1034,6 +1033,16 @@ mod tests {
             &imported(&["DEFAULT_NAME", "getId", "name", "data", "id", "i"]),
         );
         assert_eq!(usage.used_bindings, imported(&["DEFAULT_NAME", "getId"]));
+    }
+
+    #[test]
+    fn each_comments_keep_keys_separate_from_defaults() {
+        let usage = collect_template_usage(
+            "{#each items as { label = fallback } /* (note) */ (label)}{label}{/each}\
+             {#each items as { [KEY]: value }}{value}{/each}",
+            &imported(&["label", "fallback", "KEY", "value"]),
+        );
+        assert_eq!(usage.used_bindings, imported(&["fallback", "KEY"]));
     }
 
     #[test]

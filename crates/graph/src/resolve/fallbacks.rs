@@ -1134,6 +1134,17 @@ mod tests {
             Some(FileId(0)),
             "should resolve dist/ within project, not match parent 'build' dir"
         );
+        path_to_id.insert(
+            Path::new("/project/packages/build/src/feature.ts"),
+            FileId(1),
+        );
+        assert_eq!(
+            try_source_fallback(
+                Path::new("/project/packages/build/esm/feature.js"),
+                &path_to_id
+            ),
+            Some(FileId(1))
+        );
     }
 
     #[test]

@@ -23,6 +23,25 @@ pub(super) fn scan_bracket_section(source: &str, start: usize) -> Option<(&str, 
     scan_delimited_section(source, start, DelimitedSectionSpec::single(b'[', b']'))
 }
 
+/// Find the key after an each pattern. Comments may contain parentheses.
+pub(super) fn each_key_start(source: &str, mut index: usize) -> Option<usize> {
+    let bytes = source.as_bytes();
+    let mut state = DelimitedScanState::default();
+    while let Some(&byte) = bytes.get(index) {
+        if let Some(next) = state
+            .consume_context(bytes, index, byte)
+            .or_else(|| state.start_comment(bytes, index, byte))
+        {
+            index = next;
+        } else if byte == b'(' {
+            return Some(index);
+        } else {
+            index += 1;
+        }
+    }
+    None
+}
+
 /// Scan a parenthesized section `(...)` starting at the `(` at `start`, returning
 /// the inner text and the index just past the closing `)`. Quote- and
 /// nesting-aware, so a `)` inside a string or a nested `(...)` does not close

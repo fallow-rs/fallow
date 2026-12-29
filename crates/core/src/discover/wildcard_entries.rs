@@ -108,11 +108,8 @@ pub(super) fn expand_wildcard_entries(
         push(pattern, Capture::Any, entries);
     }
     let has_direct_match = entries.len() > before;
-    // A package can use `svelte-package --input src` without a library directory.
-    let svelte = field == PackageEntryField::Exports
-        && pkg.is_svelte_package()
-        && super::project_read::is_probed_dir(&base.join("src/lib"));
-    for candidate in wildcard_source_patterns(pattern, has_direct_match, svelte) {
+    let svelte_root = svelte_export_root(base, pkg, field);
+    for candidate in wildcard_source_patterns(pattern, has_direct_match, svelte_root) {
         let start = entries.len();
         for variant in source_extension_patterns(candidate) {
             push(&variant, Capture::Any, entries);
@@ -129,6 +126,47 @@ pub(super) fn expand_wildcard_entries(
         };
         push(pattern, capture, entries);
     }
+}
+
+fn svelte_export_root(
+    base: &Path,
+    pkg: &PackageJson,
+    field: PackageEntryField,
+) -> Option<&'static str> {
+    if field != PackageEntryField::Exports || !pkg.is_svelte_package() {
+        return None;
+    }
+    // A package can keep helpers under `src/lib` and still publish all of `src`.
+    let from_src = pkg
+        .scripts
+        .iter()
+        .flat_map(|scripts| scripts.values())
+        .filter(|script| script.contains("svelte-package"))
+        .flat_map(|script| crate::scripts::split_shell_operators(script))
+        .any(|command| {
+            let mut words = command
+                .split_whitespace()
+                .skip_while(|word| *word != "svelte-package")
+                .skip(1);
+            while let Some(word) = words.next() {
+                let input = match word {
+                    "--input" | "-i" => words.next(),
+                    _ => word.strip_prefix("--input="),
+                };
+                if let Some(path) = input {
+                    return Path::new(path.trim_matches(['\'', '"']).trim_start_matches("./"))
+                        == Path::new("src");
+                }
+            }
+            false
+        });
+    Some(
+        if from_src || !super::project_read::is_probed_dir(&base.join("src/lib")) {
+            "src"
+        } else {
+            "src/lib"
+        },
+    )
 }
 
 /// Whether `pattern` has its first `*` at the package root and ends in a
@@ -155,7 +193,11 @@ const WILDCARD_SOURCE_EXTENSIONS: &[&str] = &["ts", "tsx", "mts", "cts", "js", "
 
 /// Map only the directories before the first wildcard. A capture can span
 /// multiple directories and each occurrence must match the same substring.
-fn wildcard_source_patterns(pattern: &str, has_direct_match: bool, svelte: bool) -> Vec<String> {
+fn wildcard_source_patterns(
+    pattern: &str,
+    has_direct_match: bool,
+    svelte_root: Option<&str>,
+) -> Vec<String> {
     let relative = pattern.trim_start_matches("./");
     let Some((literal, _)) = relative.split_once('*') else {
         return Vec::new();
@@ -167,19 +209,6 @@ fn wildcard_source_patterns(pattern: &str, has_direct_match: bool, svelte: bool)
             vec![format!("./src/{relative}")]
         };
     };
-    // svelte-package copies the library tree into one output directory.
-    // A subdirectory such as `build` is part of the component path.
-    if svelte
-        && let Some((root, suffix)) = relative.split_once('/')
-        && OUTPUT_DIRS.contains(&root)
-    {
-        let suffix = suffix
-            .strip_suffix(".d.ts")
-            .filter(|name| name.ends_with(".svelte"))
-            .unwrap_or(suffix);
-        return vec![format!("./src/lib/{suffix}")];
-    }
-
     let tail = &relative[dir.len() + 1..];
     let dir = Path::new(dir);
     let patterns = |dirs: &[&str]| {
@@ -192,12 +221,29 @@ fn wildcard_source_patterns(pattern: &str, has_direct_match: bool, svelte: bool)
             })
             .collect::<Vec<_>>()
     };
-    let sources = patterns(OUTPUT_DIRS);
-    if sources.is_empty() && !has_direct_match {
-        patterns(MISSING_ONLY_OUTPUT_DIRS)
-    } else {
-        sources
+    let mut sources = patterns(OUTPUT_DIRS);
+    // svelte-package copies the library tree into one output directory.
+    // A subdirectory such as `build` is part of the component path.
+    if let Some(input) = svelte_root
+        && let Some((root, suffix)) = relative.split_once('/')
+        && OUTPUT_DIRS.contains(&root)
+    {
+        let suffix = suffix
+            .strip_suffix(".d.ts")
+            .filter(|name| name.ends_with(".svelte"))
+            .unwrap_or(suffix);
+        let library = format!("./{input}/{suffix}");
+        // A Svelte condition can also point to a separate ESM or CommonJS build.
+        if sources.len() > 1 {
+            sources.insert(0, library);
+            return sources;
+        }
+        return vec![library];
     }
+    if !has_direct_match {
+        sources.extend(patterns(MISSING_ONLY_OUTPUT_DIRS));
+    }
+    sources
 }
 
 /// A JavaScript build can change a source extension or emit a declaration.
@@ -546,7 +592,7 @@ mod tests {
     }
 
     fn source_patterns(pattern: &str, has_direct_match: bool) -> Vec<String> {
-        wildcard_source_patterns(pattern, has_direct_match, false)
+        wildcard_source_patterns(pattern, has_direct_match, None)
             .into_iter()
             .flat_map(source_extension_patterns)
             .collect()
@@ -574,7 +620,10 @@ mod tests {
             ("./dist/*", "./src/lib/*"),
             ("./dist/build/*.svelte.d.ts", "./src/lib/build/*.svelte"),
         ] {
-            assert_eq!(wildcard_source_patterns(target, false, true), [expected]);
+            assert_eq!(
+                wildcard_source_patterns(target, false, Some("src/lib")),
+                [expected]
+            );
         }
     }
 
