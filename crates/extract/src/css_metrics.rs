@@ -81,7 +81,48 @@ const SPECIFICITY_COMPONENT_MASK: u32 = 0x3FF;
 /// `:global()` selectors are understood.
 #[must_use]
 pub fn compute_css_analytics(source: &str) -> Option<CssAnalytics> {
-    crate::parse_style_bounded(source, || css_analytics_unbounded(source)).flatten()
+    crate::parse_style_bounded(source, || {
+        // Lightning CSS only parses lowercase var() as a variable. Keep its
+        // normal path for fallbacks, and avoid copying ordinary stylesheets.
+        if !crate::css::var_calls(source).any(|name| name != b"var") {
+            return css_analytics_unbounded(source);
+        }
+        let mut input = cssparser::ParserInput::new(source);
+        let mut normalized = source.to_owned();
+        normalize_var_calls(&mut cssparser::Parser::new(&mut input), &mut normalized).ok()?;
+        css_analytics_unbounded(&normalized)
+    })
+    .flatten()
+}
+
+// Walk tokens inside the existing stylesheet nesting guard. Only rewrite the
+// three ASCII bytes of a function token, preserving strings and source offsets.
+fn normalize_var_calls<'i>(
+    parser: &mut cssparser::Parser<'i, '_>,
+    source: &mut str,
+) -> Result<(), cssparser::ParseError<'i, ()>> {
+    use cssparser::Token as CssToken;
+    loop {
+        let start = parser.position().byte_index();
+        match parser.next_including_whitespace_and_comments() {
+            Ok(CssToken::Function(name)) => {
+                if name.eq_ignore_ascii_case("var")
+                    && let Some(raw) = source.get_mut(start..start + 3)
+                    && raw.eq_ignore_ascii_case("var")
+                {
+                    raw.make_ascii_lowercase();
+                }
+            }
+            Ok(
+                CssToken::CurlyBracketBlock
+                | CssToken::SquareBracketBlock
+                | CssToken::ParenthesisBlock,
+            ) => {}
+            Ok(_) => continue,
+            Err(_) => return Ok(()),
+        }
+        parser.parse_nested_block(|nested| normalize_var_calls(nested, source))?;
+    }
 }
 
 fn css_analytics_unbounded(source: &str) -> Option<CssAnalytics> {
@@ -1326,6 +1367,28 @@ mod tests {
             !a.referenced_custom_properties
                 .contains(&"--unused".to_string()),
             "--unused has no var() reference"
+        );
+    }
+
+    #[test]
+    fn mixed_case_var_preserves_the_property_name() {
+        let a = analytics(
+            r#":root { --Brand: red; --brand: blue; }
+            a { color: VAR( --Brand , red); width: calc(1px + vAr(--gap));
+                content: "Var(--string)"; --other: myVAR(--suffix); }"#,
+        );
+        assert_eq!(a.referenced_custom_properties, ["--Brand", "--gap"]);
+    }
+
+    #[test]
+    fn mixed_case_var_normalizes_nested_calls_only() {
+        let source = r#"a { --x: VAR(--A, VaR(--b)); content: "VAR(--text)"; --y: myVAR(--c); }"#;
+        let mut input = cssparser::ParserInput::new(source);
+        let mut normalized = source.to_owned();
+        normalize_var_calls(&mut cssparser::Parser::new(&mut input), &mut normalized).unwrap();
+        assert_eq!(
+            normalized,
+            r#"a { --x: var(--A, var(--b)); content: "VAR(--text)"; --y: myVAR(--c); }"#
         );
     }
 
