@@ -454,7 +454,7 @@ deny = ["fallow_types::extract", "fallow_types::results", "fallow_types::output_
 # overflow it. A new parser call, also in a listed file, needs a decision:
 # wrap it in `parse_bounded`, then raise `max`. An entry with `require` wraps
 # its own calls. The other entries parse inside the bounded parse of a whole
-# file. css_metrics.rs calls the CSS parser, which does not take source text.
+# file. css_metrics.rs parses CSS tokens inside parse_style_bounded.
 # An entry whose file has fewer calls than `max` fails, so the list stays exact.
 [[workspace.metadata.fallow.boundaries.sources]]
 rule = "parse-through-parse-bounded"
@@ -477,7 +477,7 @@ allow = [
     { path = "crates/engine/src/source_edits.rs", max = 1, require = ["parse_bounded("] },
     { path = "crates/extract/src/astro/mod.rs", max = 3 },
     { path = "crates/extract/src/css_in_js/object.rs", max = 1, require = ["parse_bounded("] },
-    { path = "crates/extract/src/css_metrics.rs", max = 1 },
+    { path = "crates/extract/src/css_metrics.rs", max = 2, require = ["parse_style_bounded("] },
     { path = "crates/extract/src/federation_runtime.rs", max = 1 },
     { path = "crates/extract/src/function_contracts.rs", max = 1, require = ["parse_bounded("] },
     { path = "crates/extract/src/html.rs", max = 1, require = ["parse_bounded("] },
