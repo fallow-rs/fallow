@@ -159,3 +159,58 @@ fn enum_member_suppression() {
         "Pending should still be reported as unused, found: {unused_enum_member_names:?}"
     );
 }
+
+#[test]
+fn next_line_suppression_removes_a_duplicate_export_location() {
+    let root = fixture_path("duplicate-export-suppression");
+    let config = create_config(root);
+    let results = crate::run(&config).expect("analysis should succeed");
+
+    let file_name =
+        |path: &std::path::Path| path.file_name().unwrap().to_string_lossy().into_owned();
+
+    let mut duplicates: Vec<(String, Vec<String>)> = results
+        .duplicate_exports
+        .iter()
+        .map(|d| {
+            let mut files: Vec<String> = d
+                .export
+                .locations
+                .iter()
+                .map(|location| file_name(&location.path))
+                .collect();
+            files.sort();
+            (d.export.export_name.clone(), files)
+        })
+        .collect();
+    duplicates.sort();
+    assert_eq!(
+        duplicates,
+        [
+            (
+                "format".to_owned(),
+                vec!["b.ts".to_owned(), "c.ts".to_owned()]
+            ),
+            (
+                "right".to_owned(),
+                vec!["a.ts".to_owned(), "b.ts".to_owned()]
+            ),
+        ]
+    );
+
+    let mut stale: Vec<(String, u32)> = results
+        .stale_suppressions
+        .iter()
+        .map(|s| (file_name(&s.path), s.line))
+        .collect();
+    stale.sort();
+    assert_eq!(
+        stale,
+        [
+            ("a.ts".to_owned(), 22),
+            ("a.ts".to_owned(), 26),
+            ("barrel.ts".to_owned(), 2),
+            ("c.ts".to_owned(), 6),
+        ]
+    );
+}
