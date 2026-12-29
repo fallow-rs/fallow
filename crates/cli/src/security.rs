@@ -228,9 +228,12 @@ pub fn run(opts: &SecurityOptions<'_>) -> ExitCode {
 
     if matches!(
         opts.output,
-        OutputFormat::GithubAnnotations | OutputFormat::GithubSummary
+        OutputFormat::GithubAnnotations
+            | OutputFormat::GithubSummary
+            | OutputFormat::PrCommentGithub
+            | OutputFormat::PrCommentGitlab
     ) {
-        if let Err(code) = print_security_github(opts, &output) {
+        if let Err(code) = print_security_github(opts, &output, exit_code) {
             return code;
         }
         return ExitCode::from(exit_code);
@@ -460,11 +463,13 @@ pub fn validate_security_output(output: OutputFormat) -> Result<(), ExitCode> {
             | OutputFormat::CodeClimate
             | OutputFormat::GithubAnnotations
             | OutputFormat::GithubSummary
+            | OutputFormat::PrCommentGithub
+            | OutputFormat::PrCommentGitlab
     ) {
         Ok(())
     } else {
         Err(emit_input_error(
-            "fallow security supports --format human, json, sarif, codeclimate, github-annotations, or github-summary only.",
+            "fallow security supports --format human, json, sarif, codeclimate, github-annotations, github-summary, pr-comment-github, or pr-comment-gitlab only.",
             output,
         ))
     }
@@ -521,8 +526,11 @@ fn render_security_output(
             serde_json::to_string_pretty(&fallow_output::codeclimate_findings_to_value(&rows))
                 .map_err(|error| error.to_string())
         }
-        OutputFormat::GithubAnnotations | OutputFormat::GithubSummary => {
-            unreachable!("GitHub formats are printed via print_security_github")
+        OutputFormat::GithubAnnotations
+        | OutputFormat::GithubSummary
+        | OutputFormat::PrCommentGithub
+        | OutputFormat::PrCommentGitlab => {
+            unreachable!("CI formats are printed via print_security_github")
         }
         _ if opts.flags.contains(SecurityFlags::SUMMARY) => Ok(render_human_summary(output)),
         _ => Ok(render_human(output)),
@@ -534,11 +542,12 @@ fn emit_json_error(message: &str, json_style: crate::json_style::JsonStyle) -> E
     crate::error::emit_input_error_with_style(message, OutputFormat::Json, json_style)
 }
 
-/// Print security candidates in a GitHub format from the JSON envelope.
+/// Print security candidates in a CI format from the JSON envelope.
 /// Use the shared replay printers so direct output matches `fallow report --from`.
 fn print_security_github(
     opts: &SecurityOptions<'_>,
     output: &SecurityOutput,
+    exit_code: u8,
 ) -> Result<(), ExitCode> {
     let envelope = fallow_output::serialize_security_json_output(
         output.clone(),
@@ -550,18 +559,47 @@ fn print_security_github(
             opts.json_style,
         )
     })?;
-    if matches!(opts.output, OutputFormat::GithubSummary) {
-        let _ = crate::report::github_summary::print_summary(
-            crate::report::github_annotations::EnvelopeKind::Security,
-            &envelope,
-            opts.root,
-        );
-    } else {
-        let _ = crate::report::github_annotations::print_annotations(
-            crate::report::github_annotations::EnvelopeKind::Security,
-            &envelope,
-            opts.root,
-        );
+    match opts.output {
+        OutputFormat::GithubSummary => {
+            let _ = crate::report::github_summary::print_summary(
+                crate::report::github_annotations::EnvelopeKind::Security,
+                &envelope,
+                opts.root,
+            );
+        }
+        OutputFormat::PrCommentGithub | OutputFormat::PrCommentGitlab => {
+            let provider = if matches!(opts.output, OutputFormat::PrCommentGithub) {
+                crate::report::ci::pr_comment::Provider::Github
+            } else {
+                crate::report::ci::pr_comment::Provider::Gitlab
+            };
+            let status_note = crate::cli_report::envelope_status_note(
+                crate::report::github_annotations::EnvelopeKind::Security,
+                &envelope,
+                None,
+            )
+            .ok()
+            .flatten();
+            let _ = crate::report::ci::pr_comment::print_security_pr_comment(
+                provider,
+                &envelope,
+                crate::report::ci::pr_comment::PrCommentStatus {
+                    message: status_note.as_deref(),
+                    gates: &crate::report::gate_outcome_text::gate_rows(&envelope),
+                    config_patterns: &output.workspace_diagnostics,
+                    audit_gate: None,
+                    evidence: crate::report::ci::pr_comment::RunEvidence::of_run(false, exit_code),
+                },
+                None,
+            );
+        }
+        _ => {
+            let _ = crate::report::github_annotations::print_annotations(
+                crate::report::github_annotations::EnvelopeKind::Security,
+                &envelope,
+                opts.root,
+            );
+        }
     }
     Ok(())
 }

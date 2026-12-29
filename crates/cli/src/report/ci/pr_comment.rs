@@ -19,8 +19,8 @@ use fallow_output::{
 };
 
 /// Workspace name, set once by `main()` when the binary is invoked with
-/// `--workspace <name>`. Read by `sticky_marker_id` to auto-suffix the
-/// sticky-comment marker per workspace, which keeps parallel per-workspace
+/// `--workspace <name>`. Read by `sticky_marker_id_for_command` to auto-suffix
+/// the sticky-comment marker per workspace, which keeps parallel per-workspace
 /// jobs from racing each other's sticky body on the same PR/MR.
 ///
 /// `OnceLock` gives us safe cross-function read-after-set without env-var
@@ -203,7 +203,7 @@ fn pr_comment_render_input<'a>(
         command,
         provider,
         findings,
-        marker_id: sticky_marker_id(),
+        marker_id: sticky_marker_id_for_command(command),
         max_comments: max_comments(),
         category_for_rule: &category_for_rule,
         docs_url_for_rule: &docs_url_for_rule,
@@ -380,28 +380,33 @@ fn pr_comment_layout_from_env() -> PrCommentLayout {
 ///
 /// 1. `FALLOW_COMMENT_ID` set by the user explicitly: use as-is.
 /// 2. `WORKSPACE_MARKER` populated by `main()` from `--workspace <name>`:
-///    suffix the default to avoid colliding with a sibling per-workspace
-///    job's sticky on the same PR/MR.
-/// 3. Plain `fallow-results`.
+///    suffix the command default to avoid colliding with a sibling per-workspace
+///    job's sticky on the same PR/MR. Without a per-workspace suffix every
+///    parallel workspace job edits the same marker and races on every CI re-run.
+/// 3. Command default: `fallow-security` for `security`, else `fallow-results`.
 ///
-/// The collision case (2) is the common monorepo shape: parallel jobs each
-/// run fallow scoped to one workspace package and post their own sticky.
-/// Without a per-workspace suffix every job edits the same marker, racing
-/// each other's bodies on every CI re-run.
-fn sticky_marker_id() -> String {
+/// The `security` default isolates security sticky comments from `audit` or
+/// `dead-code` comments when both run on the same PR without explicit
+/// `comment-id` overrides.
+fn sticky_marker_id_for_command(command: &str) -> String {
     if let Ok(value) = std::env::var("FALLOW_COMMENT_ID")
         && !value.trim().is_empty()
     {
         return value;
     }
+    let base = if command == "security" {
+        "fallow-security"
+    } else {
+        "fallow-results"
+    };
     let suffix = WORKSPACE_MARKER
         .get()
         .map(|value| value.trim())
         .filter(|value| !value.is_empty())
         .map(sanitize_marker_segment);
     match suffix {
-        Some(workspace) => format!("fallow-results-{workspace}"),
-        None => "fallow-results".to_owned(),
+        Some(workspace) => format!("{base}-{workspace}"),
+        None => base.to_owned(),
     }
 }
 
@@ -513,7 +518,7 @@ fn print_pr_comment_from_ci_findings(
         command, provider, findings, None, None, layout,
     ));
     let envelope = PrCommentEnvelope {
-        marker_id: sticky_marker_id(),
+        marker_id: sticky_marker_id_for_command(command),
         body,
         // A failed enforced gate makes the run not clean even when the diff
         // filter drops every finding, so the post plan creates a first
@@ -547,6 +552,197 @@ fn print_pr_comment_from_ci_findings(
     write_pr_details_sidecar(&details);
     outln!("{}", envelope.body());
     ExitCode::SUCCESS
+}
+
+/// Render and print a sanitized sticky PR comment for `fallow security`.
+///
+/// Reuses the built-in security report renderer so only candidate count,
+/// location, kind, severity, sink callee, gate result, and verification
+/// warning are emitted. Source snippets and secret values are never exposed.
+pub(crate) fn print_security_pr_comment(
+    provider: Provider,
+    envelope: &serde_json::Value,
+    status: PrCommentStatus<'_>,
+    mutation: Option<MutationSurface<'_>>,
+) -> ExitCode {
+    let status = if crate::requests::run_incomplete() {
+        PrCommentStatus {
+            evidence: RunEvidence::Incomplete,
+            ..status
+        }
+    } else {
+        status
+    };
+    let layout = pr_comment_layout_from_env();
+    let max_rows = max_comments();
+    let (pr_envelope, decision, details) = build_security_pr_comment_artifacts(
+        provider,
+        envelope,
+        status,
+        mutation.map(|surface| surface.view),
+        layout,
+        max_rows,
+    );
+    write_pr_comment_envelope_sidecar(&pr_envelope);
+    write_pr_decision_sidecar(&decision);
+    write_pr_details_sidecar(&details);
+    outln!("{}", pr_envelope.body());
+    ExitCode::SUCCESS
+}
+
+fn build_security_pr_comment_artifacts(
+    provider: Provider,
+    envelope: &serde_json::Value,
+    status: PrCommentStatus<'_>,
+    mutation: Option<&MutationCiView>,
+    layout: PrCommentLayout,
+    max_rows: usize,
+) -> (PrCommentEnvelope, PrDecisionSurface, PrDetailsArtifact) {
+    let marker_id = sticky_marker_id_for_command("security");
+    let include_table = !matches!(layout, PrCommentLayout::GateOnly | PrCommentLayout::Compact);
+    let summary = crate::report::github_summary::render_security_markdown_summary_with_prefix(
+        envelope,
+        max_rows,
+        include_table,
+        provider == Provider::Github,
+    );
+    let mut body = format!("<!-- fallow-id: {marker_id} -->\n{}", summary.markdown);
+    if let Some(note) = status
+        .message
+        .map(str::trim)
+        .filter(|note| !note.is_empty())
+    {
+        let _ = write!(body, "\n\n> {note}");
+    }
+    if layout != PrCommentLayout::GateOnly
+        && let Some(trailing) = compose_trailing_section(
+            mutation
+                .filter(|view| !mutation_scope_was_empty(view))
+                .map(|view| {
+                    let heading = match layout {
+                        PrCommentLayout::Compact => MutationHeading::CompactComment,
+                        _ => MutationHeading::Comment,
+                    };
+                    render_mutation_section(view, heading)
+                }),
+            crate::report::config_pattern_text::markdown_section(status.config_patterns),
+        )
+    {
+        let trimmed = trailing.trim();
+        if !trimmed.is_empty() {
+            let _ = write!(body, "\n\n{trimmed}");
+        }
+    }
+    body.push_str("\n\nGenerated by fallow.");
+
+    let evidence = run_evidence(status, mutation);
+    let has_failed_gate = summary.gate_failed
+        || status
+            .gates
+            .iter()
+            .any(|gate| gate.status == PrDecisionConclusion::Failure);
+    let is_clean = summary.candidate_count == 0 && summary.total_findings == 0 && !has_failed_gate;
+    let conclusion = if has_failed_gate {
+        PrDecisionConclusion::Failure
+    } else if is_clean {
+        PrDecisionConclusion::Success
+    } else {
+        PrDecisionConclusion::Neutral
+    };
+    let check_conclusion = check_run_conclusion(conclusion, status.gates, evidence);
+    let pr_envelope = PrCommentEnvelope {
+        marker_id,
+        body,
+        is_clean,
+        details_url: None,
+        check_summary: Some(decision_summary_label(check_conclusion).to_owned()),
+        truncation: PrCommentTruncation {
+            truncated: summary.shown_findings < summary.total_findings,
+            shown_findings: summary.shown_findings,
+            total_findings: summary.total_findings,
+        },
+    };
+    let (decision, details) = build_security_pr_sidecars(
+        summary,
+        check_conclusion,
+        has_failed_gate,
+        evidence,
+        status.gates,
+        mutation,
+    );
+    (pr_envelope, decision, details)
+}
+
+fn build_security_pr_sidecars(
+    summary: crate::report::github_summary::SecurityMarkdownSummary,
+    conclusion: PrDecisionConclusion,
+    has_failed_gate: bool,
+    evidence: RunEvidence,
+    extra_gates: &[PrDecisionGate],
+    mutation: Option<&MutationCiView>,
+) -> (PrDecisionSurface, PrDetailsArtifact) {
+    let is_clean = summary.candidate_count == 0 && summary.total_findings == 0 && !has_failed_gate;
+    let mut gates = vec![PrDecisionGate {
+        id: "security".to_owned(),
+        label: command_title("security").to_owned(),
+        status: conclusion,
+        observed: count_label(summary.candidate_count, "candidate", "candidates"),
+        threshold: None,
+        scope: "security".to_owned(),
+    }];
+    gates.extend(mutation.map(mutation_decision_row));
+    gates.extend(extra_gates.iter().cloned());
+    let title = if summary.gate_failed {
+        "Security gate failed".to_owned()
+    } else if has_failed_gate {
+        "Quality gate failed".to_owned()
+    } else if is_clean {
+        evidence
+            .title()
+            .unwrap_or("No security candidates matched")
+            .to_owned()
+    } else {
+        format!(
+            "{} matched",
+            count_label(
+                summary.candidate_count,
+                "security candidate",
+                "security candidates"
+            )
+        )
+    };
+    let decision = PrDecisionSurface {
+        schema: PR_DECISION_SCHEMA.to_owned(),
+        title,
+        conclusion,
+        gates,
+        annotations: Vec::new(),
+        details: PrDecisionDetails {
+            summary_markdown: summary.markdown,
+            full_report_path: None,
+            details_url: None,
+        },
+    };
+    let details = PrDetailsArtifact {
+        schema: PR_DETAILS_SCHEMA.to_owned(),
+        title: format!("Fallow {}", command_title("security")),
+        sections: vec![PrDetailsSection {
+            id: "security-candidates".to_owned(),
+            title: "Security candidates".to_owned(),
+            rows: summary
+                .rows
+                .into_iter()
+                .map(|row| PrDetailsRow {
+                    location: row.location,
+                    rule: row.kind,
+                    description: format!("severity: {}, sink: {}", row.severity, row.sink),
+                    fix: None,
+                    fingerprint: None,
+                })
+                .collect(),
+        }],
+    };
+    (decision, details)
 }
 
 #[must_use]
@@ -1464,5 +1660,267 @@ mod tests {
                 "{rule_id} listed in PROJECT_LEVEL_RULE_IDS but not in explain registry"
             );
         }
+    }
+
+    #[test]
+    fn security_pr_comment_renders_sanitized_candidates_and_never_leaks_secrets() {
+        let envelope = serde_json::json!({
+            "kind": "security",
+            "summary": { "security_findings": 2 },
+            "security_findings": [
+                {
+                    "kind": "tainted-sink",
+                    "severity": "high",
+                    "path": "src/routes/exec.ts",
+                    "line": 17,
+                    "evidence": "const secret = 'sk_live_NEVER_EXPOSE_12345'; exec(req.body.cmd);",
+                    "snippet": "exec(req.body.cmd)",
+                    "candidate": { "sink": { "callee": "child_process.exec" } }
+                },
+                {
+                    "kind": "client-server-leak",
+                    "severity": "medium",
+                    "path": "src/pages/settings.tsx",
+                    "line": 4,
+                    "evidence": "process.env.DB_PASSWORD = 'super-secret-value'",
+                    "candidate": { "sink": {} }
+                }
+            ],
+            "gate": { "mode": "new", "verdict": "fail", "new_count": 2 }
+        });
+
+        let (pr_envelope, decision, details) = build_security_pr_comment_artifacts(
+            Provider::Github,
+            &envelope,
+            PrCommentStatus::default(),
+            None,
+            PrCommentLayout::Default,
+            50,
+        );
+
+        assert_eq!(pr_envelope.marker_id, "fallow-security");
+        assert!(!pr_envelope.is_clean);
+        assert_eq!(pr_envelope.check_summary.as_deref(), Some("fail"));
+        assert!(!pr_envelope.truncation.truncated);
+        assert_eq!(pr_envelope.truncation.shown_findings, 2);
+        assert_eq!(pr_envelope.truncation.total_findings, 2);
+
+        let body = &pr_envelope.body;
+        assert!(
+            body.starts_with("<!-- fallow-id: fallow-security -->\n"),
+            "{body}"
+        );
+        assert!(body.contains("## Fallow security report"), "{body}");
+        assert!(body.contains("**2 security candidates matched**"), "{body}");
+        assert!(
+            body.contains("Security gate: `new`, verdict: `fail`, matching candidates: **2**."),
+            "{body}"
+        );
+        assert!(
+            body.contains(
+                "| `src/routes/exec.ts:17` | tainted-sink | high | `child_process.exec` |"
+            ),
+            "{body}"
+        );
+        assert!(
+            body.contains("| `src/pages/settings.tsx:4` | client-server-leak | medium | `-` |"),
+            "{body}"
+        );
+        assert!(
+            body.contains(
+                "Treat these as candidates for verification, not confirmed vulnerabilities."
+            ),
+            "{body}"
+        );
+        assert!(body.ends_with("Generated by fallow."), "{body}");
+
+        // Redaction invariant: neither the comment body nor any sidecar may
+        // expose evidence prose, source snippets, or secret values.
+        let decision_json = serde_json::to_string(&decision).expect("serialize decision");
+        let details_json = serde_json::to_string(&details).expect("serialize details");
+        for surface in [body.as_str(), decision_json.as_str(), details_json.as_str()] {
+            assert!(!surface.contains("sk_live_NEVER_EXPOSE_12345"), "{surface}");
+            assert!(!surface.contains("super-secret-value"), "{surface}");
+            assert!(!surface.contains("req.body.cmd"), "{surface}");
+        }
+    }
+
+    #[test]
+    fn security_pr_comment_clean_run_skips_new_comment_and_updates_existing() {
+        let clean = serde_json::json!({
+            "kind": "security",
+            "summary": { "security_findings": 0 },
+            "security_findings": [],
+            "gate": { "mode": "new", "verdict": "pass", "new_count": 0 }
+        });
+
+        let (pr_envelope, decision, _details) = build_security_pr_comment_artifacts(
+            Provider::Github,
+            &clean,
+            PrCommentStatus::default(),
+            None,
+            PrCommentLayout::Default,
+            50,
+        );
+
+        assert!(pr_envelope.is_clean);
+        assert_eq!(pr_envelope.check_summary.as_deref(), Some("pass"));
+        assert_eq!(decision.conclusion, PrDecisionConclusion::Success);
+        assert!(
+            pr_envelope
+                .body
+                .contains("**No security candidates matched**"),
+            "{}",
+            pr_envelope.body
+        );
+        assert!(
+            pr_envelope
+                .body
+                .contains("Security gate: `new`, verdict: `pass`, matching candidates: **0**."),
+            "{}",
+            pr_envelope.body
+        );
+
+        let skip_plan =
+            fallow_output::plan_pr_comment_post(&fallow_output::PrCommentPostPlanInput {
+                envelope: &pr_envelope,
+                existing: None,
+            });
+        assert_eq!(skip_plan.action, fallow_output::PrCommentPostAction::Skip);
+        assert_eq!(
+            skip_plan.skip_reason,
+            Some(fallow_output::PrCommentPostSkipReason::CleanNoExistingComment)
+        );
+
+        let existing = fallow_output::ExistingPrComment {
+            id: "42".to_owned(),
+            body: "<!-- fallow-id: fallow-security -->\nold body".to_owned(),
+        };
+        let update_plan =
+            fallow_output::plan_pr_comment_post(&fallow_output::PrCommentPostPlanInput {
+                envelope: &pr_envelope,
+                existing: Some(&existing),
+            });
+        assert_eq!(
+            update_plan.action,
+            fallow_output::PrCommentPostAction::Update
+        );
+        assert_eq!(update_plan.comment_id.as_deref(), Some("42"));
+    }
+
+    #[test]
+    fn security_pr_comment_isolates_default_marker_from_audit_and_supports_gate_only() {
+        assert_eq!(sticky_marker_id_for_command("security"), "fallow-security");
+        assert_eq!(sticky_marker_id_for_command("audit"), "fallow-results");
+        assert_eq!(sticky_marker_id_for_command("dead-code"), "fallow-results");
+
+        let envelope = serde_json::json!({
+            "kind": "security",
+            "security_findings": [
+                {
+                    "kind": "tainted-sink",
+                    "severity": "high",
+                    "path": "src/a.ts",
+                    "line": 10,
+                    "candidate": { "sink": { "callee": "eval" } }
+                },
+                {
+                    "kind": "tainted-sink",
+                    "severity": "high",
+                    "path": "src/b.ts",
+                    "line": 20,
+                    "candidate": { "sink": { "callee": "Function" } }
+                }
+            ]
+        });
+
+        let (capped, _, _) = build_security_pr_comment_artifacts(
+            Provider::Github,
+            &envelope,
+            PrCommentStatus::default(),
+            None,
+            PrCommentLayout::Default,
+            1,
+        );
+        assert!(capped.truncation.truncated);
+        assert_eq!(capped.truncation.shown_findings, 1);
+        assert_eq!(capped.truncation.total_findings, 2);
+        assert!(
+            capped
+                .body
+                .contains("> 1 more candidates in the full report"),
+            "{}",
+            capped.body
+        );
+
+        let (gate_only, _, _) = build_security_pr_comment_artifacts(
+            Provider::Github,
+            &envelope,
+            PrCommentStatus::default(),
+            None,
+            PrCommentLayout::GateOnly,
+            50,
+        );
+        assert!(
+            !gate_only.body.contains("| Location |"),
+            "{}",
+            gate_only.body
+        );
+        assert!(
+            gate_only.body.contains("**2 security candidates matched**"),
+            "{}",
+            gate_only.body
+        );
+    }
+
+    #[test]
+    fn security_pr_comment_marks_incomplete_run_and_renders_mutation_evidence() {
+        let clean = serde_json::json!({
+            "kind": "security",
+            "summary": { "security_findings": 0 },
+            "security_findings": []
+        });
+
+        let (incomplete_env, incomplete_decision, _) = build_security_pr_comment_artifacts(
+            Provider::Github,
+            &clean,
+            PrCommentStatus {
+                evidence: RunEvidence::Incomplete,
+                ..PrCommentStatus::default()
+            },
+            None,
+            PrCommentLayout::Default,
+            50,
+        );
+        assert!(incomplete_env.is_clean);
+        assert_eq!(incomplete_env.check_summary.as_deref(), Some("warn"));
+        assert_eq!(
+            incomplete_decision.conclusion,
+            PrDecisionConclusion::Neutral
+        );
+        assert_eq!(incomplete_decision.title, "Quality gate not complete");
+
+        let mutation = mutation_view();
+        let (with_mutation, mutation_decision, _) = build_security_pr_comment_artifacts(
+            Provider::Github,
+            &clean,
+            PrCommentStatus::default(),
+            Some(&mutation),
+            PrCommentLayout::Default,
+            50,
+        );
+        assert!(
+            with_mutation.body.contains("Mutation testing"),
+            "{}",
+            with_mutation.body
+        );
+        assert!(
+            mutation_decision
+                .gates
+                .iter()
+                .any(|gate| gate.id == "mutation"),
+            "{:?}",
+            mutation_decision.gates
+        );
     }
 }
