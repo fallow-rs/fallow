@@ -65,7 +65,7 @@ mod package_imports;
 pub use package_imports::{MissingPackageTarget, UnusedPackageImport};
 #[path = "results_unresolved_import_fact.rs"]
 mod unresolved_import_fact;
-pub use unresolved_import_fact::UnresolvedImportFact;
+pub use unresolved_import_fact::{UnresolvedImportFact, UnresolvedRead};
 #[path = "results_low_signal_test.rs"]
 mod low_signal_test;
 #[path = "results_missing_unique_constraint.rs"]

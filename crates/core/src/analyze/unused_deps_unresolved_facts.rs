@@ -17,7 +17,7 @@ use crate::plugins::{CheckedAliasPrefix, ProvidedDependencyRule};
 use crate::resolve::{
     ResolveResult, ResolvedModule, ResolvedSourceEdge, has_url_scheme, is_bare_specifier,
 };
-use crate::results::{UnresolvedImport, UnresolvedImportFact};
+use crate::results::{UnresolvedImport, UnresolvedImportFact, UnresolvedRead};
 use crate::suppress::SuppressionContext;
 
 /// The inputs of [`find_unresolved_imports`].
@@ -75,21 +75,57 @@ fn unresolved_import_location(
     }
 }
 
-/// What an edge reads from its target.
-fn imported_name(edge: &ResolvedSourceEdge<'_>) -> ImportedName {
-    match edge {
+/// What an edge of `module` reads from its target.
+fn reads(edge: &ResolvedSourceEdge<'_>, module: &ResolvedModule) -> Vec<UnresolvedRead> {
+    let read = match edge {
         ResolvedSourceEdge::Import(import) => match import.info.imported_name() {
-            ImportedName::Named(name) => ImportedName::Named(name.to_owned()),
-            ImportedName::Default => ImportedName::Default,
-            ImportedName::Namespace => ImportedName::Namespace,
-            ImportedName::SideEffect => ImportedName::SideEffect,
+            ImportedName::Named(name) => UnresolvedRead::Name(name.to_owned()),
+            ImportedName::Default => UnresolvedRead::Name("default".to_owned()),
+            ImportedName::Namespace => {
+                return namespace_reads(module, import.info.local_name());
+            }
+            ImportedName::SideEffect => UnresolvedRead::SideEffect,
         },
-        ResolvedSourceEdge::ReExport(re_export) => match re_export.info.imported_name.as_str() {
-            "*" => ImportedName::Namespace,
-            "default" => ImportedName::Default,
-            name => ImportedName::Named(name.to_owned()),
+        ResolvedSourceEdge::ReExport(re_export) => match (
+            re_export.info.imported_name.as_str(),
+            re_export.info.exported_name.as_str(),
+        ) {
+            ("*", "*") => UnresolvedRead::Star,
+            ("*", _) => UnresolvedRead::Namespace,
+            (name, _) => UnresolvedRead::Name(name.to_owned()),
         },
+    };
+    vec![read]
+}
+
+/// The members that `module` reads from the namespace binding `local`, or the
+/// full namespace when the object can go to code that this list does not show.
+/// The graph narrows the namespace imports with a target by the same facts.
+fn namespace_reads(module: &ResolvedModule, local: &str) -> Vec<UnresolvedRead> {
+    let escapes = local.is_empty()
+        || module.whole_object_uses.iter().any(|name| name == local)
+        || module
+            .exports
+            .iter()
+            .any(|export| export.local_name() == Some(local))
+        || module
+            .namespace_object_aliases
+            .iter()
+            .any(|alias| alias.namespace_local == local);
+    let members: Vec<&str> = module
+        .member_accesses
+        .iter()
+        .filter(|access| access.object == local)
+        .map(|access| access.member.as_str())
+        .collect();
+    // The default export of a CommonJS module can be the module object.
+    if escapes || members.is_empty() || members.contains(&"default") {
+        return vec![UnresolvedRead::Namespace];
     }
+    members
+        .into_iter()
+        .map(|name| UnresolvedRead::Name(name.to_owned()))
+        .collect()
 }
 
 /// Whether an alias config can map `spec` to a file. A relative path, an
@@ -101,7 +137,7 @@ fn can_be_alias(spec: &str) -> bool {
 /// The facts of one module, without duplicates.
 struct ModuleFacts<'a> {
     module: &'a ResolvedModule,
-    seen: FxHashSet<(&'a str, ImportedName)>,
+    seen: FxHashSet<(&'a str, UnresolvedRead)>,
     facts: Vec<UnresolvedImportFact>,
 }
 
@@ -109,18 +145,20 @@ impl<'a> ModuleFacts<'a> {
     fn add(
         &mut self,
         specifier: &'a str,
-        imported: ImportedName,
+        edge: &ResolvedSourceEdge<'_>,
         is_unresolved: bool,
         can_be_alias: bool,
     ) {
-        if self.seen.insert((specifier, imported.clone())) {
-            self.facts.push(UnresolvedImportFact {
-                path: self.module.path.clone(),
-                specifier: specifier.to_owned(),
-                imported,
-                is_unresolved,
-                can_be_alias,
-            });
+        for read in reads(edge, self.module) {
+            if self.seen.insert((specifier, read.clone())) {
+                self.facts.push(UnresolvedImportFact {
+                    path: self.module.path.clone(),
+                    specifier: specifier.to_owned(),
+                    read,
+                    is_unresolved,
+                    can_be_alias,
+                });
+            }
         }
     }
 }
@@ -162,7 +200,7 @@ pub fn find_unresolved_imports(input: &UnresolvedImportInput<'_>) -> UnresolvedI
                         && !is_builtin_module(spec)
                         && !spec_is_provided(spec, &module.path, edge.is_type_only(), &filters)
                     {
-                        facts.add(spec, imported_name(&edge), false, true);
+                        facts.add(spec, &edge, false, true);
                     }
                     continue;
                 }
@@ -182,12 +220,12 @@ pub fn find_unresolved_imports(input: &UnresolvedImportInput<'_>) -> UnresolvedI
                         .is_some_and(|target| gitignored.ignores_missing_paths(&target.paths))
                 {
                     if can_be_alias(spec) {
-                        facts.add(spec, imported_name(&edge), false, true);
+                        facts.add(spec, &edge, false, true);
                     }
                     continue;
                 }
             }
-            facts.add(spec, imported_name(&edge), true, can_be_alias(spec));
+            facts.add(spec, &edge, true, can_be_alias(spec));
             if is_known {
                 continue;
             }

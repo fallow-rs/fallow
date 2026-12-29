@@ -6,11 +6,10 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_graph::graph::{ModuleNode, ReferenceKind};
+use fallow_graph::graph::{ModuleGraph, ModuleNode, ReferenceKind};
 use fallow_types::discover::FileId;
-use fallow_types::extract::ImportedName;
 use fallow_types::path_util::display_relative;
-use fallow_types::results::{AnalysisResults, UnresolvedImportFact};
+use fallow_types::results::{AnalysisResults, UnresolvedImportFact, UnresolvedRead};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::star_forwards::StarGraph;
@@ -88,7 +87,9 @@ pub(super) fn hidden_readers(
     graph: &RetainedModuleGraph,
     results: &AnalysisResults,
 ) -> HiddenReaders {
-    let stars = StarGraph::new(graph.as_graph());
+    let graph = graph.as_graph();
+    let stars = StarGraph::new(graph);
+    let unreachable = unreachable_readers(graph);
     let aliases = AliasReads::new(graph, &results.unresolved_import_facts);
     let values = results.unused_exports.iter().map(|f| (&f.export, false));
     let types = results.unused_types.iter().map(|f| (&f.export, true));
@@ -97,8 +98,15 @@ pub(super) fn hidden_readers(
         let Some(module) = stars.module_at(&export.path) else {
             continue;
         };
-        if let Some(reader) = unreachable_reader(graph, module, &export.export_name)
-            .or_else(|| aliases.reader(&stars, module, &export.export_name, is_type))
+        let unreachable = unreachable
+            .get(&module.file_id)
+            .and_then(|readers| readers.get(&export.export_name))
+            .map(|&reader| HiddenReader {
+                reader: reader.to_path_buf(),
+                unresolved_specifier: None,
+            });
+        if let Some(reader) =
+            unreachable.or_else(|| aliases.reader(&stars, module, &export.export_name, is_type))
         {
             readers
                 .0
@@ -110,73 +118,93 @@ pub(super) fn hidden_readers(
     readers
 }
 
-/// The first unreachable file that reads the export `name`. A re-export is not
-/// a reader: the fixer checks each re-export on its own. The module can read
-/// its own export through a barrel.
-fn unreachable_reader(
-    graph: &RetainedModuleGraph,
-    module: &ModuleNode,
-    name: &str,
-) -> Option<HiddenReader> {
-    let graph = graph.as_graph();
-    module
-        .exports
-        .iter()
-        .filter(|symbol| symbol.name.matches_str(name))
-        .flat_map(|symbol| &symbol.references)
-        .filter(|reference| {
-            !matches!(
-                reference.kind,
-                ReferenceKind::ReExport | ReferenceKind::SideEffectImport
-            )
-        })
-        .filter_map(|reference| graph.module(reference.from_file))
-        .find(|reader| !reader.is_reachable())
-        .map(|reader| HiddenReader {
-            reader: reader.path.clone(),
-            unresolved_specifier: None,
-        })
+/// The first unreachable file that reads each export. A re-export is not a
+/// reader: the fixer checks each re-export on its own. A module can read its
+/// own export through a barrel.
+fn unreachable_readers(graph: &ModuleGraph) -> FxHashMap<FileId, FxHashMap<String, &Path>> {
+    let mut readers: FxHashMap<FileId, FxHashMap<String, &Path>> = FxHashMap::default();
+    for module in graph.modules() {
+        for symbol in &module.exports {
+            let reader = symbol
+                .references
+                .iter()
+                .filter(|reference| {
+                    !matches!(
+                        reference.kind,
+                        ReferenceKind::ReExport | ReferenceKind::SideEffectImport
+                    )
+                })
+                .filter_map(|reference| graph.module(reference.from_file))
+                .find(|reader| !reader.is_reachable());
+            if let Some(reader) = reader {
+                readers
+                    .entry(module.file_id)
+                    .or_default()
+                    .entry(symbol.name.to_string())
+                    .or_insert(&reader.path);
+            }
+        }
+    }
+    readers
 }
 
 /// What the unresolved imports can read from one module.
 #[derive(Default)]
 struct ModuleReads<'a> {
+    /// Reads each export.
     all: Option<&'a UnresolvedImportFact>,
+    /// Reads each export except `default`.
+    star: Option<&'a UnresolvedImportFact>,
     named: FxHashMap<&'a str, &'a UnresolvedImportFact>,
+}
+
+impl<'a> ModuleReads<'a> {
+    fn of(&self, name: &str) -> Option<&'a UnresolvedImportFact> {
+        let star = self.star.filter(|_| name != "default");
+        self.named.get(name).copied().or(self.all).or(star)
+    }
+}
+
+/// A re-export that gives an export of its source module another reader.
+struct Forward<'a> {
+    barrel: FileId,
+    /// The export that the edge reads. `None` for `export * as ns from`.
+    imported: Option<&'a str>,
+    exported: &'a str,
 }
 
 /// The unresolved imports, by each module that their specifier can name.
 struct AliasReads<'a> {
     by_module: FxHashMap<FileId, ModuleReads<'a>>,
-    /// The `export * as ns from` edges, by source module.
-    namespaces: FxHashMap<FileId, Vec<(FileId, &'a str)>>,
+    /// The re-exports with a name, by source module.
+    forwards: FxHashMap<FileId, Vec<Forward<'a>>>,
 }
 
 impl<'a> AliasReads<'a> {
-    fn new(graph: &'a RetainedModuleGraph, facts: &'a [UnresolvedImportFact]) -> Self {
+    fn new(graph: &'a ModuleGraph, facts: &'a [UnresolvedImportFact]) -> Self {
         let mut by_specifier: FxHashMap<&str, ModuleReads<'a>> = FxHashMap::default();
         for fact in facts.iter().filter(|fact| fact.can_be_alias) {
-            let name = match &fact.imported {
-                ImportedName::Named(name) => Some(name.as_str()),
-                ImportedName::Default => Some("default"),
-                ImportedName::Namespace => None,
-                ImportedName::SideEffect => continue,
-            };
             let reads = by_specifier.entry(&fact.specifier).or_default();
-            if let Some(name) = name {
-                reads.named.entry(name).or_insert(fact);
-            } else {
-                reads.all.get_or_insert(fact);
+            match &fact.read {
+                UnresolvedRead::Name(name) => {
+                    reads.named.entry(name).or_insert(fact);
+                }
+                UnresolvedRead::Star => {
+                    reads.star.get_or_insert(fact);
+                }
+                UnresolvedRead::Namespace => {
+                    reads.all.get_or_insert(fact);
+                }
+                UnresolvedRead::SideEffect => {}
             }
         }
         let mut reads = Self {
             by_module: FxHashMap::default(),
-            namespaces: FxHashMap::default(),
+            forwards: FxHashMap::default(),
         };
         if by_specifier.is_empty() {
             return reads;
         }
-        let graph = graph.as_graph();
         let targets = alias_targets(
             by_specifier.keys().copied(),
             graph
@@ -189,6 +217,7 @@ impl<'a> AliasReads<'a> {
             for module in modules {
                 let entry = reads.by_module.entry(module).or_default();
                 entry.all = entry.all.or(found.all);
+                entry.star = entry.star.or(found.star);
                 for (&name, &fact) in &found.named {
                     entry.named.entry(name).or_insert(fact);
                 }
@@ -196,20 +225,24 @@ impl<'a> AliasReads<'a> {
         }
         for node in graph.modules() {
             for edge in &node.re_exports {
-                if edge.imports_star() && !edge.exports_star() {
+                if !edge.exports_star() {
                     reads
-                        .namespaces
+                        .forwards
                         .entry(edge.source_file)
                         .or_default()
-                        .push((node.file_id, edge.exported_name(graph)));
+                        .push(Forward {
+                            barrel: node.file_id,
+                            imported: (!edge.imports_star()).then(|| edge.imported_name(graph)),
+                            exported: edge.exported_name(graph),
+                        });
                 }
             }
         }
         reads
     }
 
-    /// An unresolved import that can read the export `name`, directly or through the
-    /// `export *` barrels that forward it.
+    /// An unresolved import that can read the export `name`, directly or through
+    /// the re-exports that forward it.
     fn reader(
         &self,
         stars: &StarGraph<'_>,
@@ -225,7 +258,7 @@ impl<'a> AliasReads<'a> {
         let mut pending = vec![start];
         while let Some((module, name, is_type)) = pending.pop() {
             if let Some(reads) = self.by_module.get(&module)
-                && let Some(fact) = reads.named.get(name).copied().or(reads.all)
+                && let Some(fact) = reads.of(name)
             {
                 return Some(HiddenReader {
                     reader: fact.path.clone(),
@@ -237,9 +270,13 @@ impl<'a> AliasReads<'a> {
                     pending.push((barrel, name, is_type));
                 }
             }
-            for &(barrel, namespace) in self.namespaces.get(&module).into_iter().flatten() {
-                if seen.insert((barrel, namespace)) {
-                    pending.push((barrel, namespace, false));
+            for forward in self.forwards.get(&module).into_iter().flatten() {
+                if forward.imported.is_none_or(|imported| imported == name)
+                    && seen.insert((forward.barrel, forward.exported))
+                {
+                    // A namespace object is a value, also when it holds a type.
+                    let is_type = is_type && forward.imported.is_some();
+                    pending.push((forward.barrel, forward.exported, is_type));
                 }
             }
         }
@@ -260,33 +297,51 @@ fn alias_targets<'s>(
     struct Target<'s> {
         specifier: &'s str,
         parts: Vec<&'s str>,
+        /// The last segment as written, when it has a script extension.
+        file_name: Option<&'s str>,
         full: Vec<FileId>,
         last: Vec<FileId>,
     }
     let mut targets: Vec<Target<'_>> = specifiers
-        .map(|specifier| Target {
-            specifier,
-            parts: alias_parts(specifier),
-            full: Vec::new(),
-            last: Vec::new(),
+        .map(|specifier| {
+            let mut parts = alias_parts(specifier);
+            let last = parts.pop().unwrap_or("index");
+            let stem = strip_script_extension(last);
+            parts.push(stem);
+            Target {
+                specifier,
+                parts,
+                file_name: (stem != last).then_some(last),
+                full: Vec::new(),
+                last: Vec::new(),
+            }
         })
         .collect();
     let mut by_last: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
     for (position, target) in targets.iter().enumerate() {
-        by_last
-            .entry(target.parts.last().copied().unwrap_or("index"))
-            .or_default()
-            .push(position);
+        for name in target
+            .parts
+            .last()
+            .copied()
+            .into_iter()
+            .chain(target.file_name)
+        {
+            by_last.entry(name).or_default().push(position);
+        }
     }
     for (id, path) in modules {
-        for (name, directory) in module_names(path) {
+        for (name, directory, is_index) in module_names(path) {
             for &position in by_last.get(name).into_iter().flatten() {
                 let target = &mut targets[position];
+                // `format.ts` names a file, and not `format/index.ts`.
+                if is_index && target.file_name.is_some_and(|file_name| file_name != name) {
+                    continue;
+                }
                 let parents = &target.parts[..target.parts.len().saturating_sub(1)];
                 if directory.is_some_and(|directory| ends_with_parts(directory, parents)) {
-                    target.full.push(id);
+                    push_once(&mut target.full, id);
                 }
-                target.last.push(id);
+                push_once(&mut target.last, id);
             }
         }
     }
@@ -303,9 +358,16 @@ fn alias_targets<'s>(
         .collect()
 }
 
+/// Add a module. One module can match a specifier under more than one name.
+fn push_once(modules: &mut Vec<FileId>, id: FileId) {
+    if modules.last() != Some(&id) {
+        modules.push(id);
+    }
+}
+
 /// The path segments of an alias specifier below its first segment, without a
-/// query, a fragment and a script extension. A specifier with one segment
-/// gives that segment without its sigil.
+/// query and a fragment. A specifier with one segment gives that segment
+/// without its sigil.
 fn alias_parts(specifier: &str) -> Vec<&str> {
     let end = specifier
         .char_indices()
@@ -325,28 +387,38 @@ fn alias_parts(specifier: &str) -> Vec<&str> {
             .filter(|part| !part.is_empty())
             .collect();
     }
-    match parts.last_mut() {
-        Some(last) => *last = strip_script_extension(last),
-        None => parts.push("index"),
+    let mut path = Vec::with_capacity(parts.len());
+    for part in parts {
+        match part {
+            "." => {}
+            ".." => {
+                path.pop();
+            }
+            part => path.push(part),
+        }
     }
-    parts
+    if path.is_empty() {
+        path.push("index");
+    }
+    path
 }
 
 /// The last segments under which an import can name this file, each with the
-/// directory that holds it. An index file also has the name of its directory.
-fn module_names(path: &Path) -> impl Iterator<Item = (&str, Option<&Path>)> {
+/// directory that holds it. An index file also has the name of its directory,
+/// and the last field is then true.
+fn module_names(path: &Path) -> impl Iterator<Item = (&str, Option<&Path>, bool)> {
     let directory = path.parent();
     let file = path.file_name().and_then(|name| name.to_str());
     let stem = path.file_stem().and_then(|name| name.to_str());
     let base = stem.map(|stem| stem.strip_suffix(".d").unwrap_or(stem));
     let index = directory
         .filter(|_| base == Some("index"))
-        .and_then(|directory| Some((directory.file_name()?.to_str()?, directory.parent())));
+        .and_then(|directory| Some((directory.file_name()?.to_str()?, directory.parent(), true)));
     let stem = stem.filter(|_| stem != base);
     [file, stem, base]
         .into_iter()
         .flatten()
-        .map(move |name| (name, directory))
+        .map(move |name| (name, directory, false))
         .chain(index)
 }
 
@@ -392,6 +464,9 @@ mod tests {
             ("@/types", &[6]),
             ("@/form", &[]),
             ("@/format/other", &[]),
+            ("@/ui/card/.", &[3]),
+            ("@/ui/card/sub/..", &[3]),
+            ("@/ui/card.ts", &[]),
         ] {
             let modules = (0..).map(FileId).zip(paths.map(Path::new));
             let targets = alias_targets(std::iter::once(specifier), modules);

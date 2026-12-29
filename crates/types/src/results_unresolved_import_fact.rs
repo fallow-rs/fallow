@@ -2,9 +2,20 @@
 
 use std::path::PathBuf;
 
-use crate::extract::ImportedName;
+/// What an import without a target reads from that target.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum UnresolvedRead {
+    /// One export. The default export has the name `default`.
+    Name(String),
+    /// Each named export, but not the default export (`export * from`).
+    Star,
+    /// Each export: the code can pass the namespace object on.
+    Namespace,
+    /// No export (`import "./setup"`).
+    SideEffect,
+}
 
-/// One import binding or re-export whose specifier has no target.
+/// One read of an import binding or re-export whose specifier has no target.
 ///
 /// The `unresolved-import` finding obeys the rule severity, the suppression
 /// comments and the scope of the run. This record does not, so `fallow fix`
@@ -16,7 +27,7 @@ pub struct UnresolvedImportFact {
     /// The specifier as written in the source.
     pub specifier: String,
     /// What the import reads from its target.
-    pub imported: ImportedName,
+    pub read: UnresolvedRead,
     /// True when the `unresolved-import` rule covers the specifier. False for
     /// a specifier that `ignoreUnresolvedImports` or a gitignore rule covers,
     /// and for an unlisted package.

@@ -40,10 +40,10 @@ pub use fallow_types::results::{
     SuppressionOrigin, TaintConfidence, TaintEndpoint, TaintPath, TestOnlyDependency, ThinWrapper,
     TraceHop, TraceHopRole, TypeOnlyDependency, UnlistedDependency, UnprovidedInject,
     UnrenderedComponent, UnresolvedCatalogReference, UnresolvedImport, UnresolvedImportFact,
-    UnusedCatalogEntry, UnusedComponentEmit, UnusedComponentInput, UnusedComponentOutput,
-    UnusedComponentProp, UnusedDependency, UnusedDependencyOverride, UnusedExport, UnusedFile,
-    UnusedLoadDataKey, UnusedMember, UnusedServerAction, UnusedSvelteEvent,
-    WriteOutsideTransaction,
+    UnresolvedRead, UnusedCatalogEntry, UnusedComponentEmit, UnusedComponentInput,
+    UnusedComponentOutput, UnusedComponentProp, UnusedDependency, UnusedDependencyOverride,
+    UnusedExport, UnusedFile, UnusedLoadDataKey, UnusedMember, UnusedServerAction,
+    UnusedSvelteEvent, WriteOutsideTransaction,
 };
 pub use fallow_types::results::{
     CandidateArgument, ConstantParameter, ConstantParameterCallSite, ConstantParameterCandidates,
