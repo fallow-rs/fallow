@@ -24,6 +24,7 @@ impl AnalysisResults {
             .extend(parts.analysis_dependency_credits);
         self.unresolved_import_facts
             .extend(parts.unresolved_import_facts);
+        self.unread_sources.merge(parts.unread_sources);
         self.active_suppressions.extend(parts.active_suppressions);
         self.suppression_count += parts.suppression_count;
         self.cascade_hidden += parts.cascade_hidden;

@@ -104,6 +104,7 @@ pub(super) fn classify_ignore_findings_fields(results: &AnalysisResults) {
         signature_backed_types: _signature_backed_types,
         analysis_dependency_credits: _analysis_dependency_credits,
         unresolved_import_facts: _unresolved_import_facts,
+        unread_sources: _,
         entry_point_summary: _entry_point_summary,
         render_fan_in: _render_fan_in,
         react_component_intel: _react_component_intel,

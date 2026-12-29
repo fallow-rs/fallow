@@ -1687,6 +1687,14 @@ versions describe those releases.
 
   - `--format json`, and the grouped, combined and audit envelopes: the
     `reachability_caveats[]` array itself.
+  - Export, member, file, dependency, import path, impact closure and call
+    chain traces can include `reachability_caveats[]`. The optional
+    `unread_sources[]` lists up to 20 project-relative paths in sorted order.
+    Export, member, import path and call chain traces name unread sources
+    in `reason` when a caveat applies. A dependency can have `is_used: true`
+    and a caveat for a declaration in `unused_in`. Human output includes a
+    `Caveat:` line. The `inspect` command combines these lines across its
+    trace sections and marks affected findings in compact output.
   - human report: a dimmed ` (caveat: <labels>)` on the finding line, or, above
     the directory-rollup threshold, one section-level note counting the collapsed
     findings that carry one. `fallow check --summary` prints the same note once

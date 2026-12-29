@@ -50,6 +50,7 @@ pub use fallow_output::strip_root_prefix;
 pub use grouping::OwnershipResolver;
 pub(crate) use human::duplication::MAX_CLONE_GROUPS;
 pub(crate) use human::health::{render_health_score, render_health_trend};
+pub(crate) use human::traces::{format_trace_caveat, print_trace_caveat};
 pub(crate) use human::{build_section_header, format_path};
 pub(crate) use markdown::{print_saved_markdown, saved_markdown_unsupported};
 pub(crate) use status::{
@@ -1535,6 +1536,7 @@ pub(crate) fn print_impact_closure_trace(
         OutputFormat::Json => json::print_trace_json(trace, json_style),
         _ => {
             sink::textln!("Impact closure for {}", trace.seed);
+            print_trace_caveat(&trace.reachability_caveats, &trace.unread_sources);
             outln!(
                 "  affected beyond the diff: {} file{}",
                 trace.affected_not_shown.len(),

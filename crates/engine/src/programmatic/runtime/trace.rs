@@ -97,15 +97,15 @@ pub fn run_trace_export(
             &options.file,
             &options.export_name,
         ) {
-            export.apply_plugin_credits(&artifacts.trace_provenance);
-            export.apply_signature_backing(&artifacts.trace_provenance);
+            export.apply_provenance(&artifacts.trace_provenance);
             TraceExportTargetOutput::Export(export)
-        } else if let Some(member) = crate::trace::trace_class_member(
+        } else if let Some(mut member) = crate::trace::trace_class_member(
             &artifacts.graph,
             session.root(),
             &options.file,
             &options.export_name,
         ) {
+            member.apply_provenance(&artifacts.trace_provenance);
             TraceExportTargetOutput::Member(member)
         } else {
             return Err(ProgrammaticError::new(
@@ -156,9 +156,7 @@ pub fn run_trace_file(
                 )
                 .with_context("trace_file")
             })?;
-        output.sources = artifacts.trace_provenance.file_sources(&output.file);
-        output.apply_plugin_credits(&artifacts.trace_provenance);
-        output.apply_entry_script(&artifacts.trace_provenance);
+        output.apply_provenance(&artifacts.trace_provenance);
         Ok(TraceFileProgrammaticOutput { output })
     })
 }
@@ -187,7 +185,7 @@ pub fn run_trace_import_path(
         } else {
             crate::trace::trace_import_path
         };
-        let output = trace(
+        let mut output = trace(
             &artifacts.graph,
             session.root(),
             &options.from,
@@ -216,6 +214,7 @@ pub fn run_trace_import_path(
                 )
                 .with_context("trace_import_path")
         })?;
+        output.apply_provenance(&artifacts.trace_provenance);
         Ok(TraceImportPathProgrammaticOutput { output })
     })
 }
