@@ -282,7 +282,7 @@ fn stable_id_ordinal_counts_a_suppressed_sink() {
 /// secrets that the server module reads.
 #[test]
 fn stable_id_of_a_client_server_leak_follows_the_secret_names() {
-    let leak_id = |server: &str| {
+    let leak_id = |server: &str, omitted: usize| {
         let project = tempfile::tempdir().expect("project dir");
         write_project(
             project.path(),
@@ -293,25 +293,40 @@ fn stable_id_of_a_client_server_leak_follows_the_secret_names() {
         let output = run_fallow_in_root(
             "security",
             project.path(),
-            &["--no-cache", "--format", "json", "--quiet"],
+            &["--candidates", "--no-cache", "--format", "json", "--quiet"],
         );
         assert_eq!(output.code, 0, "stderr: {}", output.stderr);
         let json = crate::common::parse_analysis(&output);
         let findings = json["security_findings"].as_array().expect("findings");
         assert_eq!(findings.len(), 1, "findings: {findings:?}");
+        let default = run_fallow_in_root(
+            "security",
+            project.path(),
+            &["--no-cache", "--format", "json", "--quiet"],
+        );
+        assert_eq!(default.code, 0, "{}", default.stderr);
+        let report = crate::common::parse_analysis(&default);
+        assert_eq!(report["matches_without_source_evidence"], omitted);
+        assert_eq!(
+            crate::common::required_array(&report, "/security_findings"),
+            &findings[omitted..]
+        );
         findings[0]["stable_finding_id"]
             .as_str()
             .expect("stable id")
             .to_owned()
     };
-    let label = leak_id("export const v = process.env.BUILD_LABEL;\n");
+    let label = leak_id("export const v = process.env.BUILD_LABEL;\n", 1);
     assert_eq!(
         label,
-        leak_id("// a comment\nexport const v = process.env.BUILD_LABEL;\n")
+        leak_id(
+            "// a comment\nexport const v = process.env.BUILD_LABEL;\n",
+            1
+        )
     );
     assert_ne!(
         label,
-        leak_id("export const v = process.env.DATABASE_PASSWORD;\n")
+        leak_id("export const v = process.env.DATABASE_PASSWORD;\n", 0)
     );
 }
 

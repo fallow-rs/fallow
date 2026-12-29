@@ -51,7 +51,12 @@ fn reports_used_optional_prop_missing_from_known_callers() {
     assert_eq!(finding["component_name"], "Card");
     assert_eq!(finding["has_default"], true);
     assert_eq!(finding["line"], 3);
-    assert_eq!(finding["inspected_call_sites"][0]["line"], 2);
+    assert_eq!(finding["inspected_call_sites"][0]["line"], 10);
+    assert_eq!(
+        output["absent_component_props"].as_array().unwrap().len(),
+        1,
+        "Parts.Badge can supply label"
+    );
 }
 
 fn analyze_project(
@@ -1324,4 +1329,189 @@ fn vue_local_interface_and_static_props_member_reads_report_exact_props() {
             "whole-object props use, $attrs fallthrough, or shadowed script binding must remain quiet: {quiet_notice}"
         );
     }
+}
+
+#[test]
+fn dotted_jsx_function_expressions_and_namespaces_keep_unrelated_findings() {
+    let deps = serde_json::json!({"react":"*"});
+    let object_expr = "import {Card} from './Card';\n\
+        const Parts = { Tree: function Tree({ label, n }: { label?: string; n: number }): any { return <div>{label}{n > 0 && <Tree n={n - 1} />}</div>; } };\n\
+        export const app = <><Card /><Parts.Tree n={2} label='x' /></>;";
+    let member_expr = "import {Card} from './Card';\n\
+        const Host: any = {};\n\
+        Host.Tree = function Tree({ label, n }: { label?: string; n: number }): any { return <div>{label}{n > 0 && <Tree n={n - 1} />}</div>; };\n\
+        export const app = <><Card /><Host.Tree n={2} label='x' /></>;";
+    let memo_expr = "import { memo } from 'react';\n\
+        import {Card} from './Card';\n\
+        const Wrapped = memo(function Tree({ label, n }: { label?: string; n: number }): any { return <div>{label}{n > 0 && <Tree n={n - 1} />}</div>; });\n\
+        export const app = <><Card /><Wrapped n={2} label='x' /></>;";
+    let local_namespace = "import {Card} from './Card';\n\
+        namespace UI {\n\
+          export const Badge = ({ label }: { label?: string }) => <p>{label}</p>;\n\
+          export function Tag({ tone }: { tone?: string }) { return <p>{tone}</p>; }\n\
+          export const Row = () => <><Badge /><Tag /></>;\n\
+        }\n\
+        export const app = <><Card /><UI.Row /><UI.Badge label='x' /><UI.Tag tone='info' /></>;";
+    for main in [object_expr, member_expr, memo_expr, local_namespace] {
+        let result = analyze_project(
+            deps.clone(),
+            "src/main.tsx",
+            &[("src/main.tsx", main), ("src/Card.tsx", OPTIONAL_CARD)],
+        );
+        let findings: Vec<_> = result
+            .absent_component_props
+            .iter()
+            .map(|f| (f.prop.component_name.as_str(), f.prop.prop_name.as_str()))
+            .collect();
+        assert_eq!(
+            findings,
+            vec![("Card", "flag")],
+            "only unrelated Card.flag should be reported: {main}"
+        );
+    }
+
+    let merged_panel = "export function Panel({ tone }: { tone?: string }) { return <section>{tone}</section>; }\n\
+        export namespace Panel {\n\
+          export const Badge = ({ label }: { label?: string }) => <span>{label}</span>;\n\
+          export const Row = () => <Badge />;\n\
+        }";
+    let merged_main = "import {Card} from './Card';\n\
+        import {Panel} from './Panel';\n\
+        export const app = <><Card /><Panel /><Panel.Row /><Panel.Badge label='x' /></>;";
+    let merged_result = analyze_project(
+        deps,
+        "src/main.tsx",
+        &[
+            ("src/main.tsx", merged_main),
+            ("src/Card.tsx", OPTIONAL_CARD),
+            ("src/Panel.tsx", merged_panel),
+        ],
+    );
+    let merged_findings: Vec<_> = merged_result
+        .absent_component_props
+        .iter()
+        .map(|f| (f.prop.component_name.as_str(), f.prop.prop_name.as_str()))
+        .collect();
+    assert_eq!(
+        merged_findings,
+        vec![("Card", "flag")],
+        "merged function + namespace must not falsely report Badge.label"
+    );
+}
+
+#[test]
+fn named_function_expression_binding_and_default_export_keep_findings() {
+    let deps = serde_json::json!({"react":"*"});
+    // Outer variable binding of a named function expression still reports absent props.
+    let named_fn_const = "const Badge = function Badge({ label }: { label?: string }) { return <span>{label}</span>; };\n\
+        export const app = <Badge />;";
+    let named_fn_result = analyze_project(
+        deps.clone(),
+        "src/main.tsx",
+        &[("src/main.tsx", named_fn_const)],
+    );
+    let named_fn_findings: Vec<_> = named_fn_result
+        .absent_component_props
+        .iter()
+        .map(|f| (f.prop.component_name.as_str(), f.prop.prop_name.as_str()))
+        .collect();
+    assert_eq!(
+        named_fn_findings,
+        vec![("Badge", "label")],
+        "outer Badge binding must still report missing label"
+    );
+
+    // Default-exported named function declaration still reports absent props.
+    let default_card = "export default function DefaultCard({ flag = false }: { flag?: boolean }) { return <p>{flag ? 'yes' : 'no'}</p>; }";
+    let default_main =
+        "import DefaultCard from './DefaultCard'; export const app = <DefaultCard />;";
+    let default_result = analyze_project(
+        deps,
+        "src/main.tsx",
+        &[
+            ("src/main.tsx", default_main),
+            ("src/DefaultCard.tsx", default_card),
+        ],
+    );
+    let default_findings: Vec<_> = default_result
+        .absent_component_props
+        .iter()
+        .map(|f| (f.prop.component_name.as_str(), f.prop.prop_name.as_str()))
+        .collect();
+    assert_eq!(
+        default_findings,
+        vec![("DefaultCard", "flag")],
+        "export default function declaration must still report missing flag"
+    );
+}
+
+#[test]
+fn namespace_aliases_and_import_equals_abstain_without_hiding_unrelated_findings() {
+    let deps = serde_json::json!({"react":"*"});
+    let badge_file = "export const Badge = ({ label }: { label?: string }) => <p>{label}</p>;";
+    let local_alias = "import {Card} from './Card';\n\
+        const Badge = ({ label }: { label?: string }) => <p>{label}</p>;\n\
+        namespace UI { export const Label = Badge; }\n\
+        export const app = <><Card /><Badge /><UI.Label label='x' /></>;";
+    let local_import_equals = "import {Card} from './Card';\n\
+        const Badge = ({ label }: { label?: string }) => <p>{label}</p>;\n\
+        namespace UI { export import Label = Badge; }\n\
+        export const app = <><Card /><Badge /><UI.Label label='x' /></>;";
+    let imported_alias = "import {Card} from './Card';\n\
+        import {Badge} from './Badge';\n\
+        export namespace UI { export const Label = Badge; }\n\
+        export const app = <><Card /><Badge /><UI.Label label='x' /></>;";
+    let namespace_import_alias = "import {Card} from './Card';\n\
+        import {Badge} from './Badge';\n\
+        import * as Parts from './Badge';\n\
+        export namespace UI { export const P = Parts; }\n\
+        export const app = <><Card /><Badge /><UI.P.Badge label='x' /></>;";
+    let imported_import_equals = "import {Card} from './Card';\n\
+        import {Badge} from './Badge';\n\
+        import * as Parts from './Badge';\n\
+        export namespace UI { export import P = Parts; }\n\
+        export const app = <><Card /><Badge /><UI.P.Badge label='x' /></>;";
+    for main in [
+        local_alias,
+        local_import_equals,
+        imported_alias,
+        namespace_import_alias,
+        imported_import_equals,
+    ] {
+        let result = analyze_project(
+            deps.clone(),
+            "src/main.tsx",
+            &[
+                ("src/main.tsx", main),
+                ("src/Card.tsx", OPTIONAL_CARD),
+                ("src/Badge.tsx", badge_file),
+            ],
+        );
+        let findings: Vec<_> = result
+            .absent_component_props
+            .iter()
+            .map(|f| (f.prop.component_name.as_str(), f.prop.prop_name.as_str()))
+            .collect();
+        assert_eq!(
+            findings,
+            vec![("Card", "flag")],
+            "namespace alias must not falsely report Badge.label: {main}"
+        );
+    }
+
+    // Positive control: Lit class expression still reports an absent optional property.
+    let lit_card = "import { LitElement, html } from 'lit';\n\
+        import { property } from 'lit/decorators.js';\n\
+        export const Card = class Card extends LitElement {\n\
+          @property() flag?: boolean;\n\
+          render() { return html`<p>${this.flag}</p>`; }\n\
+        };\n\
+        customElements.define('x-card', Card);";
+    let lit_main =
+        "import { html } from 'lit'; import './Card'; export const view = html`<x-card></x-card>`;";
+    assert_flagged(&analyze_project(
+        serde_json::json!({"lit":"*"}),
+        "src/main.ts",
+        &[("src/main.ts", lit_main), ("src/Card.ts", lit_card)],
+    ));
 }

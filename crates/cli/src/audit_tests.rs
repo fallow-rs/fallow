@@ -2439,6 +2439,23 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
         ),
         dead_code: ["dead:a".into(), "dead:b".into()].into_iter().collect(),
         unscoped_dead_code: std::iter::once("unlisted-dependency:left-pad".to_string()).collect(),
+        unlisted_sites: [
+            (
+                "unlisted-binary:ghost-lint".to_string(),
+                [
+                    ("package.json".to_string(), Some("lint".to_string())),
+                    ("src/a.ts".to_string(), None),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+            (
+                "unlisted-dependency:left-pad".to_string(),
+                std::iter::once(("src/a.ts".to_string(), None)).collect(),
+            ),
+        ]
+        .into_iter()
+        .collect(),
         unprovable_dead_code: std::iter::once("unused_catalog_entries".to_string()).collect(),
         assumed_used_types: std::iter::once((
             "unused-type:src/a.ts:Shape".to_string(),
@@ -2582,6 +2599,7 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
     assert_eq!(decoded.syntactic_dead_code, snapshot.syntactic_dead_code);
     assert_eq!(decoded.dead_code, snapshot.dead_code);
     assert_eq!(decoded.unscoped_dead_code, snapshot.unscoped_dead_code);
+    assert_eq!(decoded.unlisted_sites, snapshot.unlisted_sites);
     assert_eq!(decoded.unprovable_dead_code, snapshot.unprovable_dead_code);
     assert_eq!(decoded.assumed_used_types, snapshot.assumed_used_types);
     assert_eq!(

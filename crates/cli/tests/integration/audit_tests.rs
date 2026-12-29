@@ -8281,3 +8281,48 @@ export const inheritedValue = () => lineOne + lineTwo + lineThree;
         false
     );
 }
+
+#[test]
+fn audit_inherited_base_distinguishes_merged_and_local_unlisted_callers() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    fs::write(
+        dir.join("package.json"),
+        r#"{"name":"sites","main":"index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("index.ts"),
+        "import './old'; import './merged'; import './local';\n",
+    )
+    .unwrap();
+    let site = "import pad from 'left-pad'; console.log(pad('a', 2));\n";
+    fs::write(dir.join("old.ts"), site).unwrap();
+    fs::write(dir.join("merged.ts"), "console.log(1);\n").unwrap();
+    fs::write(dir.join("local.ts"), "console.log(2);\n").unwrap();
+    init_inherited_branch_repo(dir);
+    git(dir, &["checkout", "-b", "feature"]);
+    fs::write(dir.join("local.ts"), "console.log(3);\n").unwrap();
+    commit_all(dir, "feature base");
+    push_feature_upstream(dir);
+    git(dir, &["checkout", "main"]);
+    fs::write(dir.join("merged.ts"), site).unwrap();
+    commit_all(dir, "main adds a second caller");
+    git(dir, &["update-ref", "refs/remotes/origin/main", "main"]);
+    git(dir, &["checkout", "feature"]);
+    git(dir, &["merge", "--no-ff", "--no-edit", "origin/main"]);
+    fs::write(dir.join("old.ts"), format!("console.log(4);\n{site}")).unwrap();
+    commit_all(dir, "edit the original caller");
+    let inherited = run_audit_json(dir);
+    assert_eq!(
+        inherited["dead_code"]["unlisted_dependencies"][0]["introduced"], false,
+        "{inherited}"
+    );
+    fs::write(dir.join("local.ts"), site).unwrap();
+    commit_all(dir, "feature adds a third caller");
+    let added = run_audit_json(dir);
+    assert_eq!(
+        added["dead_code"]["unlisted_dependencies"][0]["introduced"], true,
+        "{added}"
+    );
+}

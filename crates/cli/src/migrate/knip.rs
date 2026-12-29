@@ -3,8 +3,9 @@ use serde_json::Value;
 use super::knip_cycles::migrate_cycles;
 use super::knip_fields::{
     keep_error_severity, migrate_exclude, migrate_ignore, migrate_ignore_binaries,
-    migrate_ignore_deps, migrate_ignore_exports_used_in_file, migrate_ignore_workspaces,
-    migrate_include, migrate_rules, warn_unhandled_root_keys, warn_unmappable_fields,
+    migrate_ignore_deps, migrate_ignore_exports_used_in_file, migrate_ignore_unresolved,
+    migrate_ignore_workspaces, migrate_include, migrate_rules, warn_unhandled_root_keys,
+    warn_unmappable_fields,
 };
 use super::knip_scoped::{
     KnipScope, WorkspaceMigration, config_marks_production_entry, migrate_entry,
@@ -58,12 +59,19 @@ pub(super) fn migrate_knip(
         migrate_ignore_binaries(value, "ignoreBinaries", config, warnings);
     }
 
+    if let Some(value) = obj.get("ignoreUnresolved") {
+        migrate_ignore_unresolved(value, "ignoreUnresolved", config, warnings);
+    }
+
     if let Some(value) = obj.get("ignoreExportsUsedInFile") {
         migrate_ignore_exports_used_in_file(value, config, warnings);
     }
 
+    let included = obj.get("include").map_or_default(string_or_array);
     if let Some(value) = obj.get("cycles") {
         migrate_cycles(value, config, warnings);
+    } else if included.iter().any(|name| name == "cycles") {
+        migrate_cycles(&Value::Object(JsonMap::new()), config, warnings);
     }
 
     if let Some(rules_val) = obj.get("rules") {
@@ -77,11 +85,8 @@ pub(super) fn migrate_knip(
         }
     }
 
-    if let Some(include_val) = obj.get("include") {
-        let included = string_or_array(include_val);
-        if !included.is_empty() {
-            migrate_include(&included, config, warnings);
-        }
+    if !included.is_empty() {
+        migrate_include(&included, config, warnings);
     }
 
     keep_error_severity(config);
@@ -199,6 +204,75 @@ mod tests {
     }
 
     #[test]
+    fn migrate_knip_value_export_kinds() {
+        for (kinds, expected, warning) in [
+            (
+                serde_json::json!({"class": true, "enum": true, "function": true, "variable": true, "type": true}),
+                serde_json::json!({"type": true, "unusedExports": true}),
+                None,
+            ),
+            (
+                serde_json::json!({"function": true, "class": true}),
+                Value::Null,
+                Some("class, function"),
+            ),
+            (
+                serde_json::json!({"member": true, "type": true}),
+                serde_json::json!({"type": true}),
+                Some("member"),
+            ),
+            (
+                serde_json::json!({"function": false, "member": false}),
+                Value::Null,
+                None,
+            ),
+        ] {
+            let mut config = empty_config();
+            let mut warnings = Vec::new();
+            migrate_knip(
+                &serde_json::json!({"ignoreExportsUsedInFile": kinds}),
+                &mut config,
+                &mut warnings,
+            );
+            assert_eq!(
+                config.get("ignoreExportsUsedInFile"),
+                (!expected.is_null()).then_some(&expected),
+                "{kinds}"
+            );
+            if let Some(text) = warning {
+                assert_eq!(warning_fields(&warnings), ["ignoreExportsUsedInFile"]);
+                assert!(warnings[0].message.contains(text), "{warnings:?}");
+            } else {
+                assert!(warnings.is_empty(), "{warnings:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn migrate_knip_included_cycles_ignore_lazy_imports() {
+        let mut config = empty_config();
+        let mut warnings = Vec::new();
+        migrate_knip(
+            &serde_json::json!({"include":["cycles"]}),
+            &mut config,
+            &mut warnings,
+        );
+        assert_eq!(
+            config["circularDependencies"],
+            serde_json::json!({"ignoreLazyImports":true})
+        );
+        assert_eq!(warning_fields(&warnings), ["cycles.dynamicImports"]);
+
+        let mut config = empty_config();
+        migrate_knip(
+            &serde_json::json!({"entry":["a.ts"]}),
+            &mut config,
+            &mut Vec::new(),
+        );
+        assert!(!config.contains_key("circularDependencies"));
+    }
+
+    #[test]
     fn migrate_knip_cycles_allow_becomes_circular_dependencies_allow() {
         let knip: serde_json::Value = serde_json::from_str(
             r#"{"cycles": {"allow": [["src/a.ts", "src/b.ts"]]}, "rules": {"cycles": "warn"}}"#,
@@ -208,10 +282,10 @@ mod tests {
         let mut warnings = Vec::new();
         migrate_knip(&knip, &mut config, &mut warnings);
 
-        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(warning_fields(&warnings), ["cycles.dynamicImports"]);
         assert_eq!(
             config["circularDependencies"],
-            serde_json::json!({"allow": [["src/a.ts", "src/b.ts"]]})
+            serde_json::json!({"allow": [["src/a.ts", "src/b.ts"]], "ignoreLazyImports": true})
         );
         assert_eq!(config["rules"]["circular-dependency"], "warn");
     }
@@ -738,6 +812,44 @@ mod tests {
     }
 
     #[test]
+    fn migrate_knip_ignore_unresolved_becomes_ignore_unresolved_imports() {
+        let knip = serde_json::json!({
+            "ignoreUnresolved": ["./local-settings", "./app/[id]", "./icon.svg?raw", "^#/.*", "^virtual:", "^virtual:.+"]
+        });
+        let mut config = empty_config();
+        let mut warnings = Vec::new();
+        migrate_knip(&knip, &mut config, &mut warnings);
+        assert_eq!(
+            config["ignoreUnresolvedImports"],
+            serde_json::json!([
+                "[.]/local-settings",
+                "[.]/app/[[]id[]]",
+                "[.]/icon.svg[?]raw",
+                "#/*",
+                "virtual:*"
+            ])
+        );
+        assert_eq!(warning_fields(&warnings), ["ignoreUnresolved"]);
+        assert!(warnings[0].message.contains("^virtual:.+"));
+    }
+
+    #[test]
+    fn import_specifiers_keep_literal_suffixes_and_directory_names() {
+        let knip = serde_json::json!({
+            "ignoreUnresolved": ["/icons/", "./loader!", "^dir/.+", "@scope/.*"]
+        });
+        let mut config = empty_config();
+        let mut warnings = Vec::new();
+        migrate_knip(&knip, &mut config, &mut warnings);
+        assert_eq!(
+            config["ignoreUnresolvedImports"],
+            serde_json::json!(["/icons/", "[.]/loader!", "*@scope/*"])
+        );
+        assert_eq!(warning_fields(&warnings), ["ignoreUnresolved"]);
+        assert!(warnings[0].message.contains("^dir/.+"));
+    }
+
+    #[test]
     fn migrate_knip_workspace_unmapped_fields_warn_at_the_exact_field() {
         let knip = serde_json::json!({
             "workspaces": {
@@ -753,7 +865,11 @@ mod tests {
         let mut warnings = Vec::new();
         migrate_knip(&knip, &mut config, &mut warnings);
 
-        assert_only_default_severity(&config);
+        assert_eq!(
+            config["ignoreUnresolvedImports"],
+            serde_json::json!(["virtual:x"])
+        );
+        assert!(warnings[2].message.contains("merged"));
         assert_eq!(
             warning_fields(&warnings),
             [
@@ -895,7 +1011,8 @@ mod tests {
         let mut warnings = Vec::new();
         migrate_knip(&knip, &mut config, &mut warnings);
 
-        assert_eq!(warnings.len(), 3);
+        assert_eq!(config["ignoreUnresolvedImports"], serde_json::json!(["y"]));
+        assert_eq!(warning_fields(&warnings), ["ignoreFiles", "ignoreMembers"]);
         for w in &warnings {
             assert!(
                 w.suggestion.is_some(),

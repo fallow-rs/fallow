@@ -133,23 +133,29 @@ impl ContractCollector<'_, '_> {
     }
 
     fn binding_reference(&self, id: &IdentifierReference<'_>, depth: usize) -> ComponentReference {
-        let Some(span_start) = self.reference_span(id) else {
+        let Some(reference_id) = id.reference_id.get() else {
             return ComponentReference::Unknown;
         };
+        let Some(symbol) = self
+            .semantic
+            .scoping()
+            .get_reference(reference_id)
+            .symbol_id()
+        else {
+            return ComponentReference::Unknown;
+        };
+        self.symbol_reference(symbol, depth)
+    }
+
+    fn symbol_reference(&self, symbol: oxc_semantic::SymbolId, depth: usize) -> ComponentReference {
+        let scoping = self.semantic.scoping();
+        let span_start = scoping.symbol_span(symbol).start;
         if depth > self.aliases.len() {
             return ComponentReference::Unknown;
         }
         if let Some(alias) = self.aliases.get(&span_start) {
             return self.binding_reference(alias, depth + 1);
         }
-        let scoping = self.semantic.scoping();
-        let Some(reference_id) = id.reference_id.get() else {
-            return ComponentReference::Unknown;
-        };
-        let reference = scoping.get_reference(reference_id);
-        let Some(symbol) = reference.symbol_id() else {
-            return ComponentReference::Unknown;
-        };
         let name = scoping.symbol_name(symbol).to_string();
         if scoping.symbol_scope_id(symbol) == scoping.root_scope_id()
             && self.imports.iter().any(|i| i.local_name() == name)
@@ -211,7 +217,9 @@ impl ContractCollector<'_, '_> {
                     }
                     match decl.init.as_ref().map(Expression::without_parentheses) {
                         Some(Expression::Identifier(alias)) => {
-                            self.aliases.insert(id.span.start, alias);
+                            if !self.in_ts_namespace(node.id()) {
+                                self.aliases.insert(id.span.start, alias);
+                            }
                         }
                         Some(Expression::ObjectExpression(object)) => {
                             self.objects.insert(id.span.start, object);
@@ -308,59 +316,16 @@ impl ContractCollector<'_, '_> {
                             false,
                             None,
                         );
+                        self.escape_indirect_component(
+                            node.id(),
+                            id.name.as_str(),
+                            id.span.start,
+                            function.is_expression(),
+                        );
                     }
                 }
                 AstKind::VariableDeclarator(decl) => {
-                    self.astro_props(decl);
-                    if let Some(Expression::CallExpression(call)) =
-                        decl.init.as_ref().map(Expression::without_parentheses)
-                    {
-                        self.macro_props(&decl.id, decl.type_annotation.as_deref(), call);
-                    }
-                    let BindingPattern::BindingIdentifier(id) = &decl.id else {
-                        continue;
-                    };
-                    if self
-                        .semantic
-                        .nodes()
-                        .ancestor_kinds(node.id())
-                        .take(2)
-                        .any(|kind| matches!(kind, AstKind::ExportDeclaration(_)))
-                        && matches!(self.semantic.nodes().parent_kind(node.id()), AstKind::VariableDeclaration(variable) if variable.kind == VariableDeclarationKind::Let)
-                    {
-                        self.legacy_svelte_prop(id, decl);
-                    }
-                    let Some(init) = &decl.init else { continue };
-                    if is_component_name(id.name.as_str()) {
-                        match init.without_parentheses() {
-                            Expression::ArrowFunctionExpression(arrow)
-                                if crate::visitor::react::arrow_returns_jsx(arrow) =>
-                            {
-                                self.function_props(
-                                    id.name.as_str(),
-                                    id.span.start,
-                                    &arrow.params,
-                                    false,
-                                    None,
-                                );
-                            }
-                            Expression::FunctionExpression(function)
-                                if crate::visitor::react::function_body_returns_jsx(
-                                    function.body.as_deref(),
-                                ) =>
-                            {
-                                self.function_props(
-                                    id.name.as_str(),
-                                    id.span.start,
-                                    &function.params,
-                                    false,
-                                    None,
-                                );
-                            }
-                            Expression::CallExpression(call) => self.wrapper_props(id, call),
-                            _ => {}
-                        }
-                    }
+                    self.variable_declarator_props(node.id(), decl);
                 }
                 AstKind::ObjectExpression(object) => {
                     let supported = matches!(
@@ -387,6 +352,93 @@ impl ContractCollector<'_, '_> {
         }
         // `interface Props` is the declaration contract of an Astro component.
         // It is retained provisionally and assigned to Astro only by the SFC path.
+    }
+
+    fn variable_declarator_props(
+        &mut self,
+        node: oxc_semantic::NodeId,
+        decl: &VariableDeclarator<'_>,
+    ) {
+        self.astro_props(decl);
+        if let Some(Expression::CallExpression(call)) =
+            decl.init.as_ref().map(Expression::without_parentheses)
+        {
+            self.macro_props(&decl.id, decl.type_annotation.as_deref(), call);
+        }
+        let BindingPattern::BindingIdentifier(id) = &decl.id else {
+            return;
+        };
+        if self
+            .semantic
+            .nodes()
+            .ancestor_kinds(node)
+            .take(2)
+            .any(|kind| matches!(kind, AstKind::ExportDeclaration(_)))
+            && matches!(self.semantic.nodes().parent_kind(node), AstKind::VariableDeclaration(variable) if variable.kind == VariableDeclarationKind::Let)
+        {
+            self.legacy_svelte_prop(id, decl);
+        }
+        let Some(init) = &decl.init else { return };
+        if is_component_name(id.name.as_str()) {
+            match init.without_parentheses() {
+                Expression::ArrowFunctionExpression(arrow)
+                    if crate::visitor::react::arrow_returns_jsx(arrow) =>
+                {
+                    self.function_props(
+                        id.name.as_str(),
+                        id.span.start,
+                        &arrow.params,
+                        false,
+                        None,
+                    );
+                }
+                Expression::FunctionExpression(function)
+                    if crate::visitor::react::function_body_returns_jsx(
+                        function.body.as_deref(),
+                    ) =>
+                {
+                    self.function_props(
+                        id.name.as_str(),
+                        id.span.start,
+                        &function.params,
+                        false,
+                        None,
+                    );
+                }
+                Expression::CallExpression(call) => self.wrapper_props(id, call),
+                _ => {}
+            }
+            self.escape_indirect_component(node, id.name.as_str(), id.span.start, false);
+        }
+    }
+
+    fn in_ts_namespace(&self, node: oxc_semantic::NodeId) -> bool {
+        self.semantic
+            .nodes()
+            .ancestor_kinds(node)
+            .any(|kind| matches!(kind, AstKind::TSNamespaceDeclaration(_)))
+    }
+
+    /// Mark a named function expression or a component inside a TypeScript
+    /// namespace as escaped. Callers reach these through another binding, an
+    /// object property, or a namespace member. This also covers non-exported
+    /// components inside a namespace.
+    fn escape_indirect_component(
+        &mut self,
+        node: oxc_semantic::NodeId,
+        name: &str,
+        span_start: u32,
+        is_expression: bool,
+    ) {
+        if !self.components.contains(&span_start) {
+            return;
+        }
+        if is_expression || self.in_ts_namespace(node) {
+            self.facts.escapes.push(ComponentReference::Local {
+                name: name.to_string(),
+                span_start,
+            });
+        }
     }
 
     fn legacy_svelte_prop(&mut self, id: &BindingIdentifier<'_>, decl: &VariableDeclarator<'_>) {
@@ -827,9 +879,12 @@ impl ContractCollector<'_, '_> {
                     ComponentReference::Selector(id.name.to_ascii_lowercase())
                 }
                 JSXElementName::MemberExpression(member) => {
-                    if let JSXMemberExpressionObject::IdentifierReference(id) = &member.object {
-                        if let ComponentReference::Import { local, span_start } =
-                            self.binding_reference(id, 0)
+                    if let Some(id) = member.get_identifier() {
+                        let root = self.binding_reference(id, 0);
+                        if matches!(
+                            member.object,
+                            JSXMemberExpressionObject::IdentifierReference(_)
+                        ) && let ComponentReference::Import { local, span_start } = &root
                             && self.imports.iter().any(|import| {
                                 import.local_name() == local
                                     && matches!(
@@ -840,13 +895,15 @@ impl ContractCollector<'_, '_> {
                         {
                             self.inspected_references.insert(id.span.start);
                             ComponentReference::NamespaceMember {
-                                local,
-                                span_start,
+                                local: local.clone(),
+                                span_start: *span_start,
                                 member: member.property.name.to_string(),
                             }
                         } else {
-                            self.facts.escapes.push(self.binding_reference(id, 0));
-                            ComponentReference::Unknown
+                            // A dotted tag can call a component exposed by the root object.
+                            // An unknown invocation would block every unrelated component too.
+                            self.facts.escapes.push(root);
+                            continue;
                         }
                     } else {
                         self.facts.incomplete_frameworks.push(self.framework);
@@ -1054,6 +1111,10 @@ impl ContractCollector<'_, '_> {
                     .incomplete_frameworks
                     .push(ComponentFramework::Lit);
             }
+            if let AstKind::TSImportEqualsDeclaration(decl) = node.kind() {
+                self.escape_import_equals(node, decl, &mut escaped);
+                continue;
+            }
             let AstKind::IdentifierReference(id) = node.kind() else {
                 continue;
             };
@@ -1097,6 +1158,46 @@ impl ContractCollector<'_, '_> {
             .incomplete_frameworks
             .sort_by_key(|framework| *framework as u8);
         self.facts.incomplete_frameworks.dedup();
+    }
+
+    fn escape_import_equals(
+        &mut self,
+        node: &oxc_semantic::AstNode<'_>,
+        decl: &TSImportEqualsDeclaration<'_>,
+        escaped: &mut FxHashSet<ComponentReference>,
+    ) {
+        if decl.import_kind.is_type() {
+            return;
+        }
+        let Some(id) = module_reference_root(&decl.module_reference) else {
+            return;
+        };
+        let target = match self.binding_reference(id, 0) {
+            ComponentReference::Unknown => {
+                let start_scope = if id.name == decl.id.name {
+                    self.semantic.scoping().scope_parent_id(node.scope_id())
+                } else {
+                    Some(node.scope_id())
+                };
+                start_scope
+                    .and_then(|scope| self.semantic.scoping().find_binding(scope, id.name))
+                    .map_or(ComponentReference::Unknown, |symbol| {
+                        self.symbol_reference(symbol, 0)
+                    })
+            }
+            resolved => resolved,
+        };
+        let should_escape = match &target {
+            ComponentReference::Local { span_start, .. } => self.components.contains(span_start),
+            ComponentReference::Import { local, .. } => self
+                .imports
+                .iter()
+                .any(|import| import.local_name() == local && !import.is_type_only),
+            _ => false,
+        };
+        if should_escape && escaped.insert(target.clone()) {
+            self.facts.escapes.push(target);
+        }
     }
 
     fn collect_exports(&mut self, exports: &[crate::ExportInfo]) {
@@ -1303,6 +1404,25 @@ fn call_name<'b>(call: &'b CallExpression<'_>) -> Option<&'b str> {
     match &call.callee {
         Expression::Identifier(id) => Some(id.name.as_str()),
         _ => None,
+    }
+}
+
+fn module_reference_root<'a>(
+    reference: &'a TSModuleReference<'a>,
+) -> Option<&'a IdentifierReference<'a>> {
+    match reference {
+        TSModuleReference::IdentifierReference(id) => Some(id),
+        TSModuleReference::QualifiedName(qualified) => {
+            let mut current = &qualified.left;
+            loop {
+                match current {
+                    TSTypeName::IdentifierReference(id) => return Some(id),
+                    TSTypeName::QualifiedName(inner) => current = &inner.left,
+                    TSTypeName::ThisExpression(_) => return None,
+                }
+            }
+        }
+        TSModuleReference::ExternalModuleReference(_) => None,
     }
 }
 

@@ -24,6 +24,7 @@ mod identity;
 mod predicates;
 mod provenance;
 mod rules;
+mod sensitive_names;
 mod severity;
 mod stable_id;
 
@@ -35,6 +36,7 @@ pub use rules::{
     report_security_finding, resolve_security_finding_severity, retain_enabled_security_findings,
     security_rules_can_error,
 };
+pub use sensitive_names::is_sensitive_name;
 pub use severity::{derive_security_severity, security_catalogue_title};
 pub use stable_id::{
     STABLE_SECURITY_GROUP_ID_SCHEME, STABLE_SECURITY_ID_SCHEME, client_server_leak_cause_hop,

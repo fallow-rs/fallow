@@ -796,6 +796,18 @@ fn security_stable_finding_id_hashes_the_assigned_value() {
     assert_eq!(stale.code, 2, "stdout: {}", stale.stdout);
 }
 
+fn scan_security(root: &std::path::Path, extra: &[&str], omitted: usize) -> Vec<serde_json::Value> {
+    let mut args = vec!["--format", "json", "--quiet"];
+    args.extend_from_slice(extra);
+    let output = run_fallow_in_root("security", root, &args);
+    assert_eq!(output.code, 0, "{}", output.stdout);
+    let report = parse_json(&output);
+    assert_eq!(report["matches_without_source_evidence"], omitted);
+    let mut findings = report["findings"].as_array().expect("findings").clone();
+    findings.sort_by_key(|row| row["location"]["line"].as_u64());
+    findings
+}
+
 #[test]
 fn security_defaults_require_measured_precision_or_a_source_trace() {
     let dir = tempfile::tempdir().expect("project");
@@ -815,17 +827,7 @@ fn security_defaults_require_measured_precision_or_a_source_trace() {
 }"#,
     )
     .expect("source");
-    let scan = |extra: &[&str], omitted: usize| {
-        let mut args = vec!["--format", "json", "--quiet"];
-        args.extend_from_slice(extra);
-        let output = run_fallow_in_root("security", root, &args);
-        assert_eq!(output.code, 0, "{}", output.stdout);
-        let report = parse_json(&output);
-        assert_eq!(report["matches_without_source_evidence"], omitted);
-        let mut findings = report["findings"].as_array().expect("findings").clone();
-        findings.sort_by_key(|row| row["location"]["line"].as_u64());
-        findings
-    };
+    let scan = |args: &[&str], omitted| scan_security(root, args, omitted);
     let all = scan(&["--candidates"], 0);
     assert_eq!(all.len(), 3);
     assert_eq!(all[0]["details"]["category"], "dangerous-html");
@@ -844,6 +846,95 @@ fn security_defaults_require_measured_precision_or_a_source_trace() {
     std::fs::write(&config, r#"{"rules":{"dangerous-html":"off"}}"#).expect("exclude");
     assert_eq!(scan(&[], 0), all[2..]);
     assert_eq!(scan(&["--candidates"], 0), all[2..]);
+}
+
+#[test]
+fn client_leak_defaults_require_a_sensitive_name_per_finding() {
+    let dir = tempfile::tempdir().expect("project");
+    let root = dir.path();
+    write_line_move_project(
+        root,
+        r#""use client";
+import { settings } from "./settings.js";
+export const config = settings;"#,
+    );
+    std::fs::write(
+        root.join("src/settings.js"),
+        "export const settings = [process.env.PORT, process.env.HOST, process.env.NODE_ENV];",
+    )
+    .expect("settings");
+    for (file, reads) in [
+        ("database", "process.env.DATABASE_URL"),
+        ("payment", "process.env.STRIPE_SECRET_KEY"),
+        ("api", "process.env.API_TOKEN"),
+        ("mixed", "process.env.TZ, process.env.JWT_SECRET"),
+    ] {
+        std::fs::write(
+            root.join(format!("src/{file}.js")),
+            format!(r#""use client"; export const values = [{reads}];"#),
+        )
+        .expect("client");
+    }
+
+    let scan = |args: &[&str], omitted| scan_security(root, args, omitted);
+    let all = scan(&["--candidates"], 0);
+    assert_eq!(all.len(), 5);
+    let settings = &all[4]["details"]["trace"][1]["secret_reads"];
+    assert_eq!(settings.as_array().expect("non-public reads").len(), 2);
+    assert_eq!(settings[0]["name"], "process.env.PORT");
+    assert_eq!(settings[1]["name"], "process.env.HOST");
+    assert_eq!(scan(&[], 1), all[..4]);
+    assert_eq!(scan(&["--only-rules", "client-server-leak"], 0), all);
+    std::fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"security":{"candidates":["client-server-leak"]}}"#,
+    )
+    .expect("config");
+    assert_eq!(scan(&[], 0), all);
+}
+
+#[test]
+fn client_leak_defaults_keep_sensitive_imports_after_ordinary_reads() {
+    let dir = tempfile::tempdir().expect("project");
+    let root = dir.path();
+    write_line_move_project(
+        root,
+        r#""use client";
+import { port } from "./config.js";
+import { db } from "./db.js";
+export const config = [port, db];"#,
+    );
+    std::fs::write(
+        root.join("src/config.js"),
+        "export const port = process.env.PORT;",
+    )
+    .expect("config");
+    std::fs::write(
+        root.join("src/db.js"),
+        "export const db = process.env.DATABASE_URL;",
+    )
+    .expect("database");
+    std::fs::write(
+        root.join("src/other.js"),
+        r#""use client";
+import { db } from "./db.js";
+export const config = [process.env.PORT, db];"#,
+    )
+    .expect("other client");
+
+    let findings = scan_security(root, &[], 0);
+    assert_eq!(findings.len(), 2);
+    for finding in &findings {
+        assert_eq!(
+            finding["details"]["trace"][1]["secret_reads"][0]["name"],
+            "process.env.DATABASE_URL"
+        );
+    }
+    assert_eq!(scan_security(root, &["--candidates"], 0), findings);
+    assert_eq!(
+        scan_security(root, &["--only-rules", "client-server-leak"], 0),
+        findings
+    );
 }
 
 #[test]

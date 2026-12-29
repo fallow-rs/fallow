@@ -8,14 +8,7 @@ type JsonMap = Map<String, Value>;
 
 const FIELD: &str = "cycles";
 
-/// Migrate knip `cycles.allow` to `circularDependencies.allow`.
-///
-/// Both lists hold the files of one cycle in import order, relative to the
-/// project root, without the repeat of the first file. Fallow also accepts a
-/// rotation of the entry, so each knip entry keeps its meaning. An entry that
-/// is not a list of strings gets a warning. `cycles.dynamicImports: true` is
-/// the fallow default. Any other `dynamicImports` value and an unknown key
-/// get a warning, because fallow has no exact equivalent.
+/// Keep the cycle allowlist and follow lazy imports only when Knip does.
 pub(super) fn migrate_cycles(
     value: &Value,
     config: &mut JsonMap,
@@ -29,18 +22,18 @@ pub(super) fn migrate_cycles(
         ));
         return;
     };
+    if obj.get("dynamicImports").and_then(Value::as_bool) != Some(true) {
+        write_setting(config, "ignoreLazyImports", Value::Bool(true));
+        warnings.push(warning(
+            "cycles.dynamicImports",
+            "Knip skips dynamic imports here. Fallow sets circularDependencies.ignoreLazyImports to true. It can still report cycles through a top-level `await import()`.".to_owned(),
+            None,
+        ));
+    }
     for (key, value) in obj {
         match key.as_str() {
             "allow" => migrate_allow(value, config, warnings),
-            "dynamicImports" if value.as_bool() == Some(true) => {}
-            "dynamicImports" => warnings.push(warning(
-                "cycles.dynamicImports",
-                "fallow follows import() edges when it looks for cycles; not migrated".to_owned(),
-                Some(
-                    "set circularDependencies.ignoreLazyImports to skip lazy import() and \
-                     worker edges",
-                ),
-            )),
+            "dynamicImports" => {}
             _ => warnings.push(warning(
                 &format!("cycles.{key}"),
                 format!("unknown knip cycles key `{key}`; not migrated"),
@@ -73,11 +66,15 @@ fn migrate_allow(value: &Value, config: &mut JsonMap, warnings: &mut Vec<Migrati
     if migrated.is_empty() {
         return;
     }
+    write_setting(config, "allow", Value::Array(migrated));
+}
+
+fn write_setting(config: &mut JsonMap, key: &str, value: Value) {
     let section = config
         .entry("circularDependencies".to_owned())
         .or_insert_with(|| Value::Object(Map::new()));
     if let Some(section) = section.as_object_mut() {
-        section.insert("allow".to_owned(), Value::Array(migrated));
+        section.insert(key.to_owned(), value);
     }
 }
 
@@ -112,7 +109,8 @@ mod tests {
 
     #[test]
     fn allow_becomes_circular_dependencies_allow() {
-        let (config, warnings) = migrate(r#"{"allow": [["src/a.ts", "src/b.ts"]]}"#);
+        let (config, warnings) =
+            migrate(r#"{"dynamicImports":true, "allow": [["src/a.ts", "src/b.ts"]]}"#);
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(
             config["circularDependencies"]["allow"],
@@ -122,7 +120,8 @@ mod tests {
 
     #[test]
     fn an_invalid_allow_entry_warns_and_the_others_stay() {
-        let (config, warnings) = migrate(r#"{"allow": [["src/a.ts", "src/b.ts"], [], "x"]}"#);
+        let (config, warnings) =
+            migrate(r#"{"dynamicImports":true, "allow": [["src/a.ts", "src/b.ts"], [], "x"]}"#);
         assert_eq!(warnings.len(), 2, "{warnings:?}");
         assert!(warnings.iter().all(|w| w.field == "cycles.allow"));
         assert_eq!(
@@ -141,9 +140,23 @@ mod tests {
     #[test]
     fn dynamic_imports_false_and_unknown_keys_warn() {
         let (config, warnings) = migrate(r#"{"dynamicImports": false, "other": 1}"#);
-        assert!(config.is_empty());
+        assert_eq!(
+            config["circularDependencies"],
+            serde_json::json!({"ignoreLazyImports": true})
+        );
         let fields: Vec<&str> = warnings.iter().map(|w| w.field.as_str()).collect();
         assert_eq!(fields, vec!["cycles.dynamicImports", "cycles.other"]);
+    }
+
+    #[test]
+    fn no_dynamic_imports_key_ignores_lazy_imports() {
+        let (config, warnings) = migrate("{}");
+        assert_eq!(
+            config["circularDependencies"],
+            serde_json::json!({"ignoreLazyImports": true})
+        );
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].field, "cycles.dynamicImports");
     }
 
     #[test]

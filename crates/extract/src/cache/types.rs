@@ -38,7 +38,9 @@ use crate::MemberKind;
 /// 4082: an `import()` with a run-time query on a static path, such as
 /// `` `./x.js?t=${Date.now()}` ``, records that path.
 /// 4083: record installed package paths and Express view engines.
-pub const CACHE_VERSION: u32 = 4083;
+/// 4084: scope dotted JSX component escapes to their root bindings and escape
+/// expression and TypeScript namespace components.
+pub const CACHE_VERSION: u32 = 4084;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the

@@ -133,6 +133,7 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// Version 4009 folds code-config custom-rule digests into the config identity
 /// so editing a custom rule or its tracked env inputs invalidates base snapshots.
 /// Version 4010 includes clone keys for consecutive equal blocks before a similar block.
+/// Version 4012 stores the files and package script names using unlisted packages and binaries.
 /// Version 4013 keeps movable findings from other workspaces for move attribution.
 pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4013;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
@@ -175,6 +176,7 @@ pub(super) struct CachedAuditKeySnapshot {
     pub(super) dead_code: Vec<String>,
     /// Unscoped dead-code keys whose identity omits the use-site file, sorted.
     pub(super) unscoped_dead_code: Vec<String>,
+    pub(super) unlisted_sites: fallow_engine::audit::audit_run::UnlistedSites,
     /// Dead-code collections that the base could not prove, sorted.
     pub(super) unprovable_dead_code: Vec<String>,
     /// The `unused-type` keys that the base could not check, each with the
@@ -401,6 +403,7 @@ pub(super) fn snapshot_from_cached(cached: CachedAuditKeySnapshot) -> Option<Aud
             .map(|keys| keys.into_iter().collect()),
         dead_code: cached.dead_code.into_iter().collect(),
         unscoped_dead_code: cached.unscoped_dead_code.into_iter().collect(),
+        unlisted_sites: cached.unlisted_sites,
         unprovable_dead_code: cached.unprovable_dead_code.into_iter().collect(),
         assumed_used_types: cached.assumed_used_types.into_iter().collect(),
         health: complexity_from_cached(cached.health)?,
@@ -488,6 +491,7 @@ pub(super) fn cached_from_snapshot(
         syntactic_dead_code: snapshot.syntactic_dead_code.as_ref().map(sorted_keys),
         dead_code: sorted_keys(&snapshot.dead_code),
         unscoped_dead_code: sorted_keys(&snapshot.unscoped_dead_code),
+        unlisted_sites: snapshot.unlisted_sites.clone(),
         unprovable_dead_code: sorted_keys(&snapshot.unprovable_dead_code),
         assumed_used_types: {
             let mut types: Vec<(String, String)> = snapshot

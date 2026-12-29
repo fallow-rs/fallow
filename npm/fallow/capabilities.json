@@ -12175,7 +12175,7 @@
     }
   ],
   "security_categories": {
-    "note": "Security rule metadata. Set levels in rules. security.candidates accepts codes and groups for matches without source evidence.",
+    "note": "Set levels in rules. By default, client-server-leak requires a sensitive name. List codes or groups in security.candidates to include matches without source evidence.",
     "categories": [
       {
         "id": "angular-trusted-html",
@@ -12196,7 +12196,7 @@
         "title": "Client code may read a server secret",
         "cwe": null,
         "include_required": false,
-        "default_without_source": true
+        "default_without_source": false
       },
       {
         "id": "code-injection",

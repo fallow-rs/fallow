@@ -151,6 +151,7 @@ impl Evidence<'_> {
             return false;
         };
         let in_v3_scope = has_option(self.v4_args, "--candidates")
+            || (rule == "client-server-leak" && has_option(self.v4_args, "--only-rules"))
             || config["candidates"].as_array().is_none_or(|names| {
                 names.iter().filter_map(Value::as_str).any(|name| {
                     name == rule || support::group_member_codes(name).any(|code| code == rule)
@@ -161,8 +162,10 @@ impl Evidence<'_> {
             .is_some_and(|severity| severity != "off");
         enabled
             && !in_v3_scope
-            && !support::reports_without_source(rule)
-            && item.rows.iter().all(|row| row["source_backed"] != true)
+            && item
+                .rows
+                .iter()
+                .all(|row| support::omitted_by_default(rule, row))
     }
 
     /// Whether the clones of v4 show that it left out the test files.
