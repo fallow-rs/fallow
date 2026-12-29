@@ -473,3 +473,53 @@ fn jest_test_regex_selects_module_tests_only_in_the_configured_paths() {
         ]
     );
 }
+
+#[test]
+fn jest_test_regex_handles_unanchored_directories_leading_slashes_and_root_dir() {
+    for (config, files, expected_unused) in [
+        (
+            r#"{ testRegex: "/__tests__/.*\\.test\\.ts$" }"#,
+            vec![
+                "__tests__/root.test.ts",
+                "src/__tests__/nested.test.ts",
+                "src/helper.ts",
+            ],
+            vec!["src/helper.ts"],
+        ),
+        (
+            r#"{ rootDir: "src", testRegex: ["__tests__/.*\\.test\\.ts$"] }"#,
+            vec!["src/__tests__/a.test.ts", "src/helper.ts"],
+            vec!["src/helper.ts"],
+        ),
+        (
+            r#"{ testRegex: ["__tests__/.*\\.ts$", "test/.*\\.test.m?ts$"] }"#,
+            vec![
+                "__tests__/plain.ts",
+                "src/__tests__/nested.ts",
+                "test/prepare.test.mts",
+                "src/helper.ts",
+            ],
+            vec!["src/helper.ts"],
+        ),
+    ] {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path();
+        write(
+            root,
+            "package.json",
+            r#"{"name":"app","devDependencies":{"jest":"30.5.2"}}"#,
+        );
+        write(
+            root,
+            "jest.config.cjs",
+            &format!("module.exports = {config};"),
+        );
+        for path in files {
+            write(root, path, "export const value = 1;");
+        }
+        let result = crate::run(&create_config(root.to_path_buf())).expect("analysis");
+        let mut unused = unused_file_paths(&result, root);
+        unused.sort();
+        assert_eq!(unused, expected_unused, "config: {config}");
+    }
+}
