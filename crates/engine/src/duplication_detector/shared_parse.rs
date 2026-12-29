@@ -89,10 +89,10 @@ fn shard_index(path: &Path) -> usize {
 ///
 /// The parse gives each JavaScript or TypeScript program to this store. The
 /// store tokenizes the program as the duplication analysis does. In full mode
-/// the duplication analysis does not read or parse these files again. In
-/// focused mode non-focus files without suppression markers keep only token
-/// hashes and line counts, and only shingle-matching candidates read from disk
-/// before clone detection.
+/// the duplication analysis does not read or parse these files again.
+/// In focused mode the store can defer files without suppression markers.
+/// The detector reads deferred candidates again, including files that match
+/// a partner of a focus file.
 pub struct SharedParseTokens {
     root: PathBuf,
     ignore_config: DuplicationConfig,
@@ -857,6 +857,67 @@ mod tests {
             false,
             true,
         ));
+    }
+
+    #[test]
+    fn unchanged_partner_contributes_line_coverage_without_a_direct_focus_match() {
+        use super::super::{
+            AuditDupeDeltaSlot, SharedParseDuplicateInput, detect_duplication,
+            detect_duplication_sharing_parse_with_delta,
+        };
+
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let sum = "export const sum = aa + bb + cc + weight;";
+        let entries = [
+            ("changed.ts", sum),
+            ("copy.ts", sum),
+            (
+                "left.ts",
+                "export const total = aa + bb + cc; const result = Math.max(left, right) * scale;",
+            ),
+            (
+                "right.ts",
+                "export const limit = 0; const result = Math.max(left, right) * scale;",
+            ),
+        ];
+        let files = write_files(dir.path(), &entries);
+        let focus = FxHashSet::from_iter([files[0].path.clone()]);
+        let config = DuplicationConfig {
+            mode: fallow_config::DetectionMode::Exact,
+            min_tokens: 5,
+            min_lines: 1,
+            min_corpus_size_for_shingle_filter: 1,
+            ..DuplicationConfig::default()
+        };
+        let mut full = detect_duplication(dir.path(), &files, &config, None, None).report;
+        assert_eq!(full.clone_groups.len(), 2);
+        crate::changed_files::filter_duplication_by_changed_files(&mut full, &focus, dir.path());
+        assert_eq!(full.clone_groups.len(), 1);
+        let store = SharedParseTokens::new_focused(dir.path(), &config, &focus);
+        parse_observed(&files, &store);
+        let slot = AuditDupeDeltaSlot::default();
+        for (shared_parse, delta_slot) in [
+            (None, None),
+            (None, Some(&slot)),
+            (Some(&store), Some(&slot)),
+        ] {
+            let report = detect_duplication_sharing_parse_with_delta(&SharedParseDuplicateInput {
+                root: dir.path(),
+                files: &files,
+                config: &config,
+                focus_files: Some(&focus),
+                cache_root: None,
+                shared_parse,
+                delta_slot,
+                discovered_symlinks: None,
+            })
+            .report;
+            assert_eq!(report.clone_groups.len(), 1);
+            assert_eq!(
+                serde_json::to_value(report).expect("focused report"),
+                serde_json::to_value(&full).expect("full report")
+            );
+        }
     }
 
     #[test]
