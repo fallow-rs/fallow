@@ -1338,7 +1338,7 @@
     "mocha": "11.8.2",
     "rolldown": "1.5.1",
     "ovsx": "1.4.0",
-    "playwright-core": "1.66.0",
+    "playwright-core": "1.66.1",
     "typescript": "7.0.2",
     "vitest": "5.1.2",
     "yauzl": "3.4.0"
