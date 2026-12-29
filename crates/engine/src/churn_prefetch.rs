@@ -14,8 +14,6 @@ use std::process::{Command, Stdio};
 
 use rustc_hash::FxHashSet;
 
-use super::{LogOutput, run_churn_log};
-
 /// Git writes this mode for a submodule entry. Its id names a commit of
 /// another repository, which the promisor remote does not hold.
 const SUBMODULE_MODE: &str = "160000";
@@ -37,14 +35,8 @@ pub(super) fn has_promisor_pack(pack_dir: &Path) -> bool {
 /// Fetch the missing blobs that the churn walk over `revisions` reads, in
 /// one request to the promisor remote. A failure leaves the walk as it was:
 /// git then fetches the blobs of each commit when it needs them.
-pub(super) fn prefetch_window_blobs(root: &Path, cutoff_secs: Option<u64>, revisions: &str) {
-    let Some(raw) = run_churn_log(root, cutoff_secs, revisions, LogOutput::RawBlobIds) else {
-        return;
-    };
-    if !raw.status.success() {
-        return;
-    }
-    let ids = diff_blob_ids(&raw.stdout);
+pub(super) fn prefetch_window_blobs(root: &Path, raw: &[u8]) {
+    let ids = diff_blob_ids(raw);
     if ids.is_empty() {
         return;
     }
@@ -227,6 +219,13 @@ fn is_true(value: &str) -> bool {
 /// Run `command` with one line on stdin for each of `lines`. The child is
 /// in the signal registry, so an interrupt of the run stops it.
 fn run_with_stdin(command: &mut Command, lines: &[String]) -> Option<std::process::Output> {
+    let mut input = lines.join("\n");
+    input.push('\n');
+    run_with_input(command, input.as_bytes())
+}
+
+/// Feed revision or object ids to Git without exceeding the argument limit.
+pub(super) fn run_with_input(command: &mut Command, input: &[u8]) -> Option<std::process::Output> {
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -234,24 +233,22 @@ fn run_with_stdin(command: &mut Command, lines: &[String]) -> Option<std::proces
     let mut child = match fallow_process::ScopedChild::spawn(command) {
         Ok(child) => child,
         Err(e) => {
-            tracing::warn!("churn blob prefetch skipped: failed to run git: {e}");
+            tracing::warn!("churn: failed to run git: {e}");
             return None;
         }
     };
     let stdin = child.take_stdin()?;
     // Git can write output before it reads all input, so a separate thread
     // writes stdin while this thread drains the output pipes.
-    let writer = std::thread::spawn({
-        let mut input = lines.join("\n");
-        input.push('\n');
-        move || {
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(move || {
             let mut stdin = stdin;
-            let _ = stdin.write_all(input.as_bytes());
-        }
-    });
-    let output = child.wait_with_output().ok();
-    let _ = writer.join();
-    output
+            stdin.write_all(input)
+        });
+        let output = child.wait_with_output().ok()?;
+        writer.join().ok()?.ok()?;
+        Some(output)
+    })
 }
 
 #[cfg(test)]

@@ -1002,7 +1002,7 @@ mod tests {
         let config = crate::project_config::default_project_config(root).config;
 
         assert!(
-            hotspots::fetch_churn_data(&options, &config).is_none(),
+            hotspots::fetch_churn_data(&options, &config, std::iter::empty()).is_none(),
             "an unreadable churn file yields no churn"
         );
 

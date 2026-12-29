@@ -23,8 +23,8 @@ use fallow_config::ResolvedConfig;
 
 /// Churn window of the audit brief, in months: enough history to name the
 /// per-file experts and to find hidden change coupling. It matches the
-/// default change coupling window of `fallow health`, so both commands share
-/// one churn cache entry.
+/// default change coupling window of `fallow health`. Health can reuse this
+/// history, but routing also needs authors of files outside the source set.
 const AUDIT_CHURN_WINDOW_MONTHS: u64 = 12;
 
 /// Read the audit brief churn through the shared churn cache. `None` when git
