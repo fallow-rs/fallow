@@ -544,6 +544,9 @@ test("verifyCases passes every positive reference and catches every negative con
     typeof summary.mcp?.toolsListBytes === "number" && summary.mcp.toolsListBytes > 0,
     "expected tools/list byte count in MCP summary",
   );
+  // Live agents may narrow immediately, but the reference must exercise recovery.
+  const recovery = results.find((item) => item.id === "mcp-large-output-cap-recovery");
+  assert.equal(recovery.calls[0].errorCode, "FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT");
   for (const item of results) {
     assert.ok(
       item.negativeControls.length > 0,

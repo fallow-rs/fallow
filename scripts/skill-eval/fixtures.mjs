@@ -277,6 +277,13 @@ export const FIXTURE_BUILDERS = {
   "duplicate-code": copyPublicFixture("duplicate-code"),
   diff: createDiffFixture,
   "dead-code": createDeadCodeFixture,
+  "dead-code-output-cap": (workspaceDir) => {
+    createDeadCodeFixture(workspaceDir);
+    // Unused files push the full report over 8 KiB without adding unused exports.
+    for (let i = 0; i < 16; i += 1) {
+      writeFileSync(join(workspaceDir, `src/unreferenced-${i}.ts`), "export {};\n");
+    }
+  },
   architecture: createArchitectureFixture,
   "pr-audit": createPrAuditFixture,
   setup: createSetupFixture,
