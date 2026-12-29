@@ -1431,6 +1431,22 @@ fn canonical_package_json_digest_is_order_independent_and_sensitive() {
         super::compute_manifests_digest(Some(&modified), &[]),
         "edited manifest value must change digest"
     );
+
+    // Distinct nested arrays whose element count shares a low byte with a type
+    // tag must still hash differently because the end sentinel precedes the count.
+    let seq_a: fallow_config::PackageJson = serde_json::from_str(
+        r#"{"exports":[[1,1,1,1,1,1,1,1,1,1],1,1,-5.486124068793689e+303,[1,1,1,1,1,1,1,1,1,1,18374686479671623680,1,1]]}"#,
+    )
+    .expect("parse seq_a");
+    let seq_b: fallow_config::PackageJson = serde_json::from_str(
+        r#"{"exports":[[1,1,1,1,1,1,1,1,1,1,18374686479671623680,1,1],[1,1,1,1,1,1,1,1,1,1],1,1,-5.486124068793689e+303]}"#,
+    )
+    .expect("parse seq_b");
+    assert_ne!(
+        super::compute_manifests_digest(Some(&seq_a), &[]),
+        super::compute_manifests_digest(Some(&seq_b), &[]),
+        "distinct nested sequences must not collide on framing bytes"
+    );
 }
 
 #[cfg(unix)]
@@ -1465,5 +1481,42 @@ fn is_clean_below_scope_rejects_traversal_and_prefix_collisions() {
     assert!(!super::is_clean_below_scope(
         Path::new("relative/a.ts"),
         base
+    ));
+}
+
+#[cfg(windows)]
+#[test]
+fn is_clean_below_scope_windows_separators_and_unc_prefix_collisions() {
+    let base = Path::new(r"C:\project");
+    assert!(super::is_clean_below_scope(base, base));
+    assert!(super::is_clean_below_scope(
+        Path::new(r"C:\project\src\a.ts"),
+        base
+    ));
+    assert!(!super::is_clean_below_scope(
+        Path::new(r"C:\project\src/a.ts"),
+        base
+    ));
+    assert!(!super::is_clean_below_scope(
+        Path::new(r"C:\project\src\..\a.ts"),
+        base
+    ));
+    assert!(!super::is_clean_below_scope(
+        Path::new(r"C:\project\src\\a.ts"),
+        base
+    ));
+    assert!(!super::is_clean_below_scope(
+        Path::new(r"C:\project2\src\a.ts"),
+        base
+    ));
+
+    let unc_base = Path::new(r"\\server\share");
+    assert!(super::is_clean_below_scope(
+        Path::new(r"\\server\share\src\a.ts"),
+        unc_base
+    ));
+    assert!(!super::is_clean_below_scope(
+        Path::new(r"\\server\share2\src\a.ts"),
+        unc_base
     ));
 }

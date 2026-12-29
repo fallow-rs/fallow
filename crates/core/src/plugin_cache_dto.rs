@@ -1338,8 +1338,8 @@ impl SeqHasher<'_> {
     }
 
     fn finish(self) {
-        self.hasher.update(&self.count.to_le_bytes());
         self.hasher.update(&[0xff]);
+        self.hasher.update(&self.count.to_le_bytes());
     }
 }
 
@@ -1417,8 +1417,8 @@ impl StructHasher<'_> {
     }
 
     fn finish(self) {
-        self.hasher.update(&self.count.to_le_bytes());
         self.hasher.update(&[0xfe]);
+        self.hasher.update(&self.count.to_le_bytes());
     }
 }
 
