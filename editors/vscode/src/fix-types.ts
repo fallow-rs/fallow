@@ -77,9 +77,10 @@ export interface FixAction {
    *   `skipped_shared_declarations`).
    * - `generated_source` (#4912: the file is generated code, and its
    *   generator writes it again, so the export removal is withheld).
-   * - `test_importers` (#5251: a `remove_export` entry of a production run
-   *   whose removal is withheld because a reachable test, story, fixture or
-   *   other file outside the production scope imports the export. Counted by
+   * - `test_importers` (#5251: a `remove_export`, `remove_enum_member` or
+   *   `remove_dependency` entry of a production run whose removal is withheld
+   *   because a reachable test, story, fixture or other file outside the
+   *   production scope uses the export, member or package. Counted by
    *   `skipped_test_importers`).
    * - `kept_import` (#5822: a `remove_export` entry whose removal is
    *   withheld because a file imports the export without a read of the
@@ -195,11 +196,12 @@ export interface FallowFixResult {
    */
   readonly skipped_shared_declarations?: number;
   /**
-   * Count of `remove_export` entries withheld with
-   * `skip_reason: "test_importers"`: in production mode, a reachable test,
-   * story, fixture or other file outside the production scope imports the
-   * export, so the removal would break that import. Counts exports, not
-   * files. Always present; defaults to 0. Does NOT change the exit code.
+   * Count of `remove_export`, `remove_enum_member` and `remove_dependency`
+   * entries withheld with `skip_reason: "test_importers"`: in production mode,
+   * a reachable test, story, fixture or other file outside the production
+   * scope uses the export, member or package, so the removal would break that
+   * file. Counts removals, not files. Always present; defaults to 0. Does NOT
+   * change the exit code.
    */
   readonly skipped_test_importers?: number;
   /**

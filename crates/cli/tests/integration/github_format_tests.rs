@@ -1387,7 +1387,7 @@ fn fix_summary_does_not_report_a_test_imported_export_as_removed() {
     );
     assert!(
         rendered
-            .contains("kept 1 unused export(s) that a file outside the production scope imports"),
+            .contains("kept 1 unused export(s), enum member(s) or dependencies that a file outside the production scope uses"),
         "the withholding has to be stated: {rendered}"
     );
     assert!(

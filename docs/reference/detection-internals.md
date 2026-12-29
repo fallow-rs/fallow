@@ -2250,7 +2250,18 @@ scan walks non-runtime-reachable helpers from those test roots and checks both
 `export.references` and retained named/default imports and named re-exports so
 unread bindings and re-exports in tests remain protected. Detached non-test
 helpers stay excluded. Two features use the matcher: the test importers of a
-production `unused-export` finding, and the `test-only-export` rule.
+production finding, and the `test-only-export` rule.
+
+The scan also looks up unused enum members and dependencies. For an enum member,
+`enum_member_readers` in `crates/core/src/analyze/members/enum_readers.rs`
+applies the credit rules of the unused-member check to one test-side file at a
+time, so a read of the whole enum counts for each member. An enum that a class
+field holds counts as a whole read here, because a removal needs proof for each
+read of the field. For a dependency,
+`crates/engine/src/test_side_dependencies.rs` reads the package imports of the
+test-side files and credits the nearest `package.json` that installs the package.
+Neither lookup compares the findings of a run with and without production mode,
+because an unreachable file credits its imports in a normal run.
 
 The `test-only-export` rule uses `TestSideMatcher::with_support_reach`. It
 narrows the second rule to the files that no support entry reaches either.

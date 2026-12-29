@@ -85,28 +85,21 @@ pub(super) fn credit_namespace_member_uses(
                 .map(|key| (key.clone(), namespace_use.path.as_str()))
                 .collect()
         } else {
-            // `import * as ns`: the first segment names the export.
-            let (export_name, rest) = namespace_use
-                .path
-                .split_once('.')
-                .unwrap_or((namespace_use.path.as_str(), ""));
-            if export_name.is_empty() {
-                // The namespace import itself escapes: every export of the
-                // target module can be read.
-                if namespace_use.whole {
-                    credit_whole_modules(
-                        graph,
-                        &namespace_files,
-                        &EVERY_MEMBER_USE,
-                        accessed_members,
-                    );
-                }
-                continue;
+            let mut targets = Vec::new();
+            let mut whole_files = Vec::new();
+            walk_namespace_path(
+                graph,
+                &namespace_files,
+                &namespace_use.path,
+                &mut targets,
+                &mut whole_files,
+            );
+            // The namespace object itself escapes: every export of the
+            // target module can be read.
+            if namespace_use.whole {
+                credit_whole_modules(graph, &whole_files, &EVERY_MEMBER_USE, accessed_members);
             }
-            namespace_files
-                .iter()
-                .map(|file_id| (ExportKey::new(*file_id, export_name.to_string()), rest))
-                .collect()
+            targets
         };
         for (key, path) in targets {
             let credited = accessed_members.entry(key).or_default();
@@ -122,6 +115,34 @@ pub(super) fn credit_namespace_member_uses(
     }
     credit_unbound_imports(graph, indexes, accessed_members);
     credit_augmented_namespace_members(graph, indexes, accessed_members);
+}
+
+/// Follow the dotted `path` from the namespace object of each file of `files`.
+/// A segment that names `export * as inner from './x'` continues in the module
+/// that `inner` names. `targets` gets each export that the path reaches with
+/// the rest of the path. `whole_files` gets each module whose namespace object
+/// the full path names.
+pub(super) fn walk_namespace_path<'p>(
+    graph: &ModuleGraph,
+    files: &[FileId],
+    path: &'p str,
+    targets: &mut Vec<(ExportKey, &'p str)>,
+    whole_files: &mut Vec<FileId>,
+) {
+    if path.is_empty() {
+        whole_files.extend(files);
+        return;
+    }
+    let (export_name, rest) = path.split_once('.').unwrap_or((path, ""));
+    for file_id in files {
+        let key = ExportKey::new(*file_id, export_name);
+        let inner = namespace_re_export_targets(graph, &key);
+        if inner.is_empty() {
+            targets.push((key, rest));
+        } else {
+            walk_namespace_path(graph, &inner, rest, targets, whole_files);
+        }
+    }
 }
 
 /// Credit the exports of the import edges that bind no local name:

@@ -1,5 +1,5 @@
-//! The test-side importers of an unused export of a production run
-//! (issue #5251).
+//! The test-side importers of an unused export, enum member or dependency of a
+//! production run (issue #5251).
 
 use std::path::PathBuf;
 
@@ -12,7 +12,16 @@ pub const TEST_IMPORTERS_CAP: usize = 5;
 /// that a test-side file imports.
 pub const TEST_IMPORTERS_NOTE: &str = "Production code does not use this export, but a test, story, fixture or other file that production mode excludes imports it. A removal of the export breaks that import. Change or remove the import first, or keep the export.";
 
-/// The reachable files outside the production scope that import an export.
+/// Text of the `note` on the `remove-enum-member` action of an unused enum
+/// member that a test-side file reads.
+pub const TEST_IMPORTERS_MEMBER_NOTE: &str = "Production code does not use this enum member, but a test, story, fixture or other file that production mode excludes reads it. A removal of the member breaks that file. Change or remove the read first, or keep the member.";
+
+/// Text of the `note` on the `remove-dependency` action of an unused
+/// dependency that a test-side file imports.
+pub const TEST_IMPORTERS_DEPENDENCY_NOTE: &str = "Production code does not use this package, but a test, story, fixture or other file that production mode excludes imports it. A removal of the package breaks that import. Move the package to `devDependencies`, or change or remove the import first.";
+
+/// The reachable files outside the production scope that use an export, an enum
+/// member or a package.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct TestImporters {

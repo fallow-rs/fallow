@@ -9,6 +9,9 @@
 //! as test-side importers, including unseeded test files that match test
 //! patterns when no test runner plugin is active.
 //!
+//! The scan gives the same answer for the unused enum members that a test-side
+//! file reads and for the unused dependencies that it imports.
+//!
 //! The scan keeps its persisted caches in a subfolder of the cache directory.
 //! The graph cache holds one graph, so with a shared folder each production
 //! run would replace the graph of the other mode.
@@ -27,10 +30,11 @@ use fallow_types::results::AnalysisResults;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::EngineResult;
-use crate::core_backend::{self, TestSideMatcher};
+use crate::core_backend::{self, EnumMemberTarget, TestSideMatcher};
 use crate::discover::{AnalysisDiscovery, FullDiscoveryFromProduction};
 use crate::run_beside::{run_beside, spawn_helper};
 use crate::session::{AnalysisSession, parse_files_for_test_side_scan};
+use crate::test_side_dependencies::dependency_importers;
 
 /// The subfolder of the cache directory that the scan uses.
 const SCAN_CACHE_DIR: &str = "test-side-scan";
@@ -45,10 +49,76 @@ pub(crate) struct TestSideImporter {
     pub value: bool,
 }
 
+/// The findings that a scan looks up in the graph.
+#[derive(Debug, Default)]
+struct ScanTargets {
+    /// The declaring file and the name of each export.
+    exports: Vec<(PathBuf, String)>,
+    /// The declaring file, the enum and the name of each enum member.
+    enum_members: Vec<(PathBuf, String, String)>,
+    /// The `package.json` and the package name of each dependency.
+    dependencies: Vec<(PathBuf, String)>,
+}
+
+impl ScanTargets {
+    fn of(results: &AnalysisResults) -> Self {
+        let exports = results
+            .unused_exports
+            .iter()
+            .map(|finding| &finding.export)
+            .chain(results.unused_types.iter().map(|finding| &finding.export))
+            .map(|export| (export.path.clone(), export.export_name.clone()))
+            .collect();
+        let enum_members = results
+            .unused_enum_members
+            .iter()
+            .map(|finding| &finding.member)
+            .map(|member| {
+                (
+                    member.path.clone(),
+                    member.parent_name.clone(),
+                    member.member_name.clone(),
+                )
+            })
+            .collect();
+        let dependencies = results
+            .unused_dependencies
+            .iter()
+            .map(|finding| &finding.dep)
+            .chain(
+                results
+                    .unused_dev_dependencies
+                    .iter()
+                    .map(|finding| &finding.dep),
+            )
+            .chain(
+                results
+                    .unused_optional_dependencies
+                    .iter()
+                    .map(|finding| &finding.dep),
+            )
+            .map(|dep| (dep.path.clone(), dep.package_name.clone()))
+            .collect();
+        Self {
+            exports,
+            enum_members,
+            dependencies,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.exports.is_empty() && self.enum_members.is_empty() && self.dependencies.is_empty()
+    }
+}
+
 /// The test-side importers of the exports that a scan was asked about.
 #[derive(Debug, Default)]
 pub struct TestSideImports {
     importers: FxHashMap<(PathBuf, String), Vec<TestSideImporter>>,
+    /// The readers of each enum member of the targets, in target order.
+    enum_members: Vec<Vec<PathBuf>>,
+    /// The importers of each dependency of the targets, in target order.
+    dependencies: Vec<Vec<PathBuf>>,
 }
 
 impl TestSideImports {
@@ -106,12 +176,16 @@ pub fn scan(
     config: &ResolvedConfig,
     targets: &[(PathBuf, String)],
 ) -> EngineResult<TestSideImports> {
-    scan_with_context(config, targets, None)
+    let targets = ScanTargets {
+        exports: targets.to_vec(),
+        ..ScanTargets::default()
+    };
+    scan_with_context(config, &targets, None)
 }
 
 fn scan_with_context(
     config: &ResolvedConfig,
-    targets: &[(PathBuf, String)],
+    targets: &ScanTargets,
     ctx: Option<ProductionScanContext<'_>>,
 ) -> EngineResult<TestSideImports> {
     if targets.is_empty() {
@@ -150,30 +224,97 @@ fn scan_start_error(error: impl std::fmt::Display) -> crate::EngineError {
 
 fn scan_on_this_thread(
     config: &ResolvedConfig,
-    targets: &[(PathBuf, String)],
+    targets: &ScanTargets,
     ctx: Option<ProductionScanContext<'_>>,
 ) -> EngineResult<TestSideImports> {
     let mut scan_config = config.clone();
     scan_config.runtime = scan_config.runtime.without(ResolvedConfigFlags::PRODUCTION);
     scan_config.runtime = scan_config.runtime.with(ResolvedConfigFlags::QUIET);
     scan_config.cache_dir = config.cache_dir.join(SCAN_CACHE_DIR);
-    let graph = if let Some(ctx) = ctx
+    let ScanGraph { graph, resolved } = if let Some(ctx) = ctx
         && let Some(full) = ctx.discovery.to_non_production_discovery(&scan_config)
     {
         build_graph_reusing_production(&scan_config, full, &ctx)?
     } else {
         let session = AnalysisSession::from_config_without_run(scan_config)?;
-        session.build_module_graph()?
+        let artifacts = session.build_query_artifacts(false)?;
+        ScanGraph {
+            graph: artifacts.graph,
+            resolved: artifacts.resolved,
+        }
     };
-    let matcher = TestSideMatcher::for_production_safety(config, graph.as_graph());
-    Ok(collect_importers(graph.as_graph(), &matcher, targets))
+    let graph = graph.as_graph();
+    let matcher = TestSideMatcher::for_production_safety(config, graph);
+    let test_side_ids = collect_test_side_ids(graph, &matcher);
+    Ok(TestSideImports {
+        importers: collect_importers(graph, &test_side_ids, &targets.exports),
+        enum_members: collect_enum_readers(graph, &resolved, &test_side_ids, &targets.enum_members),
+        dependencies: dependency_importers(
+            graph,
+            &test_side_ids,
+            &config.root,
+            &targets.dependencies,
+        ),
+    })
+}
+
+/// The graph of the project without production mode, and the resolved modules
+/// that built it.
+struct ScanGraph {
+    graph: crate::module_graph::RetainedModuleGraph,
+    resolved: Vec<ResolvedModule>,
+}
+
+/// The test-side files that read each enum member of `targets`, in the order
+/// of `targets`.
+fn collect_enum_readers(
+    graph: &ModuleGraph,
+    resolved: &[ResolvedModule],
+    test_side_ids: &FxHashSet<FileId>,
+    targets: &[(PathBuf, String, String)],
+) -> Vec<Vec<PathBuf>> {
+    if targets.is_empty() {
+        return Vec::new();
+    }
+    let ids: FxHashMap<&Path, FileId> = graph
+        .modules()
+        .iter()
+        .map(|module| (module.path.as_path(), module.file_id))
+        .collect();
+    let mut found = vec![Vec::new(); targets.len()];
+    let (indexes, members): (Vec<usize>, Vec<EnumMemberTarget<'_>>) = targets
+        .iter()
+        .enumerate()
+        .filter_map(|(index, (path, export_name, member_name))| {
+            let target = EnumMemberTarget {
+                file_id: *ids.get(path.as_path())?,
+                export_name,
+                member_name,
+            };
+            Some((index, target))
+        })
+        .unzip();
+    let readers = core_backend::enum_member_readers(
+        graph,
+        resolved,
+        |file_id| test_side_ids.contains(&file_id),
+        &members,
+    );
+    for (index, files) in indexes.into_iter().zip(readers) {
+        found[index] = files
+            .into_iter()
+            .filter_map(|file_id| graph.module(file_id))
+            .map(|module| module.path.clone())
+            .collect();
+    }
+    found
 }
 
 fn build_graph_reusing_production(
     scan_config: &ResolvedConfig,
     full: FullDiscoveryFromProduction,
     ctx: &ProductionScanContext<'_>,
-) -> EngineResult<crate::module_graph::RetainedModuleGraph> {
+) -> EngineResult<ScanGraph> {
     let FullDiscoveryFromProduction {
         discovery: full_discovery,
         prod_to_full,
@@ -206,7 +347,7 @@ fn build_graph_reusing_production(
         ctx,
     };
 
-    let graph = if scan_config.no_cache() {
+    let (graph, resolved) = if scan_config.no_cache() {
         let (entry_side, mut resolved) = run_beside(
             || core_backend::discover_dead_code_entry_points(&scan_prelude, &full_modules),
             || resolve_for_scan(&scan_resolve),
@@ -214,13 +355,14 @@ fn build_graph_reusing_production(
         let entry_points = entry_side.unwrap_or_else(|| {
             core_backend::discover_dead_code_entry_points(&scan_prelude, &full_modules)
         });
-        core_backend::build_dead_code_graph(
+        let graph = core_backend::build_dead_code_graph(
             &scan_prelude,
             &mut resolved.project,
             &entry_points,
             &full_modules,
         )
-        .graph
+        .graph;
+        (graph, resolved)
     } else {
         let entry_points =
             core_backend::discover_dead_code_entry_points(&scan_prelude, &full_modules);
@@ -229,36 +371,41 @@ fn build_graph_reusing_production(
             &entry_points,
             &full_modules,
         ) {
-            Ok((_resolved, graph, _rejection)) => graph.graph,
+            Ok((resolved, graph, _rejection)) => (graph.graph, resolved),
             Err(_) => {
                 if ctx.graph_skipped {
                     let mut resolved = resolve_for_scan(&scan_resolve);
                     // Partial resolution omits reused modules' cache probes and
                     // tsconfig reads, so never persist a graph cache from it.
-                    core_backend::build_dead_code_graph_without_cache(
+                    let graph = core_backend::build_dead_code_graph_without_cache(
                         &scan_prelude,
                         &mut resolved.project,
                         &entry_points,
                         &full_modules,
                     )
-                    .graph
+                    .graph;
+                    (graph, resolved)
                 } else {
                     // Populate full cache probes when the graph cache can be persisted.
                     let mut resolved =
                         core_backend::resolve_dead_code_imports(&scan_prelude, &full_modules);
-                    core_backend::build_dead_code_graph(
+                    let graph = core_backend::build_dead_code_graph(
                         &scan_prelude,
                         &mut resolved.project,
                         &entry_points,
                         &full_modules,
                     )
-                    .graph
+                    .graph;
+                    (graph, resolved)
                 }
             }
         }
     };
     scan_prelude.finish();
-    Ok(graph)
+    Ok(ScanGraph {
+        graph,
+        resolved: resolved.project.modules,
+    })
 }
 
 fn merge_parsed_modules(
@@ -841,9 +988,9 @@ fn collect_retained_test_importers<'g>(
 #[must_use]
 fn collect_importers(
     graph: &ModuleGraph,
-    matcher: &TestSideMatcher,
+    test_side_ids: &FxHashSet<FileId>,
     targets: &[(PathBuf, String)],
-) -> TestSideImports {
+) -> FxHashMap<(PathBuf, String), Vec<TestSideImporter>> {
     let modules: FxHashMap<&Path, &ModuleNode> = graph
         .modules()
         .iter()
@@ -853,8 +1000,7 @@ fn collect_importers(
         .iter()
         .filter_map(|(path, _)| modules.get(path.as_path()).map(|module| module.file_id))
         .collect();
-    let test_side_ids = collect_test_side_ids(graph, matcher);
-    let retained = collect_retained_test_importers(graph, &test_side_ids, &target_file_ids);
+    let retained = collect_retained_test_importers(graph, test_side_ids, &target_file_ids);
 
     let mut importers: FxHashMap<(PathBuf, String), Vec<TestSideImporter>> = FxHashMap::default();
     for (path, export_name) in targets {
@@ -897,13 +1043,13 @@ fn collect_importers(
         list.sort_unstable_by(|a, b| a.path.cmp(&b.path));
         importers.insert((path.clone(), export_name.clone()), list);
     }
-    TestSideImports { importers }
+    importers
 }
 
-/// Set `test_importers` on each unused-export and unused-type finding of a
-/// production run that a test-side file imports. Does nothing outside
-/// production mode or when the run has no such finding. Returns the elapsed
-/// scan time in milliseconds when the scan ran.
+/// Set `test_importers` on each unused export, type, enum member and
+/// dependency finding of a production run that a test-side file uses. Does
+/// nothing outside production mode or when the run has no such finding.
+/// Returns the elapsed scan time in milliseconds when the scan ran.
 ///
 /// # Errors
 ///
@@ -913,20 +1059,39 @@ pub(crate) fn attach_test_importers(
     config: &ResolvedConfig,
     ctx: Option<ProductionScanContext<'_>>,
 ) -> EngineResult<Option<f64>> {
-    if !config.production()
-        || (results.unused_exports.is_empty() && results.unused_types.is_empty())
-    {
+    if !config.production() {
+        return Ok(None);
+    }
+    let targets = ScanTargets::of(results);
+    if targets.is_empty() {
         return Ok(None);
     }
     let start = Instant::now();
-    let targets: Vec<(PathBuf, String)> = results
-        .unused_exports
-        .iter()
-        .map(|finding| &finding.export)
-        .chain(results.unused_types.iter().map(|finding| &finding.export))
-        .map(|export| (export.path.clone(), export.export_name.clone()))
-        .collect();
-    let imports = scan_with_context(config, &targets, ctx)?;
+    let mut imports = scan_with_context(config, &targets, ctx)?;
+    let readers = std::mem::take(&mut imports.enum_members);
+    for (finding, files) in results.unused_enum_members.iter_mut().zip(readers) {
+        finding.test_importers = TestImporters::from_files(files);
+    }
+    let dependency_findings = results
+        .unused_dependencies
+        .iter_mut()
+        .map(|finding| &mut finding.test_importers)
+        .chain(
+            results
+                .unused_dev_dependencies
+                .iter_mut()
+                .map(|finding| &mut finding.test_importers),
+        )
+        .chain(
+            results
+                .unused_optional_dependencies
+                .iter_mut()
+                .map(|finding| &mut finding.test_importers),
+        );
+    let importers = std::mem::take(&mut imports.dependencies);
+    for (test_importers, files) in dependency_findings.zip(importers) {
+        *test_importers = TestImporters::from_files(files);
+    }
     let importers_of = |export: &fallow_types::results::UnusedExport| {
         TestImporters::from_files(
             imports

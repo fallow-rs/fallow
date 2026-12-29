@@ -11,7 +11,8 @@
 //! - An export that a test-side file imports (production mode, issue
 //!   #5251): the `remove-export` action is not auto-fixable, because the
 //!   removal breaks that import. No config action is added: the export is
-//!   unused in production, and the finding stays correct.
+//!   unused in production, and the finding stays correct. The same applies to
+//!   an enum member and a dependency that a test-side file uses.
 //!
 //! - An export in a form that `fallow fix` has no edit for (issue #6707):
 //!   `export default <expression>`, `export * as name`, and an export in a
@@ -31,11 +32,12 @@ use std::path::{Path, PathBuf};
 
 use fallow_config::{MergedTsconfig, ResolvedConfig};
 use fallow_types::output::{
-    AddToConfigAction, AddToConfigKind, AddToConfigValue, FindingAction,
+    AddToConfigAction, AddToConfigKind, AddToConfigValue, FindingAction, FixActionType,
     GENERATED_FILE_EXPORTS_HINT, IgnoreExportsRule, UI_FOLDER_EXPORTS_HINT,
 };
 use fallow_types::output_dead_code::{
-    IGNORE_EXPORTS_VALUE_SCHEMA, NO_SAFE_EXPORT_EDIT_NOTE, TEST_IMPORTERS_NOTE,
+    IGNORE_EXPORTS_VALUE_SCHEMA, NO_SAFE_EXPORT_EDIT_NOTE, TEST_IMPORTERS_DEPENDENCY_NOTE,
+    TEST_IMPORTERS_MEMBER_NOTE, TEST_IMPORTERS_NOTE,
 };
 use fallow_types::results::{AnalysisResults, UnusedExport};
 use rustc_hash::FxHashMap;
@@ -65,6 +67,7 @@ pub fn add_unused_export_config_actions(results: &mut AnalysisResults, config: &
     }
     let base = config.config_root.as_deref().unwrap_or(&config.root);
     set_duplicate_export_rules(results, base);
+    mark_test_used_members_and_dependencies(results);
     if results.unused_exports.is_empty() && results.unused_types.is_empty() {
         return;
     }
@@ -77,7 +80,7 @@ pub fn add_unused_export_config_actions(results: &mut AnalysisResults, config: &
     };
     for finding in &mut results.unused_exports {
         if finding.test_importers.is_some() {
-            mark_test_imported(&mut finding.actions);
+            mark_test_imported(&mut finding.actions, TEST_IMPORTERS_NOTE);
         }
         let path = finding.export.path.clone();
         if files.is_generated(&path) {
@@ -96,7 +99,7 @@ pub fn add_unused_export_config_actions(results: &mut AnalysisResults, config: &
     }
     for finding in &mut results.unused_types {
         if finding.test_importers.is_some() {
-            mark_test_imported(&mut finding.actions);
+            mark_test_imported(&mut finding.actions, TEST_IMPORTERS_NOTE);
         }
         let path = finding.export.path.clone();
         if files.is_generated(&path) {
@@ -230,13 +233,47 @@ fn mark_generated(actions: &mut Vec<FindingAction>, file: &str) {
     }
 }
 
-/// Make the code fix of an export that a test-side file imports not
-/// auto-fixable, with the reason in its note. The removal breaks that import.
-fn mark_test_imported(actions: &mut [FindingAction]) {
+/// Mark the removal of each enum member and dependency that a test-side file
+/// uses. A `move-dependency` action removes nothing on its own and stays.
+fn mark_test_used_members_and_dependencies(results: &mut AnalysisResults) {
+    for finding in &mut results.unused_enum_members {
+        if finding.test_importers.is_some() {
+            mark_test_imported(&mut finding.actions, TEST_IMPORTERS_MEMBER_NOTE);
+        }
+    }
+    let dependencies = results
+        .unused_dependencies
+        .iter_mut()
+        .map(|finding| (&finding.test_importers, &mut finding.actions))
+        .chain(
+            results
+                .unused_dev_dependencies
+                .iter_mut()
+                .map(|finding| (&finding.test_importers, &mut finding.actions)),
+        )
+        .chain(
+            results
+                .unused_optional_dependencies
+                .iter_mut()
+                .map(|finding| (&finding.test_importers, &mut finding.actions)),
+        );
+    for (test_importers, actions) in dependencies {
+        let removes = actions.iter().any(|action| {
+            matches!(action, FindingAction::Fix(fix) if fix.kind == FixActionType::RemoveDependency)
+        });
+        if test_importers.is_some() && removes {
+            mark_test_imported(actions, TEST_IMPORTERS_DEPENDENCY_NOTE);
+        }
+    }
+}
+
+/// Make the code fix of a finding that a test-side file uses not
+/// auto-fixable, with the reason in its note. The removal breaks that file.
+fn mark_test_imported(actions: &mut [FindingAction], note: &str) {
     for action in actions.iter_mut() {
         if let FindingAction::Fix(fix) = action {
             fix.auto_fixable = false;
-            fix.note = Some(TEST_IMPORTERS_NOTE.to_string());
+            fix.note = Some(note.to_string());
         }
     }
 }

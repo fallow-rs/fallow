@@ -137,6 +137,7 @@ use dependency_detectors::{
 };
 use dynamic_segment_name_conflict::find_dynamic_segment_name_conflicts;
 use invalid_client_exports::find_invalid_client_exports;
+pub use members::{EnumMemberTarget, enum_member_readers};
 use members::{UnusedMemberScanInput, find_unused_members_with_public_api_entry_points};
 use misplaced_directive::find_misplaced_directives;
 use mixed_barrel::find_mixed_client_server_barrels;

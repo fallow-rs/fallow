@@ -23,6 +23,7 @@ mod class_member_allowlist;
 mod cloudflare_runtime;
 mod declaration_file;
 mod entry_surface;
+mod enum_readers;
 mod export_aliases;
 mod external_override;
 mod fact_index;
@@ -50,6 +51,7 @@ use lifecycle::{
 use cloudflare_runtime::{
     build_cloudflare_runtime_subclass_handlers, is_cloudflare_runtime_handler,
 };
+pub use enum_readers::{EnumMemberTarget, enum_member_readers};
 use export_aliases::ClassExportAliases;
 use external_override::credit_external_override_members;
 use factory::*;

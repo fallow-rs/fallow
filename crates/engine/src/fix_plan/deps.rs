@@ -6,7 +6,7 @@ use fallow_types::output_dead_code::ReachabilityCaveat;
 use fallow_types::results::UnusedDependency;
 
 use super::patches::{NeededPatch, Patches, Removal};
-use super::plan::{CapturedHashes, FixPlan, SkipReason};
+use super::plan::{CapturedHashes, FixPlan, SkipReason, TEST_IMPORTED_DEPENDENCY_HELP};
 use super::script_binaries::{NamedBinary, PackageScripts};
 
 /// The byte order mark that some Windows editors put at the start of a file.
@@ -25,6 +25,8 @@ struct QueuedRemoval<'a> {
     package_name: &'a str,
     location: &'static str,
     caveats: &'a [ReachabilityCaveat],
+    /// True when a test-side file of a production run imports the package.
+    test_imported: bool,
 }
 
 impl<'a> QueuedRemoval<'a> {
@@ -68,6 +70,7 @@ pub(super) fn apply_dependency_fixes(input: &mut DependencyFixInput<'_, '_>) {
             &dep.dep,
             "dependencies",
             &dep.reachability_caveats,
+            dep.test_importers.is_some(),
         );
     }
     for dep in &input.results.unused_dev_dependencies {
@@ -76,6 +79,7 @@ pub(super) fn apply_dependency_fixes(input: &mut DependencyFixInput<'_, '_>) {
             &dep.dep,
             "devDependencies",
             &dep.reachability_caveats,
+            dep.test_importers.is_some(),
         );
     }
     for dep in &input.results.unused_optional_dependencies {
@@ -84,6 +88,7 @@ pub(super) fn apply_dependency_fixes(input: &mut DependencyFixInput<'_, '_>) {
             &dep.dep,
             "optionalDependencies",
             &dep.reachability_caveats,
+            dep.test_importers.is_some(),
         );
     }
 
@@ -92,7 +97,7 @@ pub(super) fn apply_dependency_fixes(input: &mut DependencyFixInput<'_, '_>) {
         .flat_map(|(pkg_path, removals)| {
             removals
                 .iter()
-                .filter(|removal| removal.caveats.is_empty())
+                .filter(|removal| removal.caveats.is_empty() && !removal.test_imported)
                 .map(|removal| removal.in_package(input.root, pkg_path))
         })
         .collect();
@@ -138,57 +143,57 @@ fn process_package_dependency_removals(
     let mut changed = false;
     for removal in removals {
         let properties = dependency_ranges(&document, removal);
+        // A package that the manifest no longer declares has no removal to
+        // plan, so it must not count as a withheld write either.
+        if properties.is_empty() {
+            continue;
+        }
+        if removal.test_imported {
+            push_test_imported_entry(input, pkg_path, removal);
+            continue;
+        }
         if !removal.caveats.is_empty() {
-            // Mirror the applied path, which only reports a removal it could
-            // actually perform: a finding for a package the manifest no longer
-            // declares must not be counted as a withheld write.
-            if !properties.is_empty() {
-                push_withheld_dependency_entry(input, pkg_path, removal);
-            }
+            push_withheld_dependency_entry(input, pkg_path, removal);
             continue;
         }
         let package_name = removal.package_name;
         let location = removal.location;
-        if !properties.is_empty()
-            && let Some(kept) = Kept::reason(
-                input.root,
-                &removal.in_package(input.root, pkg_path),
-                &parsed,
-                patches,
-                &scripts,
-            )
-        {
+        if let Some(kept) = Kept::reason(
+            input.root,
+            &removal.in_package(input.root, pkg_path),
+            &parsed,
+            patches,
+            &scripts,
+        ) {
             push_kept_entry(input, pkg_path, removal, &kept);
             continue;
         }
-        if !properties.is_empty() {
-            for range in properties.into_iter().rev() {
-                document.replace_range(range, "");
+        for range in properties.into_iter().rev() {
+            document.replace_range(range, "");
+        }
+        let relative = relative_package_path(input.root, pkg_path);
+        changed = true;
+        if input.dry_run {
+            if !matches!(input.output, OutputFormat::Json) {
+                input.plan.messages.push(format!(
+                    "Would remove `{package_name}` from {location} in {relative}"
+                ));
             }
-            let relative = relative_package_path(input.root, pkg_path);
-            changed = true;
-            if input.dry_run {
-                if !matches!(input.output, OutputFormat::Json) {
-                    input.plan.messages.push(format!(
-                        "Would remove `{package_name}` from {location} in {relative}"
-                    ));
-                }
-                input.fixes.push(serde_json::json!({
-                    "type": "remove_dependency",
-                    "package": package_name,
-                    "location": location,
-                    "file": relative,
-                }));
-            } else {
-                input.fixes.push(serde_json::json!({
-                    "type": "remove_dependency",
-                    "package": package_name,
-                    "location": location,
-                    "file": relative,
-                    "applied": true,
-                    "__target": pkg_path.display().to_string(),
-                }));
-            }
+            input.fixes.push(serde_json::json!({
+                "type": "remove_dependency",
+                "package": package_name,
+                "location": location,
+                "file": relative,
+            }));
+        } else {
+            input.fixes.push(serde_json::json!({
+                "type": "remove_dependency",
+                "package": package_name,
+                "location": location,
+                "file": relative,
+                "applied": true,
+                "__target": pkg_path.display().to_string(),
+            }));
         }
     }
 
@@ -452,6 +457,32 @@ impl Kept {
     }
 }
 
+/// Emit the skip entry for a dependency that a test-side file imports.
+fn push_test_imported_entry(
+    input: &mut DependencyFixInput<'_, '_>,
+    pkg_path: &Path,
+    removal: &QueuedRemoval<'_>,
+) {
+    let package_name = removal.package_name;
+    let location = removal.location;
+    let relative = relative_package_path(input.root, pkg_path);
+    if !matches!(input.output, OutputFormat::Json) {
+        input.plan.messages.push(format!(
+            "Kept `{package_name}` in {location} in {relative}: a file that production mode excludes imports it."
+        ));
+    }
+    input.fixes.push(serde_json::json!({
+        "type": "remove_dependency",
+        "package": package_name,
+        "location": location,
+        "file": relative,
+        "applied": false,
+        "skipped": true,
+        "skip_reason": SkipReason::TestImporters.as_wire_str(),
+        "help": TEST_IMPORTED_DEPENDENCY_HELP,
+    }));
+}
+
 /// Emit the skip entry for a dependency that the fixer keeps.
 fn push_kept_entry(
     input: &mut DependencyFixInput<'_, '_>,
@@ -505,6 +536,7 @@ fn queue_dependency_removal<'a>(
     dep: &'a UnusedDependency,
     location: &'static str,
     caveats: &'a [ReachabilityCaveat],
+    test_imported: bool,
 ) {
     if dep.used_in_workspaces.is_empty() {
         deps_by_pkg
@@ -514,6 +546,7 @@ fn queue_dependency_removal<'a>(
                 package_name: &dep.package_name,
                 location,
                 caveats,
+                test_imported,
             });
     }
 }
@@ -595,6 +628,7 @@ mod tests {
             package_name: "drop",
             location: "dependencies",
             caveats: &[],
+            test_imported: false,
         };
         for range in dependency_ranges(&document, &removal).into_iter().rev() {
             document.replace_range(range, "");

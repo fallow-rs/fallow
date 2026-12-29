@@ -1,0 +1,5 @@
+### Fixed
+
+- **`fallow fix --production` keeps dependencies that only tests or stories import.** Production mode does not analyze test files, so a package that only a test imports is reported unused. `fix --production` removed it from `package.json`, and the test then failed. The fix now keeps the package and lists it with `skip_reason: "test_importers"`. Unused packages without such an import are still removed.
+- **`fallow fix --production` decides on each enum member.** An import of an enum in a test kept every unused member of that enum. The fix now keeps only the members that a reachable test or story reads, with `skip_reason: "test_importers"`, and removes the others. A read of the whole enum, such as `Object.values(Kind)`, keeps each member. The JSON findings of both kinds list the files in `test_importers`.
+- **A read of an enum through nested namespaces counts.** With `export * as inner from './kind'` in `barrel.ts` and `import * as all from './barrel'`, the reads `all.inner.Kind.Open` and `Object.values(all.inner.Kind)` did not count, so `unused-enum-members` reported members in use and `fix` removed them.
