@@ -114,6 +114,32 @@ pub(super) fn takes_non_module_value(token: &str) -> bool {
     NODE_VALUE_FLAGS.contains(&token) && !NODE_MODULE_VALUE_FLAGS.contains(&token)
 }
 
+/// Mocha options whose values can look like test paths. The `--file`
+/// option and positional arguments both select test files.
+const MOCHA_NON_TEST_OPTIONS: &[&str] = &[
+    "--ignore",
+    "--exclude",
+    "--require",
+    "-r",
+    "--reporter",
+    "-R",
+    "--ui",
+    "-u",
+    "--config",
+    "--package",
+    "--watch-files",
+    "--watch-ignore",
+    "--grep",
+    "-g",
+    "--fgrep",
+    "-f",
+    "--reporter-option",
+    "--reporter-options",
+    "-O",
+    "--node-option",
+    "-n",
+];
+
 /// Return the files of `file_args` that the command runs as tests.
 ///
 /// The result is empty when `binary` with `args` does not run the built-in
@@ -123,13 +149,19 @@ pub(super) fn test_file_args(binary: &str, args: &[&str], file_args: &[String]) 
     if borp::is_borp(binary) {
         return borp::test_files(args);
     }
-    if !runs_tests(binary, args) {
+    let mocha = binary.rsplit('/').next() == Some("mocha");
+    if !mocha && !runs_tests(binary, args) {
         return Vec::new();
     }
     let flag_values: FxHashSet<&str> = args
         .windows(2)
-        .filter(|pair| NODE_VALUE_FLAGS.contains(&pair[0]))
-        .filter(|pair| !NODE_TEST_PROCESS_FLAGS.contains(&pair[0]))
+        .filter(|pair| {
+            if mocha {
+                MOCHA_NON_TEST_OPTIONS.contains(&pair[0])
+            } else {
+                NODE_VALUE_FLAGS.contains(&pair[0]) && !NODE_TEST_PROCESS_FLAGS.contains(&pair[0])
+            }
+        })
         .map(|pair| pair[1])
         .collect();
     file_args

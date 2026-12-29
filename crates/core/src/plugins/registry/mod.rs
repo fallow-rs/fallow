@@ -570,6 +570,8 @@ pub struct AggregatedPluginResult {
     pub project_root_always_used: Vec<(String, String)>,
     /// Setup files discovered from config parsing: (path, plugin_name).
     pub setup_files: Vec<(PathBuf, String)>,
+    /// The test files and interface of each Mocha config.
+    pub mocha_files: Vec<super::MochaFiles>,
     /// The files that a tool selects by a mark in their source: (rule, plugin_name).
     pub marked_files: Vec<(super::MarkedFileRule, String)>,
     /// Source files that a test runner alias names as its replacement:

@@ -132,6 +132,228 @@ fn a_transitive_change_selects_the_test_with_its_import_chain() {
 }
 
 #[test]
+fn unmarked_runner_tests_reach_source_without_promoting_helpers_to_tests() {
+    for (runner, dir, registration) in [
+        (
+            "mocha",
+            "test",
+            "describe('math', () => it('adds', check));",
+        ),
+        ("jest", "src/__tests__", "test.each([1])('adds', check);"),
+        (
+            "jest",
+            "src/__tests__",
+            "test.each`x\n${1}`('adds', check);",
+        ),
+        (
+            "mocha",
+            "test",
+            "const {it: verify} = require('mocha'); verify('adds', check);",
+        ),
+        (
+            "ava",
+            "test",
+            "const verify = require('ava').serial; verify('adds', check);",
+        ),
+        (
+            "vitest",
+            "checks",
+            "import { it as verify } from 'vitest'; verify('adds', check);",
+        ),
+        (
+            "ava",
+            "test",
+            "import test from 'ava'; test.serial('adds', check);",
+        ),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        write(
+            root,
+            "package.json",
+            &serde_json::json!({"name":"math", "devDependencies":{(runner):"*"}}).to_string(),
+        );
+        if runner == "vitest" {
+            write(
+                root,
+                "vitest.config.js",
+                "export default { test: { include: ['checks/*.js'] } };",
+            );
+        }
+        let path = format!("{dir}/math.js");
+        let helper = format!("{dir}/helper.js");
+        write(root, "value.js", "export const value = 1;");
+        write(
+            root,
+            &helper,
+            "export const check = () => /test/.test('test');",
+        );
+        write(
+            root,
+            &path,
+            &format!(
+                "import {{ value }} from '{}value.js'; import {{ check }} from './helper.js'; void value; {registration}",
+                if runner == "jest" { "../../" } else { "../" }
+            ),
+        );
+        write(
+            root,
+            &format!("{dir}/hooks.js"),
+            if runner == "ava" {
+                "import test from 'ava'; test.beforeEach(() => {});"
+            } else {
+                "import { test } from 'shelljs'; /* it('example', fn) */ beforeEach(() => test('-d', 'tmp'));"
+            },
+        );
+        git(root, &["init", "-b", "main"]);
+        commit_all(root, "base");
+
+        write(root, "value.js", "export const value = 2;");
+        let selection = listing(root);
+        assert_eq!(
+            selection["full_run_required"], false,
+            "{runner}: {selection}"
+        );
+        assert_eq!(
+            test_paths(&selection),
+            [path.as_str()],
+            "{runner}: {selection}"
+        );
+
+        write(root, ".env.test", "MODE=ci");
+        let full = list(root, false);
+        assert_eq!(full.code, 0, "{}", full.stderr);
+        assert_eq!(full.stdout.trim(), path, "{runner}: {}", full.stderr);
+    }
+}
+
+#[test]
+fn mocha_runs_ordered_tests_and_keeps_setup_imports_out_of_the_list() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "package.json",
+        r#"{"name":"math","devDependencies":{"mocha":"*"}}"#,
+    );
+    write(
+        root,
+        ".mocharc.json",
+        r#"{"file":["checks/boot.js","checks/first.js"],"spec":"checks/unit/*.js"}"#,
+    );
+    write(
+        root,
+        "checks/boot.js",
+        "require('../env'); beforeEach(() => {});",
+    );
+    write(root, "env.js", "exports.port = 1;");
+    write(root, "value.js", "exports.value = 1;");
+    write(
+        root,
+        "checks/first.js",
+        "const value = require('../value'); describe('math', () => { beforeEach(() => value); it('loads', () => value); });",
+    );
+    write(root, "checks/unit/math.js", "it('adds', () => {});");
+    git(root, &["init", "-b", "main"]);
+    commit_all(root, "base");
+
+    write(root, "value.js", "exports.value = 2;");
+    let selection = listing(root);
+    assert_eq!(selection["full_run_required"], false, "{selection}");
+    assert_eq!(test_paths(&selection), ["checks/first.js"], "{selection}");
+
+    write(root, "env.js", "exports.port = 2;");
+    assert_eq!(reasons(&listing(root)), [("env.js", "setup-file")]);
+    let full = list(root, false);
+    assert_eq!(full.code, 0, "{}", full.stderr);
+    assert_eq!(
+        full.stdout.lines().collect::<Vec<_>>(),
+        ["checks/first.js", "checks/unit/math.js"]
+    );
+}
+
+#[test]
+fn mocha_lists_tests_with_root_hooks_and_keeps_their_setup_role() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "package.json",
+        r#"{"name":"math","devDependencies":{"mocha":"*"},"scripts":{"test":"mocha test 'checks/smoke/*.js'"}}"#,
+    );
+    write(root, ".mocharc.json", r#"{"file":"checks/root.js"}"#);
+    write(root, "env.js", "exports.port = 1;");
+    write(
+        root,
+        "checks/root.js",
+        "const env = require('../env'); beforeEach(() => env); it('loads', () => {});",
+    );
+    write(
+        root,
+        "checks/smoke/rule.js",
+        "const {RuleTester} = require('eslint'); new RuleTester().run('rule', rule, cases);",
+    );
+    write(root, "checks/smoke/helper.js", "module.exports = () => 1;");
+    write(root, "test/math.mjs", "it('adds', () => {});");
+    write(
+        root,
+        "test/shared.cjs",
+        "module.exports = () => { it('shared', () => {}); };",
+    );
+    write(
+        root,
+        "test/other.cjs",
+        "const shared = require('./shared.cjs'); shared();",
+    );
+    git(root, &["init", "-b", "main"]);
+    commit_all(root, "base");
+
+    write(root, "env.js", "exports.port = 2;");
+    assert_eq!(reasons(&listing(root)), [("env.js", "setup-file")]);
+    let full = list(root, false);
+    assert_eq!(full.code, 0, "{}", full.stderr);
+    assert_eq!(
+        full.stdout.lines().collect::<Vec<_>>(),
+        [
+            "checks/root.js",
+            "checks/smoke/rule.js",
+            "test/math.mjs",
+            "test/other.cjs"
+        ]
+    );
+}
+
+#[test]
+fn mocha_limits_exported_tests_to_the_files_in_the_config() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "package.json",
+        r#"{"name":"math","devDependencies":{"mocha":"*"}}"#,
+    );
+    write(
+        root,
+        ".mocharc.json",
+        r#"{"ui":"exports","spec":"test/*.js","ignore":"test/old.js"}"#,
+    );
+    write(
+        root,
+        "test/math.js",
+        "module.exports = { math: { adds() {} } };",
+    );
+    write(root, "test/old.js", "module.exports = { old() {} };");
+    write(root, "test/hooks.js", "module.exports = { before() {} };");
+    git(root, &["init", "-b", "main"]);
+    commit_all(root, "base");
+
+    write(root, ".env.test", "MODE=ci");
+    let full = list(root, false);
+    assert_eq!(full.code, 0, "{}", full.stderr);
+    assert_eq!(full.stdout.trim(), "test/math.js");
+}
+
+#[test]
 fn human_output_prints_only_test_paths_on_stdout() {
     let tmp = project();
     write(tmp.path(), "src/other.ts", "export const other = 2;\n");

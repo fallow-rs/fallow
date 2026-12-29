@@ -103,12 +103,22 @@ fn runner_paths(root: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
 impl RunnerSupport {
     /// Collect the runner configs, setup files and test alias files of the
     /// project and every module that they import.
-    pub(super) fn collect(input: &super::AffectedTestsInput<'_>) -> Self {
+    pub(super) fn collect(
+        input: &super::AffectedTestsInput<'_>,
+        ids_by_path: &FxHashMap<&Path, FileId>,
+        entries: &super::RunnerEntries,
+    ) -> Self {
         let graph = input.graph;
         let root = input.root;
-        let setup_paths = runner_paths(root, input.setup_files);
+        let mut setup_paths = runner_paths(root, input.setup_files);
+        setup_paths.retain(|path| {
+            !input.plugins.is_mocha_ordered_file(path)
+                || ids_by_path
+                    .get(path.as_path())
+                    .is_none_or(|id| !entries.tests.contains(id))
+        });
         let alias_paths = runner_paths(root, input.test_alias_files);
-        let mut setup_seeds = Vec::new();
+        let mut setup_seeds: Vec<_> = entries.root_hooks.iter().copied().collect();
         let mut alias_seeds = Vec::new();
         let mut config_seeds = Vec::new();
         for module in graph.modules() {
@@ -119,9 +129,17 @@ impl RunnerSupport {
             }
         }
         for entry in input.entry_points {
-            let Some(id) = support_entry(graph, entry) else {
+            let Some(&id) = ids_by_path.get(entry.path.as_path()) else {
                 continue;
             };
+            if !is_runner_entry(entry)
+                || entries.tests.contains(&id)
+                || entries.excluded.contains(&id)
+                || has_test_marker(&entry.path)
+                || !graph.importers_of(id).is_empty()
+            {
+                continue;
+            }
             // The runner config names an alias target itself. That is better
             // evidence than a path such as `test/mock-config.ts`.
             if alias_seeds.contains(&id) {
@@ -157,31 +175,19 @@ impl RunnerSupport {
     }
 }
 
-/// The module id of a support entry point: an entry point of a unit test
-/// runner plugin or of a test script, with no test-file marker in its name,
-/// that no module imports. A config, a setup file or a preload has this
-/// shape. A test helper has importers, so it is not a support entry.
-fn support_entry(graph: &ModuleGraph, entry: &EntryPoint) -> Option<FileId> {
-    let from_runner = match &entry.source {
+pub(super) fn has_test_marker(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| crate::runner_entry::has_test_file_marker(&name.to_ascii_lowercase()))
+}
+
+/// A runner or a test script can name tests, setup files and configs.
+pub(super) fn is_runner_entry(entry: &EntryPoint) -> bool {
+    match &entry.source {
         EntryPointSource::Plugin { name } => RUNNER_PLUGINS.contains(&name.as_str()),
         EntryPointSource::PackageJsonScript { script } => script.contains("test"),
         _ => false,
-    };
-    if !from_runner {
-        return None;
     }
-    let name = entry.path.file_name()?.to_str()?.to_ascii_lowercase();
-    if crate::runner_entry::has_test_file_marker(&name) {
-        return None;
-    }
-    let module = graph
-        .modules()
-        .iter()
-        .find(|module| module.path == entry.path)?;
-    graph
-        .importers_of(module.file_id)
-        .is_empty()
-        .then_some(module.file_id)
 }
 
 /// The modules that `seeds` import, directly or through other modules, the

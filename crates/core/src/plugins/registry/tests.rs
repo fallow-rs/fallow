@@ -624,6 +624,7 @@ fn process_config_result_merges_all_fields() {
         wildcard_aliases: vec![],
         checked_alias_prefixes: vec![],
         setup_files: vec![PathBuf::from("/project/test/setup.ts")],
+        mocha_files: None,
         marked_files: vec![],
         test_alias_files: vec![PathBuf::from("/project/test/mock.ts")],
         fixture_patterns: vec![],

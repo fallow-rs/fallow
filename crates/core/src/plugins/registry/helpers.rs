@@ -82,6 +82,7 @@ impl PluginResult {
             && self.scoped_path_aliases.is_empty()
             && self.wildcard_aliases.is_empty()
             && self.setup_files.is_empty()
+            && self.mocha_files.is_none()
             && self.marked_files.is_empty()
             && self.test_alias_files.is_empty()
             && self.fixture_patterns.is_empty()
@@ -1121,6 +1122,9 @@ fn merge_entry_patterns(
     plugin_result: &mut PluginResult,
     result: &mut AggregatedPluginResult,
 ) {
+    if let Some(files) = plugin_result.mocha_files.take() {
+        result.mocha_files.push(*files);
+    }
     if plugin_result.replace_entry_patterns
         && (!plugin_result.entry_patterns.is_empty()
             || plugin_result.empty_entry_patterns == EmptyEntryPatterns::RemoveDefaults)

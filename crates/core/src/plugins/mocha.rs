@@ -5,7 +5,7 @@
 //! `package.json` for `spec`, `ignore`, `exclude`, `file`, `require`,
 //! `node-option`, `reporter`, and `ui`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use oxc_ast::ast::Expression;
 
@@ -13,7 +13,7 @@ use super::config_modules::{node_option_modules, package_dir, read_data_config};
 use super::config_parser::{self, ParsedConfigAst};
 use super::module_request::{
     has_glob_syntax, has_source_extension, is_local_module_specifier, names_project_file,
-    push_local_module,
+    push_local_module, resolve_local_module,
 };
 use super::{PathRule, Plugin, PluginResult};
 
@@ -21,6 +21,7 @@ const ENABLERS: &[&str] = &["mocha"];
 
 const ENTRY_PATTERNS: &[&str] = &[
     "test/**/*.{ts,tsx,js,jsx}",
+    "test/**/*.{cjs,mjs}",
     "tests/**/*.{ts,tsx,js,jsx}",
     "spec/**/*.{ts,tsx,js,jsx}",
     "**/*.test.{ts,tsx,js,jsx}",
@@ -86,6 +87,29 @@ define_plugin! {
     },
 }
 
+/// The test files of one Mocha config. The plugin also keeps the default
+/// entries for other commands that can run with a different config.
+#[derive(Debug, Clone)]
+pub struct MochaFiles {
+    root: PathBuf,
+    dir: PathBuf,
+    patterns: super::PathRuleIndex<()>,
+    /// Files that Mocha loads before the rest of the suite.
+    pub ordered: Vec<PathBuf>,
+    /// The exports interface reads tests from an object.
+    pub exports: bool,
+}
+
+impl MochaFiles {
+    /// Whether this config selects a file in its package.
+    #[must_use]
+    pub fn selects(&self, path: &Path) -> Option<bool> {
+        path.strip_prefix(&self.dir).ok()?;
+        let relative = config_parser::path_to_config_string(path.strip_prefix(&self.root).ok()?);
+        Some(self.patterns.is_empty() || self.patterns.any_match(&relative))
+    }
+}
+
 /// Resolve a Mocha config against its working directory `dir`.
 ///
 /// Mocha resolves `spec`, `ignore`/`exclude`, `file`, `require`, `reporter`,
@@ -97,33 +121,7 @@ fn resolve_mocha_config(ast: &ParsedConfigAst<'_, '_>, root: &Path, dir: &Path) 
 
     let parsed = read_data_config(ast, extract_mocha_config);
 
-    let excludes: Vec<String> = parsed
-        .exclude
-        .iter()
-        .filter_map(|pattern| normalize_mocha_path(pattern))
-        .map(|pattern| config_parser::pattern_from_root(dir, root, &pattern))
-        .collect();
-
-    result.accumulate_config_entry_patterns = true;
-    for spec in &parsed.spec {
-        for pattern in normalize_spec_patterns(dir, root, spec) {
-            result
-                .entry_patterns
-                .push(PathRule::from_extglob(&pattern).with_excluded_extglobs(&excludes));
-        }
-    }
-
-    for file in &parsed.file {
-        let Some(normalized) = normalize_mocha_path(file) else {
-            continue;
-        };
-        if has_glob_syntax(&normalized) {
-            let pattern = config_parser::pattern_from_root(dir, root, &normalized);
-            result.entry_patterns.push(PathRule::from_extglob(&pattern));
-        } else {
-            push_local_module(&mut result, dir, &normalized);
-        }
-    }
+    add_test_files(&mut result, &parsed, root, dir);
 
     for module in &parsed.modules {
         credit_mocha_module(&mut result, dir, module);
@@ -148,9 +146,65 @@ fn resolve_mocha_config(ast: &ParsedConfigAst<'_, '_>, root: &Path, dir: &Path) 
     result
 }
 
+fn add_test_files(result: &mut PluginResult, parsed: &MochaConfig, root: &Path, dir: &Path) {
+    let excludes: Vec<String> = parsed
+        .exclude
+        .iter()
+        .filter_map(|pattern| normalize_mocha_path(pattern))
+        .map(|pattern| config_parser::pattern_from_root(dir, root, &pattern))
+        .collect();
+
+    result.accumulate_config_entry_patterns = true;
+    for spec in &parsed.spec {
+        for pattern in normalize_spec_patterns(dir, root, spec) {
+            result
+                .entry_patterns
+                .push(PathRule::from_extglob(&pattern).with_excluded_extglobs(&excludes));
+        }
+    }
+
+    for file in &parsed.file {
+        let Some(normalized) = normalize_mocha_path(file) else {
+            continue;
+        };
+        if has_glob_syntax(&normalized) {
+            let pattern = config_parser::pattern_from_root(dir, root, &normalized);
+            result.entry_patterns.push(PathRule::from_extglob(&pattern));
+        } else {
+            // Mocha loads ordered files before the rest of the suite. They
+            // can declare tests or install hooks for every test.
+            let path = resolve_local_module(dir, &normalized);
+            if let Ok(relative) = path.strip_prefix(root) {
+                let pattern = globset::escape(&config_parser::path_to_config_string(relative));
+                result.entry_patterns.push(PathRule::new(pattern));
+            }
+            if !result.setup_files.contains(&path) {
+                result.setup_files.push(path);
+            }
+        }
+    }
+
+    let exports = parsed.ui.as_deref() == Some("exports");
+    if !result.entry_patterns.is_empty() || !excludes.is_empty() || exports {
+        let defaults = PathRule::new("**/*").with_excluded_extglobs(&excludes);
+        let rules = result
+            .entry_patterns
+            .iter()
+            .chain((!parsed.fixed_tests).then_some(&defaults));
+        result.mocha_files = Some(Box::new(MochaFiles {
+            root: root.to_owned(),
+            dir: dir.to_owned(),
+            patterns: super::PathRuleIndex::build(rules.map(|rule| (rule, ())), "Mocha test"),
+            ordered: result.setup_files.clone(),
+            exports,
+        }));
+    }
+}
+
 #[derive(Default)]
 struct MochaConfig {
     spec: Vec<String>,
+    fixed_tests: bool,
     exclude: Vec<String>,
     file: Vec<String>,
     modules: Vec<String>,
@@ -171,10 +225,25 @@ fn extract_mocha_config(ast: &ParsedConfigAst<'_, '_>) -> MochaConfig {
         );
     }
     let spec = extract_spec_values(ast);
+    // A dynamic list can select more files than its literal branches.
+    let fixed_tests = !spec.is_empty()
+        && ast
+            .read(|program| {
+                let obj = config_parser::find_config_object(program)?;
+                let value = config_parser::property_expr(obj, "spec")?.without_parentheses();
+                Some(match value {
+                    Expression::ArrayExpression(array) => array.elements.iter().all(|element| {
+                        matches!(element.as_expression(), Some(Expression::StringLiteral(_)))
+                    }),
+                    _ => matches!(value, Expression::StringLiteral(_)),
+                })
+            })
+            .unwrap_or(false);
     let mut exclude = ast.string_or_array(&["ignore"]);
     exclude.extend(ast.string_or_array(&["exclude"]));
     MochaConfig {
         spec,
+        fixed_tests,
         exclude,
         file: ast.string_or_array(&["file"]),
         modules,
@@ -341,6 +410,21 @@ mod tests {
             ),
             ["ts-node", "tsx"]
         );
+    }
+
+    #[test]
+    fn ordered_files_and_test_patterns_select_entries_but_required_modules_do_not() {
+        let result = resolve(
+            "/project/.mocharc.json",
+            r#"{"file":"./checks/first.js","spec":["checks/unit/*.js","checks/last.js"],
+                "ignore":"checks/unit/skip.js","require":"./checks/hooks.js"}"#,
+        );
+        for path in ["checks/first.js", "checks/unit/math.js", "checks/last.js"] {
+            assert!(super::super::entry_rules_match(&result, path), "{path}");
+        }
+        for path in ["checks/unit/skip.js", "checks/hooks.js"] {
+            assert!(!super::super::entry_rules_match(&result, path), "{path}");
+        }
     }
 
     #[test]
