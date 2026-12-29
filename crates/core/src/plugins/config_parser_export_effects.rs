@@ -245,17 +245,32 @@ impl NameUses {
         let keys = self.keys.iter().map(|(name, _)| name);
         self.whole.iter().chain(&self.spread).chain(keys)
     }
+
+    /// A method gets its object as `this`.
+    fn add_receiver(&mut self, callee: &Expression<'_>) {
+        let object = match callee.get_inner_expression() {
+            Expression::StaticMemberExpression(member) => &member.object,
+            Expression::ChainExpression(chain) => match &chain.expression {
+                ChainElement::StaticMemberExpression(member) => &member.object,
+                _ => return,
+            },
+            _ => return,
+        };
+        if let Expression::Identifier(id) = object.get_inner_expression() {
+            self.whole.insert(id.name.to_string());
+        }
+    }
 }
 
 impl<'a> Visit<'a> for NameUses {
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
-        // A method gets its object as `this`.
-        if let Expression::StaticMemberExpression(member) = call.callee.get_inner_expression()
-            && let Expression::Identifier(id) = member.object.get_inner_expression()
-        {
-            self.whole.insert(id.name.to_string());
-        }
+        self.add_receiver(&call.callee);
         walk::walk_call_expression(self, call);
+    }
+
+    fn visit_tagged_template_expression(&mut self, template: &TaggedTemplateExpression<'a>) {
+        self.add_receiver(&template.tag);
+        walk::walk_tagged_template_expression(self, template);
     }
 
     fn visit_static_member_expression(&mut self, member: &StaticMemberExpression<'a>) {

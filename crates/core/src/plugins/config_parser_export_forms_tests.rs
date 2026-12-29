@@ -412,6 +412,9 @@ fn a_key_that_a_call_can_change_selects_no_value() {
         "for (const q of [p.in]) ops.release(q); return { entry: p.in.dev ? './a' : './b' };",
         "let q; ({ in: q } = p); ops.release(q); return { entry: p.in.dev ? './a' : './b' };",
         "return { entry: p.dev ? './a' : './b', mode: p.release() };",
+        "const q = {}; q.w = p.in; ops.release(q.w); return { entry: p.in.dev ? './a' : './b' };",
+        "const { w = p.in } = p; const q = w.x; ops.release(q);
+         return { entry: p.in.dev ? './a' : './b' };",
         "const q = 1; { const q = p.in; ops.release(q); } return { entry: p.in.dev ? './a' : './b' };",
     ] {
         let found = calls(
