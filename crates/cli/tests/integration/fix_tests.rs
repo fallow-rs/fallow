@@ -368,7 +368,10 @@ fn fix_adds_ignore_exports_config_rules_for_duplicate_exports() {
     assert_eq!(config_fix["config_key"], "ignoreExports");
     assert_eq!(
         config_fix["entries"],
-        serde_json::json!([{"file": "src/two/index.ts", "exports":["*"]}])
+        serde_json::json!([
+            {"file": "src/one/index.ts", "exports": ["Button"]},
+            {"file": "src/two/index.ts", "exports": ["Button"]},
+        ])
     );
     assert_eq!(preview_edit["entries"], config_fix["entries"]);
 
@@ -377,7 +380,10 @@ fn fix_adds_ignore_exports_config_rules_for_duplicate_exports() {
             .unwrap();
     let ignore_exports = config["ignoreExports"].as_array().unwrap();
     assert_eq!(ignore_exports[0]["file"], "src/one/index.ts");
-    assert_eq!(ignore_exports[0]["exports"], serde_json::json!(["Other"]));
+    assert_eq!(
+        ignore_exports[0]["exports"],
+        serde_json::json!(["Other", "Button"])
+    );
     assert_eq!(ignore_exports[1]["file"], "src/two/index.ts");
 
     let output = run_fallow_in_root(
@@ -400,7 +406,7 @@ fn fix_adds_ignore_exports_config_rules_for_duplicate_exports() {
 }
 
 #[test]
-fn fix_reports_narrow_ignore_exports_rules() {
+fn fix_adds_duplicate_names_to_narrow_ignore_exports_rules() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let config_path = root.join(".fallowrc.json");
@@ -434,34 +440,37 @@ fn fix_reports_narrow_ignore_exports_rules() {
         crate::common::parse_analysis(&before)["summary"]["duplicate_exports"],
         1
     );
+    let entries = serde_json::json!([
+        { "file": "one.ts", "exports": ["Button"] },
+        { "file": "two.ts", "exports": ["Button"] },
+    ]);
     for mode in ["--dry-run", "--plan"] {
+        assert_eq!(std::fs::read_to_string(&config_path).unwrap(), config);
         let output = if mode == "--dry-run" {
             run_fallow_in_root("fix", root, &[mode, "--format", "json", "--quiet"])
         } else {
             crate::common::apply_fix_plan(root, &["--format", "json", "--quiet"])
         };
         assert_eq!(output.code, 0, "{}", output.stderr);
-        for file in ["one.ts", "two.ts"] {
-            assert!(
-                output
-                    .stderr
-                    .lines()
-                    .any(|line| line.contains(file) && line.contains("ignoreExports")),
-                "{mode} should identify the ignoreExports rule for {file}: {}",
-                output.stderr
-            );
-        }
-        assert!(
-            crate::common::parse_analysis(&output)["fixes"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|fix| fix["type"] != "add_ignore_exports"),
-            "{mode} should report no config edits: {}",
-            output.stdout
-        );
-        assert_eq!(std::fs::read_to_string(&config_path).unwrap(), config);
+        let output = crate::common::parse_analysis(&output);
+        let edits: Vec<&serde_json::Value> = output["fixes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|fix| fix["type"] == "add_ignore_exports")
+            .map(|fix| &fix["entries"])
+            .collect();
+        assert_eq!(edits, [&entries], "{mode}: {output}");
     }
+    let config: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&config_path).unwrap()).unwrap();
+    assert_eq!(
+        config["ignoreExports"],
+        serde_json::json!([
+            { "file": "one.ts", "exports": ["Other", "Button"] },
+            { "file": "two.ts", "exports": ["Other", "Button"] },
+        ])
+    );
 }
 
 /// `fallow fix` on a symlinked config file must write through to the target

@@ -733,8 +733,11 @@ incomparable scopes. A valid empty diff passes.
   edit stays out of the plan. An auto-fixable finding left without an edit gets a `no_safe_edit` skip record. The fixers of `package.json`,
   `pnpm-workspace.yaml` and the config file still stage whole files.
 - The planner computes `ignoreExports` after checking source edits. Only
-  duplicate exports left in at least two files need rules. Glob characters
-  in paths are escaped. When the config is above the analysis root, the
+  duplicate exports left in at least two files need rules. A rule lists the
+  duplicate names of its file and never the `*` wildcard, which would hide
+  each unused export of the file. Names for a file that has a rule in the
+  config go into that rule. A duplicate export with the literal name `*`
+  gets no rule. Glob characters in paths are escaped. When the config is above the analysis root, the
   planner writes paths relative to its directory. The edit includes
   `config_above_root: true` and `config_root` relative to the analysis root.
 - Post-edit check of `fallow fix`: before the plan writes, or before a

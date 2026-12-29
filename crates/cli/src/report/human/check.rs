@@ -89,20 +89,24 @@ fn is_namespace_barrel_location(path: &Path) -> bool {
     )
 }
 
-/// Ratio of `items` whose every `DuplicateLocation` matches the namespace-barrel
-/// shape. Findings with fewer than two locations (already excluded from the
-/// human render) are skipped to keep the denominator aligned with what the user
-/// actually sees on screen.
-fn namespace_barrel_match_ratio(items: &[DuplicateExportFinding]) -> f32 {
-    let renderable: Vec<&DuplicateExport> = items
+/// Whether the namespace-barrel hint should fire for this section. Gate
+/// is `findings >= NAMESPACE_BARREL_HINT_MIN_FINDINGS` AND a ratio of findings
+/// with only namespace-barrel locations `>= NAMESPACE_BARREL_HINT_MIN_RATIO`.
+/// The floor prevents the hint from spamming small projects where the user
+/// already knows the layout; the ratio guards against false positives in mixed
+/// codebases. Findings with fewer than two locations are not on the screen, and
+/// `ignoreExports` cannot match only an export with the literal name `*`, so
+/// neither counts.
+fn should_show_namespace_barrel_hint(items: &[DuplicateExportFinding]) -> bool {
+    let eligible: Vec<&DuplicateExport> = items
         .iter()
-        .map(|d| &d.export)
-        .filter(|d| d.locations.len() >= 2)
+        .map(|item| &item.export)
+        .filter(|dup| dup.locations.len() >= 2 && dup.export_name != IGNORE_EXPORTS_WILDCARD)
         .collect();
-    if renderable.is_empty() {
-        return 0.0;
+    if eligible.len() < NAMESPACE_BARREL_HINT_MIN_FINDINGS {
+        return false;
     }
-    let matches = renderable
+    let matches = eligible
         .iter()
         .filter(|dup| {
             dup.locations
@@ -110,23 +114,7 @@ fn namespace_barrel_match_ratio(items: &[DuplicateExportFinding]) -> f32 {
                 .all(|loc| is_namespace_barrel_location(&loc.path))
         })
         .count();
-    matches as f32 / renderable.len() as f32
-}
-
-/// Whether the namespace-barrel hint should fire for this section. Gate
-/// is `findings >= NAMESPACE_BARREL_HINT_MIN_FINDINGS` AND
-/// `ratio >= NAMESPACE_BARREL_HINT_MIN_RATIO`. The floor prevents the hint
-/// from spamming small projects where the user already knows the layout; the
-/// ratio guards against false positives in mixed codebases.
-fn should_show_namespace_barrel_hint(items: &[DuplicateExportFinding]) -> bool {
-    let renderable_count = items
-        .iter()
-        .filter(|d| d.export.locations.len() >= 2)
-        .count();
-    if renderable_count < NAMESPACE_BARREL_HINT_MIN_FINDINGS {
-        return false;
-    }
-    namespace_barrel_match_ratio(items) >= NAMESPACE_BARREL_HINT_MIN_RATIO
+    matches as f32 / eligible.len() as f32 >= NAMESPACE_BARREL_HINT_MIN_RATIO
 }
 
 /// Maximum files shown per grouped section (unused exports, types, etc.).

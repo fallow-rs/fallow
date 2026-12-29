@@ -4,9 +4,8 @@ use std::io::Write;
 use std::path::Path;
 
 use jsonc_parser::cst::{CstInputValue, CstRootNode, TrailingCommaMode};
-use rustc_hash::FxHashSet;
 use tempfile::NamedTempFile;
-use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value};
+use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
 use crate::IgnoreExportRule;
 
@@ -149,7 +148,8 @@ pub fn add_ignore_exports_rule_to_string(
     render_ignore_exports_edit(path, content, entries.to_vec()).map(|(content, _)| content)
 }
 
-/// Render the config and return the rules that were appended, in input order.
+/// Render the config and return the names that were added for each file, in
+/// input order. Names for a file that has an own rule go into that rule.
 ///
 /// An own `ignoreExports` list replaces the list that the config inherits
 /// through `extends`. When the edit adds the first own list, it writes the
@@ -225,18 +225,57 @@ fn is_json_config(path: &Path) -> bool {
     )
 }
 
-/// Remove the entries for a file that already has a rule. The inherited rules
-/// all stay, because two of them can name different exports of one file.
-fn retain_new_files(
+/// A rule of the config with its position in the `ignoreExports` list.
+type OwnRule = (usize, IgnoreExportRule);
+
+/// Reduce `entries` to the names that no rule for the same file has yet, with
+/// at most one entry for each file. Returns, for each entry that stays, the
+/// position of the own rule that gets the names. `None` means a new rule.
+///
+/// An inherited rule stays as it is, and the missing names go to a new rule.
+fn retain_missing_names(
     entries: &mut Vec<IgnoreExportRule>,
     inherited: &[IgnoreExportRule],
-    mut seen: FxHashSet<String>,
+    own: &[OwnRule],
     config_dir: &Path,
-) {
-    for rule in inherited {
-        record_existing_file(&mut seen, &rule.file, config_dir);
+) -> Vec<Option<usize>> {
+    let mut missing: Vec<IgnoreExportRule> = Vec::with_capacity(entries.len());
+    for entry in entries.drain(..) {
+        let covered: Vec<&str> = own
+            .iter()
+            .map(|(_, rule)| rule)
+            .chain(inherited)
+            .filter(|rule| is_same_file(&rule.file, &entry.file, config_dir))
+            .flat_map(|rule| rule.exports.iter().map(String::as_str))
+            .collect();
+        if covered.contains(&"*") {
+            continue;
+        }
+        let position = missing.iter().position(|rule| rule.file == entry.file);
+        let mut names = position.map_or_else(Vec::new, |index| missing[index].exports.clone());
+        for name in entry.exports {
+            if !covered.contains(&name.as_str()) && !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        match position {
+            Some(index) => missing[index].exports = names,
+            None if names.is_empty() => {}
+            None => missing.push(IgnoreExportRule {
+                file: entry.file,
+                exports: names,
+            }),
+        }
     }
-    entries.retain(|entry| seen.insert(entry.file.clone()));
+    *entries = missing;
+    entries
+        .iter()
+        .map(|entry| {
+            own.iter()
+                .find(|(_, rule)| is_same_file(&rule.file, &entry.file, config_dir))
+                .map(|(index, _)| *index)
+        })
+        .collect()
 }
 
 fn append_json_ignore_exports(
@@ -257,20 +296,30 @@ fn append_json_ignore_exports(
         })?;
     let inherit_trailing_commas = array.elements().is_empty() && object.uses_trailing_commas();
 
-    let mut seen = FxHashSet::default();
-    for element in array.elements() {
-        if let Some(file) = element.to_serde_value().and_then(|value| {
-            value
-                .get("file")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
-        }) {
-            record_existing_file(&mut seen, &file, config_dir);
+    let elements = array.elements();
+    let own: Vec<OwnRule> = elements
+        .iter()
+        .enumerate()
+        .filter_map(|(index, element)| {
+            let rule = serde_json::from_value(element.to_serde_value()?).ok()?;
+            Some((index, rule))
+        })
+        .collect();
+    let targets = retain_missing_names(entries, inherited, &own, config_dir);
+    let mut new_rules: Vec<&IgnoreExportRule> = inherited.iter().collect();
+    for (entry, target) in entries.iter().zip(targets) {
+        let exports = target
+            .and_then(|index| elements[index].as_object())
+            .and_then(|rule| rule.array_value("exports"));
+        let Some(exports) = exports else {
+            new_rules.push(entry);
+            continue;
+        };
+        for name in &entry.exports {
+            exports.append(CstInputValue::String(name.clone()));
         }
     }
-
-    retain_new_files(entries, inherited, seen, config_dir);
-    for entry in inherited.iter().chain(entries.iter()) {
+    for entry in new_rules {
         array.append(CstInputValue::Object(vec![
             ("file".to_owned(), CstInputValue::String(entry.file.clone())),
             (
@@ -345,20 +394,42 @@ fn append_toml_ignore_exports(
     {
         Item::None => {
             let mut tables = ArrayOfTables::new();
-            retain_new_files(entries, inherited, FxHashSet::default(), config_dir);
-            append_to_array_of_tables(&mut tables, inherited.iter().chain(entries.iter()));
+            retain_missing_names(entries, inherited, &[], config_dir);
+            for entry in inherited.iter().chain(entries.iter()) {
+                tables.push(toml_ignore_export_table(entry));
+            }
             doc.as_table_mut()
                 .insert("ignoreExports", Item::ArrayOfTables(tables));
         }
         Item::ArrayOfTables(tables) => {
-            let seen = files_from_array_of_tables(tables, config_dir);
-            retain_new_files(entries, inherited, seen, config_dir);
-            append_to_array_of_tables(tables, inherited.iter().chain(entries.iter()));
+            let own = own_toml_rules(tables.iter().map(|table| table as &dyn TableLike));
+            let targets = retain_missing_names(entries, inherited, &own, config_dir);
+            for (entry, target) in entries.iter().zip(targets) {
+                match target.and_then(|index| tables.get_mut(index)) {
+                    Some(table) => extend_toml_exports(table, entry),
+                    None => tables.push(toml_ignore_export_table(entry)),
+                }
+            }
         }
         Item::Value(Value::Array(array)) => {
-            let seen = files_from_inline_array(array, config_dir);
-            retain_new_files(entries, inherited, seen, config_dir);
-            append_to_inline_array(array, inherited.iter().chain(entries.iter()));
+            let own = own_toml_rules(
+                array
+                    .iter()
+                    .filter_map(Value::as_inline_table)
+                    .map(|table| table as &dyn TableLike),
+            );
+            let targets = retain_missing_names(entries, inherited, &own, config_dir);
+            for (entry, target) in entries.iter().zip(targets) {
+                let table = target
+                    .and_then(|index| array.get_mut(index))
+                    .and_then(Value::as_inline_table_mut);
+                match table {
+                    Some(table) => extend_toml_exports(table, entry),
+                    None => {
+                        array.push(Value::InlineTable(toml_ignore_export_inline_table(entry)));
+                    }
+                }
+            }
         }
         _ => {
             return Err(ConfigWriteError::InvalidShape(
@@ -392,25 +463,6 @@ fn append_toml_rule_pack_path(content: &str, pack_path: &str) -> ConfigWriteResu
     }
 }
 
-fn files_from_array_of_tables(tables: &ArrayOfTables, config_dir: &Path) -> FxHashSet<String> {
-    let mut seen = FxHashSet::default();
-    for table in tables {
-        if let Some(file) = table.get("file").and_then(Item::as_str) {
-            record_existing_file(&mut seen, file, config_dir);
-        }
-    }
-    seen
-}
-
-fn append_to_array_of_tables<'a>(
-    tables: &mut ArrayOfTables,
-    entries: impl Iterator<Item = &'a IgnoreExportRule>,
-) {
-    for entry in entries {
-        tables.push(toml_ignore_export_table(entry));
-    }
-}
-
 fn toml_ignore_export_table(entry: &IgnoreExportRule) -> Table {
     let mut table = Table::new();
     table.insert("file", toml_edit::value(entry.file.clone()));
@@ -418,48 +470,40 @@ fn toml_ignore_export_table(entry: &IgnoreExportRule) -> Table {
     table
 }
 
-fn files_from_inline_array(array: &Array, config_dir: &Path) -> FxHashSet<String> {
-    let mut seen = FxHashSet::default();
-    for value in array {
-        if let Some(file) = value
-            .as_inline_table()
-            .and_then(|table| table.get("file"))
-            .and_then(Value::as_str)
-        {
-            record_existing_file(&mut seen, file, config_dir);
-        }
-    }
-    seen
+/// The rules in a TOML `ignoreExports` list, with their positions.
+fn own_toml_rules<'a>(tables: impl Iterator<Item = &'a dyn TableLike>) -> Vec<OwnRule> {
+    tables
+        .enumerate()
+        .filter_map(|(index, table)| {
+            let file = table.get("file")?.as_str()?.to_owned();
+            let exports = table
+                .get("exports")?
+                .as_array()?
+                .iter()
+                .filter_map(|name| name.as_str().map(str::to_owned))
+                .collect();
+            Some((index, IgnoreExportRule { file, exports }))
+        })
+        .collect()
 }
 
-/// Insert an existing-entry path into the dedupe set under its canonical key.
-///
-/// The canonical key is the entry as written. When the existing entry resolves
-/// under the config dir, also insert the dir-relative form so a new entry
-/// emitted by the action builder (which is always config-dir-relative) is
-/// recognised as a duplicate.
-///
-/// `strip_prefix` is called unconditionally: it naturally returns `Err` for
-/// values that do not start with `config_dir` (already-relative entries,
-/// entries pointing outside the project), so a `Path::is_absolute` /
-/// `Path::has_root` pre-gate is redundant. The pre-gate was actively wrong
-/// on Windows because `Path::is_absolute` requires a drive letter (`C:\`),
-/// so a POSIX-rooted entry like `/project/src/a.ts` written from Linux CI
-/// silently skipped the dir-relative dedup key.
-fn record_existing_file(seen: &mut FxHashSet<String>, file: &str, config_dir: &Path) {
-    seen.insert(file.to_owned());
-    if let Ok(relative) = Path::new(file).strip_prefix(config_dir) {
-        seen.insert(relative.to_string_lossy().replace('\\', "/"));
+fn extend_toml_exports(table: &mut dyn TableLike, entry: &IgnoreExportRule) {
+    if let Some(exports) = table.get_mut("exports").and_then(Item::as_array_mut) {
+        exports.extend(entry.exports.iter().map(String::as_str));
     }
 }
 
-fn append_to_inline_array<'a>(
-    array: &mut Array,
-    entries: impl Iterator<Item = &'a IgnoreExportRule>,
-) {
-    for entry in entries {
-        array.push(Value::InlineTable(toml_ignore_export_inline_table(entry)));
-    }
+/// Whether the `file` of an existing rule is the file of a new entry.
+///
+/// A new entry is relative to the config directory. An existing rule can also
+/// name the file with an absolute path below that directory. `strip_prefix`
+/// has no `Path::is_absolute` check before it, because on Windows a path such
+/// as `/project/src/a.ts` has no drive letter and is not absolute.
+fn is_same_file(existing: &str, file: &str, config_dir: &Path) -> bool {
+    existing == file
+        || Path::new(existing)
+            .strip_prefix(config_dir)
+            .is_ok_and(|relative| relative.to_string_lossy().replace('\\', "/") == file)
 }
 
 fn toml_ignore_export_inline_table(entry: &IgnoreExportRule) -> InlineTable {
@@ -660,6 +704,45 @@ mod tests {
         assert_eq!(output.matches("\"file\": \"src/a.ts\"").count(), 1);
         assert!(output.find("\"file\": \"src/a.ts\"") < output.find("\"file\": \"src/b.ts\""));
         assert!(output.contains("\"rules\": {}"));
+    }
+
+    #[test]
+    fn adds_missing_names_to_the_existing_rule_of_a_file() {
+        let rule = |file: &str, exports: &[&str]| IgnoreExportRule {
+            file: file.to_owned(),
+            exports: exports.iter().map(|name| (*name).to_owned()).collect(),
+        };
+        let new = [
+            rule("src/a.ts", &["load", "save"]),
+            rule("src/b.ts", &["save"]),
+            rule("src/c.ts", &["save"]),
+        ];
+        for (name, input, expected) in [
+            (
+                ".fallowrc.jsonc",
+                "{\n  \"ignoreExports\": [\n    // keep this\n    { \"file\": \"src/a.ts\", \"exports\": [\"load\"] },\n    { \"file\": \"src/b.ts\", \"exports\": [\"*\"] }\n  ]\n}\n",
+                "{\n  \"ignoreExports\": [\n    // keep this\n    { \"file\": \"src/a.ts\", \"exports\": [\"load\", \"save\"] },\n    { \"file\": \"src/b.ts\", \"exports\": [\"*\"] },\n    {\n      \"file\": \"src/c.ts\",\n      \"exports\": [\"save\"]\n    }\n  ]\n}\n",
+            ),
+            (
+                "fallow.toml",
+                "[[ignoreExports]]\nfile = \"src/a.ts\"\nexports = [\"load\"]\n\n[[ignoreExports]]\nfile = \"src/b.ts\"\nexports = [\"*\"]\n",
+                "[[ignoreExports]]\nfile = \"src/a.ts\"\nexports = [\"load\", \"save\"]\n\n[[ignoreExports]]\nfile = \"src/b.ts\"\nexports = [\"*\"]\n\n[[ignoreExports]]\nfile = \"src/c.ts\"\nexports = [\"save\"]\n",
+            ),
+            (
+                "fallow.toml",
+                "ignoreExports = [{ file = \"src/a.ts\", exports = [\"load\"] }, { file = \"src/b.ts\", exports = [\"*\"] }]\n",
+                "ignoreExports = [{ file = \"src/a.ts\", exports = [\"load\", \"save\"] }, { file = \"src/b.ts\", exports = [\"*\"] }, { file = \"src/c.ts\", exports = [\"save\"] }]\n",
+            ),
+        ] {
+            let (content, added) =
+                render_ignore_exports_edit(Path::new(name), input, new.to_vec()).unwrap();
+            assert_eq!(content, expected, "{name}");
+            assert_eq!(
+                added,
+                [rule("src/a.ts", &["save"]), rule("src/c.ts", &["save"])],
+                "{name}"
+            );
+        }
     }
 
     #[test]

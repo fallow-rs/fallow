@@ -3,7 +3,9 @@
 //! Two paths:
 //!
 //! - **Edit**: a fallow config file already exists at `root`.
-//!   Append `ignoreExports` entries to it via `add_ignore_exports_rule`.
+//!   Add the names to its `ignoreExports` rules via
+//!   `render_ignore_exports_edit`. Names for a file that has a rule go into
+//!   that rule.
 //! - **Create-fallback**: no fallow config file exists. Generate a fresh
 //!   `.fallowrc.json` seed via the same scaffolding `fallow init` uses
 //!   (framework detection, `$schema`, `entry`, `ignorePatterns`, etc.) and
@@ -12,9 +14,10 @@
 //!
 //! A rule goes only to a location that still exports the name after the run.
 //! When the run removes the `export` of a location, the duplicate is gone
-//! there, and a `"exports": ["*"]` rule for that file would hide each later
-//! finding in it (issue #6704). So the caller passes the exports that the
-//! run removes, and plans the config fix after the post-edit check.
+//! there, and a rule would have no effect (issue #6704). So the caller passes
+//! the exports that the run removes, and plans the config fix after the
+//! post-edit check. A rule lists the duplicate names only: `"exports": ["*"]`
+//! would hide each unused export of the file, now and later.
 //!
 //! Either path refuses to act when the resolution lands inside a monorepo
 //! subpackage with a workspace root somewhere above (`pnpm-workspace.yaml`,
@@ -42,10 +45,10 @@ use fallow_config::{
     ConfigFixPlan as ResolvedConfigPlan, IgnoreExportRule, OutputFormat,
     add_ignore_exports_rule_to_string, ignore_exports_file_pattern, render_ignore_exports_edit,
 };
-use fallow_types::output_dead_code::DuplicateExportFinding;
+use fallow_types::output_dead_code::{DuplicateExportFinding, IGNORE_EXPORTS_WILDCARD};
 use fallow_types::path_util::display_relative;
 use fallow_types::results::AnalysisResults;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::plan::FixPlan;
 
@@ -166,7 +169,7 @@ fn apply_edit(
     for entry in entries {
         if !added_files.contains(entry.file.as_str()) {
             write.plan.messages.push(format!(
-                "Note: {config_file} has an existing ignoreExports rule for {}. Add the duplicate export names to that rule to ignore them.",
+                "Note: the ignoreExports rules in {config_file} already list the duplicate export names of {}.",
                 entry.file
             ));
         }
@@ -212,7 +215,7 @@ fn preview_edit(
     });
     if !matches!(write.output, OutputFormat::Json) {
         write.plan.message(format!(
-            "Would append {} ignoreExports rule(s) to {config_file}:",
+            "Would add names to {} ignoreExports rule(s) in {config_file}:",
             entries.len()
         ));
         for line in diff.lines() {
@@ -449,16 +452,21 @@ fn render_create_diff(path_display: &str, proposed: &str) -> String {
 /// One rule for each file that still exports a duplicate name after the run.
 ///
 /// A duplicate with fewer than two such files needs no rule: the run removes
-/// the other exports, so the name has one export left, or none.
+/// the other exports, so the name has one export left, or none. An export with
+/// the literal name `*` also gets no rule, because `ignoreExports` reads that
+/// name as a wildcard.
 fn ignore_export_entries(
     root: &Path,
     duplicate_exports: &[DuplicateExportFinding],
     removed_exports: &FxHashSet<(PathBuf, String)>,
 ) -> Vec<IgnoreExportRule> {
-    let mut seen = FxHashSet::default();
-    let mut entries = Vec::new();
+    let mut entry_by_file: FxHashMap<String, usize> = FxHashMap::default();
+    let mut entries: Vec<IgnoreExportRule> = Vec::new();
     for item in duplicate_exports {
         let item = &item.export;
+        if item.export_name == IGNORE_EXPORTS_WILDCARD {
+            continue;
+        }
         let mut kept: Vec<&Path> = Vec::with_capacity(item.locations.len());
         for location in &item.locations {
             let path = location.path.as_path();
@@ -472,11 +480,16 @@ fn ignore_export_entries(
         }
         for path in kept {
             let file = ignore_exports_file_pattern(root, path);
-            if seen.insert(file.clone()) {
+            let index = *entry_by_file.entry(file).or_insert_with_key(|file| {
                 entries.push(IgnoreExportRule {
-                    file,
-                    exports: vec!["*".to_owned()],
+                    file: file.clone(),
+                    exports: Vec::new(),
                 });
+                entries.len() - 1
+            });
+            let exports = &mut entries[index].exports;
+            if !exports.contains(&item.export_name) {
+                exports.push(item.export_name.clone());
             }
         }
     }
@@ -489,8 +502,12 @@ mod tests {
     use fallow_types::results::{DuplicateExport, DuplicateLocation};
 
     fn duplicate(paths: &[PathBuf]) -> DuplicateExportFinding {
+        duplicate_named("Button", paths)
+    }
+
+    fn duplicate_named(name: &str, paths: &[PathBuf]) -> DuplicateExportFinding {
         DuplicateExportFinding::with_actions(DuplicateExport {
-            export_name: "Button".to_owned(),
+            export_name: name.to_owned(),
             locations: paths
                 .iter()
                 .map(|path| DuplicateLocation {
@@ -521,6 +538,45 @@ mod tests {
             vec![
                 "packages/ui/src/[[]id[]]/index.ts",
                 "packages/shared/src/index.ts"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_file_gets_one_rule_with_its_own_duplicate_names() {
+        let root = Path::new("/repo");
+        let (a, b, c) = (
+            root.join("src/a.ts"),
+            root.join("src/b.ts"),
+            root.join("src/c.ts"),
+        );
+        let entries = ignore_export_entries(
+            root,
+            &[
+                duplicate_named("load", &[a.clone(), b.clone()]),
+                // `*` in `ignoreExports` matches every export of the file.
+                duplicate_named("*", &[a.clone(), b.clone()]),
+                duplicate_named("save", &[b, c]),
+                duplicate_named("load", &[a.clone(), a]),
+            ],
+            &FxHashSet::default(),
+        );
+
+        let rules: Vec<(&str, Vec<&str>)> = entries
+            .iter()
+            .map(|entry| {
+                (
+                    entry.file.as_str(),
+                    entry.exports.iter().map(String::as_str).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rules,
+            [
+                ("src/a.ts", vec!["load"]),
+                ("src/b.ts", vec!["load", "save"]),
+                ("src/c.ts", vec!["save"]),
             ]
         );
     }

@@ -1322,6 +1322,8 @@ fn namespace_barrel_hint_does_not_fire_below_findings_floor() {
             "Content",
             &["packages/ui/c/index.ts", "packages/ui/d/index.ts"],
         ),
+        // `ignoreExports` cannot match only this export, so it does not count.
+        make_dup("*", &["packages/ui/e/index.ts", "packages/ui/f/index.ts"]),
     ];
     assert!(!should_show_namespace_barrel_hint(&items));
 }

@@ -76,19 +76,19 @@ expression: redact_version(&json_str)
         {
           "type": "add-to-config",
           "auto_fixable": true,
-          "description": "Add an ignoreExports rule so these files are excluded from duplicate-export grouping (use when this duplication is an intentional namespace-barrel API).",
+          "description": "Add an ignoreExports rule for this export name so these files are excluded from its duplicate-export group (use when this duplication is an intentional namespace-barrel API).",
           "config_key": "ignoreExports",
           "value": [
             {
               "file": "src/config.ts",
               "exports": [
-                "*"
+                "Config"
               ]
             },
             {
               "file": "src/types.ts",
               "exports": [
-                "*"
+                "Config"
               ]
             }
           ],
@@ -98,7 +98,7 @@ expression: redact_version(&json_str)
           "type": "remove-duplicate",
           "auto_fixable": false,
           "description": "Keep one canonical export location and remove the others",
-          "note": "If every location is the sole `index.*` of its directory, this is likely an intentional namespace-barrel API. Prefer adding these files to `ignoreExports` over removing exports."
+          "note": "If every location is the sole `index.*` of its directory, this is likely an intentional namespace-barrel API. Prefer adding the duplicate export names of these files to `ignoreExports` over removing exports."
         },
         {
           "type": "suppress-line",
