@@ -66,11 +66,15 @@ pub(super) fn caveat_withhold_note(caveats: &[ReachabilityCaveat]) -> String {
 }
 
 /// Build a paste-ready `ignoreExports` config value from a duplicate-export
-/// finding's locations. Returns one `{ file, exports: ["*"] }` entry per
-/// distinct file in insertion order. `None` when no locations carry a path.
+/// finding's locations. Returns one `{ file, exports: [<name>] }` entry
+/// per distinct file in insertion order. `None` when no locations carry a path,
+/// or when the literal export name is the `ignoreExports` wildcard.
 pub(super) fn build_duplicate_exports_ignore_rules(
     export: &DuplicateExport,
 ) -> Option<Vec<IgnoreExportsRule>> {
+    if export.export_name == IGNORE_EXPORTS_WILDCARD {
+        return None;
+    }
     let mut entries: Vec<IgnoreExportsRule> = Vec::with_capacity(export.locations.len());
     for loc in &export.locations {
         // Normalize separators to forward slashes so pasting the action value
@@ -86,7 +90,7 @@ pub(super) fn build_duplicate_exports_ignore_rules(
         }
         entries.push(IgnoreExportsRule {
             file: path,
-            exports: vec!["*".to_string()],
+            exports: vec![export.export_name.clone()],
         });
     }
     if entries.is_empty() {

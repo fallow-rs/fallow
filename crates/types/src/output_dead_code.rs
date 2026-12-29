@@ -32,10 +32,15 @@ use crate::semantic::{
     SemanticCandidateDecision, SemanticCandidateDecisionKind, SemanticCompleteness,
 };
 
+/// The `ignoreExports` name that matches every export of a file. A module can
+/// also export this literal name (`export { x as "*" }`), and no rule can then
+/// match only that export.
+pub const IGNORE_EXPORTS_WILDCARD: &str = "*";
+
 /// Shared note for the `duplicate-export` fix action. This const is the
 /// single source of truth: `crates/cli/src/report/shared.rs` aliases it for
 /// the human report.
-pub const NAMESPACE_BARREL_HINT: &str = "If every location is the sole `index.*` of its directory, this is likely an intentional namespace-barrel API. Prefer adding these files to `ignoreExports` over removing exports.";
+pub const NAMESPACE_BARREL_HINT: &str = "If every location is the sole `index.*` of its directory, this is likely an intentional namespace-barrel API. Prefer adding the duplicate export names of these files to `ignoreExports` over removing exports.";
 
 /// JSON Schema fragment URL for the `add-to-config` `ignoreExports` action's
 /// `value` payload. Pinned to the main branch so users browsing the action
@@ -979,7 +984,8 @@ findings! {
 findings! {
     /// Wire-shape envelope for a [`DuplicateExport`] finding. Carries up to
     /// three actions in position-locked order: an `add-to-config` `ignoreExports`
-    /// snippet (only when `locations[]` carries at least one path) followed by
+    /// snippet for the duplicate name (only when `locations[]` carries at least
+    /// one path and the name is not the `*` wildcard) followed by
     /// the `remove-duplicate` fix and the multi-location suppress.
     ///
     /// The `add-to-config` action sits at position 0 because the documented
@@ -1006,7 +1012,8 @@ findings! {
 impl DuplicateExportFinding {
     /// Update the position-0 `add-to-config` action's `auto_fixable` flag.
     /// Idempotent and a no-op when position 0 is not an `add-to-config`
-    /// action (happens when the finding has no locations). Called by the
+    /// action (happens when the finding has no locations or the export name is
+    /// `*`). Called by the
     /// CLI's JSON serializer with the result of
     /// `crate::fix::is_config_fixable` before emitting bytes.
     pub fn set_config_fixable(&mut self, fixable: bool) {

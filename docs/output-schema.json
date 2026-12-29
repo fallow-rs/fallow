@@ -13954,7 +13954,7 @@
         "locations",
         "actions"
       ],
-      "description": "Wire-shape envelope for a [`DuplicateExport`] finding. Carries up to\nthree actions in position-locked order: an `add-to-config` `ignoreExports`\nsnippet (only when `locations[]` carries at least one path) followed by\nthe `remove-duplicate` fix and the multi-location suppress.\n\nThe `add-to-config` action sits at position 0 because the documented\nprimary slot points at the safe, non-destructive path: the shadcn /\nRadix / bits-ui namespace-barrel case where every `index.*` reexports\nthe directory's neighbours. The `remove-duplicate` fix stays as the\nsecondary so consumers that pattern-match on `actions[0].type` for\n\"primary fix\" never propose deletion of an intentional barrel surface."
+      "description": "Wire-shape envelope for a [`DuplicateExport`] finding. Carries up to\nthree actions in position-locked order: an `add-to-config` `ignoreExports`\nsnippet for the duplicate name (only when `locations[]` carries at least\none path and the name is not the `*` wildcard) followed by\nthe `remove-duplicate` fix and the multi-location suppress.\n\nThe `add-to-config` action sits at position 0 because the documented\nprimary slot points at the safe, non-destructive path: the shadcn /\nRadix / bits-ui namespace-barrel case where every `index.*` reexports\nthe directory's neighbours. The `remove-duplicate` fix stays as the\nsecondary so consumers that pattern-match on `actions[0].type` for\n\"primary fix\" never propose deletion of an intentional barrel surface."
     },
     "UnusedCatalogEntryFinding": {
       "type": "object",
@@ -58300,7 +58300,7 @@
         "export_name",
         "locations"
       ],
-      "description": "Wire-shape envelope for a [`DuplicateExport`] finding. Carries up to\nthree actions in position-locked order: an `add-to-config` `ignoreExports`\nsnippet (only when `locations[]` carries at least one path) followed by\nthe `remove-duplicate` fix and the multi-location suppress.\n\nThe `add-to-config` action sits at position 0 because the documented\nprimary slot points at the safe, non-destructive path: the shadcn /\nRadix / bits-ui namespace-barrel case where every `index.*` reexports\nthe directory's neighbours. The `remove-duplicate` fix stays as the\nsecondary so consumers that pattern-match on `actions[0].type` for\n\"primary fix\" never propose deletion of an intentional barrel surface."
+      "description": "Wire-shape envelope for a [`DuplicateExport`] finding. Carries up to\nthree actions in position-locked order: an `add-to-config` `ignoreExports`\nsnippet for the duplicate name (only when `locations[]` carries at least\none path and the name is not the `*` wildcard) followed by\nthe `remove-duplicate` fix and the multi-location suppress.\n\nThe `add-to-config` action sits at position 0 because the documented\nprimary slot points at the safe, non-destructive path: the shadcn /\nRadix / bits-ui namespace-barrel case where every `index.*` reexports\nthe directory's neighbours. The `remove-duplicate` fix stays as the\nsecondary so consumers that pattern-match on `actions[0].type` for\n\"primary fix\" never propose deletion of an intentional barrel surface."
     },
     "DuplicateExportAliasFindingDetails": {
       "type": "object",

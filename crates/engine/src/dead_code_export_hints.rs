@@ -124,7 +124,7 @@ fn set_duplicate_export_rules(results: &mut AnalysisResults, root: &Path) {
             if !rules.iter().any(|rule| rule.file == file) {
                 rules.push(IgnoreExportsRule {
                     file,
-                    exports: vec!["*".to_string()],
+                    exports: vec![finding.export.export_name.clone()],
                 });
             }
         }

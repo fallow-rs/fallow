@@ -8808,7 +8808,8 @@ script_name?: (string | null)
 /**
  * Wire-shape envelope for a [`DuplicateExport`] finding. Carries up to
  * three actions in position-locked order: an `add-to-config` `ignoreExports`
- * snippet (only when `locations[]` carries at least one path) followed by
+ * snippet for the duplicate name (only when `locations[]` carries at least
+ * one path and the name is not the `*` wildcard) followed by
  * the `remove-duplicate` fix and the multi-location suppress.
  *
  * The `add-to-config` action sits at position 0 because the documented
@@ -34401,7 +34402,8 @@ effective_severity?: (EffectiveSeverity | null)
 /**
  * Wire-shape envelope for a [`DuplicateExport`] finding. Carries up to
  * three actions in position-locked order: an `add-to-config` `ignoreExports`
- * snippet (only when `locations[]` carries at least one path) followed by
+ * snippet for the duplicate name (only when `locations[]` carries at least
+ * one path and the name is not the `*` wildcard) followed by
  * the `remove-duplicate` fix and the multi-location suppress.
  *
  * The `add-to-config` action sits at position 0 because the documented

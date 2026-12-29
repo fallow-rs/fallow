@@ -1238,8 +1238,8 @@ fn issue_6704_fix_adds_an_ignore_rule_only_for_a_duplicate_export_that_stays() {
     // The removed `config` exports get no rule. The `kept` exports stay, and
     // their rules escape the brackets of the folder names (issue #6703).
     let expected_rules = serde_json::json!([
-        { "file": "src/[[]x[]]/one.ts", "exports": ["*"] },
-        { "file": "src/[[]y[]]/two.ts", "exports": ["*"] },
+        { "file": "src/[[]x[]]/one.ts", "exports": ["kept"] },
+        { "file": "src/[[]y[]]/two.ts", "exports": ["kept"] },
     ]);
     for dry_run in [true, false] {
         let report = fix_json(root, dry_run);
@@ -1259,6 +1259,85 @@ fn issue_6704_fix_adds_an_ignore_rule_only_for_a_duplicate_export_that_stays() {
     let after = run_fallow_in_root("dead-code", root, &["--format", "json", "--quiet"]);
     let after = parse_analysis(&after);
     assert_eq!(after["duplicate_exports"], serde_json::json!([]), "{after}");
+}
+
+#[test]
+fn fix_ignore_rule_for_a_duplicate_export_keeps_other_unused_exports_visible() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_files(
+        root,
+        &[
+            ("package.json", PACKAGE),
+            (".fallowrc.json", "{}\n"),
+            (
+                "src/index.ts",
+                "import { load, save } from './a.js';\nimport { load as loadB, save as saveB } from './b.js';\nconsole.log(load, save, loadB, saveB);\n",
+            ),
+            (
+                "src/a.js",
+                "export const load = () => 'a';\nexport const save = () => 'a';\n",
+            ),
+            (
+                "src/b.js",
+                "export const load = () => 'b';\nexport const save = () => 'b';\n",
+            ),
+        ],
+    );
+    let dead_code = || run_fallow_in_root("dead-code", root, &["--format", "json", "--quiet"]);
+
+    let report = parse_analysis(&dead_code());
+    let suggested: BTreeMap<&str, &serde_json::Value> = report["duplicate_exports"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|finding| {
+            (
+                finding["export_name"].as_str().unwrap(),
+                &finding["actions"][0]["value"],
+            )
+        })
+        .collect();
+    let rules = |names: &[&str]| {
+        serde_json::json!([
+            { "file": "src/a.js", "exports": names },
+            { "file": "src/b.js", "exports": names },
+        ])
+    };
+    assert_eq!(
+        suggested,
+        BTreeMap::from([("load", &rules(&["load"])), ("save", &rules(&["save"]))])
+    );
+
+    apply_plan(root);
+    let config: serde_json::Value = serde_json::from_str(&read(root, ".fallowrc.json")).unwrap();
+    assert_eq!(config["ignoreExports"], rules(&["load", "save"]));
+    let clean = dead_code();
+    assert_eq!(clean.code, 0, "{}", clean.stdout);
+    assert_eq!(
+        parse_analysis(&clean)["duplicate_exports"],
+        serde_json::json!([])
+    );
+
+    // An unused export that is added later is still a finding.
+    for (file, helper) in [("src/a.js", "helperA"), ("src/b.js", "helperB")] {
+        let source = read(root, file);
+        std::fs::write(
+            root.join(file),
+            format!("{source}export const {helper} = 1;\n"),
+        )
+        .unwrap();
+    }
+    let after = dead_code();
+    assert_eq!(after.code, 1, "{}", after.stdout);
+    let after = parse_analysis(&after);
+    let unused: BTreeSet<&str> = after["unused_exports"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|finding| finding["export_name"].as_str().unwrap())
+        .collect();
+    assert_eq!(unused, BTreeSet::from(["helperA", "helperB"]));
 }
 
 #[test]

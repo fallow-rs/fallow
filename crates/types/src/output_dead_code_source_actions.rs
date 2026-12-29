@@ -582,7 +582,7 @@ pub(super) fn duplicate_export(export: &DuplicateExport) -> Vec<FindingAction> {
         actions.push(FindingAction::AddToConfig(AddToConfigAction {
             kind: AddToConfigKind::AddToConfig,
             auto_fixable: false,
-            description: "Add an ignoreExports rule so these files are excluded from duplicate-export grouping (use when this duplication is an intentional namespace-barrel API).".to_string(),
+            description: "Add an ignoreExports rule for this export name so these files are excluded from its duplicate-export group (use when this duplication is an intentional namespace-barrel API).".to_string(),
             config_key: "ignoreExports".to_string(),
             value: AddToConfigValue::ExportsRules(rules),
             value_schema: Some(IGNORE_EXPORTS_VALUE_SCHEMA.to_string()),
@@ -593,7 +593,8 @@ pub(super) fn duplicate_export(export: &DuplicateExport) -> Vec<FindingAction> {
         kind: FixActionType::RemoveDuplicate,
         auto_fixable: false,
         description: "Keep one canonical export location and remove the others".to_string(),
-        note: Some(NAMESPACE_BARREL_HINT.to_string()),
+        note: (export.export_name != IGNORE_EXPORTS_WILDCARD)
+            .then(|| NAMESPACE_BARREL_HINT.to_string()),
         available_in_catalogs: None,
         suggested_target: None,
     }));
