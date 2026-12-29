@@ -370,7 +370,10 @@ export const runWithClaude = ({
     costUsd: extracted.costUsd,
     turns: extracted.turns,
     stderr: (result.stderr ?? "").slice(0, 600),
-    error: result.error ? result.error.message : extracted.error,
+    error:
+      result.error?.message ??
+      extracted.error ??
+      (result.status === 0 ? null : (result.stderr ?? "").trim().slice(0, 600) || null),
   };
 };
 

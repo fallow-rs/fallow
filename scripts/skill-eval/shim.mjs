@@ -127,6 +127,32 @@ process.exit(exitCode);
 `;
 
 /**
+ * Send `npx [flags] fallow[@version]` to the shim and each other call to the
+ * real npx. Without this wrapper, npx prefers a global fallow install over PATH.
+ */
+const writeNpxWrapper = ({ shimDir, fallowWrapper }) => {
+  const npxWrapper = join(shimDir, "npx");
+  writeFileSync(
+    npxWrapper,
+    `#!/bin/sh
+skip=1
+for arg in "$@"; do
+  case "$arg" in
+    -y|--yes|--no|--no-install|--prefer-offline|--offline|-q|--quiet|--) skip=$((skip + 1)) ;;
+    fallow|fallow@*) shift "$skip"; exec ${JSON.stringify(fallowWrapper)} "$@" ;;
+    *) break ;;
+  esac
+done
+PATH=$(printf '%s' "$PATH" | tr ':' '\\n' | grep -vxF ${JSON.stringify(shimDir)} | paste -sd: -)
+export PATH
+exec npx "$@"
+`,
+    "utf8",
+  );
+  chmodSync(npxWrapper, 0o755);
+};
+
+/**
  * Create a PATH-injectable `fallow` shim that logs every invocation to a JSONL
  * trace file before forwarding safe commands to the real binary.
  */
@@ -146,6 +172,7 @@ export const createFallowShim = ({ shimDir, realBin, tracePath, tmpDir = null })
 
   const winWrapper = join(shimDir, "fallow.cmd");
   writeFileSync(winWrapper, `@echo off\r\n"${process.execPath}" "${runnerPath}" %*\r\n`, "utf8");
+  writeNpxWrapper({ shimDir, fallowWrapper: unixWrapper });
 
   // macOS `/etc/zprofile` runs `path_helper`, which moves system directories
   // ahead of inherited PATH entries in login zsh shells (used by agent CLIs).
@@ -209,6 +236,7 @@ process.exit(2);
 
   const winWrapper = join(shimDir, "fallow.cmd");
   writeFileSync(winWrapper, `@echo off\r\n"${process.execPath}" "${runnerPath}" %*\r\n`, "utf8");
+  writeNpxWrapper({ shimDir, fallowWrapper: unixWrapper });
 
   const zshPathRestore = `export PATH=${JSON.stringify(shimDir)}:"$PATH"\n`;
   writeFileSync(join(shimDir, ".zprofile"), zshPathRestore, "utf8");
