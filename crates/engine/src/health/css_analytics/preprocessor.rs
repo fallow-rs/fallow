@@ -116,6 +116,8 @@ pub(super) fn merge_css_analytics(
         line_heights,
         raw_style_values,
         custom_property_definitions,
+        custom_property_locations,
+        fallback_custom_properties,
         defined_custom_properties,
         referenced_custom_properties,
         container_style_property_reads,
@@ -148,6 +150,12 @@ pub(super) fn merge_css_analytics(
     union_sorted(&mut into.border_radii, border_radii);
     union_sorted(&mut into.line_heights, line_heights);
     merge_raw_style_values(&mut into.raw_style_values, raw_style_values);
+    into.custom_property_locations
+        .extend(custom_property_locations);
+    union_sorted(
+        &mut into.fallback_custom_properties,
+        fallback_custom_properties,
+    );
     into.custom_property_definitions
         .extend(custom_property_definitions);
     union_sorted(

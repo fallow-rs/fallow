@@ -150,6 +150,14 @@ pub struct CssAnalytics {
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub custom_property_definitions: Vec<CssCustomPropertyDefinition>,
+    /// All declarations, including empty values, with one-based source lines.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub custom_property_locations: Vec<(String, u32)>,
+    /// Nested var() reads for advisory rows only, separate from scored registration metrics.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub fallback_custom_properties: Vec<String>,
     /// Distinct custom properties (`--x`) defined in the stylesheet, sorted.
     pub defined_custom_properties: Vec<String>,
     /// Distinct custom properties referenced via `var()` in the stylesheet.

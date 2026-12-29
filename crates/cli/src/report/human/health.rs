@@ -255,6 +255,7 @@ fn render_css_analytics(
     lines.push("CSS health".bold().to_string());
     render_styling_health(lines, report);
     render_css_analytics_summary(lines, &css.summary);
+    super::health_custom_properties::render(lines, css);
     render_css_preprocessor_caveat(lines, &css.summary);
     render_css_keyframe_candidates(lines, css);
     render_css_unused_at_rules(lines, css);
@@ -375,21 +376,6 @@ fn render_css_analytics_summary(
             .dimmed()
             .to_string(),
         );
-    }
-    // Cleanup candidates. Custom properties stay a count in BOTH directions
-    // (high-cardinality and often JS/cross-app consumed, so locating them would
-    // be net-noise); the lower-cardinality @keyframes are located.
-    if summary.custom_properties_defined > 0 || summary.custom_properties_undefined > 0 {
-        let undefined = if summary.custom_properties_undefined > 0 {
-            format!(", {} undefined", summary.custom_properties_undefined)
-        } else {
-            String::new()
-        };
-        lines.push(format!(
-            "  custom properties: {} defined, {} unreferenced in CSS{undefined} (candidates; may be set from JS)",
-            summary.custom_properties_defined,
-            summary.custom_properties_unreferenced,
-        ));
     }
 }
 

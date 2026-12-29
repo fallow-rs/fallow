@@ -1392,6 +1392,22 @@ change:
 `suggestion` fence never appears, because no fix intent in
 `report/ci/suggestion.rs` matches `fallow/mutation-survived`.
 
+## CSS custom properties
+
+`fallow health --css --format json` lists custom properties with no observed CSS
+reference in `css_analytics.unreferenced_custom_properties`. Each row groups
+one case-sensitive name across themes. Its `declarations` list contains distinct
+project-relative paths and one-based lines, ordered by path and line. Decoded
+CSS escapes and CSS-in-JS objects can point to the containing rule. The human report previews the
+first location for up to five names.
+
+The summary counts distinct names across the scanned stylesheets. A nested
+`var()` in a fallback also counts as a reference. A deep
+changed-file report checks reads across the project before restricting the
+locations to changed files. Empty lists are omitted. Check JavaScript reads
+and consumers outside the project before deleting a property. These rows
+affect neither the styling grade nor the exit code.
+
 ## Compact health populations
 
 Compact health output keeps the existing `vital-signs:` payload unchanged and

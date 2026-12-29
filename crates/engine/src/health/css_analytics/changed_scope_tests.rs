@@ -515,3 +515,39 @@ fn the_first_use_in_a_changed_file_stays_the_location() {
         .collect();
     assert_eq!(paths, vec!["src/b.tsx"]);
 }
+
+#[test]
+fn custom_properties_group_theme_lines_after_project_wide_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let other = write_file(
+        root,
+        0,
+        "src/a.css",
+        "@property --used { syntax: \"*\"; inherits: false; } :root { --accent: red; --other: 1; color: var(--primary, var(--used)); }",
+    );
+    let changed = write_file(
+        root,
+        1,
+        "src/b.css",
+        ":root {\n --used: red;\n --accent: blue;\n --blank: ;\n}\n.dark { --accent: yellow; }",
+    );
+    let report = deep_report(root, &[other, changed.clone()], &changed);
+    // Nested reads suppress advisory rows without changing the existing score inputs.
+    assert_eq!(report.summary.unused_property_registrations, 1);
+    let properties = report.unreferenced_custom_properties;
+    assert_eq!(
+        properties
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect::<Vec<_>>(),
+        ["--accent", "--blank"]
+    );
+    let sites: Vec<_> = properties[0]
+        .declarations
+        .iter()
+        .map(|d| (d.path.as_str(), d.line))
+        .collect();
+    assert_eq!(sites, [("src/b.css", 3), ("src/b.css", 6)]);
+    assert_eq!(properties[1].declarations[0].line, 4);
+}

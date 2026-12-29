@@ -11,6 +11,7 @@ use super::tailwind_theme;
 
 mod classes;
 mod code_literals;
+mod custom_properties;
 mod cva;
 mod delta;
 mod keyframe_hints;
@@ -135,8 +136,9 @@ struct CssTokenSets {
     box_shadows: rustc_hash::FxHashSet<String>,
     border_radii: rustc_hash::FxHashSet<String>,
     line_heights: rustc_hash::FxHashSet<String>,
-    defined_custom_props: rustc_hash::FxHashSet<String>,
+    defined_custom_props: rustc_hash::FxHashMap<String, Vec<fallow_output::CssPropertyLocation>>,
     referenced_custom_props: rustc_hash::FxHashSet<String>,
+    fallback_custom_props: rustc_hash::FxHashSet<String>,
     defined_keyframes: rustc_hash::FxHashSet<String>,
     referenced_keyframes: rustc_hash::FxHashSet<String>,
     keyframes_definers: rustc_hash::FxHashMap<String, String>,
@@ -290,33 +292,6 @@ impl CssTokenSets {
             .extend(analytics.border_radii.iter().cloned());
         self.line_heights
             .extend(analytics.line_heights.iter().cloned());
-    }
-
-    fn record_custom_properties(
-        &mut self,
-        analytics: &fallow_types::extract::CssAnalytics,
-        rel: &str,
-    ) {
-        self.defined_custom_props
-            .extend(analytics.defined_custom_properties.iter().cloned());
-        for token in &analytics.custom_property_definitions {
-            self.custom_property_definers
-                .entry(token.name.clone())
-                .or_insert_with(|| ThemeTokenDefinition {
-                    path: rel.to_owned(),
-                    line: token.line,
-                    value: token.value.clone(),
-                });
-        }
-        self.referenced_custom_props
-            .extend(analytics.referenced_custom_properties.iter().cloned());
-        self.record_container_style_reads(analytics, rel);
-        for name in &analytics.registered_custom_properties {
-            self.registered_custom_props.insert(name.clone());
-            self.property_registrars
-                .entry(name.clone())
-                .or_insert_with(|| rel.to_owned());
-        }
     }
 
     fn record_keyframes(&mut self, analytics: &fallow_types::extract::CssAnalytics, rel: &str) {
@@ -533,17 +508,13 @@ impl CssTokenSets {
         summary.unique_border_radii = saturate_len(self.border_radii.len());
         summary.unique_line_heights = saturate_len(self.line_heights.len());
         summary.custom_properties_defined = saturate_len(self.defined_custom_props.len());
-        summary.custom_properties_unreferenced = saturate_len(
-            self.defined_custom_props
-                .difference(&self.referenced_custom_props)
-                .count(),
-        );
         // Count-only (per panel review): a var() referenced but defined in no
         // stylesheet is dominated by JS-set design tokens, so locating these
         // would be net-noise. The count is an architecture signal.
         summary.custom_properties_undefined = saturate_len(
             self.referenced_custom_props
-                .difference(&self.defined_custom_props)
+                .iter()
+                .filter(|name| !self.defined_custom_props.contains_key(*name))
                 .count(),
         );
         summary.keyframes_defined = saturate_len(self.defined_keyframes.len());
@@ -1020,6 +991,7 @@ impl CssGradeScoring {
 /// The finalized whole-project token metrics (keyframes, duplicate blocks, unused
 /// at-rules, font-size unit mix, unused font faces) derived after the file walk.
 struct CssTokenMetrics {
+    unreferenced_custom_properties: Vec<fallow_output::UnreferencedCustomProperty>,
     unreferenced_keyframes: Vec<fallow_output::UnreferencedKeyframes>,
     undefined_keyframes: Vec<fallow_output::UndefinedKeyframes>,
     duplicate_declaration_blocks: Vec<fallow_output::CssDuplicateBlock>,
@@ -1330,7 +1302,10 @@ fn finalize_css_token_metrics(
         summary.unused_font_faces = saturate_len(unused_font_faces.len());
     }
 
+    let unreferenced_custom_properties = tokens.unreferenced_custom_properties();
+    summary.custom_properties_unreferenced = saturate_len(unreferenced_custom_properties.len());
     CssTokenMetrics {
+        unreferenced_custom_properties,
         unreferenced_keyframes,
         undefined_keyframes,
         duplicate_declaration_blocks,
@@ -1828,6 +1803,7 @@ fn assemble_css_report(
         files: output.file_reports,
         summary: output.summary,
         scoped_unused,
+        unreferenced_custom_properties: metrics.unreferenced_custom_properties,
         unreferenced_keyframes: metrics.unreferenced_keyframes,
         undefined_keyframes: metrics.undefined_keyframes,
         duplicate_declaration_blocks: metrics.duplicate_declaration_blocks,
@@ -1910,6 +1886,12 @@ fn retain_css_metrics_changed_scope(
     metrics: &mut CssTokenMetrics,
     in_scope: &impl Fn(&str) -> bool,
 ) {
+    metrics
+        .unreferenced_custom_properties
+        .retain_mut(|property| {
+            property.declarations.retain(|site| in_scope(&site.path));
+            !property.declarations.is_empty()
+        });
     metrics
         .unreferenced_keyframes
         .retain(|item| in_scope(&item.path));
