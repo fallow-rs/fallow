@@ -76,7 +76,7 @@ impl<'e, 'a> KeyReader<'e, 'a> {
 
     /// The value of `key` in `value`, also through the spreads of the object.
     pub(super) fn value(&self, value: &'e Expression<'a>, key: &str, hops: u8) -> KeyValue<'e, 'a> {
-        match self.find(value, None, key, hops) {
+        match self.find(value, None, key, hops, false) {
             Found::Value { value, .. } => KeyValue::Value(value),
             Found::Absent => KeyValue::Absent,
             Found::Unknown => KeyValue::Unknown,
@@ -106,13 +106,16 @@ impl<'e, 'a> KeyReader<'e, 'a> {
     }
 
     /// Find `key` in `value`. `holder` is the name or key that holds the object
-    /// around `value`.
+    /// around `value`. With `needs_proof`, a key of a literal is unknown when a
+    /// later spread of a name can replace it, because other code can add a key to
+    /// the object of that name.
     fn find(
         &self,
         value: &'e Expression<'a>,
         holder: Option<&'e Expression<'a>>,
         key: &str,
         hops: u8,
+        needs_proof: bool,
     ) -> Found<'e, 'a> {
         let (Some(object), Some(hops)) = (self.object(value, hops), hops.checked_sub(1)) else {
             return Found::Unknown;
@@ -127,7 +130,14 @@ impl<'e, 'a> KeyReader<'e, 'a> {
                 return Found::Unknown;
             }
             if let ObjectPropertyKind::SpreadProperty(spread) = property {
-                match self.find(&spread.argument, holder, key, hops) {
+                let is_literal = matches!(
+                    spread.argument.get_inner_expression(),
+                    Expression::ObjectExpression(_)
+                );
+                match self.find(&spread.argument, holder, key, hops, needs_proof) {
+                    Found::Absent if needs_proof && holder.is_none() && !is_literal => {
+                        return Found::Unknown;
+                    }
                     Found::Absent => continue,
                     found => return found,
                 }
@@ -160,7 +170,7 @@ impl<'e, 'a> KeyReader<'e, 'a> {
             object.get_inner_expression(),
             Expression::ObjectExpression(_)
         );
-        let holder = match self.find(object, None, key, MAX_NAME_HOPS) {
+        let holder = match self.find(object, None, key, MAX_NAME_HOPS, true) {
             Found::Value {
                 value,
                 holder: None,
@@ -194,9 +204,11 @@ impl<'e, 'a> KeyReader<'e, 'a> {
             | Expression::TemplateLiteral(_)
             | Expression::BinaryExpression(_)
             | Expression::UnaryExpression(_) => false,
+            // One name only, because names can form a cycle.
             Expression::Identifier(id) => self
                 .declarations
                 .init(self.program, &id.name)
+                .map(Expression::get_inner_expression)
                 .is_none_or(|init| init.is_identifier_reference() || self.can_be_object(init)),
             _ => true,
         }
@@ -458,7 +470,8 @@ impl<'e, 'a> ArgumentBinder<'e, 'a> {
         object: &Expression<'a>,
         key: Option<&str>,
     ) -> Option<KeyValue<'e, 'a>> {
-        if matches!(object, Expression::Identifier(id) if self.changing.contains(id.name.as_str()))
+        if matches!(object.get_inner_expression(),
+            Expression::Identifier(id) if self.changing.contains(id.name.as_str()))
         {
             return Some(KeyValue::Unknown);
         }
@@ -516,11 +529,17 @@ impl<'a> VisitMut<'a> for ArgumentBinder<'_, 'a> {
     }
 
     fn visit_object_expression(&mut self, object: &mut ObjectExpression<'a>) {
-        let has_argument = object.properties.iter().any(|property| {
-            matches!(property, ObjectPropertyKind::SpreadProperty(spread)
-                if matches!(&spread.argument, Expression::Identifier(id)
-                    if self.values.contains_key(id.name.as_str())))
-        });
+        let mut has_argument = false;
+        for property in &object.properties {
+            if let ObjectPropertyKind::SpreadProperty(spread) = property
+                && let Expression::Identifier(id) = spread.argument.get_inner_expression()
+                && self.values.contains_key(id.name.as_str())
+            {
+                has_argument = true;
+                // A call can change the object before the spread copies its keys.
+                self.resolved &= !self.changing.contains(id.name.as_str());
+            }
+        }
         walk_mut::walk_object_expression(self, object);
         if has_argument {
             splice_literal_spreads(self.allocator, object);

@@ -1371,7 +1371,7 @@ like a call to a function of another file. Examples:
 - the function reads a key that the argument also gives to the config, and the
   argument is a name, as in `make(base)` for `(o) => ({ entry: o.entry })`;
 - the function passes a literal argument to a call that can change it, and also
-  reads a key of that argument;
+  reads a key of that argument or spreads it;
 - a later statement, or another part of the exported value, changes a name that
   the call or the function reads;
 - a write changes the name of the function, or a parameter has the name of

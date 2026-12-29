@@ -374,13 +374,39 @@ fn a_key_that_a_call_can_change_selects_no_value() {
     let selects_first = |setup: &str, mode: &str, argument: &str| {
         entries(&format!(
             "const ops = {{ release(o) {{ o.dev = false; }} }}; {setup}
-             const make = (p) => ({{ mode: {mode}, entry: p.dev ? './a' : './b' }});
+             const make = (p) => ({{ mode: {mode}, entry: p!.dev ? './a' : './b' }});
              module.exports = make({argument});"
         )) == [Some("./a".to_string())]
     };
+    // The function passes its own object on, or a second name for the argument.
+    for (locals, passed) in [("const q = { dev: true };", "q"), ("const q = p;", "q")] {
+        let source = format!(
+            "const ops = {{ release(o) {{ o.dev = false; }} }};
+             function make(p) {{ {locals}
+               return {{ mode: ops.release({passed}), entry: q.dev ? './a' : './b' }}; }}
+             module.exports = [make({{ dev: true }})];"
+        );
+        assert!(
+            !entries(&source).contains(&Some("./a".to_string())),
+            "{source}"
+        );
+    }
+    // A spread copies the keys after the call.
+    let spread = "const ops = { release(o) { o.entry = './b'; } };
+        const make = (p) => ({ mode: ops.release(p), ...p });
+        module.exports = [make({ entry: './a' })];";
+    assert!(!entries(spread).contains(&Some("./a".to_string())));
     let flags = "const flags = { dev: true };";
     assert!(selects_first("", "'x'", "{ dev: true }"));
     assert!(!selects_first("", "ops.release(p)", "{ dev: true }"));
+    let added = "const extra = {}; ops.release(extra);";
+    assert!(!selects_first(added, "'x'", "{ dev: true, ...extra }"));
+    // A cycle of names ends.
+    assert!(!selects_first(
+        "var a = (b); var b = (a);",
+        "ops.release(p.dev)",
+        "{ dev: a }"
+    ));
     for change in [
         "ops.release(flags);",
         "const all = { flags }; const { flags: web } = all; ops.release(web);",

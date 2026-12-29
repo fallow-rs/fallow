@@ -805,6 +805,7 @@ impl<'a> ExportRewriter<'_, 'a> {
         {
             return None;
         }
+        let passes_object = self.passes_own_object(function);
         let counts = binding_counts(self.program, locals.iter().map(|(name, _)| *name), false);
         if counts.values().any(|count| !count.is_stable(false)) {
             return None;
@@ -836,9 +837,21 @@ impl<'a> ExportRewriter<'_, 'a> {
                 .values
                 .insert(name.to_owned(), self.allocator.alloc(init));
         }
+        if passes_object {
+            binder.find_changing(function);
+        }
         let mut result = returned.argument.as_ref()?.clone_in(self.allocator);
         binder.visit_expression(&mut result);
         is_literal(&result).then_some((result, binder.resolved))
+    }
+
+    /// Whether a function passes one of its parameters or locals to a call that
+    /// can change it.
+    fn passes_own_object(&self, function: &Expression<'a>) -> bool {
+        let mut names = BoundNames::default();
+        names.visit_expression(function);
+        self.effects
+            .passes_name(self.program, &self.declarations, function, &names.0)
     }
 
     /// Whether the reader of a wrapper call finds a config in the arguments, or
@@ -919,9 +932,7 @@ impl<'a> ExportRewriter<'_, 'a> {
         };
         let mut names = BoundNames::default();
         names.visit_formal_parameters(&params);
-        let passes_parameter =
-            self.effects
-                .passes_name(self.program, &self.declarations, function, &names.0);
+        let passes_object = self.passes_own_object(function);
         // The copy of a declared function adds no binding to the program.
         let bindings = usize::from(name.is_some());
         let counts = binding_counts(self.program, names.0.iter().map(String::as_str), false);
@@ -965,7 +976,7 @@ impl<'a> ExportRewriter<'_, 'a> {
         });
         let has_changed_parameter = counts.values().any(|count| !count.is_stable(false));
         binder.resolved &= !has_changed_parameter;
-        if passes_parameter {
+        if passes_object {
             binder.find_changing(function);
         }
         binder.visit_expression(function);
