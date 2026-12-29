@@ -83,11 +83,11 @@ inputs:
     required: false
     default: ''
   artifacts-dir:
-    description: 'Directory for generated action artifacts such as fallow-results.json, fallow-results.sarif, and fallow-stderr.log. Relative to the workflow workspace. Only the current step outputs identify fresh reports. Use a unique directory per invocation when you run the action more than once in one job. An unscoped run leaves an earlier fallow-results-scoped.json untouched.'
+    description: 'Directory for generated action artifacts such as fallow-results.json, fallow-results.sarif, and fallow-stderr.log. Relative to the workflow workspace. Keep this path outside .fallow so cache restores cannot overwrite reports. Only the current step outputs identify fresh reports. Use a unique directory per invocation when you run the action more than once in one job. An unscoped run leaves an earlier fallow-results-scoped.json untouched.'
     required: false
     default: '.'
   comment:
-    description: 'Post results as a sticky PR comment (requires pull-requests: write). With default `check-run: auto`, also posts a native Fallow Check Run on pull requests (requires checks: write). Set `check-run: false` to post only the comment.'
+    description: 'Post results as a sticky PR comment (requires pull-requests: write). With default `check-run: auto`, also posts a native Fallow Check Run on pull requests (requires checks: write, skipped for fix and security). Set `check-run: false` to post only the comment.'
     required: false
     default: 'false'
   check-run:
@@ -135,7 +135,7 @@ inputs:
     required: false
     default: 'default'
   comment-id:
-    description: 'Sticky-comment marker id, embedded in the HTML comment that identifies fallow''s comment for upsert. Defaults to ''fallow-results'', auto-suffixed with the workspace name when running scoped to a single workspace package.'
+    description: 'Sticky-comment marker id, embedded in the HTML comment that identifies fallow''s comment for upsert. Defaults to ''fallow-results'' (or ''fallow-security'' for command: security), auto-suffixed with the workspace name when running scoped to a single workspace package.'
     required: false
     default: ''
   summary-scope:
@@ -604,15 +604,14 @@ runs:
       id: fallow-token
       if: >-
         github.event_name == 'pull_request' &&
-        inputs.command != 'security' &&
         (inputs.comment == 'true' ||
-          (inputs.check-run == 'true' && inputs.command != 'fix') ||
-          (inputs.review-comments == 'true' && inputs.command != 'fix'))
+          (inputs.check-run == 'true' && inputs.command != 'fix' && inputs.command != 'security') ||
+          (inputs.review-comments == 'true' && inputs.command != 'fix' && inputs.command != 'security'))
       shell: bash
       env:
         BRANDED_TOKEN: ${{ inputs.branded-token }}
         BROKER_URL: ${{ inputs.broker-url }}
-        BROKER_STICKY_COMMENT: ${{ inputs.comment == 'true' || (inputs.review-comments == 'true' && inputs.command != 'fix') }}
+        BROKER_STICKY_COMMENT: ${{ inputs.comment == 'true' || (inputs.review-comments == 'true' && inputs.command != 'fix' && inputs.command != 'security') }}
       run: bash "${GITHUB_ACTION_PATH}/action/scripts/broker-token.sh"
 
     # `restore-keys` are literal string-prefix matches, so `inputs.root` cannot
@@ -626,22 +625,16 @@ runs:
       shell: bash
       env:
         INPUT_ROOT: ${{ inputs.root }}
+        INPUT_ARTIFACTS_DIR: ${{ inputs.artifacts-dir }}
         INPUT_MUTATION: ${{ inputs.mutation }}
-      run: |
-        if command -v sha256sum > /dev/null 2>&1; then
-          digest=$(printf '%s' "${INPUT_ROOT:-.}" | sha256sum)
-        else
-          digest=$(printf '%s' "${INPUT_ROOT:-.}" | shasum -a 256)
-        fi
-        printf 'root_digest=%s\n' "${digest:0:16}" >> "$GITHUB_OUTPUT"
-        if [ "$INPUT_MUTATION" = "true" ]; then
-          source "${GITHUB_ACTION_PATH}/ci/scripts/mutation_common.sh"
-          printf 'mutation_digest=%s\n' "$(fallow_mutation_cache_digest "${INPUT_ROOT:-.}")" >> "$GITHUB_OUTPUT"
-        fi
+      run: bash "${GITHUB_ACTION_PATH}/action/scripts/cache-key.sh" prepare
 
     # The mutation result cache has its own key and save rule (see the
     # mutation steps below), so the analysis cache leaves it out.
+    # Reuse the first restore for a root within one job so a later step does
+    # not overwrite fresh reports or updated cache files.
     - name: Cache analysis results
+      if: steps.fallow-cache-key.outputs.restore_cache == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
       with:
         path: |
@@ -650,6 +643,13 @@ runs:
         key: fallow-cache-${{ runner.os }}-${{ steps.fallow-cache-key.outputs.root_digest }}-${{ hashFiles(format('{0}/**/package.json', inputs.root)) }}
         restore-keys: |
           fallow-cache-${{ runner.os }}-${{ steps.fallow-cache-key.outputs.root_digest }}-
+
+    - name: Record restored analysis cache
+      if: steps.fallow-cache-key.outputs.restore_cache == 'true'
+      shell: bash
+      env:
+        FALLOW_CACHE_RESTORE_ID: ${{ steps.fallow-cache-key.outputs.cache_restore_id }}
+      run: bash "${GITHUB_ACTION_PATH}/action/scripts/cache-key.sh" record
 
     # The scope step resolves the base ref, the changed files and the unified
     # diff once, before the mutation run, so the mutation run, the analysis,
@@ -838,7 +838,6 @@ runs:
       if: >-
         inputs.comment == 'true' &&
         github.event_name == 'pull_request' &&
-        inputs.command != 'security' &&
         always() &&
         steps.analyze.outputs.findings != ''
       shell: bash

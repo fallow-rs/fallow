@@ -21,7 +21,7 @@
     "@types/d3-transition": "^3.0.9",
     "@types/d3-zoom": "^3.0.9",
     "rolldown": "1.5.0",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }
 }

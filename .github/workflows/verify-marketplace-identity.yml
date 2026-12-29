@@ -62,7 +62,7 @@ jobs:
         run: npm ci --prefix .github/publishers/marketplace --ignore-scripts --no-audit --no-fund
 
       - name: Authenticate configured app with Microsoft Entra
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3
         with:
           client-id: ${{ vars.VSCE_AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.VSCE_AZURE_TENANT_ID }}

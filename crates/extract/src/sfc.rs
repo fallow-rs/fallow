@@ -439,6 +439,7 @@ pub(crate) fn parse_sfc_to_module_with_mode(
     let mut template_visible_iterable_types: FxHashMap<String, String> = FxHashMap::default();
     let mut props_return_binding: Option<String> = None;
     let mut emit_return_binding: Option<String> = None;
+    let mut vue_script_declared_names: FxHashSet<String> = FxHashSet::default();
     let mut shared_scope_references = SharedScopeReferences::for_blocks(scripts.len());
     let mut script_binding_context = crate::template_usage::ScriptBindingContext::default();
     let has_setup_script = scripts
@@ -459,6 +460,7 @@ pub(crate) fn parse_sfc_to_module_with_mode(
             template_visible_iterable_types: &mut template_visible_iterable_types,
             props_return_binding: &mut props_return_binding,
             emit_return_binding: &mut emit_return_binding,
+            vue_script_declared_names: &mut vue_script_declared_names,
             script_binding_context: &mut script_binding_context,
             html_template_assets: &mut html_template_assets,
             need_complexity,
@@ -530,7 +532,13 @@ pub(crate) fn parse_sfc_to_module_with_mode(
     append_template_asset_imports(source, &html_template_assets, &mut combined);
     dedup_import_binding_lists(&mut combined);
     if gates.collects(crate::ParseNeeds::COMPONENT_CONTRACTS) {
-        apply_component_contracts(kind, source, &mut combined);
+        apply_component_contracts(
+            kind,
+            source,
+            props_return_binding.as_deref(),
+            &vue_script_declared_names,
+            &mut combined,
+        );
     }
 
     combined
@@ -1097,12 +1105,8 @@ fn apply_prop_template_credit(
         }
     }
 
-    if let Some(binding) = props_return_binding
-        && (template_usage.used_bindings.contains(binding)
-            || template_usage
-                .whole_object_uses
-                .iter()
-                .any(|used| used == binding))
+    if template_usage.uses_whole("$props")
+        || props_return_binding.is_some_and(|binding| template_usage.uses_whole(binding))
     {
         combined.update_sfc_facts(|facts| facts.has_props_attrs_fallthrough = true);
     }

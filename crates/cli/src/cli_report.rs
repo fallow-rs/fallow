@@ -382,7 +382,14 @@ fn validate_report_target(target: ReportTarget, kind: EnvelopeKind) -> Result<()
     {
         return Err(crate::report::saved_markdown_unsupported(kind));
     }
-    if matches!(target, ReportTarget::PrComment(_) | ReportTarget::Review(_))
+    if matches!(target, ReportTarget::PrComment(_)) && matches!(kind, EnvelopeKind::Fix) {
+        return Err(format!(
+            "saved {} envelopes do not support --format {}",
+            command_label(kind),
+            report_target_label(target)
+        ));
+    }
+    if matches!(target, ReportTarget::Review(_))
         && matches!(kind, EnvelopeKind::Security | EnvelopeKind::Fix)
     {
         return Err(format!(
@@ -456,6 +463,45 @@ fn render_saved_ci_target(
     mutation: Option<MutationSurface<'_>>,
     exit_code: u8,
 ) -> ExitCode {
+    let (conclusion, status_message) = match saved_ci_conclusion(kind, envelope) {
+        Ok(value) => value,
+        Err(error) => {
+            return crate::emit_known_failure(
+                &error,
+                INVALID_INPUT,
+                output,
+                telemetry::FailureReason::Validation,
+            );
+        }
+    };
+    // The comment and the job summary render from one envelope, so a run whose
+    // gate failed must not say "Quality gate passed" on the surface a reviewer
+    // actually reads while the summary says it failed. The gate line is carried
+    // as the status note. The check run never becomes a failure because of it.
+    let status_message = saved_status_message(
+        envelope,
+        status_message,
+        // The resolver exists exactly when the saved envelope was grouped, and
+        // carries the same mode label the live render prints. The flattened
+        // grouped dead-code envelope no longer has `grouped_by` to read.
+        resolver.map(crate::report::OwnershipResolver::mode_label),
+    );
+    let status_message = status_message.as_deref();
+    let config_patterns = crate::report::config_pattern_text::envelope_diagnostics(envelope);
+    if kind == EnvelopeKind::Security && matches!(target, ReportTarget::PrComment(_)) {
+        return crate::report::ci::pr_comment::print_security_pr_comment(
+            provider,
+            envelope,
+            crate::report::ci::pr_comment::PrCommentStatus {
+                message: status_message,
+                gates: &crate::report::gate_outcome_text::gate_rows(envelope),
+                config_patterns: &config_patterns,
+                audit_gate: None,
+                evidence: crate::report::ci::pr_comment::RunEvidence::of_run(false, exit_code),
+            },
+            mutation,
+        );
+    }
     let findings = match crate::report::codeclimate::envelope_codeclimate_findings_with_config(
         kind,
         envelope,
@@ -473,32 +519,7 @@ fn render_saved_ci_target(
             );
         }
     };
-    let (conclusion, status_message) = match saved_ci_conclusion(kind, envelope) {
-        Ok(value) => value,
-        Err(error) => {
-            return crate::emit_known_failure(
-                &error,
-                INVALID_INPUT,
-                output,
-                telemetry::FailureReason::Validation,
-            );
-        }
-    };
     let command = command_label(kind);
-    // The comment and the job summary render from one envelope, so a run whose
-    // gate failed must not say "Quality gate passed" on the surface a reviewer
-    // actually reads while the summary says it failed. The gate line is carried
-    // as the status note. The check run never becomes a failure because of it.
-    let status_message = saved_status_message(
-        envelope,
-        status_message,
-        // The resolver exists exactly when the saved envelope was grouped, and
-        // carries the same mode label the live render prints. The flattened
-        // grouped dead-code envelope no longer has `grouped_by` to read.
-        resolver.map(crate::report::OwnershipResolver::mode_label),
-    );
-    let status_message = status_message.as_deref();
-    let config_patterns = crate::report::config_pattern_text::envelope_diagnostics(envelope);
     let audit_gate = (kind == EnvelopeKind::Audit)
         .then(|| crate::report::ci::review::AuditGatePolicy::from_audit_envelope(envelope))
         .flatten();

@@ -775,6 +775,11 @@ impl ContractCollector<'_, '_> {
                 }
             }
         }
+        let whole_used = framework == ComponentFramework::Vue
+            && matches!(
+                pattern,
+                Some(BindingPattern::BindingIdentifier(local)) if self.binding_used_whole(local)
+            );
         for shape in shapes {
             let used = locals
                 .get(&shape.name)
@@ -802,7 +807,7 @@ impl ContractCollector<'_, '_> {
                 has_default: shape.has_default || defaults.contains(&shape.name),
                 is_used: used,
                 framework,
-                incomplete: incomplete || rest || unresolved,
+                incomplete: incomplete || rest || unresolved || whole_used,
             });
         }
     }

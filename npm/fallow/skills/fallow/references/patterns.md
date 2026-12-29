@@ -117,7 +117,7 @@ Omitting `command` runs the single-pass combined gate. Set `command: audit` on p
 
 ### GitHub Actions: Security Delta Gate
 
-Fail a PR only when it introduces new security candidates (or makes existing ones newly reachable). Gated failures exit with code 8; the `findings` output counts only matching gate candidates. PR comment and review renderers skip security envelopes.
+Fail a PR only when it introduces new security candidates (or makes existing ones newly reachable). Gated failures exit with code 8; the `findings` output counts only matching gate candidates. Set `comment: true` for a sticky PR comment (marker `fallow-security`). Review comments and check runs skip security.
 
 ```yaml
 - uses: fallow-rs/fallow@v4

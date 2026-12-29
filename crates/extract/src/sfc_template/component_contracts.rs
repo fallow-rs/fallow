@@ -19,6 +19,7 @@ pub fn collect(
     let mut facts = ComponentContractFacts::default();
     let mut scanner = RecoveryScanner::new(source);
     let interpolation = interpolation_brace_len(framework);
+    let mut vue_binding_exprs: Vec<String> = Vec::new();
     let mut cursor = 0;
     while cursor < source.len() {
         let Some(relative) = source[cursor..]
@@ -48,14 +49,11 @@ pub fn collect(
                 .map_or(source.len(), |end| cursor + end + closing.len());
             continue;
         }
+        if framework == ComponentFramework::Vue {
+            collect_vue_tag_bindings(&parsed.attrs, &mut vue_binding_exprs);
+        }
         collect_attribute_escapes(&parsed.attrs, imports, aliases, framework, &mut facts);
-        let dynamic = matches!(name, "component" | "svelte:component" | "svelte:element")
-            || parsed.attrs.iter().any(|attr| {
-                matches!(
-                    attr.name.as_str(),
-                    "[ngComponentOutlet]" | "*ngComponentOutlet" | "is" | ":is" | "v-bind:is"
-                )
-            });
+        let dynamic = is_dynamic_tag(name, &parsed.attrs, framework);
         if dynamic {
             facts.incomplete_frameworks.push(framework);
         }
@@ -65,7 +63,14 @@ pub fn collect(
                     || (framework == ComponentFramework::Vue
                         && kebab_to_camel_case(name).eq_ignore_ascii_case(import.local_name())))
         });
-        let Some(target) = target_for_tag(name, imported, framework, start as u32 + offset) else {
+        let Some(target) = target_for_tag(
+            name,
+            imported,
+            imports,
+            aliases,
+            framework,
+            start as u32 + offset,
+        ) else {
             continue;
         };
         let mut supplied = Vec::new();
@@ -82,8 +87,10 @@ pub fn collect(
         // Retaining caller uncertainty prevents a shadowed tag from proving absence.
         if imported.is_some()
             && template_binding_may_shadow(
+                framework,
                 source,
                 imported.map_or("", |import| import.local_name()),
+                &vue_binding_exprs,
             )
         {
             unknown_props = true;
@@ -206,40 +213,331 @@ fn collect_attribute_escapes(
     }
 }
 
-fn template_binding_may_shadow(source: &str, local: &str) -> bool {
+fn collect_vue_tag_bindings(attrs: &[ParsedAttr], bindings: &mut Vec<String>) {
+    for attr in attrs {
+        let Some(value) = attr.value.as_deref() else {
+            continue;
+        };
+        let name = attr.name.as_str();
+        if name == "v-for" {
+            if let Some(lhs) = vue_for_binding_lhs(value) {
+                bindings.push(lhs.to_string());
+            }
+        } else if name == "v-slot" || name.starts_with("v-slot:") || name.starts_with('#') {
+            bindings.push(value.to_string());
+        }
+    }
+}
+
+/// Extract the binding pattern on the left side of `in` or `of` in a Vue `v-for` value.
+fn vue_for_binding_lhs(value: &str) -> Option<&str> {
+    let bytes = value.as_bytes();
+    let mut depth = 0usize;
+    let mut index = 0usize;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b' ' | b'\t' | b'\n' | b'\r' if depth == 0 => {
+                let mut kw_start = index;
+                while bytes.get(kw_start).is_some_and(u8::is_ascii_whitespace) {
+                    kw_start += 1;
+                }
+                let rest = &value[kw_start..];
+                for kw in ["in", "of"] {
+                    if let Some(after) = rest.strip_prefix(kw)
+                        && after
+                            .as_bytes()
+                            .first()
+                            .is_some_and(u8::is_ascii_whitespace)
+                    {
+                        return Some(value[..index].trim());
+                    }
+                }
+                index = kw_start;
+                continue;
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
+fn contains_identifier_token(source: &str, ident: &str) -> bool {
+    if ident.is_empty() {
+        return false;
+    }
+    source
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '$')
+        .any(|token| token == ident)
+}
+
+fn template_binding_may_shadow(
+    framework: ComponentFramework,
+    source: &str,
+    local: &str,
+    vue_binding_exprs: &[String],
+) -> bool {
     if local.is_empty() {
         return false;
     }
-    source.contains("=>")
-        || source.contains("function")
-        || source.contains(" as ")
-        || source.contains('|')
-        || source.contains("{#snippet")
-        || source.contains("v-for=")
-        || source.contains("v-slot")
-        || source.contains("#each")
-        || source.contains("#await")
-        || source.contains("let:")
+    match framework {
+        ComponentFramework::Vue => vue_binding_exprs
+            .iter()
+            .any(|expr| contains_identifier_token(expr, local)),
+        ComponentFramework::Svelte => {
+            source.contains("{#snippet")
+                || source.contains("#each")
+                || source.contains("#await")
+                || source.contains("let:")
+        }
+        ComponentFramework::Ember => source.contains(" as ") && source.contains('|'),
+        ComponentFramework::Astro => source.contains("=>") || source.contains("function"),
+        _ => false,
+    }
 }
 
-fn literal_keys(source: &str) -> Option<Vec<String>> {
-    use oxc_ast::ast::{Expression, Statement};
-    let source = format!("({source});");
-    if !crate::nesting::fragment_within_limits(&source) {
+fn is_dynamic_tag(name: &str, attrs: &[ParsedAttr], framework: ComponentFramework) -> bool {
+    if framework == ComponentFramework::Vue {
+        let is_attr = attrs
+            .iter()
+            .find(|attr| matches!(attr.name.as_str(), "is" | ":is" | "v-bind:is"));
+        if name == "component" || is_attr.is_some() {
+            // A bare `v-bind` spread on `<component>` can supply `is` dynamically.
+            if attrs.iter().any(|attr| attr.name == "v-bind") {
+                return true;
+            }
+            let Some(attr) = is_attr else {
+                return true;
+            };
+            let Some(value) = attr.value.as_deref() else {
+                return true;
+            };
+            return !vue_is_attr_is_native_only(attr.name.as_str(), value);
+        }
+        return false;
+    }
+    matches!(name, "component" | "svelte:component" | "svelte:element")
+        || attrs.iter().any(|attr| {
+            matches!(
+                attr.name.as_str(),
+                "[ngComponentOutlet]" | "*ngComponentOutlet" | "is" | ":is" | "v-bind:is"
+            )
+        })
+}
+
+fn parse_ts_expression<T>(
+    source: &str,
+    inspect: impl FnOnce(&oxc_ast::ast::Expression<'_>) -> Option<T>,
+) -> Option<T> {
+    let wrapped = format!("({source});");
+    if !crate::nesting::fragment_within_limits(&wrapped) {
         return None;
     }
     let allocator = oxc_allocator::Allocator::default();
-    let parsed = oxc_parser::Parser::new(&allocator, &source, oxc_span::SourceType::ts()).parse();
+    let parsed = oxc_parser::Parser::new(&allocator, &wrapped, oxc_span::SourceType::ts()).parse();
     if parsed.fatal_error || !parsed.diagnostics.is_empty() {
         return None;
     }
-    let Statement::ExpressionStatement(statement) = parsed.program.body.first()? else {
+    let oxc_ast::ast::Statement::ExpressionStatement(statement) = parsed.program.body.first()?
+    else {
         return None;
     };
-    let Expression::ObjectExpression(object) = statement.expression.without_parentheses() else {
-        return None;
-    };
-    literal_object_keys(object)
+    inspect(&statement.expression)
+}
+
+fn vue_is_attr_is_native_only(attr_name: &str, value: &str) -> bool {
+    if attr_name == "is" {
+        return is_native_html_or_svg_tag(value.trim());
+    }
+    parse_ts_expression(value, |expr| Some(expr_is_native_tag_only(expr))).unwrap_or(false)
+}
+
+fn expr_is_native_tag_only(expr: &oxc_ast::ast::Expression<'_>) -> bool {
+    use oxc_ast::ast::Expression;
+    match expr.without_parentheses() {
+        Expression::StringLiteral(lit) => lit.value.as_str().is_some_and(is_native_html_or_svg_tag),
+        Expression::TemplateLiteral(tpl) if tpl.expressions.is_empty() => tpl
+            .quasis
+            .first()
+            .and_then(|quasi| quasi.value.cooked.as_ref())
+            .and_then(|cooked| cooked.as_str())
+            .is_some_and(is_native_html_or_svg_tag),
+        Expression::ConditionalExpression(cond) => {
+            expr_is_native_tag_only(&cond.consequent) && expr_is_native_tag_only(&cond.alternate)
+        }
+        Expression::TSAsExpression(cast) => expr_is_native_tag_only(&cast.expression),
+        Expression::TSTypeAssertion(cast) => expr_is_native_tag_only(&cast.expression),
+        Expression::TSSatisfiesExpression(cast) => expr_is_native_tag_only(&cast.expression),
+        Expression::TSNonNullExpression(cast) => expr_is_native_tag_only(&cast.expression),
+        _ => false,
+    }
+}
+
+const NATIVE_HTML_OR_SVG_TAGS: &[&str] = &[
+    "a",
+    "abbr",
+    "address",
+    "area",
+    "article",
+    "aside",
+    "audio",
+    "b",
+    "base",
+    "bdi",
+    "bdo",
+    "blockquote",
+    "body",
+    "br",
+    "button",
+    "canvas",
+    "caption",
+    "cite",
+    "code",
+    "col",
+    "colgroup",
+    "data",
+    "datalist",
+    "dd",
+    "del",
+    "details",
+    "dfn",
+    "dialog",
+    "div",
+    "dl",
+    "dt",
+    "em",
+    "embed",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "head",
+    "header",
+    "hgroup",
+    "hr",
+    "html",
+    "i",
+    "iframe",
+    "img",
+    "input",
+    "ins",
+    "kbd",
+    "label",
+    "legend",
+    "li",
+    "link",
+    "main",
+    "map",
+    "mark",
+    "menu",
+    "meta",
+    "meter",
+    "nav",
+    "noscript",
+    "object",
+    "ol",
+    "optgroup",
+    "option",
+    "output",
+    "p",
+    "picture",
+    "pre",
+    "progress",
+    "q",
+    "rp",
+    "rt",
+    "ruby",
+    "s",
+    "samp",
+    "script",
+    "search",
+    "section",
+    "select",
+    "small",
+    "source",
+    "span",
+    "strong",
+    "style",
+    "sub",
+    "summary",
+    "sup",
+    "table",
+    "tbody",
+    "td",
+    "template",
+    "textarea",
+    "tfoot",
+    "th",
+    "thead",
+    "time",
+    "title",
+    "tr",
+    "track",
+    "u",
+    "ul",
+    "var",
+    "video",
+    "wbr",
+    "svg",
+    "g",
+    "path",
+    "circle",
+    "rect",
+    "line",
+    "polyline",
+    "polygon",
+    "ellipse",
+    "text",
+    "tspan",
+    "defs",
+    "use",
+    "symbol",
+    "clipPath",
+    "mask",
+    "linearGradient",
+    "radialGradient",
+    "stop",
+    "filter",
+    "foreignObject",
+];
+
+fn is_native_html_or_svg_tag(tag: &str) -> bool {
+    NATIVE_HTML_OR_SVG_TAGS.contains(&tag)
+}
+
+fn is_vue_builtin_component(name: &str) -> bool {
+    matches!(
+        name,
+        "Transition"
+            | "transition"
+            | "TransitionGroup"
+            | "transition-group"
+            | "KeepAlive"
+            | "keep-alive"
+            | "Teleport"
+            | "teleport"
+            | "Suspense"
+            | "suspense"
+    )
+}
+
+fn literal_keys(source: &str) -> Option<Vec<String>> {
+    use oxc_ast::ast::Expression;
+    parse_ts_expression(source, |expr| {
+        let Expression::ObjectExpression(object) = expr.without_parentheses() else {
+            return None;
+        };
+        literal_object_keys(object)
+    })
 }
 
 fn literal_object_keys(object: &oxc_ast::ast::ObjectExpression<'_>) -> Option<Vec<String>> {
@@ -411,6 +709,8 @@ fn named_attribute_supply(
 fn target_for_tag(
     name: &str,
     imported: Option<&ImportInfo>,
+    imports: &[ImportInfo],
+    aliases: &[fallow_types::extract::ComponentAliasBinding],
     framework: ComponentFramework,
     anchor: u32,
 ) -> Option<ComponentReference> {
@@ -418,6 +718,28 @@ fn target_for_tag(
         ComponentReference::Import {
             local: import.local_name().to_owned(),
             span_start: import.span.start,
+        }
+    } else if framework == ComponentFramework::Vue
+        && let Some(alias) = aliases.iter().find(|alias| {
+            alias.local == name || kebab_to_camel_case(name).eq_ignore_ascii_case(&alias.local)
+        })
+    {
+        alias.target.clone()
+    } else if framework == ComponentFramework::Vue
+        && let Some((ns, member)) = name.split_once('.')
+        && !member.contains('.')
+        && let Some(import) = imports.iter().find(|import| {
+            import.local_name() == ns
+                && matches!(
+                    import.imported_name(),
+                    fallow_types::extract::ImportedName::Namespace
+                )
+        })
+    {
+        ComponentReference::NamespaceMember {
+            local: ns.to_string(),
+            span_start: import.span.start,
+            member: member.to_string(),
         }
     } else if framework == ComponentFramework::Angular
         || (framework == ComponentFramework::Lit && name.contains('-'))
@@ -430,6 +752,9 @@ fn target_for_tag(
     } else if framework == ComponentFramework::Vue
         && (name.contains('-') || name.as_bytes().first().is_some_and(u8::is_ascii_uppercase))
     {
+        if is_vue_builtin_component(name) {
+            return None;
+        }
         // Nuxt's synthetic import lane joins this name in the graph.
         ComponentReference::Import {
             local: name.to_string(),

@@ -246,6 +246,12 @@ else
   fail "sarif: nested root URIs rebase onto the repository checkout" "regression test failed"
 fi
 
+if node --test "$DIR/cache-key.test.mjs"; then
+  pass "cache: repeated steps reuse the first restore and warn on artifacts-dir inside .fallow"
+else
+  fail "cache: repeated steps reuse the first restore and warn on artifacts-dir inside .fallow" "regression test failed"
+fi
+
 INSTALL_TMP=$(mktemp -d)
 trap 'rm -rf "$INSTALL_TMP"' EXIT
 mkdir -p "$INSTALL_TMP/pinned" "$INSTALL_TMP/range" "$INSTALL_TMP/unsafe" "$INSTALL_TMP/empty"
@@ -865,9 +871,12 @@ for arg in "$@"; do
   previous="$arg"
 done
 # Same marker precedence as the CLI: FALLOW_COMMENT_ID, then the
-# --workspace suffix, then the plain default.
-marker_id="fallow-results"
-[ -n "$workspace" ] && marker_id="fallow-results-$workspace"
+# --workspace suffix, then the command default (fallow-security for security,
+# else fallow-results).
+marker_base="fallow-results"
+[ "${FALLOW_COMMAND:-}" = "security" ] && marker_base="fallow-security"
+marker_id="$marker_base"
+[ -n "$workspace" ] && marker_id="${marker_base}-$workspace"
 [ -n "${FALLOW_COMMENT_ID:-}" ] && marker_id="$FALLOW_COMMENT_ID"
 case "$format" in
   pr-comment-github)
@@ -1059,6 +1068,25 @@ for case_spec in "app||fallow-results-app" "app|custom-id|custom-id" "||fallow-r
   )
   assert_contains "$(grep 'post-pr-comment' "$ACTION_MARKER_LOG" | sed 's/$/<end>/' || true)" "--marker-id ${case_marker}<end>" \
     "comment.sh posts marker ${case_marker} (workspace '${case_workspace}', comment-id '${case_comment_id}')"
+done
+# Security runs default to the isolated fallow-security marker and still honor
+# an explicit FALLOW_COMMENT_ID override.
+for sec_case in "|fallow-security" "custom-sec|custom-sec"; do
+  IFS='|' read -r sec_comment_id sec_marker <<< "$sec_case"
+  ACTION_SEC_MARKER_LOG="$ACTION_TYPED_WORK/security-marker-${sec_marker}.log"
+  (
+    cd "$ACTION_TYPED_WORK"
+    PATH="$ACTION_TYPED_BIN:$PATH" \
+      MOCK_LOG="$ACTION_SEC_MARKER_LOG" \
+      GH_TOKEN="test" \
+      PR_NUMBER="123" \
+      GH_REPO="owner/repo" \
+      FALLOW_COMMAND="security" \
+      FALLOW_COMMENT_ID="$sec_comment_id" \
+      bash "$SCRIPTS_DIR/comment.sh" > /dev/null
+  )
+  assert_contains "$(grep 'post-pr-comment' "$ACTION_SEC_MARKER_LOG" | sed 's/$/<end>/' || true)" "--marker-id ${sec_marker}<end>" \
+    "comment.sh posts security marker ${sec_marker} (comment-id '${sec_comment_id}')"
 done
 assert_contains "$ACTION_TYPED_OUT" "--format review-github" "review.sh invokes typed GitHub review format"
 assert_contains "$ACTION_TYPED_OUT" "report --from fallow-results.json" "GitHub renderers reuse the saved analysis envelope"
@@ -2240,9 +2268,11 @@ assert_contains "$BROKER_STEP_IF" "inputs.review-comments == 'true'" \
   "action.yml: the broker step runs for review comments"
 assert_contains "$BROKER_STEP_IF" "github.event_name == 'pull_request'" \
   "action.yml: the broker step runs only on pull_request events"
-assert_contains "$BROKER_STEP_IF" "inputs.command != 'security'" \
-  "action.yml: the broker step skips the command that never posts"
-assert_contains "$BROKER_STEP_BLOCK" "BROKER_STICKY_COMMENT: \${{ inputs.comment == 'true' || (inputs.review-comments == 'true' && inputs.command != 'fix') }}" \
+assert_contains "$BROKER_STEP_IF" "inputs.check-run == 'true' && inputs.command != 'fix' && inputs.command != 'security'" \
+  "action.yml: the broker step skips check-run for fix and security"
+assert_contains "$BROKER_STEP_IF" "inputs.review-comments == 'true' && inputs.command != 'fix' && inputs.command != 'security'" \
+  "action.yml: the broker step skips review-comments for fix and security"
+assert_contains "$BROKER_STEP_BLOCK" "BROKER_STICKY_COMMENT: \${{ inputs.comment == 'true' || (inputs.review-comments == 'true' && inputs.command != 'fix' && inputs.command != 'security') }}" \
   "action.yml: the broker step passes BROKER_STICKY_COMMENT matching PR comment or review posting"
 assert_contains "$(grep -A3 '^  branded-token:' "$DIR/../../action.yml")" "default: 'auto'" \
   "action.yml: branded-token defaults to auto"
@@ -2250,6 +2280,8 @@ assert_contains "$(grep -A3 '^  branded-token:' "$DIR/../../action.yml")" "defau
 # Each posting step selects the branded token only when the broker granted the
 # matching write permission, falling back to inputs.github-token otherwise.
 COMMENT_STEP_BLOCK=$(sed -n '/name: Post PR comment/,/run: bash/p' "$DIR/../../action.yml")
+assert_not_contains "$COMMENT_STEP_BLOCK" "inputs.command != 'security'" \
+  "action.yml: Post PR comment allows security when comment is enabled"
 CHECK_RUN_STEP_BLOCK=$(sed -n '/name: Post check run/,/run: bash/p' "$DIR/../../action.yml")
 REVIEW_STEP_BLOCK=$(sed -n '/name: Post review comments/,/run: bash/p' "$DIR/../../action.yml")
 assert_contains "$COMMENT_STEP_BLOCK" \

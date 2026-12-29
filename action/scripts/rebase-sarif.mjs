@@ -29,6 +29,16 @@ const HAS_AUTHORITY_SCHEME_RE = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
 const HAS_WINDOWS_DRIVE_RE = /^[A-Za-z]:[/\\]/;
 const HAS_COLON_SCHEME_RE = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 
+// Keep this list equal to AMBIENT_GIT_ENV_VARS in crates/engine/src/git_env.rs.
+export const AMBIENT_GIT_ENV_VARS = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_COMMON_DIR",
+  "GIT_PREFIX",
+];
+
 const nativeRealpathSync = realpathSync.native ?? realpathSync;
 
 function canonicalPath(targetPath, baseDir = process.cwd()) {
@@ -48,9 +58,13 @@ function relativeInside(baseDir, childDir) {
 }
 
 function gitToplevel(rootDir) {
+  // With GIT_DIR and GIT_WORK_TREE set, Git reports that work tree and ignores the -C directory.
+  const env = { ...process.env };
+  for (const name of AMBIENT_GIT_ENV_VARS) delete env[name];
   try {
     const out = execFileSync("git", ["-C", rootDir, "rev-parse", "--show-toplevel"], {
       encoding: "utf8",
+      env,
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 5000,
     }).replace(/\r?\n$/, "");
