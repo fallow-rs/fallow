@@ -40,6 +40,20 @@ pub(super) fn find_unaccepted_cycles(
     search.cycles
 }
 
+/// Every cycle of `graph`, without the `circularDependencies` settings. The
+/// compiler options of the project decide which imports TypeScript removes.
+#[must_use]
+pub fn runtime_cycles(graph: &ModuleGraph, root: &Path) -> Vec<Vec<FileId>> {
+    let mut configs = ImportElisionConfigs::new(root);
+    graph
+        .find_cycles_accepting(
+            CycleOptions::default(),
+            &mut |file| configs.elision_of(file),
+            &mut |_| false,
+        )
+        .cycles
+}
+
 /// The `allow` entries of one cycle detection pass, with a flag per entry
 /// that records whether the entry matched a cycle.
 struct CycleAllowList<'a> {

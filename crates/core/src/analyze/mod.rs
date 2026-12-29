@@ -38,6 +38,7 @@ mod package_json_utils;
 mod parallel_detector_results;
 mod plugin_slices;
 mod policy;
+pub use cycle_allow::runtime_cycles;
 pub use policy::RawCustomPolicyFinding;
 mod package_imports;
 mod post_detect;

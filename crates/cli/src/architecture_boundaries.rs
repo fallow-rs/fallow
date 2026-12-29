@@ -276,6 +276,9 @@ fn core_backend_fallow_core_calls_are_explicitly_allowlisted() {
         // detection reads.
         "fallow_core::workflow_paths::read_workflow_files",
         "fallow_core::workflow_paths::runtime_imports",
+        // The `graph.cycles` query and the circular-dependency rule read the
+        // same compiler options.
+        "fallow_core::analyze::runtime_cycles",
     ];
 
     for line in core_backend.lines() {
