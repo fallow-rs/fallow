@@ -1376,6 +1376,7 @@ like a call to a function of another file. Examples:
   object. A plain value, such as the string of `o.name`, gives no access to the
   object;
 - an argument reads a name that the function also binds;
+- an argument has a call that can wrap a config, as in `make(wrap(base))`;
 - the function uses a parameter without a known value, except a string such as
   `process.env.ENTRY`;
 - a later statement, or another part of the exported value, changes a name that

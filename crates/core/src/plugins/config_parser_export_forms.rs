@@ -939,7 +939,10 @@ impl<'a> ExportRewriter<'_, 'a> {
         }
         // The readers find the config in `make(wrap([config]))`, but not in each
         // other place that the function can give to the result of `wrap`.
-        let mut wrapped = WrappedLiteral::default();
+        let mut wrapped = WrappedConfig {
+            declarations: &self.declarations,
+            is_found: false,
+        };
         wrapped.visit_arguments(&call.arguments);
         if wrapped.is_found {
             return None;
@@ -1077,26 +1080,32 @@ fn function_statements<'e, 'a>(function: &'e Expression<'a>) -> Option<&'e [Stat
     }
 }
 
-/// Finds a call with an object or a list in the arguments of another call.
-/// `Object.assign` is no such call, and the keys of an object can have one.
-#[derive(Default)]
-struct WrappedLiteral {
+/// Finds a call that can wrap a config in the arguments of another call: it gets
+/// an object, a list or a name. `Object.assign` and a call that gives a string
+/// are no such calls, and the keys of an object can have one.
+struct WrappedConfig<'d> {
+    declarations: &'d Declarations,
     is_found: bool,
 }
 
-impl<'a> Visit<'a> for WrappedLiteral {
+impl<'a> Visit<'a> for WrappedConfig<'_> {
     fn visit_expression(&mut self, value: &Expression<'a>) {
         let value = value.get_inner_expression();
         match value {
             Expression::ObjectExpression(_) | Expression::ArrayExpression(_) => {}
             value if array_from_config_expression(value).is_some() => self.is_found = true,
+            Expression::CallExpression(call) if self.declarations.gives_string(&call.callee) => {}
             Expression::CallExpression(call) if !is_object_assign_call(value) => {
                 self.is_found |= call.arguments.iter().any(|argument| {
                     matches!(
                         argument
                             .as_expression()
                             .map(Expression::get_inner_expression),
-                        Some(Expression::ObjectExpression(_) | Expression::ArrayExpression(_))
+                        Some(
+                            Expression::ObjectExpression(_)
+                                | Expression::ArrayExpression(_)
+                                | Expression::Identifier(_)
+                        )
                     )
                 });
                 walk::walk_call_expression(self, call);

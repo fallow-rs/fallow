@@ -259,7 +259,7 @@ pub(super) struct ArgumentBinder<'e, 'a> {
     pub(super) allocator: &'a Allocator,
     pub(super) keys: KeyReader<'e, 'a>,
     pub(super) values: FxHashMap<String, &'e Expression<'a>>,
-    /// The parameters with a string that is not known, as from `process.env`.
+    /// The parameters with a plain value that is not known, as from `process.env`.
     pub(super) unknown: FxHashSet<String>,
     /// The parameters that are `undefined`, because the call omits them.
     pub(super) omitted: FxHashSet<String>,
@@ -302,7 +302,10 @@ impl<'e, 'a> ArgumentBinder<'e, 'a> {
         if let Some(value) = value {
             self.bind(&param.pattern, value, parameters);
         } else if let BindingPattern::BindingIdentifier(id) = &param.pattern
-            && argument.or(default).is_some_and(is_string_or_undefined)
+            && [argument, default]
+                .into_iter()
+                .flatten()
+                .all(is_plain_value)
         {
             self.unknown.insert(id.name.to_string());
         }
@@ -438,12 +441,17 @@ impl<'e, 'a> ArgumentBinder<'e, 'a> {
     }
 }
 
-/// Whether `value` is a string or `undefined`, as `process.env.ENTRY`.
-fn is_string_or_undefined(value: &Expression<'_>) -> bool {
+/// Whether `value` is no object, as `process.env.ENTRY`.
+fn is_plain_value(value: &Expression<'_>) -> bool {
     let value = value.get_inner_expression();
     matches!(
         value,
-        Expression::TemplateLiteral(_) | Expression::BinaryExpression(_)
+        Expression::StringLiteral(_)
+            | Expression::NumericLiteral(_)
+            | Expression::BooleanLiteral(_)
+            | Expression::NullLiteral(_)
+            | Expression::TemplateLiteral(_)
+            | Expression::BinaryExpression(_)
     ) || member_root(value).is_some_and(|name| name == "process")
 }
 

@@ -444,6 +444,19 @@ fn a_function_that_can_change_its_argument_keeps_the_call() {
 }
 
 #[test]
+fn an_unknown_string_selects_no_object() {
+    let make = |default: &str| {
+        entries(&format!(
+            "const base = {{ entry: './a' }};
+             const make = (p = {default}) => ({{ ...base, name: p, ...p }});
+             module.exports = make(process.env.NAME);"
+        ))
+    };
+    assert_eq!(make("'x'"), [Some("./a".to_string())]);
+    assert!(make("{ entry: './b' }").is_empty());
+}
+
+#[test]
 fn a_config_inside_a_nested_call_keeps_the_call() {
     for make in [
         "(list = []) => { const all = list; return all; }",
@@ -457,6 +470,10 @@ fn a_config_inside_a_nested_call_keeps_the_call() {
         ));
         assert_eq!(found, [Some("./a".to_string())], "{make}");
     }
+    let named = "const wrap = require('./wrap'); const base = { entry: './a' };
+        function make(o) { return wrap(o, 'production'); }
+        module.exports = make(wrap(wrap(wrap(base))));";
+    assert_eq!(entries(named), [Some("./a".to_string())]);
 }
 
 #[test]
