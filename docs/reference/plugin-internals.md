@@ -1356,11 +1356,12 @@ A call stays when the file does not show its value. The readers then read it
 like a call to a function of another file. Examples:
 
 - the function hides an argument, as in `[options.entry].flat()`;
-- a later statement changes a name that the call or the function reads;
+- a later statement, or another part of the exported value, changes a name that
+  the call or the function reads;
 - a write changes the name of the function, or a parameter has the name of
   another binding;
 - an object has a getter, a computed key or `__proto__`;
-- the file declares its own `Object`.
+- the file declares its own `Object`, or writes to `Object`.
 
 All exports stay when a write such as `module.exports.entry = value` changes a
 key that an object of the file has. The number of calls, the size of the copies

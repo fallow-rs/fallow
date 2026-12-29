@@ -153,6 +153,15 @@ fn an_exported_call_reads_its_arguments_where_the_function_uses_them() {
             "const make = ({ entry, main = entry }) => ({ entry: main }); module.exports = make({ entry: './a' });",
             &["./a"],
         ),
+        (
+            "const make = ({ entry }, main = entry) => ({ entry: main }); module.exports = make({ entry: './a' });",
+            &["./a"],
+        ),
+        // The default of an omitted parameter.
+        (
+            "const make = (o, entry = './a') => ({ ...o, entry }); module.exports = make({ entry: './b' });",
+            &["./a"],
+        ),
         // The returned value does not show the use of the argument, so the
         // argument stays the config.
         (
@@ -267,6 +276,23 @@ fn object_assign_gives_the_merged_config() {
     ]);
 }
 
+#[test]
+fn a_change_inside_the_exported_value_keeps_the_call() {
+    let make = "const o = { entry: './a' }; const make = (p) => ({ entry: p.entry });";
+    let list = "[Object.assign(o, { entry: './b' }), make(o)]";
+    for export in [
+        format!("module.exports = {list};"),
+        format!("const c = {list}; module.exports = c;"),
+        format!("const c = []; c.push(...{list}); module.exports = c;"),
+    ] {
+        let found = entries(&format!("{make} {export}"));
+        assert!(
+            !found.contains(&Some("./a".to_string())),
+            "{export}: {found:?}"
+        );
+    }
+}
+
 /// The key that wins has no value that a reader can read, so the call stays
 /// and the reader finds no entry in its first argument.
 #[test]
@@ -311,11 +337,15 @@ fn the_literal_program_has_no_new_spread() {
 }
 
 #[test]
-fn a_local_named_object_is_not_the_global() {
+fn a_changed_object_global_gives_no_merged_config() {
     let config = "module.exports = Object.assign({}, { entry: './a' });";
     assert_eq!(entries(config), [Some("./a".to_string())]);
-    let shadowed = format!("const Object = {{ assign: other }}; {config}");
-    assert_eq!(entries(&shadowed), [None]);
+    for change in [
+        "const Object = { assign: other };",
+        "Object.assign = other;",
+    ] {
+        assert_eq!(entries(&format!("{change} {config}")), [None], "{change}");
+    }
 }
 
 #[test]

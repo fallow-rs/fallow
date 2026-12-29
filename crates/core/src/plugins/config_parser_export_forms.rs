@@ -22,8 +22,8 @@ use super::merge_config::{is_define_config_callee, is_merge_config_callee};
 use super::visitors::is_object_assign_call;
 use super::wrapped_config::find_function_declaration;
 use super::{
-    MAX_CONFIG_WRAPPER_DEPTH, find_variable_init, is_module_exports_target,
-    resolve_call_config_object, top_level_variable_declarations, with_budget,
+    MAX_CONFIG_WRAPPER_DEPTH, is_module_exports_target, resolve_call_config_object,
+    top_level_variable_declarations, with_budget,
 };
 
 /// The maximum number of names that lead from the export to its value, as in
@@ -232,9 +232,10 @@ fn unchain_module_exports<'a>(allocator: &'a Allocator, expression: &mut Express
 /// the same way as a call to a function of another file.
 fn normalize_exported_value<'a>(allocator: &'a Allocator, program: &mut Program<'a>, stage: Stage) {
     clear_program_caches();
-    let assigns_objects = program.source_text.contains("assign") && !binds_object(program);
+    let assigns_objects = program.source_text.contains("assign") && !changes_object(program);
     let mut references = ReferencedNames::default();
     references.visit_program(program);
+    let declarations = Rc::new(Declarations::new(program));
     let last_changes = assigns_objects.then(|| last_changes(program));
     let mut rewriter = ExportRewriter {
         allocator,
@@ -245,6 +246,8 @@ fn normalize_exported_value<'a>(allocator: &'a Allocator, program: &mut Program<
         stage,
         assigns_objects,
         references: references.0,
+        declarations,
+        inner_changes: FxHashSet::default(),
         stable_names: None,
         calls_left: MAX_CALLS,
     };
@@ -255,7 +258,8 @@ fn normalize_exported_value<'a>(allocator: &'a Allocator, program: &mut Program<
         else {
             continue;
         };
-        rewriter.stable_names = None;
+        rewriter.inner_changes.clear();
+        rewriter.enter(&value);
         let at = Position {
             statement: index,
             depth: MAX_CONFIG_WRAPPER_DEPTH,
@@ -282,6 +286,79 @@ fn normalize_exported_value<'a>(allocator: &'a Allocator, program: &mut Program<
     }
 }
 
+/// Where the top-level statements declare and extend the names of a program.
+#[derive(Default)]
+struct Declarations {
+    functions: FxHashSet<String>,
+    /// The statement of the first variable with each name.
+    variables: FxHashMap<String, usize>,
+    /// The `name.push(...)` and `name.unshift(...)` statements of each name.
+    additions: FxHashMap<String, Vec<usize>>,
+}
+
+impl Declarations {
+    fn new(program: &Program<'_>) -> Self {
+        let mut found = Self::default();
+        for (index, statement) in program.body.iter().enumerate() {
+            let declaration = match statement {
+                Statement::VariableDeclaration(declaration) => declaration,
+                Statement::FunctionDeclaration(function) => {
+                    found.add_function(function);
+                    continue;
+                }
+                Statement::ExportDeclaration(export) => match &export.declaration {
+                    Declaration::VariableDeclaration(declaration) => declaration,
+                    Declaration::FunctionDeclaration(function) => {
+                        found.add_function(function);
+                        continue;
+                    }
+                    _ => continue,
+                },
+                statement => {
+                    if let Some(name) = extended_list(statement) {
+                        let additions = found.additions.entry(name.to_owned()).or_default();
+                        additions.push(index);
+                    }
+                    continue;
+                }
+            };
+            for declarator in &declaration.declarations {
+                if let BindingPattern::BindingIdentifier(id) = &declarator.id {
+                    let name = id.name.to_string();
+                    found.variables.entry(name).or_insert(index);
+                }
+            }
+        }
+        found
+    }
+
+    fn add_function(&mut self, function: &Function<'_>) {
+        if let Some(id) = &function.id {
+            self.functions.insert(id.name.to_string());
+        }
+    }
+
+    /// The init of the variable `name`.
+    fn init<'e, 'a>(&self, program: &'e Program<'a>, name: &str) -> Option<&'e Expression<'a>> {
+        let declaration = match &program.body[*self.variables.get(name)?] {
+            Statement::VariableDeclaration(declaration) => declaration,
+            Statement::ExportDeclaration(export) => match &export.declaration {
+                Declaration::VariableDeclaration(declaration) => declaration,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        declaration
+            .declarations
+            .iter()
+            .find(|declarator| {
+                matches!(&declarator.id, BindingPattern::BindingIdentifier(id) if id.name == name)
+            })?
+            .init
+            .as_ref()
+    }
+}
+
 /// The index of the last statement that changes each name.
 fn last_changes(program: &Program<'_>) -> FxHashMap<String, usize> {
     let mut last = FxHashMap::default();
@@ -293,11 +370,13 @@ fn last_changes(program: &Program<'_>) -> FxHashMap<String, usize> {
     last
 }
 
-/// Whether the program declares its own `Object`.
-fn binds_object(program: &Program<'_>) -> bool {
+/// Whether the program declares its own `Object`, or writes to the global one.
+fn changes_object(program: &Program<'_>) -> bool {
     let mut names = BoundNames::default();
     names.visit_program(program);
-    names.0.contains("Object")
+    let mut changes = ChangedNames::default();
+    changes.visit_program(program);
+    names.0.contains("Object") || changes.names.contains("Object")
 }
 
 /// The value of `export default value` or `module.exports = value`.
@@ -337,6 +416,9 @@ struct ExportRewriter<'p, 'a> {
     assigns_objects: bool,
     /// The number of references to each name in the whole program.
     references: FxHashMap<String, usize>,
+    declarations: Rc<Declarations>,
+    /// The names that the current export and its variables change themselves.
+    inner_changes: FxHashSet<String>,
     /// The variables that already have their new value, or that must stay.
     rewritten: FxHashSet<String>,
     /// The result of [`Self::stable_names`] for the current export.
@@ -380,7 +462,7 @@ impl<'a> ExportRewriter<'_, 'a> {
             return;
         };
         let name = id.name.as_str();
-        if find_function_declaration(self.program, name).is_none() {
+        if !self.declarations.functions.contains(name) {
             self.rewrite_variable(name, at);
         } else if self.stage == Stage::Config
             && self.has_one_reference(name)
@@ -414,6 +496,24 @@ impl<'a> ExportRewriter<'_, 'a> {
         }
     }
 
+    /// Note the names that a value changes, when the value leaves the program.
+    /// An `Object.assign` call that is the whole value can change its target.
+    fn enter(&mut self, value: &Expression<'a>) {
+        let mut changes = ChangedNames::default();
+        match value.get_inner_expression() {
+            Expression::CallExpression(call) if is_object_assign_call(value) => {
+                changes.visit_arguments(&call.arguments);
+            }
+            value => changes.visit_expression(value),
+        }
+        self.enter_changes(changes);
+    }
+
+    fn enter_changes(&mut self, changes: ChangedNames) {
+        self.inner_changes.extend(changes.names);
+        self.stable_names = None;
+    }
+
     /// The object that an exported `Object.assign` call gives.
     fn assigned_value(
         &mut self,
@@ -424,14 +524,18 @@ impl<'a> ExportRewriter<'_, 'a> {
         if self.changes_after(value, statement) {
             return None;
         }
-        self.budget = self.budget.checked_sub(node_count(value))?;
+        charge(&mut self.budget, value)?;
         self.complete_literal(value.clone_in(self.allocator))
     }
 
     fn is_local_function(&self, callee: &Expression<'a>) -> bool {
         matches!(callee, Expression::Identifier(id)
-            if find_function_declaration(self.program, &id.name).is_some()
-                || find_variable_init(self.program, &id.name).is_some_and(is_function))
+            if self.declarations.functions.contains(id.name.as_str())
+                || self.variable_init(&id.name).is_some_and(is_function))
+    }
+
+    fn variable_init(&self, name: &str) -> Option<&Expression<'a>> {
+        self.declarations.init(self.program, name)
     }
 
     fn has_one_reference(&self, name: &str) -> bool {
@@ -460,7 +564,7 @@ impl<'a> ExportRewriter<'_, 'a> {
         }
         let names: FxHashSet<String> = binding_counts(self.program, constants, false)
             .into_iter()
-            .filter(|(_, count)| count.is_stable(false))
+            .filter(|(name, count)| count.is_stable(false) && !self.inner_changes.contains(*name))
             .map(|(name, _)| name.to_owned())
             .collect();
         let names = Rc::new(names);
@@ -531,11 +635,14 @@ impl<'a> ExportRewriter<'_, 'a> {
         if !self.stable_names().contains(id.name.as_str()) {
             return None;
         }
-        let init = find_variable_init(self.program, &id.name)?.get_inner_expression();
+        let init = self
+            .declarations
+            .init(self.program, &id.name)?
+            .get_inner_expression();
         if !matches!(init, Expression::ObjectExpression(_)) {
             return None;
         }
-        self.budget = self.budget.checked_sub(node_count(init))?;
+        charge(&mut self.budget, init)?;
         Some(init.clone_in(self.allocator))
     }
 
@@ -562,12 +669,7 @@ impl<'a> ExportRewriter<'_, 'a> {
         if at.hops == 0 || !self.rewritten.insert(name.to_owned()) {
             return;
         }
-        let Some(statement) = self
-            .program
-            .body
-            .iter_mut()
-            .position(|statement| variable_init_in(statement, name).is_some())
-        else {
+        let Some(&statement) = self.declarations.variables.get(name) else {
             return;
         };
         let Some(mut init) = variable_init_in(&mut self.program.body[statement], name)
@@ -575,7 +677,7 @@ impl<'a> ExportRewriter<'_, 'a> {
         else {
             return;
         };
-        self.stable_names = None;
+        self.enter(&init);
         let call = matches!(init.get_inner_expression(), Expression::CallExpression(_))
             .then(|| init.clone_in(self.allocator));
         let at = Position {
@@ -602,14 +704,18 @@ impl<'a> ExportRewriter<'_, 'a> {
 
     /// Rewrite the calls in `name.push(...)` and `name.unshift(...)`.
     fn rewrite_added_elements(&mut self, name: &str, at: Position) {
-        for index in 0..self.program.body.len() {
-            let Some(call) = adding_call(&mut self.program.body[index], name) else {
+        let declarations = Rc::clone(&self.declarations);
+        for &index in declarations.additions.get(name).into_iter().flatten() {
+            let Some(call) = adding_call(&mut self.program.body[index]) else {
                 continue;
             };
             let mut arguments = std::mem::replace(
                 &mut call.arguments,
                 oxc_allocator::Vec::new_in(&self.allocator),
             );
+            let mut changes = ChangedNames::default();
+            changes.visit_arguments(&arguments);
+            self.enter_changes(changes);
             for argument in &mut arguments {
                 if let Some(argument) = argument.as_expression_mut() {
                     let at = Position {
@@ -619,7 +725,7 @@ impl<'a> ExportRewriter<'_, 'a> {
                     self.rewrite_element(argument, at);
                 }
             }
-            if let Some(call) = adding_call(&mut self.program.body[index], name) {
+            if let Some(call) = adding_call(&mut self.program.body[index]) {
                 call.arguments = arguments;
             }
         }
@@ -627,7 +733,8 @@ impl<'a> ExportRewriter<'_, 'a> {
 
     /// Whether `statement` or a later one changes a name in `value`.
     fn changes_after(&self, value: &Expression<'a>, statement: usize) -> bool {
-        let changed = changed_names_from(self.program, statement);
+        let mut changed = changed_names_from(self.program, statement);
+        changed.extend(self.inner_changes.iter().cloned());
         !changed.is_empty() && !referenced_names(value).is_disjoint(&changed)
     }
 
@@ -721,10 +828,12 @@ impl<'a> ExportRewriter<'_, 'a> {
             allocator: self.allocator,
             keys: KeyReader {
                 stable_names: self.stable_names(),
+                declarations: Rc::clone(&self.declarations),
                 program: self.program,
                 steps: Cell::new(0),
             },
             values: FxHashMap::default(),
+            unknown: FxHashSet::default(),
             arguments: Vec::new(),
             outer_key: None,
             is_hidden: false,
@@ -753,7 +862,7 @@ impl<'a> ExportRewriter<'_, 'a> {
                 .any(|argument| {
                     let argument = argument.get_inner_expression();
                     let named = match argument {
-                        Expression::Identifier(id) => find_variable_init(self.program, &id.name),
+                        Expression::Identifier(id) => self.variable_init(&id.name),
                         _ => None,
                     };
                     matches!(
@@ -780,7 +889,7 @@ impl<'a> ExportRewriter<'_, 'a> {
             }
             Some(_) => return None,
             None => {
-                let init = find_variable_init(self.program, name)?.get_inner_expression();
+                let init = self.variable_init(name)?.get_inner_expression();
                 if !is_function(init) {
                     return None;
                 }
@@ -789,7 +898,7 @@ impl<'a> ExportRewriter<'_, 'a> {
         };
         let is_generator =
             matches!(&function, Expression::FunctionExpression(function) if function.generator);
-        self.budget = self.budget.checked_sub(node_count(&function))?;
+        charge(&mut self.budget, &function)?;
         (!is_generator).then_some(function)
     }
 
@@ -825,10 +934,12 @@ impl<'a> ExportRewriter<'_, 'a> {
             allocator: self.allocator,
             keys: KeyReader {
                 stable_names: self.stable_names(),
+                declarations: Rc::clone(&self.declarations),
                 program: self.program,
                 steps: Cell::new(0),
             },
             values: FxHashMap::default(),
+            unknown: FxHashSet::default(),
             arguments: Vec::new(),
             outer_key: None,
             is_hidden: false,
@@ -836,11 +947,13 @@ impl<'a> ExportRewriter<'_, 'a> {
             budget: &mut self.budget,
         };
         if binder.resolved {
-            for (param, argument) in params.items.iter().zip(&call.arguments) {
-                if let Some(argument) = argument.as_expression() {
-                    binder.arguments.push(argument);
-                    binder.bind(&param.pattern, argument);
-                }
+            binder.arguments = call
+                .arguments
+                .iter()
+                .filter_map(Argument::as_expression)
+                .collect();
+            for (index, param) in params.items.iter().enumerate() {
+                binder.bind_parameter(param, index, &names.0);
             }
         }
         binder.values.retain(|name, _| {
@@ -884,6 +997,17 @@ impl<'a> ExportRewriter<'_, 'a> {
         }
         clear_program_caches();
     }
+}
+
+/// Take the size of a copy of `value` from `budget`. A copy that is too large
+/// uses the rest of the budget, so nothing counts a large value two times.
+fn charge(budget: &mut usize, value: &Expression<'_>) -> Option<()> {
+    if *budget == 0 {
+        return None;
+    }
+    let left = budget.checked_sub(node_count(value));
+    *budget = left.unwrap_or(0);
+    left.map(|_| ())
 }
 
 fn is_function(value: &Expression<'_>) -> bool {
@@ -948,21 +1072,36 @@ fn variable_init_in<'p, 'a>(
     })
 }
 
-/// The call in a `name.push(...)` or `name.unshift(...)` statement.
-fn adding_call<'p, 'a>(
-    statement: &'p mut Statement<'a>,
-    name: &str,
-) -> Option<&'p mut CallExpression<'a>> {
+/// The list in a `name.push(...)` or `name.unshift(...)` statement.
+fn extended_list<'e>(statement: &'e Statement<'_>) -> Option<&'e str> {
     let Statement::ExpressionStatement(statement) = statement else {
         return None;
     };
-    let Expression::CallExpression(call) = &mut statement.expression else {
+    let Expression::CallExpression(call) = &statement.expression else {
         return None;
     };
-    let adds = matches!(&call.callee, Expression::StaticMemberExpression(member)
-        if matches!(member.property.name.as_str(), "push" | "unshift")
-            && matches!(&member.object, Expression::Identifier(id) if id.name == name));
-    adds.then_some(call)
+    let Expression::StaticMemberExpression(member) = &call.callee else {
+        return None;
+    };
+    match &member.object {
+        Expression::Identifier(id)
+            if matches!(member.property.name.as_str(), "push" | "unshift") =>
+        {
+            Some(id.name.as_str())
+        }
+        _ => None,
+    }
+}
+
+/// The call of a statement that [`extended_list`] accepts.
+fn adding_call<'p, 'a>(statement: &'p mut Statement<'a>) -> Option<&'p mut CallExpression<'a>> {
+    match statement {
+        Statement::ExpressionStatement(statement) => match &mut statement.expression {
+            Expression::CallExpression(call) => Some(call),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// The names that `value` reads.
@@ -1104,6 +1243,7 @@ enum KeyValue<'e, 'a> {
 /// Reads the keys of an object through the constants of the program.
 struct KeyReader<'e, 'a> {
     program: &'e Program<'a>,
+    declarations: Rc<Declarations>,
     stable_names: Rc<FxHashSet<String>>,
     /// The number of properties read so far, with [`MAX_KEY_STEPS`] as limit.
     steps: Cell<usize>,
@@ -1118,7 +1258,7 @@ impl<'e, 'a> KeyReader<'e, 'a> {
         let object = match value.get_inner_expression() {
             Expression::ObjectExpression(object) => object,
             Expression::Identifier(id) if self.stable_names.contains(id.name.as_str()) => {
-                return match find_variable_init(self.program, &id.name) {
+                return match self.declarations.init(self.program, &id.name) {
                     Some(init) => self.value(init, key, hops),
                     None => KeyValue::Unknown,
                 };
@@ -1200,6 +1340,8 @@ struct ArgumentBinder<'e, 'a> {
     allocator: &'a Allocator,
     keys: KeyReader<'e, 'a>,
     values: FxHashMap<String, &'e Expression<'a>>,
+    /// The parameters with a value that is not known.
+    unknown: FxHashSet<String>,
     /// Whether each use of an argument has its value, in a place that a reader
     /// can read.
     resolved: bool,
@@ -1213,7 +1355,37 @@ struct ArgumentBinder<'e, 'a> {
 }
 
 impl<'e, 'a> ArgumentBinder<'e, 'a> {
-    fn bind(&mut self, pattern: &'e BindingPattern<'a>, argument: &'e Expression<'a>) {
+    /// Bind the parameter to its argument, or to its default value.
+    fn bind_parameter(
+        &mut self,
+        param: &'e FormalParameter<'a>,
+        index: usize,
+        parameters: &FxHashSet<String>,
+    ) {
+        let argument = self.arguments.get(index).copied();
+        let default = param.initializer.as_deref();
+        let value = match (argument, default) {
+            (Some(argument), Some(_)) if is_undefined(argument) => None,
+            (Some(argument), _) => Some(argument),
+            // JavaScript gives `undefined`, and a pattern then throws.
+            (None, None) => return,
+            (None, Some(default)) => Some(default).filter(|value| reads_no_name(value, parameters)),
+        };
+        if let Some(value) = value {
+            self.bind(&param.pattern, value, parameters);
+        } else {
+            let mut names = BoundNames::default();
+            names.visit_binding_pattern(&param.pattern);
+            self.unknown.extend(names.0);
+        }
+    }
+
+    fn bind(
+        &mut self,
+        pattern: &'e BindingPattern<'a>,
+        argument: &'e Expression<'a>,
+        parameters: &FxHashSet<String>,
+    ) {
         let pattern = match pattern {
             BindingPattern::BindingIdentifier(id) => {
                 self.values.insert(id.name.to_string(), argument);
@@ -1225,8 +1397,6 @@ impl<'e, 'a> ArgumentBinder<'e, 'a> {
                 return;
             }
         };
-        let mut parameters = BoundNames::default();
-        parameters.visit_object_pattern(pattern);
         for property in &pattern.properties {
             let (local, default) = match &property.value {
                 BindingPattern::AssignmentPattern(value) => (&value.left, Some(&value.right)),
@@ -1240,9 +1410,7 @@ impl<'e, 'a> ArgumentBinder<'e, 'a> {
                 KeyValue::Value(value) if !is_undefined(value) => Some(value),
                 // A default can read another parameter.
                 KeyValue::Absent
-                    if default.is_none_or(|default| {
-                        referenced_names(default).is_disjoint(&parameters.0)
-                    }) =>
+                    if default.is_none_or(|default| reads_no_name(default, parameters)) =>
                 {
                     default
                 }
@@ -1265,8 +1433,11 @@ impl<'e, 'a> ArgumentBinder<'e, 'a> {
     fn argument_value(&self, value: &Expression<'a>) -> Option<KeyValue<'e, 'a>> {
         match value.get_inner_expression() {
             Expression::Identifier(id) => {
-                let argument = self.values.get(id.name.as_str()).copied()?;
-                Some(KeyValue::Value(argument))
+                let name = id.name.as_str();
+                if self.unknown.contains(name) {
+                    return Some(KeyValue::Unknown);
+                }
+                self.values.get(name).copied().map(KeyValue::Value)
             }
             Expression::StaticMemberExpression(member) => {
                 self.key_of(&member.object, Some(member.property.name.as_str()))
@@ -1313,6 +1484,10 @@ impl<'e, 'a> ArgumentBinder<'e, 'a> {
     }
 }
 
+fn reads_no_name(value: &Expression<'_>, names: &FxHashSet<String>) -> bool {
+    referenced_names(value).is_disjoint(names)
+}
+
 fn is_undefined(value: &Expression<'_>) -> bool {
     matches!(value.get_inner_expression(), Expression::Identifier(id) if id.name == "undefined")
 }
@@ -1329,13 +1504,12 @@ impl<'a> VisitMut<'a> for ArgumentBinder<'_, 'a> {
                 self.is_hidden |= hides_values(value);
                 walk_mut::walk_expression(self, value);
                 self.is_hidden = was_hidden;
-                fold_logical(self.allocator, value);
+                fold_choice(self.allocator, value);
                 return;
             }
         };
         self.resolved &= !self.loses_value();
-        if let Some(left) = self.budget.checked_sub(node_count(argument)) {
-            *self.budget = left;
+        if charge(self.budget, argument).is_some() {
             *value = argument.clone_in(self.allocator);
         } else {
             self.resolved = false;
@@ -1383,29 +1557,54 @@ fn hides_values(value: &Expression<'_>) -> bool {
     }
 }
 
-/// Reduce `'./a' || './b'` to the operand that JavaScript selects.
-fn fold_logical<'a>(allocator: &'a Allocator, value: &mut Expression<'a>) {
-    let Expression::LogicalExpression(logical) = value else {
-        return;
-    };
-    let (is_truthy, is_nullish) = match logical.left.get_inner_expression() {
-        Expression::ObjectExpression(_) | Expression::ArrayExpression(_) => (true, false),
-        Expression::StringLiteral(text) => (!text.value.is_empty(), false),
-        Expression::BooleanLiteral(flag) => (flag.value, false),
-        Expression::NullLiteral(_) => (false, true),
+/// Reduce `'./a' || './b'` and `'./a' ? './a' : './b'` to the operand that
+/// JavaScript selects.
+fn fold_choice<'a>(allocator: &'a Allocator, value: &mut Expression<'a>) {
+    let operand = match value {
+        Expression::LogicalExpression(logical) => {
+            let Some(condition) = Condition::of(&logical.left) else {
+                return;
+            };
+            let takes_left = match logical.operator {
+                LogicalOperator::Or => condition == Condition::Truthy,
+                LogicalOperator::And => condition != Condition::Truthy,
+                LogicalOperator::Coalesce => condition != Condition::Nullish,
+            };
+            if takes_left {
+                &mut logical.left
+            } else {
+                &mut logical.right
+            }
+        }
+        Expression::ConditionalExpression(conditional) => match Condition::of(&conditional.test) {
+            Some(Condition::Truthy) => &mut conditional.consequent,
+            Some(_) => &mut conditional.alternate,
+            None => return,
+        },
         _ => return,
     };
-    let takes_left = match logical.operator {
-        LogicalOperator::Or => is_truthy,
-        LogicalOperator::And => !is_truthy,
-        LogicalOperator::Coalesce => !is_nullish,
-    };
-    let operand = if takes_left {
-        &mut logical.left
-    } else {
-        &mut logical.right
-    };
     *value = operand.take_in(&allocator);
+}
+
+/// What a literal is as a condition.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Condition {
+    Truthy,
+    Falsy,
+    Nullish,
+}
+
+impl Condition {
+    fn of(value: &Expression<'_>) -> Option<Self> {
+        let is_truthy = match value.get_inner_expression() {
+            Expression::ObjectExpression(_) | Expression::ArrayExpression(_) => true,
+            Expression::StringLiteral(text) => !text.value.is_empty(),
+            Expression::BooleanLiteral(flag) => flag.value,
+            Expression::NullLiteral(_) => return Some(Self::Nullish),
+            _ => return None,
+        };
+        Some(if is_truthy { Self::Truthy } else { Self::Falsy })
+    }
 }
 
 /// Changes each `Object.assign({}, a, { b })` to `{ ...a, b }`.
@@ -1418,15 +1617,15 @@ struct ObjectFlattener<'a> {
 }
 
 impl ObjectFlattener<'_> {
-    /// Whether a later statement changes a source of the call. The call copies
-    /// the value from before that change.
+    /// Whether this statement or a later one changes a source of the call. The
+    /// call can copy the value from before that change.
     fn has_changed_source(&self, value: &Expression<'_>) -> bool {
         matches!(value, Expression::CallExpression(call)
         if call.arguments.iter().any(|source| {
             matches!(source.as_expression().map(Expression::get_inner_expression),
                 Some(Expression::Identifier(id))
                     if self.last_changes.get(id.name.as_str())
-                        .is_some_and(|last| *last > self.statement))
+                        .is_some_and(|last| *last >= self.statement))
         }))
     }
 }
