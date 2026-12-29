@@ -412,6 +412,7 @@ export const executeLiveRun = ({
                   skillPath,
                   skillDir,
                   model,
+                  writableDirs: [traceDir, fallowTmpDir],
                   timeoutMs,
                 })
               : runner === "opencode"

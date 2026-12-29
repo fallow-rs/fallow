@@ -239,7 +239,15 @@ test("runner argument builders isolate host config and avoid variadic prompt cap
     mode: "treatment",
     skillPath: "/tmp/sandbox/skills/fallow/SKILL.md",
     skillDir: "/tmp/sandbox/skills/fallow",
+    writableDirs: ["/tmp/sandbox/trace"],
   });
+  const { sandbox: claudeSandbox } = JSON.parse(
+    claudeTreatment[claudeTreatment.indexOf("--settings") + 1],
+  );
+  assert.equal(claudeSandbox.enabled, true);
+  assert.equal(claudeSandbox.failIfUnavailable, true);
+  assert.equal(claudeSandbox.allowUnsandboxedCommands, false);
+  assert.deepEqual(claudeSandbox.filesystem.allowWrite, ["/tmp/sandbox/trace"]);
   for (const args of [claudeBaseline, claudeTreatment]) {
     assert.ok(args.includes("--setting-sources"));
     assert.equal(args[args.indexOf("--setting-sources") + 1], "project");
@@ -741,7 +749,7 @@ test("MCP runner args, paired binary flags, and multi-trial aggregation work as 
   });
   assert.equal(claudeMcp[claudeMcp.indexOf("--mcp-config") + 1], "/tmp/mcp-config.json");
   const allowedTools = claudeMcp[claudeMcp.indexOf("--allowedTools") + 1];
-  assert.ok(!allowedTools.includes("Bash(fallow"), "MCP arm must not allow Bash(fallow *)");
+  assert.ok(!allowedTools.includes("Bash"), "MCP arm must not allow Bash");
   assert.ok(allowedTools.includes("mcp__fallow__*"));
 
   const codexMcp = buildCodexArgs({
