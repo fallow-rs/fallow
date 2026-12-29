@@ -5,7 +5,7 @@ use std::path::Path;
 use fallow_graph::resolve::ScopedPathAlias;
 use rustc_hash::FxHashSet;
 
-use super::{AggregatedPluginResult, CheckedAliasPrefix, PluginResult, config_scope};
+use super::{AggregatedPluginResult, CheckedAliasPrefix, PluginResult, nested_package_dir};
 use crate::plugins::config_parser::path_to_config_string;
 
 /// The aliases of the nested configs of one plugin run.
@@ -45,7 +45,7 @@ impl NestedConfigAliases {
             self.push(alias, true, &plugin_result.checked_alias_prefixes);
         }
         if !plugin_result.path_aliases.is_empty() {
-            let package_scope = config_scope::nearest_package_dir(config_path, root)
+            let package_scope = nested_package_dir(config_path, root)
                 .and_then(|dir| Some(path_to_config_string(dir.strip_prefix(root).ok()?)));
             if let Some(scope) = package_scope {
                 for (prefix, replacement) in std::mem::take(&mut plugin_result.path_aliases) {

@@ -3,6 +3,8 @@
 
 use std::path::Path;
 
+use fallow_config::PackageJson;
+
 use super::merge::{
     prefix_alias_replacement, prefix_scope, prefix_scoped_alias, prefix_wildcard_alias,
 };
@@ -27,13 +29,29 @@ pub enum ConfigBase {
 }
 
 /// Whether the registry gives `plugin` the package directory of `config_path`.
-/// A config above `root` belongs to another package, so it keeps `root`.
+/// A config above `root` belongs to another package, so it keeps `root`. A
+/// script of `root` that names the config starts the tool in `root`.
 pub(super) fn resolves_from_working_directory(
     plugin: &dyn Plugin,
     config_path: &Path,
     root: &Path,
+    pkg: &PackageJson,
 ) -> bool {
-    plugin.config_base() == ConfigBase::WorkingDirectory && config_path.starts_with(root)
+    plugin.config_base() == ConfigBase::WorkingDirectory
+        && config_path.strip_prefix(root).is_ok_and(|relative| {
+            relative.components().count() == 1
+                || !names_config(pkg, &path_to_config_string(relative))
+        })
+}
+
+/// Whether a script of `pkg` has the path `config` as an argument.
+fn names_config(pkg: &PackageJson, config: &str) -> bool {
+    pkg.scripts
+        .iter()
+        .flat_map(|scripts| scripts.values())
+        .filter(|script| script.contains(config))
+        .flat_map(|script| script.split([' ', '=', '"', '\'']))
+        .any(|argument| argument.trim_start_matches("./") == config)
 }
 
 /// Read a config of a tool that starts in the package that owns the config.
@@ -113,7 +131,7 @@ impl PluginResult {
     /// Mark each path as relative to the working directory of the tool. A
     /// leading `../` then names a sibling package, and a path that starts with
     /// the name of its own package still gets the prefix of that package.
-    fn relative_to_working_directory(mut self) -> Self {
+    pub(super) fn relative_to_working_directory(mut self) -> Self {
         let exports = self
             .used_exports
             .iter_mut()
@@ -141,7 +159,11 @@ impl PluginResult {
         self.replace_entry_patterns = false;
         self.replace_used_export_rules = false;
         for rule in &mut self.entry_patterns {
-            *rule = rule.prefixed(&prefix);
+            if let Ok(inside) = Path::new(&rule.pattern).strip_prefix(root) {
+                rule.pattern = path_to_config_string(inside);
+            } else {
+                *rule = rule.prefixed(&prefix);
+            }
             rule.package_relative = true;
         }
         for rule in self
@@ -151,15 +173,16 @@ impl PluginResult {
         {
             *rule = rule.prefixed(&prefix);
         }
+        let glob_prefix = globset::escape(&prefix);
         for pattern in self
             .always_used_files
             .iter_mut()
             .chain(&mut self.fixture_patterns)
         {
             if pattern.starts_with("../") {
-                *pattern = resolve_parent_relative_pattern(pattern, &prefix);
+                *pattern = resolve_parent_relative_pattern(pattern, &glob_prefix);
             } else if !pattern.starts_with('/') {
-                *pattern = format!("{prefix}/{pattern}");
+                *pattern = format!("{glob_prefix}/{pattern}");
             }
         }
         for rule in &mut self.provided_dependencies {

@@ -94,6 +94,13 @@ const TOOLS: &[Tool] = &[
         source: "module.exports = { entry: './code/named.js' };",
         named: "code/named.js",
     },
+    Tool {
+        dependency: "@angular/core",
+        config: "angular.json",
+        source: r#"{ "projects": { "a": { "architect": { "build": {
+            "options": { "main": "code/named.js" } } } } } }"#,
+        named: "code/named.js",
+    },
 ];
 
 fn write(root: &Path, path: &str, contents: &str) {
@@ -140,9 +147,8 @@ fn a_nested_config_names_files_of_its_own_package() {
         write(root, &format!("packages/a/{}", tool.named), "export {};");
         write(root, "packages/a/other/orphan.js", "export {};");
         // The same path at the root belongs to no config.
-        let root_copy = format!("other-{}", tool.named);
-        write(root, &root_copy, "export {};");
-        let expected = [root_copy, "packages/a/other/orphan.js".to_owned()];
+        write(root, tool.named, "export {};");
+        let expected = [tool.named, "packages/a/other/orphan.js"];
         let files = unused_files(root);
         if files != expected {
             failures.push(format!("{}: {files:?}", tool.dependency));
@@ -271,4 +277,182 @@ fn a_nested_config_can_set_a_base_outside_its_package() {
         unused_files(root),
         ["packages/a/code/orphan.js", "packages/shared/orphan.js"]
     );
+}
+
+struct Layout {
+    name: &'static str,
+    manifest: &'static str,
+    /// `$ROOT` in the contents is the absolute path of the repository.
+    files: &'static [(&'static str, &'static str)],
+    unused: &'static [&'static str],
+}
+
+const LAYOUTS: &[Layout] = &[
+    Layout {
+        name: "an alias of an ancestor directory",
+        manifest: r#"{ "devDependencies": { "webpack": "*" } }"#,
+        files: &[
+            ("packages/a/package.json", "{}"),
+            (
+                "packages/a/webpack.config.js",
+                "const path = require('node:path');
+                module.exports = {
+                  entry: './main.js',
+                  resolve: { alias: {
+                    '@root': path.resolve(__dirname, '../..'),
+                    '@packages': path.resolve(__dirname, '..'),
+                  } },
+                };",
+            ),
+            (
+                "packages/a/main.js",
+                "import '@root/code/named.js'; import '@packages/shared/named.js';",
+            ),
+            ("code/named.js", "export {};"),
+            ("packages/shared/named.js", "export {};"),
+        ],
+        unused: &[],
+    },
+    Layout {
+        name: "an absolute path of another package",
+        manifest: r#"{ "devDependencies": { "webpack": "*", "@graphql-codegen/cli": "*" } }"#,
+        files: &[
+            ("packages/a/package.json", "{}"),
+            (
+                "packages/a/webpack.config.js",
+                "const { ModuleFederationPlugin } = require('webpack').container;
+                module.exports = {
+                  entry: '$ROOT/packages/shared/entry.js',
+                  plugins: [new ModuleFederationPlugin({
+                    name: 'a', exposes: { './x': '$ROOT/packages/shared/exposed.js' },
+                  })],
+                };",
+            ),
+            (
+                "packages/a/codegen.yml",
+                "documents: '$ROOT/packages/shared/document.js'\ngenerates: {}\n",
+            ),
+            ("packages/shared/entry.js", "export {};"),
+            ("packages/shared/exposed.js", "export {};"),
+            ("packages/shared/document.js", "export {};"),
+        ],
+        unused: &[],
+    },
+    Layout {
+        name: "a root script that names the config",
+        manifest: r#"{ "devDependencies": { "webpack": "*" },
+            "scripts": { "build": "webpack --config packages/a/webpack.config.js" } }"#,
+        files: &[
+            ("packages/a/package.json", "{}"),
+            (
+                "packages/a/webpack.config.js",
+                "module.exports = { entry: './code/named.js' };",
+            ),
+            ("packages/a/code/named.js", "export {};"),
+            ("code/named.js", "export {};"),
+        ],
+        unused: &["packages/a/code/named.js"],
+    },
+    Layout {
+        name: "a package script that names a config with a sibling entry",
+        manifest: r#"{ "devDependencies": { "webpack": "*" } }"#,
+        files: &[
+            (
+                "packages/a/package.json",
+                r#"{ "scripts": { "build": "webpack --config config/staging.js" } }"#,
+            ),
+            (
+                "packages/a/config/staging.js",
+                "module.exports = { mode: 'production', entry: '../shared/named.js' };",
+            ),
+            ("packages/shared/named.js", "export {};"),
+        ],
+        unused: &[],
+    },
+    Layout {
+        name: "a Vite root outside the package",
+        manifest: r#"{ "devDependencies": { "vite": "*" } }"#,
+        files: &[
+            ("packages/a/package.json", "{}"),
+            (
+                "packages/a/vite.config.js",
+                "export default { root: '../..', resolve: { alias: { '@': '/code' } } };",
+            ),
+            (
+                "index.html",
+                "<script type=\"module\" src=\"/client.js\"></script>",
+            ),
+            ("client.js", "import '@/named.js';"),
+            ("packages/a/code/named.js", "export {};"),
+            ("code/named.js", "export {};"),
+        ],
+        unused: &["packages/a/code/named.js"],
+    },
+    Layout {
+        name: "an excluded document of a sibling package",
+        manifest: r#"{ "main": "index.ts", "devDependencies": { "@graphql-codegen/cli": "*" } }"#,
+        files: &[
+            ("packages/a/package.json", "{}"),
+            (
+                "packages/a/codegen.yml",
+                "documents: ['../shared/*.ts', '!../shared/no.ts']\ngenerates: {}\n",
+            ),
+            ("index.ts", "export {};"),
+            ("packages/shared/yes.ts", "export {};"),
+            ("packages/shared/no.ts", "export {};"),
+        ],
+        unused: &["packages/shared/no.ts"],
+    },
+    Layout {
+        name: "files that Tailwind CSS only scans",
+        manifest: r#"{ "devDependencies": { "tailwindcss": "*" } }"#,
+        files: &[
+            ("packages/a/package.json", "{}"),
+            (
+                "packages/a/tailwind.config.js",
+                "module.exports = { content: ['code/**/*.js', '../shared/**/*.js'] };",
+            ),
+            ("packages/a/code/scanned.js", "export {};"),
+            ("packages/shared/scanned.js", "export {};"),
+        ],
+        unused: &["packages/a/code/scanned.js", "packages/shared/scanned.js"],
+    },
+    Layout {
+        name: "a package directory with glob characters",
+        manifest: r#"{ "devDependencies": { "webpack": "*" } }"#,
+        files: &[
+            ("packages/[a]/package.json", "{}"),
+            (
+                "packages/[a]/webpack.config.js",
+                "module.exports = { entry: './code/named.js' };",
+            ),
+            ("packages/[a]/code/named.js", "export {};"),
+            ("packages/a/code/named.js", "export {};"),
+        ],
+        unused: &["packages/a/code/named.js"],
+    },
+];
+
+#[test]
+fn a_nested_config_resolves_each_path_from_the_directory_of_the_tool() {
+    let mut failures = Vec::new();
+    for layout in LAYOUTS {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path();
+        let absolute = root.to_string_lossy().replace('\\', "/");
+        write(root, "package.json", &workspace_manifest(layout.manifest));
+        for (path, contents) in layout.files {
+            write(root, path, &contents.replace("$ROOT", &absolute));
+        }
+        let files = unused_files(root);
+        if files != layout.unused {
+            failures.push(format!("{}: {files:?}", layout.name));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+fn workspace_manifest(fields: &str) -> String {
+    let fields = fields.trim_start_matches('{');
+    format!(r#"{{ "name": "repo", "private": true, "workspaces": ["packages/*"], {fields}"#)
 }

@@ -545,9 +545,9 @@ pub(super) fn push_path_aliases(
         }
         let wildcard = super::alias_replacement::split_directory_wildcard(&find, &replacement_str);
         let target = wildcard.map_or(replacement_str.as_str(), |(_, directory)| directory);
-        let Some(normalized) =
-            config_parser::normalize_filesystem_alias_target(target, config_path, root)
-                .or_else(|| config_parser::parent_relative_config_path(target, config_path, root))
+        let Some(normalized) = directory_from_root(Path::new(target), config_path, root)
+            .map(|directory| config_parser::path_to_config_string(&directory))
+            .or_else(|| config_parser::parent_relative_config_path(target, config_path, root))
         else {
             continue;
         };

@@ -108,6 +108,9 @@ pub(super) fn path_from_root(
     root: &Path,
 ) -> Option<String> {
     let raw = raw.as_ref();
+    if let Some(outside) = project_path_outside(raw, root) {
+        return Some(outside);
+    }
     if let Some(inside) = config_parser::normalize_config_path(raw, config_path, root) {
         return Some(inside);
     }
@@ -121,6 +124,19 @@ pub(super) fn path_from_root(
         let directory = config_path.parent().filter(|dir| dir.is_absolute())?;
         config_parser::parent_relative_path(&directory.join(raw), root)
     })
+}
+
+/// An absolute `path` that is in the project but not below `root`, with leading
+/// `../` segments. `None` for any other path.
+pub(super) fn project_path_outside(path: &Path, root: &Path) -> Option<String> {
+    if !path.is_absolute() {
+        return None;
+    }
+    let path = config_parser::lexical_normalize(path);
+    if path.starts_with(root) || !path.starts_with(config_project_root(root)) {
+        return None;
+    }
+    config_parser::parent_relative_path(&path, root)
 }
 
 /// The directory `raw`, which is relative to the directory of `config_path`,

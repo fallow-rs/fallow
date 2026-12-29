@@ -311,7 +311,11 @@ pub(super) fn prefix_alias_replacement(replacement: &str, ws_prefix: &str) -> Op
     if fallow_graph::resolve::is_package_alias_replacement(replacement) {
         Some(replacement.to_owned())
     } else if replacement.starts_with("../") {
-        let resolved = super::super::resolve_parent_relative_pattern(replacement, ws_prefix);
+        let mut resolved = super::super::resolve_parent_relative_pattern(replacement, ws_prefix);
+        // `../../` names an ancestor directory, which has no trailing slash.
+        if replacement.trim_start_matches("../").is_empty() && resolved != replacement {
+            resolved.truncate(resolved.trim_end_matches('/').len());
+        }
         (!resolved.starts_with("../")).then_some(resolved)
     } else if replacement.is_empty() {
         Some(ws_prefix.to_string())

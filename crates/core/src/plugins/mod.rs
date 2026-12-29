@@ -815,7 +815,9 @@ impl PathRule {
 
     #[must_use]
     fn prefixed(&self, ws_prefix: &str) -> Self {
+        let glob_prefix = globset::escape(ws_prefix);
         let prefix = |pattern: &str| {
+            let ws_prefix = glob_prefix.as_str();
             if self.parent_relative && pattern.starts_with("../") {
                 resolve_parent_relative_pattern(pattern, ws_prefix)
             } else if self.package_relative {

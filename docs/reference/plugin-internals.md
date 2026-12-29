@@ -679,6 +679,13 @@ the root of the run keeps the root. A config that a script names with `--config`
 always resolves from the package of the script. With `WorkingDirectory`, a
 nested config adds its patterns to the defaults and never replaces them.
 
+A script of the root that names a nested config starts the tool in the root, so
+that config keeps the root as its base.
+
+Tailwind CSS stays on `ConfigFile`. Its `content` globs name files to scan for
+class names, and a scan does not make a file used. With the package as base,
+the globs would keep unused files of the package in use.
+
 A nested config can also name a directory outside its package, for example
 `context: path.resolve(__dirname, '../..')` in webpack. The plugin keeps the
 leading `../` segments of such a path, and the registry resolves them against

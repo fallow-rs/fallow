@@ -1107,7 +1107,7 @@ impl PluginRegistry {
                         config_search_roots,
                         production_mode,
                         candidate_index,
-                        root,
+                        (root, pkg),
                     )
                 })
             },
@@ -1432,7 +1432,7 @@ fn resolve_workspace_plugin_configs(
         matched,
         &fallback,
         input.candidate_index,
-        (input.root, input.project_root),
+        (input.root, input.project_root, input.pkg),
         result,
         regex_errors,
     );
@@ -1660,7 +1660,7 @@ fn prepare_root_config_files<'a>(
     config_search_roots: &[&Path],
     production_mode: bool,
     candidate_index: Option<&ConfigCandidateIndex>,
-    root: &Path,
+    (root, pkg): (&Path, &PackageJson),
 ) -> Option<PreparedRootConfigs<'a>> {
     if config_matchers.is_empty() {
         return None;
@@ -1685,7 +1685,11 @@ fn prepare_root_config_files<'a>(
             .iter()
             .map(|(path, plugin)| (path.as_path(), *plugin)),
     );
-    let results = resolve_files(&all_files, root, root, ConfigMode::Discovered(discovered));
+    let mode = ConfigMode::Discovered {
+        first_fallback: discovered,
+        pkg,
+    };
+    let results = resolve_files(&all_files, root, root, mode);
     Some((matched, fallback, results))
 }
 
@@ -1693,7 +1697,7 @@ fn resolve_configs<'a>(
     matched: Vec<(&'a Path, &'a dyn Plugin)>,
     fallback: &'a [(PathBuf, &'a dyn Plugin)],
     candidate_index: Option<&ConfigCandidateIndex>,
-    (root, project_root): (&Path, &Path),
+    (root, project_root, pkg): (&Path, &Path, &PackageJson),
     result: &mut AggregatedPluginResult,
     regex_errors: &mut Vec<PluginRegexValidationError>,
 ) {
@@ -1709,7 +1713,10 @@ fn resolve_configs<'a>(
         &all_files,
         root,
         project_root,
-        ConfigMode::Discovered(discovered),
+        ConfigMode::Discovered {
+            first_fallback: discovered,
+            pkg,
+        },
     );
     merge_resolved_configs(
         ResolvedConfigBatch {
