@@ -920,6 +920,14 @@ impl<'a> ExportRewriter<'_, 'a> {
             Expression::FunctionExpression(function) => function.params.clone_in(self.allocator),
             _ => return None,
         };
+        // A local of the function would hide the name in a copy of the argument.
+        let mut references = ReferencedNames::default();
+        references.visit_arguments(&call.arguments);
+        let mut names = BoundNames::default();
+        names.visit_expression(function);
+        if names.0.iter().any(|name| references.0.contains_key(name)) {
+            return None;
+        }
         let mut names = BoundNames::default();
         names.visit_formal_parameters(&params);
         // The copy of a declared function adds no binding to the program.

@@ -1373,7 +1373,10 @@ like a call to a function of another file. Examples:
 - the function passes a literal object, from an argument or a local, to a call
   that can change it, and names that object more than once. `OwnObjects` makes
   this check once for each call, and follows each name that can hold a part of
-  the object. A plain value, such as the string of `o.name`, is no such part;
+  the object. A plain value, such as the string of `o.name`, is no such part. A
+  name without a known value, such as the variable of a loop, can hold each
+  object that the function gives to another name;
+- an argument reads a name that the function also binds;
 - a later statement, or another part of the exported value, changes a name that
   the call or the function reads;
 - a write changes the name of the function, or a parameter has the name of

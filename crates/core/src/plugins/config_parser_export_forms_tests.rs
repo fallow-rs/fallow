@@ -409,10 +409,15 @@ fn a_key_that_a_call_can_change_selects_no_value() {
         "const q = p.out.in; return { entry: q.dev ? './a' : './b', mode: ops.release(q) };",
         "return { entry: p.in.dev ? './a' : './b', mode: ops.release({ ...p }) };",
         "return { entry: ops.resolve(p.entry), mode: ops.release(p) };",
+        "for (const q of [p.in]) ops.release(q); return { entry: p.in.dev ? './a' : './b' };",
+        "let q; ({ in: q } = p); ops.release(q); return { entry: p.in.dev ? './a' : './b' };",
+        "return { entry: p.dev ? './a' : './b', mode: p.release() };",
+        "const q = 1; { const q = p.in; ops.release(q); } return { entry: p.in.dev ? './a' : './b' };",
     ] {
         let found = calls(
             body,
-            "{ dev: true, entry: './a', in: { dev: true }, out: { in: { dev: true } } }",
+            "{ dev: true, entry: './a', in: { dev: true }, out: { in: { dev: true } },
+               release: function () { this.dev = false; } }",
         );
         assert!(!found.contains(&Some("./a".to_string())), "{body}");
     }
@@ -428,6 +433,17 @@ fn a_key_that_a_call_can_change_selects_no_value() {
     ] {
         let found = calls(body, "{ name: 'x', entry: './a' }");
         assert_eq!(found, [Some("./a".to_string())], "{body}");
+    }
+    // A local hides the name in the argument, and names can form a cycle.
+    for source in [
+        "const own = { dir: './a' };
+         function make(p) { const own = { dir: './b' }; return { entry: p.dir, own }; }
+         module.exports = [make({ dir: own.dir })];",
+        "function make(p) { var a = { x: b.x }; var b = { x: a.x };
+           return { mode: a.x.trim(), entry: p.dir }; }
+         module.exports = [make({ dir: './b' })];",
+    ] {
+        assert!(!entries(source).contains(&Some("./a".to_string())));
     }
     // A spread copies the keys after the call.
     let spread = "const ops = { release(o) { o.entry = './b'; } };

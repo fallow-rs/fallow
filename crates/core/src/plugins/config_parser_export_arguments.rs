@@ -6,14 +6,14 @@ use std::rc::Rc;
 use oxc_allocator::{Allocator, CloneIn, TakeIn};
 use oxc_ast::ast::*;
 use oxc_ast::builder::AstBuilder;
-use oxc_ast_visit::{Visit, VisitMut, walk, walk_mut};
+use oxc_ast_visit::{Visit, VisitMut, walk_mut};
 use oxc_span::GetSpan;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::super::const_inline::CopySize;
 use super::super::visitors::is_object_assign_call;
 use super::effects::{Effects, NameUses};
-use super::facts::{BoundNames, Declarations, ReferencedNames, referenced_names};
+use super::facts::{BoundNames, ChangedNames, Declarations, ReferencedNames, referenced_names};
 use super::{MAX_NAME_HOPS, charge, function_statements, splice_literal_spreads};
 
 /// The most objects and properties that one call reads to find the values of its
@@ -608,11 +608,11 @@ impl<'r, 'e, 'a> OwnObjects<'r, 'e, 'a> {
             holders: FxHashSet::default(),
             links: Vec::new(),
         };
-        // An argument cannot read a name of the function.
+        // No name in an argument is a name of the function.
         let holders = binder
             .values
             .iter()
-            .filter(|(_, value)| objects.can_hold(value))
+            .filter(|(_, value)| objects.can_hold(value, MAX_NAME_HOPS))
             .map(|(name, _)| name.clone())
             .collect();
         objects.holders = holders;
@@ -624,9 +624,28 @@ impl<'r, 'e, 'a> OwnObjects<'r, 'e, 'a> {
                 }
             }
         }
-        InnerNames(&mut objects).visit_expression(function);
 
-        let mut open = objects.used_by(&passed);
+        let mut open = objects.used_by(&passed, MAX_NAME_HOPS);
+        // A name without a known value, such as the variable of a loop, can hold
+        // each object that the function gives to another name.
+        let mut changed = ChangedNames::default();
+        changed.visit_expression(function);
+        let mut bindings = RepeatedNames::default();
+        bindings.visit_expression(function);
+        let is_open = |name: &String| {
+            name == "arguments"
+                || changed.reassigned.contains(name)
+                || bindings.repeated.contains(name)
+                || (names.0.contains(name)
+                    && !objects.values.contains_key(name)
+                    && !objects.holders.contains(name)
+                    && !binder.omitted.contains(name))
+        };
+        if passed.names().any(is_open) {
+            let mut uses = NameUses::default();
+            uses.visit_expression(function);
+            open.extend(objects.used_by(&uses, MAX_NAME_HOPS));
+        }
         if open.is_empty() {
             return false;
         }
@@ -663,7 +682,7 @@ impl<'r, 'e, 'a> OwnObjects<'r, 'e, 'a> {
         others.visit_expression(init);
         match (&declarator.id, value) {
             (BindingPattern::BindingIdentifier(id), value) => {
-                if self.can_hold(init) {
+                if self.can_hold(init, MAX_NAME_HOPS) {
                     self.add_holder(&id.name, &others);
                 }
                 if let Some(value) = value {
@@ -671,7 +690,7 @@ impl<'r, 'e, 'a> OwnObjects<'r, 'e, 'a> {
                 }
             }
             (BindingPattern::ObjectPattern(pattern), Some(object)) if pattern.rest.is_none() => {
-                let can_hold = self.can_hold(init);
+                let can_hold = self.can_hold(init, MAX_NAME_HOPS);
                 for property in &pattern.properties {
                     let value = static_property_name(&property.key)
                         .map_or(KeyValue::Unknown, |key| {
@@ -680,7 +699,7 @@ impl<'r, 'e, 'a> OwnObjects<'r, 'e, 'a> {
                     let mut names = BoundNames::default();
                     names.visit_binding_pattern(&property.value);
                     let is_plain = match value {
-                        KeyValue::Value(value) => !self.can_hold(value),
+                        KeyValue::Value(value) => !self.can_hold(value, MAX_NAME_HOPS),
                         KeyValue::Absent => true,
                         KeyValue::Unknown => false,
                     };
@@ -697,7 +716,7 @@ impl<'r, 'e, 'a> OwnObjects<'r, 'e, 'a> {
                 }
             }
             (pattern, _) => {
-                if self.can_hold(init) {
+                if self.can_hold(init, MAX_NAME_HOPS) {
                     let mut names = BoundNames::default();
                     names.visit_binding_pattern(pattern);
                     for name in names.0 {
@@ -709,7 +728,7 @@ impl<'r, 'e, 'a> OwnObjects<'r, 'e, 'a> {
     }
 
     fn add_holder(&mut self, name: &str, others: &NameUses) {
-        let others = self.used_by(others);
+        let others = self.used_by(others, MAX_NAME_HOPS);
         self.links
             .extend(others.into_iter().map(|other| (name.to_owned(), other)));
         self.holders.insert(name.to_owned());
@@ -717,7 +736,7 @@ impl<'r, 'e, 'a> OwnObjects<'r, 'e, 'a> {
 
     /// The names whose object `uses` can reach. A plain value, such as the string
     /// of `o.name`, gives no access to the object.
-    fn used_by(&self, uses: &NameUses) -> Vec<String> {
+    fn used_by(&self, uses: &NameUses, hops: u8) -> Vec<String> {
         let whole = uses.whole.iter();
         let spread = uses.spread.iter().filter(|name| {
             let object = self
@@ -727,7 +746,7 @@ impl<'r, 'e, 'a> OwnObjects<'r, 'e, 'a> {
             !matches!(object, Some(Expression::ObjectExpression(object))
             if object.properties.iter().all(|property| {
                 matches!(property, ObjectPropertyKind::ObjectProperty(property)
-                    if !self.can_hold(&property.value))
+                    if !self.can_hold(&property.value, hops))
             }))
         });
         let nested = uses.keys.iter().filter_map(|(name, key)| {
@@ -735,7 +754,7 @@ impl<'r, 'e, 'a> OwnObjects<'r, 'e, 'a> {
                 self.keys.value(value, key, MAX_NAME_HOPS)
             });
             match value {
-                KeyValue::Value(value) if !self.can_hold(value) => None,
+                KeyValue::Value(value) if !self.can_hold(value, hops) => None,
                 KeyValue::Absent => None,
                 _ => Some(name),
             }
@@ -748,16 +767,17 @@ impl<'r, 'e, 'a> OwnObjects<'r, 'e, 'a> {
             .collect()
     }
 
-    /// Whether `value` can give a literal object, or an object of a holder.
-    fn can_hold(&self, value: &Expression<'a>) -> bool {
+    /// Whether `value` can give a literal object, or an object of a holder. True
+    /// after `hops` names, because the values of names can form a cycle.
+    fn can_hold(&self, value: &Expression<'a>, hops: u8) -> bool {
         let value = value.get_inner_expression();
         match value {
             Expression::ObjectExpression(_) | Expression::ArrayExpression(_) => true,
             Expression::ConditionalExpression(choice) => {
-                self.can_hold(&choice.consequent) || self.can_hold(&choice.alternate)
+                self.can_hold(&choice.consequent, hops) || self.can_hold(&choice.alternate, hops)
             }
             Expression::LogicalExpression(choice) => {
-                self.can_hold(&choice.left) || self.can_hold(&choice.right)
+                self.can_hold(&choice.left, hops) || self.can_hold(&choice.right, hops)
             }
             Expression::TemplateLiteral(_)
             | Expression::BinaryExpression(_)
@@ -772,46 +792,24 @@ impl<'r, 'e, 'a> OwnObjects<'r, 'e, 'a> {
             _ => {
                 let mut uses = NameUses::default();
                 uses.visit_expression(value);
-                !self.used_by(&uses).is_empty()
+                hops.checked_sub(1)
+                    .is_none_or(|hops| !self.used_by(&uses, hops).is_empty())
             }
         }
     }
 }
 
-/// Adds the names that an inner block or an assignment gives an object.
-struct InnerNames<'o, 'r, 'e, 'a>(&'o mut OwnObjects<'r, 'e, 'a>);
-
-impl<'a> InnerNames<'_, '_, '_, 'a> {
-    fn add(&mut self, names: FxHashSet<String>, value: &Expression<'a>) {
-        if self.0.can_hold(value) {
-            let mut others = NameUses::default();
-            others.visit_expression(value);
-            for name in names {
-                self.0.add_holder(&name, &others);
-            }
-        }
-    }
+/// The names that more than one binding of a function has.
+#[derive(Default)]
+struct RepeatedNames {
+    seen: FxHashSet<String>,
+    repeated: FxHashSet<String>,
 }
 
-impl<'a> Visit<'a> for InnerNames<'_, '_, '_, 'a> {
-    fn visit_variable_declarator(&mut self, declarator: &VariableDeclarator<'a>) {
-        let mut names = BoundNames::default();
-        names.visit_binding_pattern(&declarator.id);
-        // The locals of the function itself have their exact values.
-        names.0.retain(|name| !self.0.values.contains_key(name));
-        if let Some(init) = &declarator.init
-            && matches!(declarator.id, BindingPattern::BindingIdentifier(_))
-        {
-            self.add(names.0, init);
+impl<'a> Visit<'a> for RepeatedNames {
+    fn visit_binding_identifier(&mut self, id: &BindingIdentifier<'a>) {
+        if !self.seen.insert(id.name.to_string()) {
+            self.repeated.insert(id.name.to_string());
         }
-        walk::walk_variable_declarator(self, declarator);
-    }
-
-    fn visit_assignment_expression(&mut self, assignment: &AssignmentExpression<'a>) {
-        if let AssignmentTarget::AssignmentTargetIdentifier(id) = &assignment.left {
-            let names = std::iter::once(id.name.to_string()).collect();
-            self.add(names, &assignment.right);
-        }
-        walk::walk_assignment_expression(self, assignment);
     }
 }

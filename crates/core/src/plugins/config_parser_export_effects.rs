@@ -240,7 +240,24 @@ pub(super) struct NameUses {
     pub(super) keys: FxHashSet<(String, String)>,
 }
 
+impl NameUses {
+    pub(super) fn names(&self) -> impl Iterator<Item = &String> {
+        let keys = self.keys.iter().map(|(name, _)| name);
+        self.whole.iter().chain(&self.spread).chain(keys)
+    }
+}
+
 impl<'a> Visit<'a> for NameUses {
+    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        // A method gets its object as `this`.
+        if let Expression::StaticMemberExpression(member) = call.callee.get_inner_expression()
+            && let Expression::Identifier(id) = member.object.get_inner_expression()
+        {
+            self.whole.insert(id.name.to_string());
+        }
+        walk::walk_call_expression(self, call);
+    }
+
     fn visit_static_member_expression(&mut self, member: &StaticMemberExpression<'a>) {
         if let Expression::Identifier(id) = member.object.get_inner_expression() {
             let key = member.property.name.to_string();
