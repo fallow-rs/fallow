@@ -659,13 +659,13 @@ pub(super) fn relative_paths_for(files: &[DiscoveredFile], root: &Path) -> Vec<S
 /// Push entries derived from a package.json's declared entry points and scripts.
 fn push_package_json_entries(
     discovery: &mut EntryPointDiscovery,
-    root: &Path,
+    config: &ResolvedConfig,
     pkg: &PackageJson,
     files: &[DiscoveredFile],
     canonical_root: &Path,
-    ignored: IgnoredCommandEntries<'_>,
     workspaces: ScriptWorkspaces<'_>,
 ) {
+    let root = &config.root;
     let output_map = LazyTsconfigOutputMap::new(root);
     for (field, path) in pkg.entry_points_by_field() {
         if path.contains('*') {
@@ -698,7 +698,7 @@ fn push_package_json_entries(
     push_script_entries(
         &package,
         scripts,
-        ignored,
+        IgnoredCommandEntries::new(&config.ignore_command_entries),
         &mut PackageEntryBuckets {
             runtime: &mut discovery.entries,
             support: &mut discovery.support_entries,
@@ -779,11 +779,10 @@ pub fn discover_root_entry_points(
     if let Some(pkg) = root_pkg {
         push_package_json_entries(
             &mut discovery,
-            &config.root,
+            config,
             pkg,
             files,
             &canonical_root,
-            IgnoredCommandEntries::new(&config.ignore_command_entries),
             workspaces,
         );
     }
