@@ -63,6 +63,7 @@ pub mod finding_filter_set;
 pub mod finding_meta;
 pub mod flag_retirement;
 mod flag_set;
+pub mod generated_file;
 /// Guard output contracts for pre-edit architecture-rule lookup.
 pub mod guard;
 pub mod host_capabilities;

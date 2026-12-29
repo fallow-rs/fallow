@@ -50,7 +50,7 @@ pub mod flags;
 mod function_body;
 mod function_contracts;
 mod function_hash;
-mod generated_file;
+use fallow_types::generated_file;
 pub mod glimmer;
 pub(crate) mod graphql;
 pub(crate) mod html;
