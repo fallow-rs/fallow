@@ -70,6 +70,7 @@ mod module_info;
 mod module_parse;
 mod namespace_member_uses;
 mod nesting;
+mod node_modules_path;
 pub mod og_image;
 mod opaque_loads;
 pub mod orm_schema;

@@ -282,7 +282,10 @@ pub(super) fn prefix_scoped_alias(
     };
     alias.replacement = replacement;
     for scope in std::iter::once(&mut alias.scope).chain(&mut alias.fallback_scope) {
-        prefix_scope(scope, ws_prefix);
+        let Some(prefixed) = prefix_alias_path(scope, ws_prefix) else {
+            return false;
+        };
+        *scope = prefixed;
     }
     true
 }
@@ -310,7 +313,13 @@ pub(super) fn prefix_wildcard_alias(
 pub(super) fn prefix_alias_replacement(replacement: &str, ws_prefix: &str) -> Option<String> {
     if fallow_graph::resolve::is_package_alias_replacement(replacement) {
         Some(replacement.to_owned())
-    } else if replacement.starts_with("../") {
+    } else {
+        prefix_alias_path(replacement, ws_prefix)
+    }
+}
+
+fn prefix_alias_path(replacement: &str, ws_prefix: &str) -> Option<String> {
+    if replacement.starts_with("../") {
         let mut resolved = super::super::resolve_parent_relative_pattern(replacement, ws_prefix);
         // `../../` names an ancestor directory, which has no trailing slash.
         if replacement.trim_start_matches("../").is_empty() && resolved != replacement {

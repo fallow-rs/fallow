@@ -352,6 +352,75 @@ fn a_re_export_of_a_package_imports_entry_uses_every_condition_target() {
 }
 
 #[test]
+fn capacitor_sync_respects_each_platform_plugin_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "package.json",
+        r#"{"name":"app","dependencies":{
+        "@capacitor/core":"*", "@capacitor/ios":"*", "@capacitor/android":"*",
+        "automatic":"*", "excluded":"*", "unrelated":"*"
+    }}"#,
+    );
+    write(root, "index.js", "console.log(1)");
+    write(
+        root,
+        "capacitor.config.json",
+        r#"{"ios":{"includePlugins":[]}}"#,
+    );
+    write(
+        root,
+        "node_modules/automatic/package.json",
+        r#"{"capacitor":{"android":{"src":"android"}}}"#,
+    );
+    write(
+        root,
+        "node_modules/excluded/package.json",
+        r#"{"capacitor":{"ios":{"src":"ios"}}}"#,
+    );
+    write(
+        root,
+        "node_modules/unrelated/package.json",
+        r#"{"capacitor":{}}"#,
+    );
+    let mut names = unused_dependency_names(&crate::run(&create_config(root.to_owned())).unwrap());
+    names.sort();
+    assert_eq!(names, ["excluded", "unrelated"]);
+}
+
+#[test]
+fn netlify_credits_only_packages_of_build_plugins() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "index.js", "console.log(1)");
+    write(
+        root,
+        "package.json",
+        r#"{"name":"site","devDependencies":{
+        "@netlify/plugin-a":"*", "netlify-plugin-b":"*", "unrelated":"*", "local":"*"
+    }}"#,
+    );
+    write(
+        root,
+        "netlify.toml",
+        r#"
+        [[plugins]]
+        package = "@netlify/plugin-a"
+        [plugins.inputs]
+        package = "unrelated"
+        [[plugins]]
+        package = "netlify-plugin-b"
+        [[plugins]]
+        package = "./local"
+    "#,
+    );
+    let mut names = unused_dependency_names(&crate::run(&create_config(root.to_owned())).unwrap());
+    names.sort();
+    assert_eq!(names, ["local", "unrelated"]);
+}
+
+#[test]
 fn jest_test_match_uses_the_command_root_and_grouped_patterns() {
     let dir = tempfile::tempdir().expect("temp dir");
     let root = dir.path();

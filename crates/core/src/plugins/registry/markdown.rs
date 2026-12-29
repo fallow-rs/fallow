@@ -1,7 +1,5 @@
 //! Markdown sources must be known before the walk can select files.
 
-use std::path::Path;
-
 use fallow_config::{
     MarkdownRule, ResolvedConfig, WorkspaceInfo, compile_path_glob, try_compile_matcher,
 };
@@ -58,7 +56,7 @@ impl PluginRegistry {
                     rules.extend(
                         sources
                             .iter()
-                            .filter_map(|source| compile_rule(root, source, plugin.name())),
+                            .filter_map(|source| compile_rule(&ctx, source, plugin.name())),
                     );
                 }
             }
@@ -70,11 +68,19 @@ impl PluginRegistry {
 }
 
 fn compile_rule(
-    root: &Path,
+    ctx: &PluginContext<'_>,
     source: &crate::plugins::MarkdownSource,
     plugin: &'static str,
 ) -> Option<MarkdownRule> {
-    let matcher = compile_path_glob(&source.glob)
+    let mut root = ctx.root;
+    let mut pattern = source.glob.as_str();
+    while let Some(rest) = pattern.strip_prefix("../") {
+        root = root
+            .parent()
+            .filter(|dir| dir.starts_with(ctx.project_root))?;
+        pattern = rest;
+    }
+    let matcher = compile_path_glob(pattern)
         .ok()
         .and_then(|glob| try_compile_matcher(&glob).ok());
     let Some(matcher) = matcher else {

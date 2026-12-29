@@ -175,3 +175,30 @@ fn mocha_script_positional_dir_stays_used_with_mocharc_spec() {
     ];
     assert_eq!(unused(&files), ["dead.js"]);
 }
+
+#[test]
+fn prisma_seed_credits_the_runner_and_script() {
+    for (manifest, config, unused_runner) in [
+        (r#""prisma":{"seed":"tsx db/start.ts"},"#, "", "ts-node"),
+        (
+            "",
+            "export default defineConfig({ migrations: { seed: 'ts-node db/start.ts' } });",
+            "tsx",
+        ),
+    ] {
+        let package = format!(
+            r#"{{"name":"app",{manifest}"devDependencies":{{"prisma":"*","tsx":"*","ts-node":"*"}}}}"#
+        );
+        let mut files = vec![
+            ("package.json", package.as_str()),
+            ("index.js", "console.log(1);"),
+            ("db/start.ts", "console.log(1);"),
+            ("db/dead.ts", "console.log(1);"),
+            ("prisma/schema.prisma", ""),
+        ];
+        if !config.is_empty() {
+            files.push(("prisma.config.ts", config));
+        }
+        assert_eq!(unused(&files), ["dead.ts", unused_runner]);
+    }
+}

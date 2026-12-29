@@ -1417,6 +1417,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         walk::walk_assignment_expression(self, expr);
         self.invalidate_babel_core_assignment(&expr.left);
         self.invalidate_esbuild_assignment(&expr.left);
+        self.invalidate_express_assignment(&expr.left);
         self.record_direct_binding_assignment(expr);
     }
 

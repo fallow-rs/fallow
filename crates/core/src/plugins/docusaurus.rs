@@ -9,7 +9,10 @@ use oxc_ast::ast::{Expression, ObjectExpression};
 use rustc_hash::FxHashSet;
 
 use super::config_modules::path_from_root;
-use super::{Plugin, PluginResult, UsedExportRule, config_parser};
+use super::{
+    MarkdownDialect, MarkdownSource, Plugin, PluginContext, PluginResult, UsedExportRule,
+    config_parser,
+};
 
 const ENABLERS: &[&str] = &["@docusaurus/core"];
 
@@ -106,6 +109,36 @@ impl Plugin for DocusaurusPlugin {
         ENTRY_PATTERNS
     }
 
+    fn markdown_sources(&self, ctx: &PluginContext<'_>) -> Vec<MarkdownSource> {
+        for extension in ["js", "ts", "mjs", "cjs", "mts", "cts"] {
+            let path = ctx.root.join(format!("docusaurus.config.{extension}"));
+            if let Some(source) =
+                crate::discover::project_read::read_project_file(ctx.project_root, &path)
+            {
+                return config_parser::ParsedConfigAst::with(&source, &path, |ast| {
+                    if matches!(
+                        ast.string(&["markdown", "format"]).as_deref(),
+                        Some("md" | "detect")
+                    ) {
+                        return Vec::new();
+                    }
+                    let result = self.resolve_config(ast, ctx.root);
+                    if result.replace_entry_patterns {
+                        markdown_pages(
+                            result
+                                .entry_patterns
+                                .iter()
+                                .map(|rule| rule.pattern.as_str()),
+                        )
+                    } else {
+                        markdown_pages(ENTRY_PATTERNS.iter().copied())
+                    }
+                });
+            }
+        }
+        markdown_pages(ENTRY_PATTERNS.iter().copied())
+    }
+
     fn config_patterns(&self) -> &'static [&'static str] {
         CONFIG_PATTERNS
     }
@@ -192,18 +225,51 @@ impl Plugin for DocusaurusPlugin {
             );
         }
 
-        result.entry_patterns = sort_strings(entry_patterns)
-            .into_iter()
-            .map(super::PathRule::new)
-            .collect();
+        for pattern in sort_strings(entry_patterns) {
+            if pattern.starts_with("../") {
+                // A site can keep its pages in a sibling directory. Their
+                // `@site` imports still refer to the site package.
+                if let Some((scope, _)) = pattern.split_once("/**/") {
+                    result
+                        .scoped_path_aliases
+                        .push(fallow_graph::resolve::ScopedPathAlias {
+                            scope: scope.to_owned(),
+                            prefix: "@site/".to_owned(),
+                            replacement: String::new(),
+                            fallback_scope: None,
+                        });
+                }
+                result.push_parent_relative_entry_pattern(pattern);
+            } else {
+                result.entry_patterns.push(super::PathRule::new(pattern));
+            }
+        }
         result.used_exports = sort_strings(used_export_rules)
             .into_iter()
-            .map(|pattern| UsedExportRule::new(pattern, DEFAULT_EXPORTS.iter().copied()))
+            .map(|pattern| {
+                let mut rule = UsedExportRule::new(pattern, DEFAULT_EXPORTS.iter().copied());
+                rule.path.parent_relative = rule.path.pattern.starts_with("../");
+                rule
+            })
             .collect();
         result.always_used_files = sort_strings(always_used_files);
         result.referenced_dependencies = sort_strings(referenced_dependencies);
         result
     }
+}
+
+/// Only content roots have a Markdown extension in the entry patterns.
+/// The MDX parser records the exact exports that each page imports.
+fn markdown_pages<'a>(patterns: impl Iterator<Item = &'a str>) -> Vec<MarkdownSource> {
+    patterns
+        .filter_map(|pattern| {
+            let (root, extensions) = pattern.rsplit_once("*.{")?;
+            extensions.ends_with("md,mdx}").then(|| MarkdownSource {
+                glob: format!("{root}*.md"),
+                dialect: MarkdownDialect::Mdx,
+            })
+        })
+        .collect()
 }
 
 #[derive(Debug)]
