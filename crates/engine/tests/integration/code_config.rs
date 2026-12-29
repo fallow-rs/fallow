@@ -781,6 +781,36 @@ fn assert_invalid_graph_queries(root: &Path) {
     }
 }
 
+/// The `graph.cycles` query reads the compiler options of the importer, as the
+/// `circular-dependency` rule does.
+#[test]
+fn cycles_query_keeps_the_re_exports_that_the_tsconfig_keeps() {
+    let root =
+        Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets the manifest folder"))
+            .join("../../tests/fixtures/cycles-elided-type-imports");
+    let cycles_in = |folder: &str| {
+        let output = run_graph_query(&GraphQueryOptions {
+            analysis: AnalysisOptions {
+                root: Some(root.clone()),
+                no_cache: true,
+                threads: Some(1),
+                ..AnalysisOptions::default()
+            },
+            queries: vec![GraphQueryItem {
+                op: "graph.cycles".to_owned(),
+                params: serde_json::json!({ "files": [format!("src/{folder}/**")] }),
+            }],
+        })
+        .expect("cycles query should succeed");
+        output.results[0].data.clone()
+    };
+    assert_eq!(cycles_in("reexport"), serde_json::json!([]));
+    assert_eq!(
+        cycles_in("reexport-verbatim"),
+        serde_json::json!([["src/reexport-verbatim/a.ts", "src/reexport-verbatim/b.ts"]])
+    );
+}
+
 #[test]
 fn code_config_self_mutating_env_still_hits_memo_and_cancellation_stops_worker() {
     use std::sync::Arc;

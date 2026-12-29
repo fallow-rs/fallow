@@ -9,11 +9,11 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use fallow_types::discover::FileId;
 
-use super::import_elision::{DecoratorMetadata, ImportElision, ImporterElision};
+use super::import_elision::{ImportElision, RuntimeSymbols};
 use super::types::ModuleNode;
 use super::{ImportedSymbolRef, ModuleGraph};
 
-/// Options for [`ModuleGraph::find_cycles_with`].
+/// Options for [`ModuleGraph::find_cycles_accepting`].
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct CycleOptions {
     /// Skip edges on which no symbol loads its target eagerly with a runtime
@@ -40,8 +40,8 @@ const MAX_SEARCH_STEPS_PER_SCC: usize = 500_000;
 /// The result of [`ModuleGraph::find_cycles_accepting`].
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct CycleSearch {
-    /// The listed cycles that the `accept` callback did not accept, in the
-    /// order of [`ModuleGraph::find_cycles`].
+    /// The listed cycles that the `accept` callback did not accept, the
+    /// shortest first.
     pub cycles: Vec<Vec<FileId>>,
     /// The strongly connected groups whose enumeration stopped at
     /// [`MAX_CYCLES_PER_SCC`] or at the step budget. Such a group can have
@@ -50,48 +50,32 @@ pub struct CycleSearch {
 }
 
 impl ModuleGraph {
-    /// Find all circular dependency cycles in the module graph.
+    /// Find the circular dependency cycles of the module graph, and drop each
+    /// cycle that `accept` accepts.
     ///
     /// Uses an iterative implementation of Tarjan's strongly connected components
     /// algorithm (O(V + E)) to find all SCCs with 2 or more nodes. Each such SCC
-    /// represents a set of files involved in a circular dependency.
+    /// represents a set of files involved in a circular dependency. The edge
+    /// filter of `options` runs before the SCC pass, so a skipped edge cannot
+    /// merge files into one SCC and cannot use a slot of the per-SCC cycle cap.
     ///
-    /// Returns cycles sorted by length (shortest first), with files within each
-    /// cycle sorted by path for deterministic output.
+    /// Returns cycles sorted by length (shortest first). Each cycle lists its
+    /// files in import order from the file with the first path. A cycle with
+    /// more than [`MAX_CYCLE_LENGTH`] files is not listed, and a group lists at
+    /// most [`MAX_CYCLES_PER_SCC`] cycles. An accepted cycle does not
+    /// use a slot of the per-group cycle limit, so the enumeration continues
+    /// past it. The callback gets each cycle once, in cycle order.
+    ///
+    /// A plain import that the importer never reads as a value and a
+    /// re-export of names that are only types are not runtime edges, because
+    /// TypeScript removes them (issues #5262, #5309 and #7877). `elision_of`
+    /// gets the path of a TypeScript importer with an import that can go
+    /// away, and returns the [`ImportElision`] of its compiler options.
+    /// The callback gets each importer at most once.
     ///
     /// # Panics
     ///
     /// Panics if the internal file-to-path lookup is inconsistent with the module list.
-    #[must_use]
-    pub fn find_cycles(&self) -> Vec<Vec<FileId>> {
-        self.find_cycles_with(CycleOptions::default())
-    }
-
-    /// Find all circular dependency cycles, with the edge filter that
-    /// `options` selects. See [`Self::find_cycles`] for the output order.
-    ///
-    /// The filter runs before the SCC pass, so a skipped edge cannot merge
-    /// files into one SCC and cannot use a slot of the per-SCC cycle cap.
-    #[must_use]
-    pub fn find_cycles_with(&self, options: CycleOptions) -> Vec<Vec<FileId>> {
-        self.find_cycles_accepting(
-            options,
-            &mut |_| ImportElision::RemoveUnread(DecoratorMetadata::Off),
-            &mut |_| false,
-        )
-        .cycles
-    }
-
-    /// Find the cycles like [`Self::find_cycles_with`], and drop each cycle
-    /// that `accept` accepts. An accepted cycle does not use a slot of the
-    /// per-group cycle limit, so the enumeration continues past it. The
-    /// callback gets each cycle once, in cycle order.
-    ///
-    /// A plain import that the importer never reads as a value is not a
-    /// runtime edge, because TypeScript removes it (issues #5262 and #5309).
-    /// `elision_of` gets the path of a TypeScript importer with such an
-    /// import, and returns the [`ImportElision`] of its compiler options.
-    /// The callback gets each importer at most once.
     #[must_use]
     pub fn find_cycles_accepting(
         &self,
@@ -117,6 +101,17 @@ impl ModuleGraph {
         self.enumerate_cycles_from_sccs(&state.sccs, &all_succs, &succ_ranges, accept)
     }
 
+    /// Each cycle with the default options of fallow and TypeScript.
+    #[cfg(test)]
+    fn find_cycles(&self) -> Vec<Vec<FileId>> {
+        self.find_cycles_accepting(
+            CycleOptions::default(),
+            &mut |_| ImportElision::RemoveUnread(super::DecoratorMetadata::Off),
+            &mut |_| false,
+        )
+        .cycles
+    }
+
     /// Build the flattened runtime-successor adjacency (type-only edges,
     /// imports that TypeScript removes, edges that do not load their target,
     /// lazy edges when `options` asks for it, and duplicate targets excluded)
@@ -133,18 +128,10 @@ impl ModuleGraph {
         for module in &self.modules {
             let start = all_succs.len();
             seen_set.clear();
-            let mut elision = ImporterElision::new(&module.path);
+            let mut runtime = RuntimeSymbols::new(self, module);
             for edge in self.edges.range(module.edge_range()) {
-                let mut is_runtime = |s: ImportedSymbolRef<'_>| {
-                    !s.is_type_only
-                        && s.loads_target()
-                        && !self.is_removed_import(
-                            edge.target,
-                            &s,
-                            module,
-                            elision.get(&module.path, elision_of),
-                        )
-                };
+                let mut is_runtime =
+                    |s: ImportedSymbolRef<'_>| runtime.loads(edge.target, &s, elision_of);
                 if !edge.symbols.iter().any(&mut is_runtime) {
                     continue;
                 }
@@ -245,7 +232,7 @@ struct SccFrame {
     succ_end: usize,
 }
 
-/// Mutable Tarjan SCC state for `find_cycles`, collecting SCCs of size >= 2.
+/// Mutable Tarjan SCC state of the cycle search, collecting SCCs of size >= 2.
 struct SccState {
     index_counter: u32,
     indices: Vec<u32>,
@@ -1398,7 +1385,7 @@ mod tests {
         let graph = build_cycle_graph(5, &edges);
         let all = graph.find_cycles_accepting(
             super::CycleOptions::default(),
-            &mut |_| super::ImportElision::RemoveUnread(super::DecoratorMetadata::Off),
+            &mut |_| super::ImportElision::RemoveUnread(super::super::DecoratorMetadata::Off),
             &mut |_| false,
         );
         assert_eq!(all.cycles.len(), super::MAX_CYCLES_PER_SCC);
@@ -1407,7 +1394,7 @@ mod tests {
         let mut offered = 0;
         let rest = graph.find_cycles_accepting(
             super::CycleOptions::default(),
-            &mut |_| super::ImportElision::RemoveUnread(super::DecoratorMetadata::Off),
+            &mut |_| super::ImportElision::RemoveUnread(super::super::DecoratorMetadata::Off),
             &mut |cycle| {
                 offered += 1;
                 cycle.len() == 2
@@ -1453,7 +1440,7 @@ mod tests {
         let graph = layered_ring(super::MAX_CYCLE_LENGTH + 1, 3);
         let search = graph.find_cycles_accepting(
             super::CycleOptions::default(),
-            &mut |_| super::ImportElision::RemoveUnread(super::DecoratorMetadata::Off),
+            &mut |_| super::ImportElision::RemoveUnread(super::super::DecoratorMetadata::Off),
             &mut |_| false,
         );
         assert!(search.cycles.is_empty());
@@ -1475,7 +1462,7 @@ mod tests {
         let graph = layered_ring(super::MAX_CYCLE_LENGTH, 3);
         let search = graph.find_cycles_accepting(
             super::CycleOptions::default(),
-            &mut |_| super::ImportElision::RemoveUnread(super::DecoratorMetadata::Off),
+            &mut |_| super::ImportElision::RemoveUnread(super::super::DecoratorMetadata::Off),
             &mut |_| false,
         );
         assert_eq!(search.capped_sccs.len(), 1);
@@ -1505,7 +1492,7 @@ mod tests {
         let graph = build_cycle_graph(50, &edges);
         let search = graph.find_cycles_accepting(
             super::CycleOptions::default(),
-            &mut |_| super::ImportElision::RemoveUnread(super::DecoratorMetadata::Off),
+            &mut |_| super::ImportElision::RemoveUnread(super::super::DecoratorMetadata::Off),
             &mut |_| false,
         );
         assert_eq!(search.capped_sccs.len(), 1);

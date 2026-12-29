@@ -3,7 +3,8 @@
 //! cannot close a cycle. The edge stays when the importer reads the binding
 //! as a value, when an unread binding in a `.tsx` file can be the JSX
 //! factory, and when `emitDecoratorMetadata` turns a type annotation of a
-//! decorated member into a runtime reference (issue #5362).
+//! decorated member into a runtime reference (issue #5362). A namespace import
+//! follows the same rules (issue #7877).
 
 use super::common::{create_config, fixture_path};
 
@@ -38,6 +39,8 @@ fn imports_that_typescript_removes_close_no_cycle() {
         "src/decorators",
         "src/metadata-no-decorators",
         "src/metadata-not-emitted",
+        "src/namespace-unused",
+        "src/namespace-decorators",
     ] {
         assert!(
             !groups.iter().any(|reported| reported == group),
@@ -55,6 +58,11 @@ fn imports_that_stay_in_the_output_still_close_a_cycle() {
         "src/metadata",
         "src/generated-extends",
         "src/type-only-tsx",
+        "src/namespace-metadata",
+        "src/namespace-metadata-setter",
+        "src/namespace-exported",
+        "src/namespace-alias",
+        "src/namespace-tsx",
     ] {
         assert!(
             groups.iter().any(|reported| reported == group),

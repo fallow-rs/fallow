@@ -1175,18 +1175,25 @@ error by suppressing a downstream detector.
   walks edges must pick one of these predicates instead of reading the
   variants.
 - Cycle detection does not count an import that TypeScript removes from its
-  output (issues #5262, #5309 and #5362, `ModuleGraph::is_removed_import`). Only a
-  static ES import of a named or default binding in a `.ts`, `.tsx`, `.mts`
-  or `.cts` file can go away. Each edge symbol records how the importer uses
-  the binding (`BindingUse`): as a value, only in type positions, or not at
-  all. A value use, or a binding that no extraction list names, keeps the
+  output (issues #5262, #5309, #5362 and #7877, `RuntimeSymbols::loads` in
+  `crates/graph/src/graph/import_elision.rs`). `ModuleGraph::runtime_imports`
+  and the `graph.cycles` query (`fallow_core::analyze::runtime_cycles`) use
+  the same rule. Only a static ES import or re-export in a `.ts`, `.tsx`,
+  `.mts` or `.cts` file can go away. Each edge symbol records how the importer
+  uses the binding (`BindingUse`): as a value, only in type positions, or not
+  at all. A value use, or a binding that no extraction list names, keeps the
   import. Otherwise the import goes away when its name resolves only in the
-  type namespace of the target, or when the file uses it only as a type or
-  not at all. Two exceptions keep such an import: a `.tsx` importer, where
+  type namespace of the target, or when the file uses it only as a type or not
+  at all. A namespace import has no name to resolve, so only its use in the
+  file decides. Two exceptions keep such an import: a `.tsx` importer, where
   the binding can be the JSX factory of the classic runtime, and a binding
-  that decorator metadata reads (see "Decorator metadata" below). The rule
-  follows tsc, esbuild and swc. A Babel setup with `onlyRemoveTypeImports`
-  keeps more imports, and its config is not read.
+  that decorator metadata reads (see "Decorator metadata" below). A re-export
+  (`export { X } from`) goes away when each name that the file re-exports from
+  the target resolves only in the type namespace. `export *` stays. The import
+  rule follows tsc, esbuild and swc. The re-export rule follows tsc, because a
+  compiler that reads one file cannot know that a name is a type. A Babel
+  setup with `onlyRemoveTypeImports` keeps more imports, and its config is not
+  read.
 - The tsconfig of the importer gives the `ImportElision`: `Keep` under
   `verbatimModuleSyntax`, `preserveValueImports`, or
   `importsNotUsedAsValues` with `preserve` or `error`, else `RemoveUnread`.
@@ -1198,7 +1205,7 @@ error by suppressing a downstream detector.
   that its `references` name decide, and the config that keeps more
   imports wins. A Deno config, a config that does not parse and a file
   outside the root keep imports and give `Off`.
-  Namespace, side-effect and re-export edges always stay.
+  A side-effect import always stays.
 - Decorator metadata (issue #5362). Extraction records each local name that
   TypeScript emits in `design:type`, `design:paramtypes` or
   `design:returntype` (`SemanticFact::DecoratorMetadataReference`,
@@ -1206,7 +1213,7 @@ error by suppressing a downstream detector.
   the constructor parameters of a decorated class or of a class with a
   decorated constructor parameter, the parameters and the return type of a
   decorated method or of a method with a decorated parameter, the type of a
-  decorated accessor, and the type of a decorated property. A type reference
+  decorated accessor, a decorated setter parameter, and the type of a decorated property. A type reference
   emits the root of its name, and a generic type emits only its outer name,
   so `Promise<Dto>` does not emit `Dto`. A union, an intersection or a
   conditional type emits a name only when each member emits the same plain

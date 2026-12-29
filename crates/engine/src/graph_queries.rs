@@ -351,24 +351,24 @@ impl<'a> QueryIndex<'a> {
     fn query_cycles(&self, params: &serde_json::Value) -> Result<serde_json::Value, String> {
         let filter: CyclesFilter = parse_params(params)?;
         let path_filter = PathFilter::compile(&filter.files, &[])?;
-        let mut cycles: Vec<Vec<String>> = self
-            .graph
-            .find_cycles_with(fallow_graph::graph::CycleOptions::default())
-            .into_iter()
-            .filter_map(|cycle| {
-                let mut rels: Vec<String> = cycle
-                    .into_iter()
-                    .map(|id| self.rel_by_id.get(&id).cloned())
-                    .collect::<Option<Vec<_>>>()?;
-                if rels.len() < 2 || !rels.iter().all(|rel| path_filter.matches(rel)) {
-                    return None;
-                }
-                if let Some((min_idx, _)) = rels.iter().enumerate().min_by(|a, b| a.1.cmp(b.1)) {
-                    rels.rotate_left(min_idx);
-                }
-                Some(rels)
-            })
-            .collect();
+        let mut cycles: Vec<Vec<String>> =
+            crate::core_backend::runtime_cycles(self.graph, self.root)
+                .into_iter()
+                .filter_map(|cycle| {
+                    let mut rels: Vec<String> = cycle
+                        .into_iter()
+                        .map(|id| self.rel_by_id.get(&id).cloned())
+                        .collect::<Option<Vec<_>>>()?;
+                    if rels.len() < 2 || !rels.iter().all(|rel| path_filter.matches(rel)) {
+                        return None;
+                    }
+                    if let Some((min_idx, _)) = rels.iter().enumerate().min_by(|a, b| a.1.cmp(b.1))
+                    {
+                        rels.rotate_left(min_idx);
+                    }
+                    Some(rels)
+                })
+                .collect();
         cycles.sort();
         cycles.dedup();
         Ok(serde_json::json!(cycles))

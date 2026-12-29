@@ -76,7 +76,13 @@ fn push_method(names: &mut Vec<MetadataName>, class: &Class<'_>, method: &Method
             }
         }
         MethodDefinitionKind::Get | MethodDefinitionKind::Set => {
-            if function.body.is_some() && !method.decorators.is_empty() {
+            if function.body.is_none() {
+                return;
+            }
+            if has_parameter_decorators(&function.params) {
+                push_parameters(names, &function.params);
+            }
+            if !method.decorators.is_empty() {
                 let annotation = accessor_type(function)
                     .or_else(|| accessor_pair(class, method).and_then(accessor_type));
                 push_annotation(names, annotation);
