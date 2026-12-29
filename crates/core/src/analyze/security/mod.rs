@@ -546,26 +546,16 @@ fn compute_server_only_source_set(
     server_only
 }
 
-/// For each `"use client"` file, BFS its transitive import cone (static and
-/// dynamic). Two
-/// distinct sink predicates run over the SAME cone:
-///
-/// - reaching a module that reads a non-public env secret emits the secret-leak
-///   finding (`category: "client-server-leak"`);
-/// - reaching a SERVER-ONLY module emits the server-only finding
-///   (`category: Some("server-only-import")`).
-///
-/// Both can fire for one client file (they are different concerns). Type-only
-/// edges are skipped (erased at build, so they cannot carry a secret or a
-/// server-only import into the client bundle).
-/// Result of a single client file's import-cone BFS: the parent map for trace
-/// reconstruction, the first secret / server-only module reached, and whether
-/// any unresolved dynamic-import edge was seen in the cone.
+enum ClientSecret {
+    Direct,
+    Imported(FileId, Vec<EnvRead>),
+}
+
+/// The client can reach both an environment read and a server-only module.
+/// Each rule selects one trace from the same breadth-first search.
 struct ClientConeResult {
     parent: FxHashMap<FileId, (FileId, Option<u32>)>,
-    /// The first secret source in BFS order with a read that the cone can
-    /// run, with those reads.
-    reached_secret: Option<(FileId, Vec<EnvRead>)>,
+    reached_secret: Option<ClientSecret>,
     reached_server_only: Option<FileId>,
     had_unresolved_edge: bool,
 }
@@ -629,7 +619,7 @@ fn walk_client_cone(scan: &LeakScanInput<'_>, client_id: FileId) -> ClientConeRe
         suppressed_entry(parent, &suppressed_only, file_id)
             .is_some_and(|importer| is_leak_cause_suppressed(scan, importer, rule))
     };
-    result.reached_secret = secret_order.into_iter().find_map(|secret_id| {
+    let imports = secret_order.into_iter().filter_map(|secret_id| {
         let reads = runnable_reads(scan, secret_id, cone_imports.get(&secret_id));
         if reads.is_empty()
             || is_hidden(secret_id, Rule::ClientServerLeak)
@@ -639,10 +629,38 @@ fn walk_client_cone(scan: &LeakScanInput<'_>, client_id: FileId) -> ClientConeRe
         }
         Some((secret_id, reads))
     });
+    result.reached_secret = preferred_secret(
+        scan.secret_sources.get(&client_id).map(Vec::as_slice),
+        imports,
+    );
     result.reached_server_only = server_only_order
         .into_iter()
         .find(|&server_id| !is_hidden(server_id, Rule::ServerOnlyImport));
     result
+}
+
+/// Prefer the shortest trace with a sensitive name. If none qualifies, keep
+/// the shortest trace for candidate reports and the count of omitted matches.
+fn preferred_secret(
+    direct: Option<&[EnvRead]>,
+    imports: impl Iterator<Item = (FileId, Vec<EnvRead>)>,
+) -> Option<ClientSecret> {
+    let sensitive = |reads: &[EnvRead]| {
+        reads
+            .iter()
+            .any(|read| fallow_security::is_sensitive_name(&read.name))
+    };
+    if direct.is_some_and(sensitive) {
+        return Some(ClientSecret::Direct);
+    }
+    let mut first = direct.map(|_| ClientSecret::Direct);
+    for (id, reads) in imports {
+        if sensitive(&reads) {
+            return Some(ClientSecret::Imported(id, reads));
+        }
+        first.get_or_insert(ClientSecret::Imported(id, reads));
+    }
+    first
 }
 
 /// The suppressed importer through which the trace of `file_id` enters a
@@ -892,90 +910,39 @@ fn scan_client_file_for_leaks(
     };
     stats.client_roots += 1;
     let client_id = node.file_id;
-    emit_direct_client_file_leaks(scan, client_id, kind, findings);
-    emit_transitive_client_file_leaks(scan, client_id, kind, findings, stats);
-}
-
-fn emit_direct_client_file_leaks(
-    scan: &LeakScanInput<'_>,
-    client_id: FileId,
-    kind: ClientRootKind,
-    findings: &mut Vec<SecurityFinding>,
-) {
-    // Direct case: the client file itself reads a non-public secret. The
-    // most direct leak; no import hop needed.
-    if scan.secret_sources.contains_key(&client_id)
-        && !scan
-            .suppressions
-            .is_file_suppressed(client_id, Rule::ClientServerLeak)
-    {
-        findings.push(build_direct_finding(scan, client_id, kind));
-        // Still count its dynamic-import blind spot below.
-    }
-
-    // Direct server-only case: the client file itself IS a server-only sink
-    // (imports a server-only package or a server-only next/headers
-    // API). The most direct server-only leak; no
-    // import hop needed. The transitive server-only emit below is gated so a
-    // file that is both a direct AND a transitive sink is flagged once.
-    if scan.server_only_sources.contains(&client_id)
-        && !scan
-            .suppressions
-            .is_file_suppressed(client_id, Rule::ServerOnlyImport)
-    {
-        findings.push(build_direct_server_only_finding(scan, client_id, kind));
-    }
-}
-
-fn emit_transitive_client_file_leaks(
-    scan: &LeakScanInput<'_>,
-    client_id: FileId,
-    kind: ClientRootKind,
-    findings: &mut Vec<SecurityFinding>,
-    stats: &mut LeakScanStats,
-) {
-    // Transitive case: BFS the import cone.
     let cone = walk_client_cone(scan, client_id);
-
     if cone.had_unresolved_edge {
         stats.client_files_with_unresolved_edges += 1;
     }
 
-    // Only emit a transitive secret finding when the client is not ALREADY
-    // flagged by the direct case (avoid double-flagging the same file).
-    if let Some((secret_id, reads)) = &cone.reached_secret
-        && !scan.secret_sources.contains_key(&client_id)
+    if let Some(secret) = &cone.reached_secret
         && !scan
             .suppressions
             .is_file_suppressed(client_id, Rule::ClientServerLeak)
     {
-        findings.push(build_leak_finding(
-            scan,
-            client_id,
-            kind,
-            (*secret_id, reads),
-            &cone.parent,
-        ));
+        findings.push(match secret {
+            ClientSecret::Direct => build_direct_finding(scan, client_id, kind),
+            ClientSecret::Imported(id, reads) => {
+                build_leak_finding(scan, client_id, kind, (*id, reads), &cone.parent)
+            }
+        });
     }
 
-    // The server-only sink is a DISTINCT category, independent of the secret
-    // case: a client cone can reach BOTH a secret reader and a server-only
-    // module, and a reviewer wants to see both. Only emit a transitive
-    // server-only finding when the client is not ALREADY flagged by the
-    // direct server-only case above (avoid double-flagging the same file).
-    if let Some(server_id) = cone.reached_server_only
-        && !scan.server_only_sources.contains(&client_id)
+    let server = scan
+        .server_only_sources
+        .get(&client_id)
+        .copied()
+        .or(cone.reached_server_only);
+    if let Some(server_id) = server
         && !scan
             .suppressions
             .is_file_suppressed(client_id, Rule::ServerOnlyImport)
     {
-        findings.push(build_server_only_finding(
-            scan,
-            client_id,
-            kind,
-            server_id,
-            &cone.parent,
-        ));
+        findings.push(if server_id == client_id {
+            build_direct_server_only_finding(scan, client_id, kind)
+        } else {
+            build_server_only_finding(scan, client_id, kind, server_id, &cone.parent)
+        });
     }
 }
 

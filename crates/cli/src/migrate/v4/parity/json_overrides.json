@@ -47,7 +47,7 @@
         "Dropped \"unknown\" from security.categories.include. It did not select a sink in v3. Graph checks are independent.",
         "Migrated security.categories.exclude to per-code `\"off\"` entries under `rules`.",
         "Migrated security.categories to per-code `rules` entries (`security-sinks: \"off\"` plus the included sink codes).",
-        "By default v4 reports only source-backed security matches except for client-server-leak, insecure-randomness, postmessage-wildcard-origin and weak-crypto. Use --preserve-v3-defaults to keep the v3 detection scope.",
+        "By default v4 requires a sensitive name for client-server-leak. Other rules require source evidence except for insecure-randomness, postmessage-wildcard-origin and weak-crypto. Use --preserve-v3-defaults to keep the v3 detection scope.",
         "V4 lowers the default severity for duplicate-export, dynamic-segment-name-conflict, high-cognitive-complexity, high-crap-score, high-cyclomatic-complexity, long-file, misconfigured-dependency-override, route-collision, unresolved-catalog-reference, unresolved-import, unused-class-member, unused-enum-member, unused-file. These findings no longer fail gates by default. Set the severity to error or use --preserve-v3-defaults.",
         "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4.",
         "src/index.ts: 1 suppression comment to update.",

@@ -11,8 +11,11 @@ The workflow uses these Fallow commands and contracts:
 - The MCP `security` tool for the same scan in an editor.
 
 The default report includes `weak-crypto`, `insecure-randomness`,
-`postmessage-wildcard-origin`, `client-server-leak`, and findings with
+`postmessage-wildcard-origin`, and findings with
 `source_backed: true`. A module import path alone does not qualify.
+For `client-server-leak`, fallow checks the names in `trace[].secret_reads`.
+The default report keeps the whole finding if any name suggests a sensitive value, such as `API_TOKEN`.
+Use `--only-rules client-server-leak` for all matches of this rule.
 Use `--candidates` to report every match of enabled rules. To widen the
 evidence scope for selected rules, list their codes or groups in
 `security.candidates`.
