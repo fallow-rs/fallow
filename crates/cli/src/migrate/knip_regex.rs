@@ -1,4 +1,4 @@
-//! Conversion of knip `ignoreDependencies` regexes to fallow globs.
+//! Conversion of Knip regular expressions for packages, binaries and imports to globs.
 //!
 //! knip turns a string entry into a `RegExp` when it contains one of
 //! `* + \ ( | { ^ $`, and matches it unanchored against the package name.
@@ -9,9 +9,9 @@
 const KNIP_REGEX_LIKE: [char; 8] = ['*', '+', '\\', '(', '|', '{', '^', '$'];
 
 /// Literal characters that a converted glob can contain without a change in
-/// meaning. npm package names use only these characters.
+/// meaning. Package names and import specifiers use these characters.
 const fn is_plain_name_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | '@' | '~')
+    c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | '@' | '~' | '#' | ':')
 }
 
 /// One parsed element of a supported regex body.
@@ -26,20 +26,27 @@ enum Token {
     AnyChar,
 }
 
-/// The regex source of a knip `ignoreDependencies` entry, or `None` when knip
-/// reads the entry as an exact package name.
-///
-/// Both the `/body/` form and the bare knip form (`@org/.+`) are accepted.
-pub(super) fn knip_regex_source(entry: &str) -> Option<&str> {
-    if entry.len() >= 2 && entry.starts_with('/') && entry.ends_with('/') {
+/// Package and binary names have stricter syntax than import specifiers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum NameKind {
+    Package,
+    Specifier,
+}
+
+/// A pair of slashes can delimit a package regex or form part of a literal path.
+pub(super) fn knip_regex_source(entry: &str, kind: NameKind) -> Option<&str> {
+    if kind == NameKind::Package
+        && entry.len() >= 2
+        && entry.starts_with('/')
+        && entry.ends_with('/')
+    {
         return Some(&entry[1..entry.len() - 1]);
     }
     entry.contains(KNIP_REGEX_LIKE).then_some(entry)
 }
 
-/// Convert a knip regex source to a glob that matches exactly the same npm
-/// package names, or `None` when no such glob exists.
-pub(super) fn regex_to_exact_glob(source: &str) -> Option<String> {
+/// Convert a regular expression only when the glob matches the same names.
+pub(super) fn regex_to_exact_glob(source: &str, kind: NameKind) -> Option<String> {
     let (anchored_start, body) = source
         .strip_prefix('^')
         .map_or((false, source), |rest| (true, rest));
@@ -55,7 +62,9 @@ pub(super) fn regex_to_exact_glob(source: &str) -> Option<String> {
     let mut glob = String::new();
     // An unanchored regex also matches in the middle of a name. A leading `@`
     // can only be the first character of a scoped name, so no prefix is needed.
-    if !anchored_start && tokens.first() != Some(&Token::Literal('@')) {
+    if !anchored_start
+        && (kind == NameKind::Specifier || tokens.first() != Some(&Token::Literal('@')))
+    {
         glob.push('*');
     }
     for (index, token) in tokens.iter().enumerate() {
@@ -68,7 +77,7 @@ pub(super) fn regex_to_exact_glob(source: &str) -> Option<String> {
                 // package name never ends with `/`.
                 let is_last = index + 1 == tokens.len();
                 let after_slash = index > 0 && tokens[index - 1] == Token::Literal('/');
-                if !(is_last && after_slash) {
+                if kind == NameKind::Specifier || !(is_last && after_slash) {
                     return None;
                 }
                 glob.push('*');
@@ -136,14 +145,17 @@ mod tests {
     use super::*;
 
     fn convert(entry: &str) -> Option<String> {
-        regex_to_exact_glob(knip_regex_source(entry)?)
+        regex_to_exact_glob(
+            knip_regex_source(entry, NameKind::Package)?,
+            NameKind::Package,
+        )
     }
 
     #[test]
     fn plain_names_are_not_regexes() {
-        assert_eq!(knip_regex_source("lodash"), None);
-        assert_eq!(knip_regex_source("@org/lib"), None);
-        assert_eq!(knip_regex_source("lodash.get"), None);
+        assert_eq!(knip_regex_source("lodash", NameKind::Package), None);
+        assert_eq!(knip_regex_source("@org/lib", NameKind::Package), None);
+        assert_eq!(knip_regex_source("lodash.get", NameKind::Package), None);
     }
 
     #[test]

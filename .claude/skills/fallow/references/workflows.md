@@ -271,14 +271,14 @@ Run `fallow migrate v4 --format json --quiet` to preview the edits. Review `chan
 
 A removed selection flag exits with code 2. Use the replacement in the error. For several rules on the same command, combine the codes in one list, for example `fallow dead-code --only-rules unused-export,unused-type`.
 
-### Migrate from knip or jscpd
+### Migrate from Knip, jscpd or Stylelint
 
 ```bash
 fallow migrate --dry-run   # preview
 fallow migrate             # apply; mirrors the source extension (knip.jsonc -> .fallowrc.jsonc); --jsonc / --toml force a format
 ```
 
-Auto-detects `knip.json`, `knip.jsonc`, `.knip.json`, `.knip.jsonc`, `.jscpd.json`, and `package.json` embedded configs.
+Fallow detects [config files and `package.json` settings](cli/migrate.md#detected-source-configs) for Knip, jscpd and Stylelint. Check the warnings for skipped files and settings.
 
 ### Initialize a new config
 

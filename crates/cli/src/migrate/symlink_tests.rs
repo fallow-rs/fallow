@@ -97,7 +97,7 @@ fn migrate_does_not_read_a_detected_config_that_links_out_of_the_project() {
 
         let text = format!("{result:?}");
         assert!(
-            result.as_ref().is_ok_and(|done| !done.warnings.is_empty()),
+            !result.warnings.is_empty(),
             "{name}: a refused file is skipped with a warning: {text}"
         );
         assert!(!text.contains("outside-entry"), "{name}: {text}");
@@ -120,7 +120,7 @@ fn migrate_reads_a_detected_config_that_links_inside_the_work_tree() {
     .unwrap();
     symlink("../../knip.base.json", root.join("knip.json")).unwrap();
 
-    let result = migrate_auto_detect(&root).unwrap();
+    let result = migrate_auto_detect(&root);
 
     assert!(
         result.config.to_string().contains("shared-entry"),

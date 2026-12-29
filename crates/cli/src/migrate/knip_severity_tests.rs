@@ -135,3 +135,48 @@ fn migrated_rules_parse_as_fallow_config() {
         fallow_config::Severity::Warn
     );
 }
+
+#[test]
+fn include_with_only_add_on_types_keeps_the_default_rules() {
+    for types in [
+        r#"["nsExports"]"#,
+        r#"["nsTypes"]"#,
+        r#"["nsExports", "nsTypes"]"#,
+        r#"["classMembers"]"#,
+        r#"["classMembers", "nsExports"]"#,
+    ] {
+        assert_default_severities(&migrated_rules(&format!(r#"{{"include": {types}}}"#)));
+    }
+}
+
+#[test]
+fn include_with_a_default_type_stays_selective() {
+    let rules = migrated_rules(r#"{"include": ["nsExports", "exports"]}"#);
+    assert_eq!(rules["unused-file"], "off");
+    assert!(!rules.contains_key("unused-export"));
+
+    let mut config = Map::new();
+    migrate_knip(
+        &serde_json::json!({"include": ["cycles"]}),
+        &mut config,
+        &mut Vec::new(),
+    );
+    assert_eq!(config["rules"]["unused-file"], "off");
+}
+
+#[test]
+fn an_excluded_type_stays_off_next_to_an_add_on_type() {
+    let mut config = Map::new();
+    let mut warnings = Vec::new();
+    migrate_knip(
+        &serde_json::json!({"include": ["nsExports"], "exclude": ["exports", "files"]}),
+        &mut config,
+        &mut warnings,
+    );
+    let rules = config["rules"].as_object().unwrap();
+    assert_eq!(rules["unused-export"], "off");
+    assert_eq!(rules["unused-file"], "off");
+    assert!(!rules.contains_key("unused-dependency"));
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].field, "include.nsExports");
+}
