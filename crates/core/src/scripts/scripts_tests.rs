@@ -1527,6 +1527,10 @@ fn test_runner_file_arguments_are_test_entry_files() {
         ),
         ("bun test ./test/a.test.ts", vec!["./test/a.test.ts"]),
         (
+            "mocha --require ./setup.js --ignore checks/skip.js 'checks/*.mjs' smoke.js",
+            vec!["checks/*.mjs", "smoke.js"],
+        ),
+        (
             "deno test --allow-read tests/a_test.ts",
             vec!["tests/a_test.ts"],
         ),

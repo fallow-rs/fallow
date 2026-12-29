@@ -9,7 +9,6 @@
 //! `full_run_required`.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use fallow_config::WorkspaceInfo;
 use fallow_graph::graph::ModuleGraph;
@@ -21,7 +20,6 @@ use fallow_types::discover::{EntryPoint, EntryPointSource, FileId};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::session::AnalysisSession;
-use crate::source::ModuleInfo;
 
 #[path = "affected_tests_content.rs"]
 mod content;
@@ -46,13 +44,14 @@ struct AffectedTestsInput<'a> {
     /// The setup and preload files of the test runners, absolute or relative
     /// to `root`, with or without an extension.
     setup_files: &'a [PathBuf],
-    /// Mocha loads these files first. Each can hold tests or setup code.
-    ordered_files: &'a FxHashSet<PathBuf>,
+    /// The active runners and their file rules.
+    plugins: &'a crate::core_backend::BackendAggregatedPluginResult,
     /// The source files that a test runner alias names as its replacement, in
     /// the same form as `setup_files`.
     test_alias_files: &'a [PathBuf],
-    /// Calls and imports of the test entries.
-    modules: &'a FxHashMap<FileId, &'a ModuleInfo>,
+    /// The import specifiers of each module, when the analysis kept the
+    /// parsed modules.
+    imports: &'a FxHashMap<FileId, Vec<String>>,
     /// Files that hold an import that does not resolve.
     unresolved_import_files: &'a FxHashSet<PathBuf>,
     /// The test entry patterns that a test runner reads, when the plugin
@@ -95,27 +94,35 @@ pub fn affected_tests_for_session(
     session: &AnalysisSession,
     request: &AffectedTestsRequest<'_>,
 ) -> crate::EngineResult<AffectedTests> {
-    let parsed = session.parse_dead_code_modules(false);
-    let artifacts = session.analyze_dead_code_with_shared_modules(Arc::clone(&parsed.modules))?;
+    let artifacts = session.analyze_dead_code_with_shared_artifacts(false, true)?;
     let graph = artifacts
         .graph
         .as_ref()
         .ok_or_else(|| crate::EngineError::new("affected tests require a retained module graph"))?;
     let inventory = crate::list_inventory::collect_listing_inventory(session, true)
         .map_err(|error| crate::EngineError::new(error.message()))?;
-    let graph = graph.as_graph();
-    let modules = parsed
-        .modules
-        .iter()
-        .filter(|module| graph.test_entry_points.contains(&module.file_id))
-        .map(|module| (module.file_id, module))
-        .collect();
     let plugins = inventory.plugins.backend();
     let mut setup_files = plugins.setup_files();
     setup_files.extend(crate::core_backend::bun_preload_files(session.root()));
     for workspace in session.workspaces() {
         setup_files.extend(crate::core_backend::bun_preload_files(&workspace.root));
     }
+    let imports: FxHashMap<FileId, Vec<String>> = artifacts
+        .modules
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .map(|module| {
+            (
+                module.file_id,
+                module
+                    .imports
+                    .iter()
+                    .map(|import| import.source.clone())
+                    .collect(),
+            )
+        })
+        .collect();
     let test_includes = plugins.test_includes();
     let unresolved_import_files: FxHashSet<PathBuf> = artifacts
         .results
@@ -134,13 +141,13 @@ pub fn affected_tests_for_session(
     Ok(affected_tests_listing(&AffectedTestsInput {
         root: session.root(),
         max_file_size_bytes: session.config().max_file_size_bytes,
-        graph,
+        graph: graph.as_graph(),
         entry_points: inventory.entry_points.as_deref().unwrap_or_default(),
         changed: request.changed,
         setup_files: &setup_files,
-        ordered_files: &plugins.mocha_ordered_files(session.root()),
+        plugins,
         test_alias_files: &plugins.test_alias_files(),
-        modules: &modules,
+        imports: &imports,
         unresolved_import_files: &unresolved_import_files,
         test_includes: Some(&test_includes),
         base: request.base,
@@ -159,9 +166,10 @@ fn affected_tests_listing(input: &AffectedTestsInput<'_>) -> AffectedTests {
         .map(|module| (module.path.as_path(), module.file_id))
         .collect();
     let sources = entry_sources(input.entry_points);
-    let (mut runner_tests, e2e_spec_count) = runner_tests(input);
-    let support = RunnerSupport::collect(input, &ids_by_path, &runner_tests);
-    runner_tests.retain(|id| !support.covers(*id));
+    let mut entries = runner_tests(input);
+    let support = RunnerSupport::collect(input, &ids_by_path, &entries);
+    let runner_tests = &mut entries.tests;
+    runner_tests.retain(|id| entries.root_hooks.contains(id) || !support.covers(*id));
 
     // A changed file outside the root, such as a sibling package of the git
     // repository, is not part of this project.
@@ -193,7 +201,7 @@ fn affected_tests_listing(input: &AffectedTestsInput<'_>) -> AffectedTests {
         }
     }
 
-    let mut tests = selected_tests(input, &sources, &runner_tests, &changed_modules);
+    let mut tests = selected_tests(input, &sources, runner_tests, &changed_modules);
 
     let covered: FxHashSet<&str> = tests
         .iter()
@@ -244,15 +252,23 @@ fn affected_tests_listing(input: &AffectedTestsInput<'_>) -> AffectedTests {
             test_count: tests.len(),
             tests,
             untested_changes,
-            e2e_spec_count,
+            e2e_spec_count: entries.e2e_spec_count,
         },
         full_run_tests,
     }
 }
 
+#[derive(Default)]
+struct RunnerEntries {
+    tests: FxHashSet<FileId>,
+    root_hooks: FxHashSet<FileId>,
+    excluded: FxHashSet<FileId>,
+    e2e_spec_count: usize,
+}
+
 /// Collect the unit tests before the listing removes setup files and their imports.
 /// Count end-to-end tests separately.
-fn runner_tests(input: &AffectedTestsInput<'_>) -> (FxHashSet<FileId>, usize) {
+fn runner_tests(input: &AffectedTestsInput<'_>) -> RunnerEntries {
     let graph = input.graph;
     let mut entries_by_path: FxHashMap<&Path, Vec<&EntryPoint>> = FxHashMap::default();
     for entry in input.entry_points {
@@ -261,8 +277,8 @@ fn runner_tests(input: &AffectedTestsInput<'_>) -> (FxHashSet<FileId>, usize) {
             .or_default()
             .push(entry);
     }
-    let mut e2e_spec_count = 0;
-    let mut runner_tests = FxHashSet::default();
+    let mut entries = RunnerEntries::default();
+    let mut registrations = FxHashMap::default();
     for &entry in &graph.test_entry_points {
         let Some(module) = graph.module(entry) else {
             continue;
@@ -270,9 +286,12 @@ fn runner_tests(input: &AffectedTestsInput<'_>) -> (FxHashSet<FileId>, usize) {
         let declared = entries_by_path
             .get(module.path.as_path())
             .map_or(&[][..], Vec::as_slice);
-        let parsed = input.modules.get(&entry).copied();
-        if support::is_e2e_spec(declared, &module.path, parsed) {
-            e2e_spec_count += 1;
+        if support::is_e2e_spec(
+            declared,
+            &module.path,
+            input.imports.get(&entry).map(Vec::as_slice),
+        ) {
+            entries.e2e_spec_count += 1;
             continue;
         }
         if !crate::runner_entry::runner_runs_test_entry(
@@ -283,21 +302,83 @@ fn runner_tests(input: &AffectedTestsInput<'_>) -> (FxHashSet<FileId>, usize) {
         ) {
             continue;
         }
-        let name = module
-            .path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_ascii_lowercase();
-        let needs_registration = input.ordered_files.contains(&module.path)
-            || (!crate::runner_entry::has_test_file_marker(&name)
-                && declared.iter().any(|entry| support::is_runner_entry(entry)));
-        if needs_registration && !parsed.is_some_and(content::declares_tests) {
-            continue;
+        let role = entry_role(input, &module.path, declared);
+        match role {
+            EntryRole::Marked => {
+                entries.tests.insert(entry);
+                continue;
+            }
+            EntryRole::Excluded => {
+                entries.excluded.insert(entry);
+                continue;
+            }
+            EntryRole::Unmarked | EntryRole::Mocha | EntryRole::MochaExports => {}
         }
-        runner_tests.insert(entry);
+        let facts = content::read(input, &module.path, role == EntryRole::MochaExports);
+        if facts.root_hook && matches!(role, EntryRole::Mocha | EntryRole::MochaExports) {
+            entries.root_hooks.insert(entry);
+        }
+        registrations.insert(entry, facts);
     }
-    (runner_tests, e2e_spec_count)
+    entries
+        .tests
+        .extend(content::test_files(graph, &registrations));
+    entries
+}
+
+#[derive(PartialEq)]
+enum EntryRole {
+    Marked,
+    Unmarked,
+    Mocha,
+    MochaExports,
+    Excluded,
+}
+
+fn entry_role(input: &AffectedTestsInput<'_>, path: &Path, declared: &[&EntryPoint]) -> EntryRole {
+    let mocha = input.plugins.mocha_files();
+    let ordered = mocha
+        .iter()
+        .any(|files| files.ordered.iter().any(|file| file == path));
+    if !ordered && support::has_test_marker(path) {
+        return EntryRole::Marked;
+    }
+    let is_mocha = |entry: &&EntryPoint| matches!(&entry.source, EntryPointSource::Plugin { name } if name == "mocha");
+    if !ordered && !declared.iter().any(is_mocha) && !mocha_script(input, path, declared) {
+        return if declared.iter().any(|entry| support::is_runner_entry(entry)) {
+            EntryRole::Unmarked
+        } else {
+            EntryRole::Marked
+        };
+    }
+    // A Mocha config cannot exclude a file that another runner selects.
+    let mut role = None;
+    for files in mocha {
+        match files.selects(path) {
+            Some(true) if files.exports => return EntryRole::MochaExports,
+            Some(true) => role = Some(EntryRole::Mocha),
+            Some(false) if role.is_none() && declared.iter().all(is_mocha) => {
+                role = Some(EntryRole::Excluded);
+            }
+            _ => {}
+        }
+    }
+    role.unwrap_or(EntryRole::Mocha)
+}
+
+/// A script can select a test outside the default test directory.
+fn mocha_script(input: &AffectedTestsInput<'_>, path: &Path, declared: &[&EntryPoint]) -> bool {
+    if !declared.iter().any(|entry| {
+        matches!(&entry.source,
+            EntryPointSource::Plugin { name } if name == "scripts" || name == "script-tests"
+        )
+    }) {
+        return false;
+    }
+    let package = owning_workspace(input.workspaces, path).map_or_else(String::new, |workspace| {
+        relative(&workspace.root, input.root)
+    });
+    input.plugins.mocha_in_package(&package)
 }
 
 /// The runner tests that reach a changed module, sorted by path. A changed

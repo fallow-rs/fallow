@@ -88,6 +88,8 @@ pub struct PluginResult {
     checked_alias_prefixes: Vec<String>,
     /// Setup/helper files referenced from config.
     setup_files: Vec<PathBuf>,
+    /// The files and interface of a Mocha run.
+    mocha_files: Option<Box<MochaFiles>>,
     /// The files that a tool selects by a call or a comment in their source.
     marked_files: Vec<MarkedFileRule>,
     /// Source files that a test runner alias names as its replacement. They
@@ -1864,6 +1866,7 @@ mod markdownlint;
 mod mintlify;
 mod mkdocs;
 mod mocha;
+pub use mocha::MochaFiles;
 mod module_federation;
 mod msw;
 mod n8n;

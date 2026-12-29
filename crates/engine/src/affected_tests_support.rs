@@ -10,7 +10,7 @@ use fallow_output::FullRunReason;
 use fallow_types::discover::{EntryPoint, EntryPointSource, FileId};
 use oxc_ast::ast::{Argument, CallExpression, Expression, ImportExpression};
 use oxc_ast_visit::{Visit, walk};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 /// File names of package manager lockfiles.
 const LOCKFILE_NAMES: &[&str] = &[
@@ -106,19 +106,23 @@ impl RunnerSupport {
     pub(super) fn collect(
         input: &super::AffectedTestsInput<'_>,
         ids_by_path: &FxHashMap<&Path, FileId>,
-        tests: &FxHashSet<FileId>,
+        entries: &super::RunnerEntries,
     ) -> Self {
         let graph = input.graph;
         let root = input.root;
         let mut setup_paths = runner_paths(root, input.setup_files);
         setup_paths.retain(|path| {
-            !input.ordered_files.contains(path)
+            !input
+                .plugins
+                .mocha_files()
+                .iter()
+                .any(|files| files.ordered.contains(path))
                 || ids_by_path
                     .get(path.as_path())
-                    .is_none_or(|id| !tests.contains(id))
+                    .is_none_or(|id| !entries.tests.contains(id))
         });
         let alias_paths = runner_paths(root, input.test_alias_files);
-        let mut setup_seeds = Vec::new();
+        let mut setup_seeds: Vec<_> = entries.root_hooks.iter().copied().collect();
         let mut alias_seeds = Vec::new();
         let mut config_seeds = Vec::new();
         for module in graph.modules() {
@@ -132,7 +136,11 @@ impl RunnerSupport {
             let Some(&id) = ids_by_path.get(entry.path.as_path()) else {
                 continue;
             };
-            if !is_runner_entry(entry) || tests.contains(&id) || !graph.importers_of(id).is_empty()
+            if !is_runner_entry(entry)
+                || entries.tests.contains(&id)
+                || entries.excluded.contains(&id)
+                || has_test_marker(&entry.path)
+                || !graph.importers_of(id).is_empty()
             {
                 continue;
             }
@@ -169,6 +177,12 @@ impl RunnerSupport {
     pub(super) fn covers(&self, id: FileId) -> bool {
         self.reasons.contains_key(&id)
     }
+}
+
+pub(super) fn has_test_marker(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| crate::runner_entry::has_test_file_marker(&name.to_ascii_lowercase()))
 }
 
 /// A runner or a test script can name tests, setup files and configs.
@@ -315,7 +329,7 @@ fn normalize(path: &Path) -> PathBuf {
 pub(super) fn is_e2e_spec(
     entry_points: &[&EntryPoint],
     path: &Path,
-    module: Option<&crate::source::ModuleInfo>,
+    imports: Option<&[String]>,
 ) -> bool {
     let declared = entry_points.iter().any(|entry| {
         matches!(&entry.source, EntryPointSource::Plugin { name } if E2E_PLUGINS.contains(&name.as_str()))
@@ -331,11 +345,10 @@ pub(super) fn is_e2e_spec(
         })
     });
     in_e2e_dir
-        || module.is_some_and(|module| {
-            module
-                .imports
+        || imports.is_some_and(|imports| {
+            imports
                 .iter()
-                .any(|import| E2E_PACKAGES.contains(&import.source.as_str()))
+                .any(|source| E2E_PACKAGES.contains(&source.as_str()))
         })
 }
 
