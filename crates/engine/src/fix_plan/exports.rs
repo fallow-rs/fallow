@@ -174,6 +174,11 @@ fn document_candidates<'a>(
                     .imports
                     .iter()
                     .any(|f| f.source_path == path && f.imported_name == export.export_name)
+                && request
+                    .graph
+                    .hidden_readers
+                    .get(path, &export.export_name)
+                    .is_none()
         })
         .collect()
 }
@@ -370,6 +375,7 @@ use fallow_config::OutputFormat;
 use super::enum_members::{EnumDeclarationRange, enum_statement_range};
 use super::erased_imports::ErasedImports;
 use super::export_list::{ExportListIndex, ExportListStatement, ListRewrite, ListRewriteOutcome};
+use super::hidden_readers::HiddenReaders;
 use crate::module_graph::{NamedImport, NamedReExport};
 use crate::source_edits::{ExportStatement, ExportStatementKind, SourceEditIndex};
 pub(super) use importers::ImportRemoval;
@@ -461,6 +467,8 @@ pub(super) struct ExportFixInput<'a, 'export, 'reader> {
     pub(super) package_imports: &'a [(PathBuf, String)],
     /// The local names that each of these files imports from a project file.
     pub(super) project_locals: &'a [(PathBuf, String)],
+    /// The exports that a file reads although the report calls them unused.
+    pub(super) hidden_readers: &'a HiddenReaders,
     pub(super) plan: &'a mut FixPlan<'reader>,
     pub(super) output: OutputFormat,
     pub(super) dry_run: bool,
@@ -645,7 +653,7 @@ fn settle_exports_and_importers(
     erased: &ErasedImports<'_>,
     file_plans: &mut [FileExportPlan<'_>],
 ) {
-    let mut kept_imports = KeptImports::default();
+    let mut kept_imports: KeptImports = input.hidden_readers.exports().collect();
     let mut checked = CheckedImporters::default();
     settle_kept_exports(input, erased, file_plans, (&mut kept_imports, &mut checked));
     let unqueued = queue_importer_removals(input, erased, file_plans);
@@ -921,8 +929,13 @@ fn push_withheld_export_entry(
     reason: SkipReason,
 ) {
     let relative_display = relative.to_string_lossy().replace('\\', "/");
+    let hidden = input
+        .hidden_readers
+        .get(path, &fix.export_name)
+        .filter(|_| reason == SkipReason::KeptImport);
     if input.dry_run && !matches!(input.output, OutputFormat::Json) {
         let why = match reason {
+            _ if let Some(hidden) = hidden => &hidden.reason(input.root),
             SkipReason::SharedDeclarationInUse => {
                 "this export shares its export status with a declaration that is in use"
             }
@@ -944,7 +957,7 @@ fn push_withheld_export_entry(
         "applied": false,
         "skipped": true,
         "skip_reason": reason.as_wire_str(),
-        "help": reason.help(),
+        "help": hidden.map_or_else(|| reason.help().to_owned(), |hidden| hidden.help(input.root)),
     }));
 }
 

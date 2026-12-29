@@ -1745,6 +1745,7 @@ mod tests {
             }],
             package_imports: Vec::new(),
             project_locals: Vec::new(),
+            hidden_readers: fallow_engine::fix_plan::HiddenReaders::new(),
         };
         let source = "export const ghost = 1;\n";
         let range = make_range(0, 0);

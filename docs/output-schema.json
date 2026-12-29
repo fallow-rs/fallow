@@ -48649,7 +48649,7 @@
         },
         "skipped_kept_imports": {
           "type": "integer",
-          "description": "Export removals withheld because a file imports the export without a\nread of the binding, and the run cannot remove that import binding:\nthe kept import would name a declaration that is no longer exported.\nEach withheld export is a `remove_export` entry with\n`skip_reason: \"kept_import\"`, so this counts exports, not files.\nIntentional and exit-code-neutral."
+          "description": "Export removals withheld because an import that stays needs the\nexport: a binding without a read that the run cannot remove, an import\nin an unreachable file, or an unresolved import that can name the\nexport. The import would name a declaration that is no longer exported.\nEach withheld export is a `remove_export` entry with\n`skip_reason: \"kept_import\"`, so this counts exports, not files.\nIntentional and exit-code-neutral."
         },
         "skipped_excluded_importers": {
           "type": "integer",

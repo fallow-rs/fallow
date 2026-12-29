@@ -55,7 +55,7 @@ pub(super) fn find_unresolved_imports(
     checked_alias_prefixes: &[crate::plugins::CheckedAliasPrefix],
     line_offsets_by_file: &LineOffsetsMap<'_>,
 ) -> Vec<UnresolvedImport> {
-    super::super::find_unresolved_imports(
+    super::super::find_unresolved_imports(&super::super::UnresolvedImportInput {
         resolved_modules,
         config,
         suppressions,
@@ -63,9 +63,12 @@ pub(super) fn find_unresolved_imports(
         generated_patterns,
         generated_type_prefixes,
         checked_alias_prefixes,
-        &[],
+        provided_dependencies: &[],
         line_offsets_by_file,
-    )
+        declared_deps: &FxHashSet::default(),
+        report: true,
+    })
+    .findings
 }
 
 #[expect(
@@ -83,7 +86,7 @@ pub(super) fn find_unresolved_imports_with_provided_deps(
     provided_dependencies: &[ProvidedDependencyRule],
     line_offsets_by_file: &LineOffsetsMap<'_>,
 ) -> Vec<UnresolvedImport> {
-    super::super::find_unresolved_imports(
+    super::super::find_unresolved_imports(&super::super::UnresolvedImportInput {
         resolved_modules,
         config,
         suppressions,
@@ -93,7 +96,10 @@ pub(super) fn find_unresolved_imports_with_provided_deps(
         checked_alias_prefixes,
         provided_dependencies,
         line_offsets_by_file,
-    )
+        declared_deps: &FxHashSet::default(),
+        report: true,
+    })
+    .findings
 }
 
 #[expect(

@@ -64,9 +64,10 @@ fn matches_generated_type_prefix(spec: &str, prefix: &str) -> bool {
     climbed && rest.starts_with(sibling)
 }
 
-/// Return `true` when an unresolvable specifier should be silenced (builtin,
-/// virtual, generated artifact, type-only generated prefix, or config-ignored).
-pub(super) fn unresolved_spec_is_silenced(
+/// Return `true` when the runtime or a tool provides the module of an
+/// unresolvable specifier (builtin, virtual, generated artifact, or type-only
+/// generated prefix). Such a specifier names no file of the project.
+pub(super) fn spec_is_provided(
     spec: &str,
     from_file: &Path,
     is_type_only: bool,
@@ -97,22 +98,22 @@ pub(super) fn unresolved_spec_is_silenced(
             return true;
         }
     }
-    if is_type_only
+    is_type_only
         && filters
             .generated_type_prefixes
             .iter()
             .any(|prefix| matches_generated_type_prefix(spec, prefix))
-    {
-        return true;
-    }
+}
+
+/// Return `true` when `ignoreUnresolvedImports` covers `spec`.
+pub(super) fn spec_is_ignored(spec: &str, config: &ResolvedConfig) -> bool {
     // Config compilation strips a single leading "./" from
     // ignoreUnresolvedImports globs (see #1385), so the specifier must be
     // stripped the same way or exact-path entries like "./generated/x.js"
     // never match. The raw form is still tried so wildcard patterns that
     // count the "./" segment keep matching.
     let normalized_spec = spec.strip_prefix("./").unwrap_or(spec);
-    filters
-        .config
+    config
         .ignore_unresolved_imports
         .iter()
         .any(|matcher| matcher.is_match(spec) || matcher.is_match(normalized_spec))

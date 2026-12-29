@@ -1388,15 +1388,14 @@ impl FallowLspServer {
         })
         .await;
 
-        let outcome = self
-            .complete_run(CompletedRun {
-                result: join_result,
-                root: &root,
-                start,
-                analysis_epoch,
-                attempted_type_aware_changes: &attempted_type_aware_changes,
-            })
-            .await;
+        let outcome = Box::pin(self.complete_run(CompletedRun {
+            result: join_result,
+            root: &root,
+            start,
+            analysis_epoch,
+            attempted_type_aware_changes: &attempted_type_aware_changes,
+        }))
+        .await;
         self.lock_scheduler().finish_run(outcome);
     }
 

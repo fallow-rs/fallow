@@ -183,6 +183,7 @@ fn check(case: &Case) -> Result<(), TestCaseError> {
         imports: &[],
         package_imports: &[],
         project_locals: &[],
+        hidden_readers: &crate::fix_plan::HiddenReaders::new(),
         plan: &mut plan,
         output: OutputFormat::Json,
         dry_run: false,
