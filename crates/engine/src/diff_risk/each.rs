@@ -167,6 +167,22 @@ struct Counter<'s> {
     handled_table_span: Option<Span>,
 }
 
+impl Counter<'_> {
+    fn count_suite(&mut self, callback: &Argument<'_>, rows: usize) {
+        // Expand nested tables before multiplying the callback's counts.
+        // Keep uncertainty flags shared so unknown rows still trigger diff-wide fallback.
+        let body = callback.span().source_text(self.source);
+        let cases = test_case_count(body);
+        let assertions = assertion_count(body);
+        let outer_cases = std::mem::replace(&mut self.cases, cases).saturating_sub(cases);
+        let outer_assertions =
+            std::mem::replace(&mut self.assertions, assertions).saturating_sub(assertions);
+        self.visit_argument(callback);
+        self.cases = outer_cases.saturating_add(rows.saturating_mul(self.cases));
+        self.assertions = outer_assertions.saturating_add(rows.saturating_mul(self.assertions));
+    }
+}
+
 impl<'a> Visit<'a> for Counter<'_> {
     fn visit_for_statement(&mut self, stmt: &ForStatement<'a>) {
         self.loop_depth += 1;
@@ -218,7 +234,10 @@ impl<'a> Visit<'a> for Counter<'_> {
                     // Replace just the registration counted by the line scanner. A
                     // generic or line-broken callee may have contributed no call.
                     let registration = table.span.source_text(self.source);
-                    self.cases = self.cases.saturating_sub(test_case_count(registration)) + rows;
+                    self.cases = self
+                        .cases
+                        .saturating_sub(test_case_count(registration))
+                        .saturating_add(rows);
                     // Options can precede the callback and a timeout can follow it.
                     if let Some(callback) = call
                         .arguments
@@ -227,7 +246,10 @@ impl<'a> Visit<'a> for Counter<'_> {
                         .find(|arg| is_inline_function(arg))
                     {
                         let checks = assertion_count(callback.span().source_text(self.source));
-                        self.assertions = self.assertions.saturating_sub(checks) + rows * checks;
+                        self.assertions = self
+                            .assertions
+                            .saturating_sub(checks)
+                            .saturating_add(rows.saturating_mul(checks));
                     } else if call.arguments.len() > 1 {
                         self.unknown_assertions = true;
                     }
@@ -236,6 +258,17 @@ impl<'a> Visit<'a> for Counter<'_> {
                 }
             }
             Expression::CallExpression(table) if is_suite_table_callee(&table.callee) => {
+                if self.loop_depth == 0
+                    && let Some(rows) = literal_array_rows(table)
+                    && let Some(callback) = call
+                        .arguments
+                        .iter()
+                        .skip(1)
+                        .find(|arg| is_inline_function(arg))
+                {
+                    self.count_suite(callback, rows);
+                    return;
+                }
                 self.unknown_rows = true;
             }
             Expression::StaticMemberExpression(member)
@@ -376,6 +409,34 @@ mod tests {
         );
         assert_eq!(counts("it.for(rows)('dynamic', check)"), (1, 0));
         assert_eq!(counts("items.for([1, 2])('other', check)"), (0, 0));
+    }
+
+    #[test]
+    fn nested_suite_rows_multiply_only_their_own_tests_and_assertions() {
+        let source = r"
+            it('outside', () => expect(true).toBe(true));
+            describe.each([1, 2])('outer', x => {
+                it('positive', () => expect(x).toBeGreaterThan(0));
+                describe.shuffle.for([3, 4])('inner', (y => {
+                    test.each([5, 6, 7])('case', z => expect(z).toBeGreaterThan(y));
+                }));
+            });
+        ";
+        assert_eq!(test_counts("nested.test.ts", source), (15, 15));
+        let empty = source.replace("[1, 2]", "[]");
+        assert_eq!(test_counts("nested.test.ts", &empty), (1, 1));
+    }
+
+    #[test]
+    fn dynamic_rows_inside_a_literal_suite_keep_the_diff_wide_fallback() {
+        let source = "describe.each([1, 2])('suite', () => { it.each(rows)('case', check); });";
+        let literal = "it.each([1, 2])('case', () => expect(true).toBe(true));";
+        let counts = super::diff_file_test_counts(&[
+            ("suite.test.ts", source, source),
+            ("other.test.ts", literal, literal),
+        ]);
+        assert_eq!(counts[1].head_cases, 1);
+        assert_eq!(counts[1].head_asserts, 1);
     }
 
     #[test]

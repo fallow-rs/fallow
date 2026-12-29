@@ -267,7 +267,8 @@ pub(super) fn detect_removed_tests(root: &Path, files: &[FileTexts], raw: &mut V
             },
         })
         .collect();
-    let total = |pick: fn(&Counts<'_>) -> usize| counts.iter().map(pick).sum::<usize>();
+    let total =
+        |pick: fn(&Counts<'_>) -> usize| counts.iter().map(pick).fold(0, usize::saturating_add);
     let cases_dropped = total(|c| c.head_cases) < total(|c| c.base_cases);
     let asserts_dropped = total(|c| c.head_asserts) < total(|c| c.base_asserts)
         && total(|c| c.head_ordinary_asserts) < total(|c| c.base_ordinary_asserts);
@@ -348,6 +349,22 @@ mod tests {
     const ERRORS_HEAD: &str = "export const ERR_A = 'a';\n";
     const ERRORS_TEST_BASE: &str = "test('ERR_A', () => {\n  expect(ERR_A).toBe('a');\n});\ntest('ERR_GONE', () => {\n  expect(ERR_GONE).toBe('gone');\n});\n";
     const ERRORS_TEST_HEAD: &str = "test('ERR_A', () => {\n  expect(ERR_A).toBe('a');\n});\n";
+
+    #[test]
+    fn removing_a_describe_each_row_removes_every_test_in_that_row() {
+        let path = "src/numbers.test.ts";
+        let base = r"
+            describe.each([1, 2])('suite %i', x => {
+                it('positive', () => expect(x).toBeGreaterThan(0));
+                it('integer', () => expect(Number.isInteger(x)).toBe(true));
+            });
+        ";
+        let head = base.replace("[1, 2]", "[1]");
+        assert_eq!(
+            removed_test_findings(&[file(path, base, &head)]),
+            pairs(&[(path, "test cases: 4 -> 2")])
+        );
+    }
 
     #[test]
     fn tests_removed_with_the_source_name_they_cover_are_not_reported() {
