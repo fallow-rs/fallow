@@ -488,9 +488,7 @@ fn push_exposed_entry_patterns(result: &mut PluginResult, target: &str, base: &P
     if trimmed.is_empty() || trimmed.contains(':') {
         return;
     }
-    let Some(normalized) = config_parser::normalize_config_path(trimmed, base, root)
-        .or_else(|| config_parser::parent_relative_config_path(trimmed, base, root))
-    else {
+    let Some(normalized) = super::config_modules::path_from_root(trimmed, base, root) else {
         return;
     };
     // An entry pattern is compiled as a glob, while a target is a literal path.

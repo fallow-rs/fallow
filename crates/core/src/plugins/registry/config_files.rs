@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
+use super::working_dir::{resolve_from_working_directory, resolves_from_working_directory};
 use super::{ConfigMatchers, Plugin, PluginResult, config_scope, project_read};
 use crate::plugins::config_parser::ParsedConfigAst;
 
@@ -105,6 +106,9 @@ impl ConfigMode<'_> {
                 };
                 config_scope::credit_script_config_package(plugin, &mut result, root, project_root);
                 result
+            }
+            Self::Discovered(_) if resolves_from_working_directory(plugin, ast.path, root) => {
+                resolve_from_working_directory(plugin, ast, root, project_root)
             }
             Self::Discovered(first) if index >= first && root == project_root => {
                 plugin.resolve_config(ast, root)

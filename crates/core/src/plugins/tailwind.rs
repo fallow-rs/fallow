@@ -19,6 +19,7 @@ define_plugin! {
     config_patterns: CONFIG_PATTERNS,
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
+    config_base: super::registry::ConfigBase::WorkingDirectory,
     resolve_config(ast, _root) {
         ast.query(|ast| {
             let mut result = PluginResult::default();

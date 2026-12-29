@@ -328,6 +328,7 @@ pub(super) fn add_resolve_aliases(
         }
         let replacement = config_parser::path_from_config_string(&raw);
         let replacement_str = config_parser::path_to_config_string(&replacement);
+        let replacement = from_vite_root(replacement, config_path, root);
         let Some(normalized) =
             config_parser::normalize_alias_target(&replacement, config_path, root).or_else(|| {
                 config_parser::parent_relative_config_path(&replacement_str, config_path, root)
@@ -336,6 +337,21 @@ pub(super) fn add_resolve_aliases(
             continue;
         };
         super::alias_replacement::push_path_alias(result, &find, normalized, config_path, root);
+    }
+}
+
+/// An alias target with a leading `/` as a path below the package that owns the
+/// config. Vite reads such a path from its root, and a nested package has its
+/// own root. An absolute path in the project stays as it is.
+fn from_vite_root(
+    target: std::path::PathBuf,
+    config_path: &std::path::Path,
+    root: &std::path::Path,
+) -> std::path::PathBuf {
+    let package_dir = super::registry::nested_package_dir(config_path, root);
+    match (package_dir, target.strip_prefix("/")) {
+        (Some(dir), Ok(relative)) if !target.starts_with(root) => dir.join(relative),
+        _ => target,
     }
 }
 

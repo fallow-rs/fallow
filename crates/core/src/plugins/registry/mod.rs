@@ -33,6 +33,7 @@ mod nested_aliases;
 mod plugin_diagnostics;
 mod tooling_evidence;
 mod virtual_module;
+mod working_dir;
 
 pub(crate) use config_scope::{credit_config_package, scope_tsconfig_import_helpers};
 use inline_config::{InlineConfigInput, process_package_json_inline_configs};
@@ -45,6 +46,8 @@ use plugin_diagnostics::{
 pub(crate) use tooling_evidence::find_config_file;
 pub(crate) use virtual_module::module_specifiers;
 pub use virtual_module::{VirtualModuleMatch, VirtualModuleProviderRule};
+pub use working_dir::ConfigBase;
+pub(super) use working_dir::{nested_package_dir, path_in_package};
 
 /// Names of every built-in framework plugin, in registry order.
 ///
@@ -810,26 +813,8 @@ impl AggregatedPluginResult {
                 checked.scope = ws_prefix.to_string();
             }
             self.prefix_workspace_path_aliases(ws_prefix);
-            self.wildcard_aliases.retain_mut(|rule| {
-                if rule.target_prefix.starts_with("../") {
-                    let resolved =
-                        super::resolve_parent_relative_pattern(&rule.target_prefix, ws_prefix);
-                    if resolved.starts_with("../") {
-                        return false;
-                    }
-                    rule.target_prefix = resolved;
-                } else if rule.target_prefix.is_empty() {
-                    rule.target_prefix = format!("{ws_prefix}/");
-                } else {
-                    rule.target_prefix = format!("{ws_prefix}/{}", rule.target_prefix);
-                }
-                rule.scope = if rule.scope.is_empty() {
-                    ws_prefix.to_string()
-                } else {
-                    format!("{ws_prefix}/{}", rule.scope)
-                };
-                true
-            });
+            self.wildcard_aliases
+                .retain_mut(|rule| merge::prefix_wildcard_alias(rule, ws_prefix));
         }
     }
 

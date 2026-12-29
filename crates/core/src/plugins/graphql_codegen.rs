@@ -59,6 +59,7 @@ define_plugin! {
     config_file_exports: CONFIG_FILE_EXPORTS,
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
+    config_base: super::registry::ConfigBase::WorkingDirectory,
     resolve_config(ast, root) {
         let mut result = PluginResult::default();
         crate::plugins::add_import_referenced_dependencies(&mut result, ast);
