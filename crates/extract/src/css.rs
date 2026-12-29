@@ -909,9 +909,10 @@ pub(crate) fn parse_css_to_module(
     if !semantic_facts.is_empty() {
         info.semantic_facts = semantic_facts.into();
     }
+    let mut packages = crate::css_url::package_url_references(&stripped);
+    crate::node_modules_path::add_asset_packages(&info.imports, &mut packages);
     info.update_package_facts(|facts| {
-        facts.package_path_references =
-            crate::css_url::package_url_references(&stripped).into_boxed_slice();
+        facts.package_path_references = packages.into_boxed_slice();
     });
     info
 }
@@ -1510,6 +1511,23 @@ mod tests {
         let desktop_line = span_line_col(source, by_name["desktop"].start).0;
         assert_eq!(mobile_line, 2);
         assert_eq!(desktop_line, 3);
+    }
+
+    #[test]
+    fn node_modules_styles_and_urls_credit_local_packages_only() {
+        let info = parse_css_to_module(
+            fallow_types::discover::FileId(0),
+            Path::new("app.css"),
+            r#"
+            @import "../node_modules/colors/theme.css";
+            @font-face { src: url(./node_modules/@site/fonts/font.woff); }
+            /* background: url(./node_modules/unused/a.svg); */
+        "#,
+            0,
+        );
+        let mut packages = info.package_path_references().to_vec();
+        packages.sort();
+        assert_eq!(packages, ["@site/fonts", "colors"]);
     }
 
     #[test]

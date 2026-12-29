@@ -312,7 +312,11 @@ fn is_package_listed_for_file_as(
     let (mut graph, _) = build_graph_with_npm_imports(&[(package_name, false)]);
     graph.modules_mut()[0].path = file_path.to_path_buf();
     let roots: Vec<&Path> = ws_dep_map.iter().map(|ws| ws.root.as_path()).collect();
-    let ownership = super::super::WorkspaceOwnershipIndex::new(&graph, &roots);
+    let ownership = super::super::WorkspaceOwnershipIndex::new(
+        &graph,
+        &roots,
+        &fallow_config::MarkdownSources::default(),
+    );
     super::super::manifest_chain_declares(
         package_name,
         FileId(0),
@@ -468,7 +472,11 @@ fn workspace_ownership_uses_most_specific_ancestor() {
         ("/project/src/index.ts", None),
     ] {
         graph.modules_mut()[0].path = PathBuf::from(path);
-        let ownership = super::super::WorkspaceOwnershipIndex::new(&graph, &roots);
+        let ownership = super::super::WorkspaceOwnershipIndex::new(
+            &graph,
+            &roots,
+            &fallow_config::MarkdownSources::default(),
+        );
         assert_eq!(ownership.workspace_index_for_file(FileId(0)), expected);
         assert_eq!(ownership.workspace_index_for_file(FileId(1)), None);
         assert_eq!(ownership.ancestors_of(0), &[] as &[usize]);
@@ -548,7 +556,11 @@ fn ancestor_root_for(
     let (mut graph, _) = build_graph_with_npm_imports(&[(package_name, false)]);
     graph.modules_mut()[0].path = PathBuf::from(file);
     let roots: Vec<&Path> = manifests.iter().map(|manifest| manifest.root).collect();
-    let ownership = super::super::WorkspaceOwnershipIndex::new(&graph, &roots);
+    let ownership = super::super::WorkspaceOwnershipIndex::new(
+        &graph,
+        &roots,
+        &fallow_config::MarkdownSources::default(),
+    );
     let config = test_config(PathBuf::from("/project"));
     super::super::ancestor_satisfying_import(
         &graph,
@@ -630,7 +642,11 @@ fn chain_installs(
     let (mut graph, _) = build_graph_with_npm_imports(&[(package_name, false)]);
     graph.modules_mut()[0].path = PathBuf::from(file);
     let roots: Vec<&Path> = manifests.iter().map(|manifest| manifest.root).collect();
-    let ownership = super::super::WorkspaceOwnershipIndex::new(&graph, &roots);
+    let ownership = super::super::WorkspaceOwnershipIndex::new(
+        &graph,
+        &roots,
+        &fallow_config::MarkdownSources::default(),
+    );
     super::super::workspace_chain_installer(manifests, &ownership, package_name, FileId(0))
         .is_some()
 }

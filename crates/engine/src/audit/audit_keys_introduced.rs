@@ -97,6 +97,7 @@ pub(super) fn classify_introduced_dead_code_fields(
         signature_backed_types: _signature_backed_types,
         analysis_dependency_credits: _analysis_dependency_credits,
         unresolved_import_facts: _unresolved_import_facts,
+        unread_sources: _,
         entry_point_summary: _entry_point_summary,
         // Render fan-in is a whole-project descriptive metric, not an issue
         // collection; no key needed.

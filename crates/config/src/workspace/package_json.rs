@@ -224,6 +224,7 @@ pub const INLINE_TOOL_CONFIG_KEYS: &[&str] = &[
     "nyc",
     "postcss",
     "prettier",
+    "prisma",
     "release",
     "release-it",
     "remarkConfig",

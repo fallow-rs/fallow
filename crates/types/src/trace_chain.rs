@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
+use crate::output_dead_code::ReachabilityCaveat;
 use crate::semantic::SemanticNamespace;
 use crate::serde_path;
 
@@ -76,6 +77,16 @@ pub struct SymbolChainTrace {
     pub star_export_ambiguity: Option<StarExportAmbiguity>,
     /// A human-readable summary of the trace outcome.
     pub reason: String,
+    /// Limits on this answer. A complete answer omits this field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reachability_caveats: Vec<ReachabilityCaveat>,
+    /// Up to 20 project-relative paths that the analysis did not read in full.
+    #[serde(
+        default,
+        serialize_with = "serde_path::serialize_vec",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub unread_sources: Vec<PathBuf>,
 }
 
 /// The `export *` collision that keeps a name from being exported.

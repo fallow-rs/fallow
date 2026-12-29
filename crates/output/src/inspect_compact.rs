@@ -128,11 +128,20 @@ fn dead_code_kind(item: &Value, key: &str) -> String {
         )
 }
 
-fn dead_code_text(kind: &str, item: &Value) -> String {
+fn dead_code_text(kind: &str, item: &Value, caveated: bool) -> String {
     let subject = SUBJECT_FIELDS
         .iter()
         .find_map(|field| item.get(*field).and_then(Value::as_str));
     match (kind, subject) {
+        ("unused-export" | "unused-type", Some(name)) if caveated => {
+            format!(
+                "`{}` has no import in the files that fallow read",
+                crate::display_text(name)
+            )
+        }
+        ("unused-file", _) if caveated => {
+            "no path from an entry point in the files that fallow read".to_owned()
+        }
         ("unused-export" | "unused-type", Some(name)) => {
             format!("`{}` is never imported", crate::display_text(name))
         }
@@ -156,7 +165,17 @@ fn dead_code_lines(section: &InspectEvidenceSection, file: &str) -> Vec<String> 
         };
         for item in items.iter().filter(|item| item_in_file(item, file)) {
             let kind = dead_code_kind(item, key);
-            let text = dead_code_text(&kind, item);
+            let suffix = fallow_types::output_dead_code::caveat_suffix_for_tokens(
+                item["reachability_caveats"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str),
+            );
+            let mut text = dead_code_text(&kind, item, suffix.is_some());
+            if let Some(suffix) = suffix {
+                text.push_str(&crate::display_text(&suffix));
+            }
             lines.push(format!(
                 "finding {} {}:{} {text}",
                 crate::display_text(&kind),

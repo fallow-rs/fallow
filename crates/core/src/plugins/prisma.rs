@@ -50,10 +50,14 @@ define_plugin! {
             result
                 .referenced_dependencies
                 .extend(parse_generator_providers(source));
-        } else if is_prisma_config_path(config_path)
-            && let Some(schema) = ast.string(&["schema"])
-        {
-            add_configured_schema(&mut result, config_path, root, &schema);
+        } else if is_prisma_config_path(config_path) {
+            if let Some(schema) = ast.string(&["schema"]) {
+                add_configured_schema(&mut result, config_path, root, &schema);
+            }
+            if let Some(command) = ast.command(&["migrations", "seed"]) {
+                let dir = super::config_modules::package_dir(ast, root);
+                super::config_modules::credit_shell_command(&command, dir, &mut result);
+            }
         }
         result
     }

@@ -116,6 +116,8 @@ pub fn trace_symbol_chain(
     });
 
     Some(SymbolChainTrace {
+        reachability_caveats: Vec::new(),
+        unread_sources: Vec::new(),
         file: rel_file,
         symbol: symbol.to_string(),
         symbol_found,

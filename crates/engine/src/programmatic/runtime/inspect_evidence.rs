@@ -122,11 +122,12 @@ pub fn run_focused_trace(
             report.to_json(gates.as_ref(), analysis.explain, None)
         };
         match query {
-            FocusedTrace::Closure => fallow_output::serialize_trace_json_output(
-                crate::trace::trace_impact_closure(graph, root, file)
-                    .ok_or_else(|| missing_file(file))?,
-                None,
-            ),
+            FocusedTrace::Closure => {
+                let mut closure = crate::trace::trace_impact_closure(graph, root, file)
+                    .ok_or_else(|| missing_file(file))?;
+                closure.apply_provenance(&artifacts.trace_provenance);
+                fallow_output::serialize_trace_json_output(closure, None)
+            }
             FocusedTrace::Export(name) => {
                 let output = ExportTrace {
                     graph,
@@ -203,9 +204,7 @@ pub(super) fn trace_target(
         let mut trace =
             crate::trace::trace_file(graph, root, file).ok_or_else(|| missing_file(file))?;
         let provenance = &artifacts.trace_provenance;
-        trace.sources = provenance.file_sources(&trace.file);
-        trace.apply_plugin_credits(provenance);
-        trace.apply_entry_script(provenance);
+        trace.apply_provenance(provenance);
         let file_trace = trace_json(trace, opts.analysis_run_id)?;
         let export = target
             .export_name
@@ -223,7 +222,10 @@ pub(super) fn trace_target(
             .transpose()?;
         let impact = crate::trace::trace_impact_closure(graph, root, file)
             .ok_or_else(|| missing_file(file))
-            .and_then(|closure| trace_json(closure, opts.analysis_run_id))
+            .and_then(|mut closure| {
+                closure.apply_provenance(provenance);
+                trace_json(closure, opts.analysis_run_id)
+            })
             .map_err(|error| error.message);
         Ok::<_, ProgrammaticError>((
             Traces {
@@ -376,8 +378,7 @@ impl ExportTrace<'_> {
         let root = &self.config.root;
         if let Some(mut trace) = crate::trace::trace_export(self.graph, root, self.file, self.name)
         {
-            trace.apply_plugin_credits(provenance);
-            trace.apply_signature_backing(provenance);
+            trace.apply_provenance(provenance);
             if semantic {
                 let symbol = crate::trace::semantic_symbol_for_export(
                     self.graph, root, self.file, self.name,
@@ -390,6 +391,7 @@ impl ExportTrace<'_> {
         if let Some(mut trace) =
             crate::trace::trace_class_member(self.graph, root, self.file, self.name)
         {
+            trace.apply_provenance(provenance);
             if semantic {
                 let symbol = crate::trace::semantic_symbol_for_class_member(
                     self.graph, root, self.file, self.name,

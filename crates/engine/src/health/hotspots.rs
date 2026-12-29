@@ -145,9 +145,10 @@ where
 /// as unavailable data rather than a hard error so combined-mode `--format
 /// json` never emits a second JSON document alongside the combined report
 /// (#294); a non-fatal note goes to stderr unless `--quiet` is set.
-pub(super) fn fetch_churn_data(
+pub(super) fn fetch_churn_data<'a>(
     opts: &HealthOptions<'_>,
     config: &ResolvedConfig,
+    paths: impl Iterator<Item = &'a std::path::Path>,
 ) -> Option<ChurnFetchResult> {
     // `--churn-file` imports change history from a normalized JSON file and
     // bypasses git entirely, so projects on a non-git VCS (Yandex Arc,
@@ -227,11 +228,12 @@ pub(super) fn fetch_churn_data(
     };
 
     let t = std::time::Instant::now();
-    let Some((churn_result, cache_hit)) = crate::churn::analyze_churn_cached(
+    let Some((churn_result, cache_hit)) = crate::churn::analyze_health_churn(
         opts.root,
         &since,
         &config.cache_dir,
         opts.flags.contains(HealthExecutionFlags::NO_CACHE),
+        paths,
     ) else {
         record_unborn_head(opts, config);
         return None;

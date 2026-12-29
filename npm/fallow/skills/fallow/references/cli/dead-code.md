@@ -2,6 +2,11 @@
 
 Run `fallow dead-code` for unused files, exports, dependencies, types and members. Run [`fallow architecture`](architecture.md) for cycles, boundaries and rule packs. Use bare `fallow` to check both sets of rules, duplication and health.
 
+Before you remove code, check `reachability_caveats` on the trace.
+If fallow missed imports, check `unread_sources` and repeat the trace after you correct the errors.
+A trace lists up to 20 unread paths.
+A known use of an export or dependency does not prove that the trace lists every caller.
+
 ## Flags
 
 <!-- generated:flags:dead-code:start -->

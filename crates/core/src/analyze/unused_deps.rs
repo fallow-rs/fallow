@@ -3,7 +3,7 @@ use std::sync::OnceLock;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use fallow_config::{IgnoreDependencyMatcher, PackageJson, ResolvedConfig};
+use fallow_config::{IgnoreDependencyMatcher, MarkdownSources, PackageJson, ResolvedConfig};
 use fallow_io::canonical_cache::{canonicalize_dir, canonicalize_with_meta};
 
 use crate::results::{
@@ -136,10 +136,10 @@ struct WorkspaceOwnershipIndex {
 }
 
 impl WorkspaceOwnershipIndex {
-    fn new(graph: &ModuleGraph, workspace_roots: &[&Path]) -> Self {
+    fn new(graph: &ModuleGraph, roots: &[&Path], pages: &MarkdownSources) -> Self {
         use rayon::prelude::*;
 
-        let by_root: fallow_types::AncestorIndex<usize> = workspace_roots
+        let by_root: fallow_types::AncestorIndex<usize> = roots
             .iter()
             .enumerate()
             .map(|(index, root)| (*root, index))
@@ -147,9 +147,9 @@ impl WorkspaceOwnershipIndex {
         let workspace_by_file = graph
             .modules()
             .par_iter()
-            .map(|module| by_root.nearest(&module.path).copied())
+            .map(|m| by_root.nearest(pages.dependency_path(&m.path)).copied())
             .collect();
-        let ancestors_by_workspace = workspace_roots
+        let ancestors_by_workspace = roots
             .iter()
             .map(|root| {
                 root.parent()
@@ -580,8 +580,8 @@ impl<'a> RootImporters<'a> {
         workspaces: &'a [fallow_config::WorkspaceInfo],
     ) -> Self {
         let manifests = read_workspace_manifests(workspaces, config);
-        let ownership =
-            WorkspaceOwnershipIndex::new(graph, &dependency_owning_workspace_roots(&manifests));
+        let roots = dependency_owning_workspace_roots(&manifests);
+        let ownership = WorkspaceOwnershipIndex::new(graph, &roots, &config.markdown_sources);
         Self {
             graph,
             manifests,
@@ -1181,7 +1181,7 @@ fn collect_dependency_usage_indices<'a>(
         &closure_listed,
     );
     let workspace_roots = dependency_owning_workspace_roots(&manifests);
-    let ownership = WorkspaceOwnershipIndex::new(graph, &workspace_roots);
+    let ownership = WorkspaceOwnershipIndex::new(graph, &workspace_roots, &config.markdown_sources);
     let workspace_used_packages =
         collect_workspace_used_packages(graph, &workspace_roots, &ownership);
     let externalizing = collect_externalizing_workspaces(graph, &manifests, &ownership);
@@ -2012,12 +2012,10 @@ pub struct UnlistedDependencyInput<'a> {
 /// Find dependencies used in imports but not listed in package.json.
 pub fn find_unlisted_dependencies(input: UnlistedDependencyInput<'_>) -> Vec<UnlistedDependency> {
     let parts = build_unlisted_dependency_context_parts(&input);
-    let workspace_roots: Vec<&Path> = parts
-        .ws_dep_map
-        .iter()
-        .map(|ws| ws.root.as_path())
-        .collect();
-    let workspace_ownership = WorkspaceOwnershipIndex::new(input.graph, &workspace_roots);
+    let manifests = &parts.ws_dep_map;
+    let roots: Vec<_> = manifests.iter().map(|ws| ws.root.as_path()).collect();
+    let workspace_ownership =
+        WorkspaceOwnershipIndex::new(input.graph, &roots, &input.config.markdown_sources);
     let ctx = UnlistedDependencyContext {
         graph: input.graph,
         config: input.config,

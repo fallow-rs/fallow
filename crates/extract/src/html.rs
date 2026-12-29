@@ -939,6 +939,11 @@ fn html_module_info(
         complexity,
         ..ModuleInfo::empty(file_id)
     };
+    let mut packages = Vec::new();
+    crate::node_modules_path::add_asset_packages(&info.imports, &mut packages);
+    info.update_package_facts(|facts| {
+        facts.package_path_references = packages.into_boxed_slice();
+    });
     // The page gives one import per URL, so each page stylesheet URL counts
     // as one link. The links of the inline-script templates follow.
     let mut links: Vec<(String, AssetRefKind)> = runtime_stylesheet_urls
@@ -1005,6 +1010,20 @@ mod tests {
     #[test]
     fn local_relative_not_remote() {
         assert!(!is_remote_url("./src/entry.js"));
+    }
+
+    #[test]
+    fn node_modules_assets_credit_local_packages_only() {
+        let info = parse_html_to_module(
+            FileId(0),
+            r#"
+            <script src="./node_modules/site-js/main.js"></script>
+            <link rel="stylesheet" href="/node_modules/@site/styles/main.css">
+            <script src="https://cdn.test/node_modules/remote/main.js"></script>
+        "#,
+            0,
+        );
+        assert_eq!(info.package_path_references(), ["site-js", "@site/styles"]);
     }
 
     #[test]

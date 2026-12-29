@@ -50,6 +50,8 @@ pub fn trace_import_path(
             "import path"
         };
         return Ok(ImportPathTrace {
+            reachability_caveats: Vec::new(),
+            unread_sources: Vec::new(),
             schema_version: ImportPathTraceSchemaVersion::V1,
             reason: format!("no {kind} from {from_rel} to {to_rel}"),
             from: from_rel,
@@ -62,6 +64,8 @@ pub fn trace_import_path(
 
     if hops.is_empty() {
         return Ok(ImportPathTrace {
+            reachability_caveats: Vec::new(),
+            unread_sources: Vec::new(),
             schema_version: ImportPathTraceSchemaVersion::V1,
             reason: format!("{from_rel} is the same module as {to_rel}"),
             from: from_rel,
@@ -87,6 +91,8 @@ pub fn trace_import_path(
     };
 
     Ok(ImportPathTrace {
+        reachability_caveats: Vec::new(),
+        unread_sources: Vec::new(),
         schema_version: ImportPathTraceSchemaVersion::V1,
         from: from_rel,
         to: to_rel,

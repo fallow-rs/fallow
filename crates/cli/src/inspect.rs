@@ -273,12 +273,46 @@ fn print_human(bundle: &InspectOutput, quiet: bool) {
     if let Some(section) = bundle.evidence.targeted_tests.as_ref() {
         print_evidence_summary("targeted_tests", section);
     }
+    if let Some(line) = inspect_caveat_line(bundle) {
+        report::sink::textln!("{line}");
+    }
     if !bundle.warnings.is_empty() && !quiet {
         outln!();
         for warning in &bundle.warnings {
             crate::report::sink::textln!("  warning: {warning}");
         }
     }
+}
+
+fn inspect_caveat_line(bundle: &InspectOutput) -> Option<String> {
+    let evidence = &bundle.evidence;
+    let sections = [
+        Some(&evidence.trace_file),
+        evidence.trace_export.as_ref(),
+        Some(&evidence.impact_closure),
+        evidence.symbol_chain.as_ref(),
+    ];
+    let values = |key: &str| {
+        let mut unique = Vec::new();
+        for value in sections
+            .into_iter()
+            .flatten()
+            .filter_map(|section| section.data.as_ref()?[key].as_array())
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            if !unique.contains(&value) {
+                unique.push(value);
+            }
+        }
+        unique
+    };
+    let labels =
+        fallow_types::output_dead_code::caveat_labels_for_tokens(values("reachability_caveats"))?;
+    Some(report::format_trace_caveat(
+        &labels,
+        &values("unread_sources"),
+    ))
 }
 
 fn print_cloud_summary(cloud: &fallow_output::InspectCloudEvidence) {

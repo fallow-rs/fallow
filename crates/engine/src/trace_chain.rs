@@ -36,11 +36,15 @@ pub fn trace_symbol_chain_with_limit(
         .as_ref()
         .ok_or_else(|| EngineError::new("trace requires a retained module graph"))?;
     let modules = output.modules.as_deref().unwrap_or(&[]);
-    Ok(trace_chain_impl::trace_symbol_chain(
+    let mut trace = trace_chain_impl::trace_symbol_chain(
         graph.as_graph(),
         modules,
         session.root(),
         query,
         limit.unwrap_or(DEFAULT_CALLEE_LIMIT),
-    ))
+    );
+    if let Some(chain) = &mut trace {
+        chain.apply_provenance(&output.trace_provenance);
+    }
+    Ok(trace)
 }

@@ -576,42 +576,32 @@ Use full mode for:
 
 ## Debugging False Positives
 
-### Trace an export's usage chain
+### Trace an export, a file or a dependency
 
 ```bash
 fallow dead-code --format json --quiet --trace src/utils.ts:myFunction
-```
-
-Shows where `myFunction` is imported (or not imported) and why it's flagged.
-
-### Trace all edges for a file
-
-```bash
 fallow dead-code --format json --quiet --trace-file src/utils.ts
-```
-
-Shows all imports/exports for the file and their resolution status.
-
-### Trace a dependency
-
-```bash
 fallow dead-code --format json --quiet --trace-dependency lodash
 ```
 
-Shows all files that import lodash.
+Check the export reason, the file imports and exports, or the package importers.
+Before you remove code, check `reachability_caveats`.
+A trace with a caveat can miss a use.
+Check `unread_sources`, correct the errors and repeat the trace.
+For packages, check `unused_in` even if another workspace uses the package.
 
-### If the trace shows it IS used
+### If the code uses the export
 
-The export might be consumed through a pattern fallow can't resolve (fully dynamic import, reflection). Add a suppression:
+For a dynamic import or reflection that fallow cannot resolve, add a suppression.
 
 ```typescript
 // fallow-ignore-next-line unused-export
 export const dynamicallyUsed = createHandler();
 ```
 
-### If the trace shows it's NOT used
+### If the trace finds no use
 
-The trace found no static use. Check dynamic imports, reflection, and external callers before removal. If the export must remain, mark it as intentionally kept:
+Check dynamic imports, reflection and external callers before removal. Add a suppression if you must keep the export.
 
 ```typescript
 // fallow-ignore-next-line unused-export

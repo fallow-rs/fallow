@@ -219,6 +219,8 @@ pub(in crate::visitor) struct ConstSpecifierScopes {
     /// `nested_declaration_stack`.
     pub(in crate::visitor) esbuild_bindings:
         FxHashMap<String, Vec<super::ScopedApiBinding<super::EsbuildBindingKind>>>,
+    pub(in crate::visitor) express_bindings:
+        FxHashMap<String, Vec<super::ScopedApiBinding<super::visit_node_runtime::ExpressBinding>>>,
     /// Bindings of a `createResolver` result, stored per local name as a stack
     /// of scoped entries aligned with `nested_declaration_stack`.
     pub(in crate::visitor) kit_resolver_bindings:
@@ -260,6 +262,12 @@ impl ConstSpecifierScopes {
         }
         if !self.esbuild_bindings.is_empty() {
             self.esbuild_bindings.retain(|_, entries| {
+                entries.retain(|entry| entry.depth <= open_frames);
+                !entries.is_empty()
+            });
+        }
+        if !self.express_bindings.is_empty() {
+            self.express_bindings.retain(|_, entries| {
                 entries.retain(|entry| entry.depth <= open_frames);
                 !entries.is_empty()
             });

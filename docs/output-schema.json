@@ -24878,6 +24878,20 @@
           "type": "string",
           "description": "A human-readable summary of the trace outcome."
         },
+        "reachability_caveats": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ReachabilityCaveat"
+          },
+          "description": "Limits on this answer. A complete answer omits this field."
+        },
+        "unread_sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Up to 20 project-relative paths that the analysis did not read in full."
+        },
         "kind": {
           "type": "string",
           "const": "trace",
@@ -28653,6 +28667,20 @@
           ],
           "description": "Exact checker-backed references when type-aware tracing is enabled."
         },
+        "reachability_caveats": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ReachabilityCaveat"
+          },
+          "description": "Limits on a verdict of no use. A known use does not prove that the trace lists every reference."
+        },
+        "unread_sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Up to 20 project-relative paths that the analysis did not read in full."
+        },
         "kind": {
           "type": "string",
           "const": "trace",
@@ -28850,6 +28878,20 @@
           ],
           "description": "Exact checker-backed member references when type-aware tracing is enabled."
         },
+        "reachability_caveats": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ReachabilityCaveat"
+          },
+          "description": "Limits on this answer. A complete answer omits this field."
+        },
+        "unread_sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Up to 20 project-relative paths that the analysis did not read in full."
+        },
         "kind": {
           "type": "string",
           "const": "trace",
@@ -28964,6 +29006,20 @@
             "$ref": "#/definitions/TraceSource"
           },
           "description": "The configs that make this file an entry point through Module\nFederation `exposes`, one per config. Absent when no Federation config\nexposes the file (issue #2796)."
+        },
+        "reachability_caveats": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ReachabilityCaveat"
+          },
+          "description": "Limits on this answer. A complete answer omits this field."
+        },
+        "unread_sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Up to 20 project-relative paths that the analysis did not read in full."
         },
         "kind": {
           "type": "string",
@@ -29168,6 +29224,20 @@
           ],
           "description": "How the code uses each imported name of the dependency. Present on\n`fallow trace --dependency`, and on the MCP `trace` tool with `kind: \"dependency\"`\nwhen a usage parameter is set. Absent on\n`fallow dead-code --trace-dependency`. The object has its own\n`schema_version`."
         },
+        "reachability_caveats": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ReachabilityCaveat"
+          },
+          "description": "Limits on a verdict of no use, including a declaration in `unused_in`.\nA known use does not prove that the trace lists every importer."
+        },
+        "unread_sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Up to 20 project-relative paths that the analysis did not read in full."
+        },
         "kind": {
           "type": "string",
           "const": "trace",
@@ -29368,6 +29438,20 @@
             "$ref": "#/definitions/ImpactClosureGap"
           },
           "description": "Coordination gaps between the seed and consumers."
+        },
+        "reachability_caveats": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ReachabilityCaveat"
+          },
+          "description": "Limits on this answer. A complete answer omits this field."
+        },
+        "unread_sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Up to 20 project-relative paths that the analysis did not read in full."
         },
         "kind": {
           "type": "string",
@@ -32298,6 +32382,20 @@
         "reason": {
           "type": "string",
           "description": "Human-readable summary of the outcome."
+        },
+        "reachability_caveats": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ReachabilityCaveat"
+          },
+          "description": "Limits on this answer. A complete answer omits this field."
+        },
+        "unread_sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Up to 20 project-relative paths that the analysis did not read in full."
         },
         "kind": {
           "type": "string",

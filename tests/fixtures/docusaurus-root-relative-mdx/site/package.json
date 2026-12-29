@@ -1,6 +1,7 @@
 {
   "name": "site",
   "private": true,
+  "dependencies": {"page-badge":"*", "unused-badge":"*"},
   "devDependencies": {
     "@docusaurus/core": "^3.0.0"
   }
