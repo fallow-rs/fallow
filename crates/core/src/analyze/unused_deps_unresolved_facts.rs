@@ -5,7 +5,7 @@ use rustc_hash::FxHashSet;
 
 use fallow_config::ResolvedConfig;
 use fallow_types::discover::FileId;
-use fallow_types::extract::ImportedName;
+use fallow_types::extract::{ImportInfo, ImportedName};
 
 use super::super::gitignored_targets::GitignoredTargets;
 use super::super::predicates::is_builtin_module;
@@ -82,7 +82,7 @@ fn reads(edge: &ResolvedSourceEdge<'_>, module: &ResolvedModule) -> Vec<Unresolv
             ImportedName::Named(name) => UnresolvedRead::Name(name.to_owned()),
             ImportedName::Default => UnresolvedRead::Name("default".to_owned()),
             ImportedName::Namespace => {
-                return namespace_reads(module, import.info.local_name());
+                return namespace_reads(module, &import.info);
             }
             ImportedName::SideEffect => UnresolvedRead::SideEffect,
         },
@@ -101,8 +101,17 @@ fn reads(edge: &ResolvedSourceEdge<'_>, module: &ResolvedModule) -> Vec<Unresolv
 /// The members that `module` reads from the namespace binding `local`, or the
 /// full namespace when the object can go to code that this list does not show.
 /// The graph narrows the namespace imports with a target by the same facts.
-fn namespace_reads(module: &ResolvedModule, local: &str) -> Vec<UnresolvedRead> {
-    let escapes = local.is_empty()
+///
+/// Only `import * as ns` gets a list of members. The extractor finds the full
+/// use of a `require()` or `import()` binding only after its declaration, so a
+/// function above the declaration can pass the object on without a record.
+fn namespace_reads(module: &ResolvedModule, import: &ImportInfo) -> Vec<UnresolvedRead> {
+    let local = import.local_name();
+    // The span of a `* as ns` specifier ends before the source. The span of a
+    // call contains the source.
+    let is_call = import.span.end > import.source_span.start;
+    let escapes = is_call
+        || local.is_empty()
         || module.whole_object_uses.iter().any(|name| name == local)
         || module
             .exports
@@ -118,8 +127,7 @@ fn namespace_reads(module: &ResolvedModule, local: &str) -> Vec<UnresolvedRead> 
         .filter(|access| access.object == local)
         .map(|access| access.member.as_str())
         .collect();
-    // The default export of a CommonJS module can be the module object.
-    if escapes || members.is_empty() || members.contains(&"default") {
+    if escapes || members.is_empty() {
         return vec![UnresolvedRead::Namespace];
     }
     members

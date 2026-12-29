@@ -6,7 +6,9 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_graph::graph::{ModuleGraph, ModuleNode, ReferenceKind};
+use fallow_graph::graph::{
+    EffectiveExportResolution, ExportNamespace, ModuleGraph, ModuleNode, ReferenceKind,
+};
 use fallow_types::discover::FileId;
 use fallow_types::path_util::display_relative;
 use fallow_types::results::{AnalysisResults, UnresolvedImportFact, UnresolvedRead};
@@ -212,13 +214,18 @@ impl<'a> AliasReads<'a> {
                 .iter()
                 .map(|node| (node.file_id, node.path.as_path())),
         );
-        for (specifier, modules) in targets {
-            let found = &by_specifier[specifier];
-            for module in modules {
-                let entry = reads.by_module.entry(module).or_default();
-                entry.all = entry.all.or(found.all);
-                entry.star = entry.star.or(found.star);
-                for (&name, &fact) in &found.named {
+        for target in targets {
+            let found = &by_specifier[target.specifier];
+            if found.all.is_some() || found.star.is_some() {
+                for &module in target.modules() {
+                    let entry = reads.by_module.entry(module).or_default();
+                    entry.all = entry.all.or(found.all);
+                    entry.star = entry.star.or(found.star);
+                }
+            }
+            for (&name, &fact) in &found.named {
+                for &module in target.modules_with(graph, name) {
+                    let entry = reads.by_module.entry(module).or_default();
                     entry.named.entry(name).or_insert(fact);
                 }
             }
@@ -284,31 +291,64 @@ impl<'a> AliasReads<'a> {
     }
 }
 
-/// The modules that each alias specifier can name.
+/// The modules that one alias specifier can name.
 ///
 /// The alias config is not known, so the first segment has no meaning. A
 /// module that matches all other segments wins. Without such a module, the
 /// alias can map a directory to one with another name, and each module that
 /// matches the last segment counts.
+struct AliasTarget<'s> {
+    specifier: &'s str,
+    /// The path below the first segment, without a script extension.
+    parts: Vec<&'s str>,
+    /// The last segment as written, when it has a script extension.
+    file_name: Option<&'s str>,
+    /// The modules that match all segments.
+    full: Vec<FileId>,
+    /// The modules that match the last segment. They include `full`.
+    last: Vec<FileId>,
+}
+
+impl AliasTarget<'_> {
+    fn modules(&self) -> &[FileId] {
+        if self.full.is_empty() {
+            &self.last
+        } else {
+            &self.full
+        }
+    }
+
+    /// The modules that can give the export `name`. A module that matches the
+    /// full path but does not export the name is not the target.
+    fn modules_with(&self, graph: &ModuleGraph, name: &str) -> &[FileId] {
+        let has_name = |&module: &FileId| {
+            [ExportNamespace::Value, ExportNamespace::Type]
+                .into_iter()
+                .any(|namespace| {
+                    graph.resolve_export(module, name, namespace)
+                        != EffectiveExportResolution::Missing
+                })
+        };
+        if self.full.iter().any(has_name) {
+            &self.full
+        } else {
+            &self.last
+        }
+    }
+}
+
+/// Match each alias specifier with the paths of the modules.
 fn alias_targets<'s>(
     specifiers: impl Iterator<Item = &'s str>,
     modules: impl Iterator<Item = (FileId, &'s Path)>,
-) -> Vec<(&'s str, Vec<FileId>)> {
-    struct Target<'s> {
-        specifier: &'s str,
-        parts: Vec<&'s str>,
-        /// The last segment as written, when it has a script extension.
-        file_name: Option<&'s str>,
-        full: Vec<FileId>,
-        last: Vec<FileId>,
-    }
-    let mut targets: Vec<Target<'_>> = specifiers
+) -> Vec<AliasTarget<'s>> {
+    let mut targets: Vec<AliasTarget<'_>> = specifiers
         .map(|specifier| {
             let mut parts = alias_parts(specifier);
             let last = parts.pop().unwrap_or("index");
             let stem = strip_script_extension(last);
             parts.push(stem);
-            Target {
+            AliasTarget {
                 specifier,
                 parts,
                 file_name: (stem != last).then_some(last),
@@ -346,16 +386,6 @@ fn alias_targets<'s>(
         }
     }
     targets
-        .into_iter()
-        .map(|target| {
-            let modules = if target.full.is_empty() {
-                target.last
-            } else {
-                target.full
-            };
-            (target.specifier, modules)
-        })
-        .collect()
 }
 
 /// Add a module. One module can match a specifier under more than one name.
@@ -470,7 +500,7 @@ mod tests {
         ] {
             let modules = (0..).map(FileId).zip(paths.map(Path::new));
             let targets = alias_targets(std::iter::once(specifier), modules);
-            let found: Vec<u32> = targets[0].1.iter().map(|id| id.0).collect();
+            let found: Vec<u32> = targets[0].modules().iter().map(|id| id.0).collect();
             assert_eq!(found, expected, "{specifier}");
         }
     }
