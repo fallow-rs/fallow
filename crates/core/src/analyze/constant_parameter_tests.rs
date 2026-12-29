@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -1542,10 +1543,10 @@ fn return_keys_join_callers_and_count_method_reads() {
         ),
         (
             "src/other.ts",
-            r#"
+            r"
             import * as f from './factory';
             (await f.make(true)).read();
-        "#,
+        ",
         ),
     ]);
     assert_eq!(
@@ -1591,9 +1592,11 @@ fn one_unsupported_use_blocks_all_keys_even_with_a_known_read() {
         } else {
             format!("{{ {body} }}")
         };
-        code.push_str(&format!(
-            "const f{index} = () => ({{ a: 1, b: 2 }}); f{index}().a; {body}\n"
-        ));
+        writeln!(
+            code,
+            "const f{index} = () => ({{ a: 1, b: 2 }}); f{index}().a; {body}"
+        )
+        .unwrap();
     }
     assert_eq!(
         return_keys(&[("src/main.ts", "import './uses';"), ("src/uses.tsx", &code)]),
