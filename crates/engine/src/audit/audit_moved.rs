@@ -46,8 +46,9 @@ macro_rules! movable_rules {
         }
 
         impl super::audit_run::UnscopedKeys {
-            /// Remove findings outside the requested workspaces after refinement.
-            /// Keep their keys to distinguish a move from a copy.
+            /// Remove movable findings outside the requested workspaces before
+            /// refinement and baseline filtering. Keep their keys to distinguish
+            /// a move from a copy.
             #[must_use]
             pub fn take_outside_moves(
                 results: &mut fallow_types::results::AnalysisResults,

@@ -710,8 +710,8 @@ pub fn apply_scope(
     apply_scope_with_moves(results, scope, config, false);
 }
 
-/// During a workspace audit the move matcher needs movable findings from the other
-/// packages after refinement and baseline filtering.
+/// Narrow dead-code results to the scope, optionally keeping movable findings
+/// from other workspaces until move keys are collected.
 pub fn apply_scope_with_moves(
     results: &mut AnalysisResults,
     scope: &DeadCodeScope<'_>,

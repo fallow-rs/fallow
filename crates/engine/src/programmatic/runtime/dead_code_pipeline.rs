@@ -103,7 +103,7 @@ impl DeadCodePipeline<'_> {
         self.run_session(request, host, ResultFamily::All, None)
     }
 
-    pub(super) fn run_session<H: DeadCodeHost>(
+    pub(in crate::programmatic::runtime) fn run_session<H: DeadCodeHost>(
         self,
         request: SessionDeadCode<'_>,
         host: &mut H,
@@ -150,16 +150,20 @@ impl DeadCodePipeline<'_> {
         family.keep(results);
         let mut unscoped_keys = capture.map(|selection| {
             let keys = unscoped_keys(selection, results, &config.root);
+            let deferred_diff = move_scope.is_none();
             dead_code::apply_scope(
                 results,
                 &DeadCodeScope {
                     workspace_roots: None,
+                    diff: deferred_diff.then_some(self.scope.diff).flatten(),
+                    files: deferred_diff.then_some(self.scope.files).flatten(),
                     ..self.scope
                 },
                 config,
             );
             keys
         });
+        self.collect_outside_moves(results, config, move_scope, &mut unscoped_keys);
         if let Some(trace) = trace.as_mut() {
             trace.end_stage(results);
         }
@@ -196,12 +200,7 @@ impl DeadCodePipeline<'_> {
                         );
                     }
                 }
-                dead_code::apply_scope_with_moves(
-                    results,
-                    &self.scope,
-                    host.config(),
-                    move_scope.is_some(),
-                );
+                dead_code::apply_scope(results, &self.scope, host.config());
                 self.selection.retain_rules(results);
             }
             self.apply_rules(results, host.config());
@@ -212,13 +211,6 @@ impl DeadCodePipeline<'_> {
         }
         host.baseline(results)?;
         self.architecture.apply(results);
-        if let Some(scope) = move_scope {
-            let root = &host.config().root;
-            let moves = UnscopedKeys::take_outside_moves(results, root, scope);
-            unscoped_keys
-                .get_or_insert_with(|| UnscopedKeys::from_results(results, root))
-                .other_workspace_moves = moves;
-        }
         if let Some(trace) = trace.as_mut() {
             trace.end_stage(results);
         }
@@ -227,6 +219,35 @@ impl DeadCodePipeline<'_> {
             health_results,
             unscoped_keys,
         })
+    }
+
+    fn collect_outside_moves(
+        &self,
+        results: &mut AnalysisResults,
+        config: &ResolvedConfig,
+        move_scope: Option<&crate::workspace_scope::WorkspaceScope>,
+        unscoped_keys: &mut Option<UnscopedKeys>,
+    ) {
+        let Some(scope) = move_scope else {
+            return;
+        };
+        let root = &config.root;
+        let moves = UnscopedKeys::take_outside_moves(results, root, scope);
+        if self.scope.diff.is_some() || self.scope.files.is_some() {
+            dead_code::apply_scope(
+                results,
+                &DeadCodeScope {
+                    workspace_roots: None,
+                    changes: None,
+                    diff: self.scope.diff,
+                    files: self.scope.files,
+                },
+                config,
+            );
+        }
+        unscoped_keys
+            .get_or_insert_with(|| UnscopedKeys::from_results(results, root))
+            .other_workspace_moves = moves;
     }
 
     fn apply_initial_scope(
@@ -250,8 +271,19 @@ impl DeadCodePipeline<'_> {
                     keep_moves,
                 );
             }
+        } else if keep_moves {
+            dead_code::apply_scope_with_moves(
+                results,
+                &DeadCodeScope {
+                    diff: None,
+                    files: None,
+                    ..self.scope
+                },
+                config,
+                true,
+            );
         } else {
-            dead_code::apply_scope_with_moves(results, &self.scope, config, keep_moves);
+            dead_code::apply_scope(results, &self.scope, config);
         }
     }
 
