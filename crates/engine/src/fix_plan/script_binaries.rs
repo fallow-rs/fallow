@@ -14,14 +14,11 @@ use fallow_io::read_guard::{DEFAULT_MAX_READ_BYTES, read_to_string_bounded};
 /// Characters that end a word of a script: spaces, quotes, shell operators and
 /// the `=` of an assignment or a flag value.
 const WORD_BREAKS: &[char] = &[
-    '\'', '"', '`', ';', '&', '|', '(', ')', '<', '>', '=', '$', '{', '}', ',', '\\',
+    '\'', '"', '`', ';', '&', '|', '(', ')', '<', '>', '=', '$', '{', '}', ',',
 ];
 
 /// The byte order mark that some Windows editors put at the start of a file.
 const BYTE_ORDER_MARK: char = '\u{feff}';
-
-/// The binary directory that a script can name in front of a binary.
-const BIN_DIRECTORY: &str = "node_modules/.bin/";
 
 /// A package script and the binary that it names.
 pub(super) struct NamedBinary {
@@ -126,11 +123,30 @@ fn push_scripts(scripts: &mut Vec<Script>, path: &Path, manifest: &serde_json::V
 fn words(command: &str) -> impl Iterator<Item = &str> {
     command
         .split(|c: char| c.is_whitespace() || WORD_BREAKS.contains(&c))
+        .map(|word| word.trim_matches('\\'))
         .filter(|word| !word.is_empty())
-        .map(|word| {
-            word.rsplit_once(BIN_DIRECTORY)
-                .map_or(word, |(_, binary)| binary)
-        })
+        .map(binary_word)
+        .flat_map(|word| std::iter::once(word).chain(windows_binary_stem(word)))
+}
+
+/// Only a path in `node_modules/.bin` names a package binary by its file name.
+fn binary_word(word: &str) -> &str {
+    let mut parts = word.rsplit(['/', '\\']);
+    let name = parts.next().unwrap_or(word);
+    if parts.next() == Some(".bin") && parts.next() == Some("node_modules") {
+        name
+    } else {
+        word
+    }
+}
+
+/// A package can declare the full name or Windows can supply the suffix.
+fn windows_binary_stem(word: &str) -> Option<&str> {
+    let (stem, extension) = word.rsplit_once('.')?;
+    let windows_suffix = ["cmd", "exe", "bat", "ps1", "com"]
+        .iter()
+        .any(|suffix| extension.eq_ignore_ascii_case(suffix));
+    (!stem.is_empty() && windows_suffix).then_some(stem)
 }
 
 /// The names of the binaries that `package` can provide.
