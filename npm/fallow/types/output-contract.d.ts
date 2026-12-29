@@ -22135,6 +22135,11 @@ workspace_diagnostics?: WorkspaceDiagnostic[]
  */
 attack_surface?: (SecurityAttackSurfaceEntry[] | null)
 /**
+ * Fallow omitted these matches because they lack source evidence.
+ * Use `--candidates` to include them. Older reports omit this field.
+ */
+matches_without_source_evidence?: number
+/**
  * In-band blind spot: number of `"use client"` files whose transitive
  * import cone contains a dynamic `import()` the reachability BFS could not
  * follow. A leak hidden behind such an edge would not be reported, so a
@@ -22854,6 +22859,11 @@ by_category: {
 }
 by_reachability: SecurityReachabilityCounts
 by_runtime_state: SecurityRuntimeStateCounts
+/**
+ * Fallow omitted these matches because they lack source evidence.
+ * Use `--candidates` to include them. Older reports omit this field.
+ */
+matches_without_source_evidence?: number
 /**
  * Number of client files whose dynamic imports could not be followed.
  */

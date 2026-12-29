@@ -1736,10 +1736,17 @@ pub(crate) struct SecurityDetailsRow {
 pub(crate) struct SecurityMarkdownSummary {
     pub markdown: String,
     pub candidate_count: usize,
+    pub omitted_matches: usize,
     pub shown_findings: usize,
     pub total_findings: usize,
     pub gate_failed: bool,
     pub rows: Vec<SecurityDetailsRow>,
+}
+
+impl SecurityMarkdownSummary {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.candidate_count == 0 && self.total_findings == 0 && self.omitted_matches == 0
+    }
 }
 
 /// Render the built-in sanitized security report with the active
@@ -1778,10 +1785,18 @@ fn render_security_markdown_summary(
         .and_then(|gate| gate.get("verdict"))
         .and_then(Value::as_str)
         == Some("fail");
+    let omitted_matches = env
+        .get("matches_without_source_evidence")
+        .or_else(|| env.pointer("/summary/matches_without_source_evidence"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as usize;
     let mut out = String::from("## Fallow security report\n\n");
     if candidate_count == 0 {
         if github_alerts {
-            out.push_str("> [!NOTE]\n> **No security candidates matched**");
+            out.push_str("> [!NOTE]\n");
+        }
+        if omitted_matches > 0 {
+            out.push_str("> **No security candidates to list**");
         } else {
             out.push_str("> **No security candidates matched**");
         }
@@ -1794,6 +1809,13 @@ fn render_security_markdown_summary(
             "> **{} matched**",
             plural_n(candidate_count, "security candidate"),
         );
+    }
+    if let Some(notice) = fallow_output::security_omission_notice(omitted_matches, "`--candidates`")
+    {
+        let _ = write!(out, "\n\n{notice}");
+        if env.pointer("/_meta/scope/kind").and_then(Value::as_str) == Some("changed-files") {
+            out.push_str(" This count applies to the original scan.");
+        }
     }
     if let Some(gate) = gate {
         let _ = write!(
@@ -1841,6 +1863,7 @@ fn render_security_markdown_summary(
     SecurityMarkdownSummary {
         markdown: out,
         candidate_count,
+        omitted_matches,
         shown_findings,
         total_findings: rows.len(),
         gate_failed,

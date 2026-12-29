@@ -261,6 +261,18 @@ describe("SecurityTreeProvider", () => {
     expect(provider.getChildren(blindSpot as never)).toEqual([]);
   });
 
+  it("shows omitted matches even when the report lists no candidates", () => {
+    const provider = new SecurityTreeProvider();
+    provider.update({ ...result([]), matches_without_source_evidence: 3 });
+
+    const [notice] = provider.getChildren();
+    expect(notice?.label).toBe("Fallow omitted 3 matches");
+    expect(notice?.tooltip).toContain("fallow security --candidates");
+
+    provider.update({ ...result([]), matches_without_source_evidence: 0 });
+    expect(provider.getChildren()).toEqual([]);
+  });
+
   it("omits the blind-spot node when both counters are zero", () => {
     const provider = new SecurityTreeProvider();
     provider.update(result([]));

@@ -815,24 +815,23 @@ fn security_defaults_require_measured_precision_or_a_source_trace() {
 }"#,
     )
     .expect("source");
-    let scan = |extra: &[&str]| {
+    let scan = |extra: &[&str], omitted: usize| {
         let mut args = vec!["--format", "json", "--quiet"];
         args.extend_from_slice(extra);
         let output = run_fallow_in_root("security", root, &args);
         assert_eq!(output.code, 0, "{}", output.stdout);
-        let mut findings = parse_json(&output)["findings"]
-            .as_array()
-            .expect("findings")
-            .clone();
+        let report = parse_json(&output);
+        assert_eq!(report["matches_without_source_evidence"], omitted);
+        let mut findings = report["findings"].as_array().expect("findings").clone();
         findings.sort_by_key(|row| row["location"]["line"].as_u64());
         findings
     };
-    let all = scan(&["--candidates"]);
+    let all = scan(&["--candidates"], 0);
     assert_eq!(all.len(), 3);
     assert_eq!(all[0]["details"]["category"], "dangerous-html");
     assert_eq!(all[1]["details"]["source_backed"], true);
     assert_eq!(all[2]["details"]["category"], "postmessage-wildcard-origin");
-    assert_eq!(scan(&[]), all[1..]);
+    assert_eq!(scan(&[], 1), all[1..]);
 
     let config = root.join(".fallowrc.json");
     std::fs::write(
@@ -840,11 +839,145 @@ fn security_defaults_require_measured_precision_or_a_source_trace() {
         r#"{"rules":{"security-sinks":"off","dangerous-html":"warn"},"security":{"candidates":["dangerous-html"]}}"#,
     )
     .expect("include");
-    assert_eq!(scan(&[]), all[..2]);
-    assert_eq!(scan(&["--candidates"]), all[..2]);
+    assert_eq!(scan(&[], 0), all[..2]);
+    assert_eq!(scan(&["--candidates"], 0), all[..2]);
     std::fs::write(&config, r#"{"rules":{"dangerous-html":"off"}}"#).expect("exclude");
-    assert_eq!(scan(&[]), all[2..]);
-    assert_eq!(scan(&["--candidates"]), all[2..]);
+    assert_eq!(scan(&[], 0), all[2..]);
+    assert_eq!(scan(&["--candidates"], 0), all[2..]);
+}
+
+#[test]
+fn security_reports_omitted_matches_when_no_candidates_remain() {
+    let dir = tempfile::tempdir().expect("project");
+    let root = dir.path();
+    write_line_move_project(
+        root,
+        "export function render(html) { document.body.innerHTML = html; }",
+    );
+    let run = |args: &[&str]| {
+        let output = run_fallow_in_root("security", root, args);
+        assert_eq!(output.code, 0, "{}{}", output.stdout, output.stderr);
+        output
+    };
+    let summary = run(&["--summary", "--format", "json", "--quiet"]);
+    let counts = &parse_json(&summary)["summary"];
+    assert_eq!(counts["security_findings"], 0);
+    assert_eq!(counts["matches_without_source_evidence"], 1);
+
+    let saved = root.join("summary.json");
+    std::fs::write(&saved, summary.stdout).expect("save summary");
+    let replay = run_fallow_in_root(
+        "report",
+        root,
+        &[
+            "--from",
+            saved.to_str().expect("path"),
+            "--format",
+            "github-summary",
+            "--quiet",
+        ],
+    );
+    assert_eq!(replay.code, 0, "{}", replay.stderr);
+    let markdown = run(&["--format", "github-summary", "--quiet"]).stdout;
+    for text in [
+        replay.stdout,
+        markdown,
+        run(&["--quiet"]).stdout,
+        run(&["--summary", "--quiet"]).stdout,
+    ] {
+        assert!(text.contains("1 match without source evidence"), "{text}");
+        assert!(text.contains("--candidates"), "{text}");
+        assert!(!text.contains("No security candidates matched"), "{text}");
+    }
+
+    let sidecar = root.join("comment.json");
+    let comment = crate::common::run_fallow_raw_with_env(
+        &[
+            "security",
+            "--root",
+            root.to_str().expect("path"),
+            "--format",
+            "pr-comment-gitlab",
+            "--quiet",
+        ],
+        &[(
+            "FALLOW_PR_COMMENT_ENVELOPE_FILE",
+            sidecar.to_str().expect("path"),
+        )],
+    );
+    assert_eq!(comment.code, 0, "{}", comment.stderr);
+    assert!(
+        comment.stdout.contains("--candidates"),
+        "{}",
+        comment.stdout
+    );
+    let envelope: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(sidecar).expect("sidecar")).expect("JSON");
+    assert_eq!(envelope["is_clean"], false);
+    assert_eq!(envelope["check_summary"], "warn");
+    let all = run(&["--candidates", "--format", "json", "--quiet"]);
+    assert_eq!(
+        parse_json(&all)["findings"]
+            .as_array()
+            .expect("findings")
+            .len(),
+        1
+    );
+    assert!(
+        !run(&["--candidates", "--quiet"])
+            .stdout
+            .contains("without source evidence")
+    );
+}
+
+#[test]
+fn scoped_security_report_does_not_attribute_omissions_to_changed_files() {
+    let dir = tempfile::tempdir().expect("project");
+    let root = dir.path();
+    write_line_move_project(
+        root,
+        "export function render(html) { document.body.innerHTML = html; }",
+    );
+    let scan = run_fallow_in_root("security", root, &["--format", "json", "--quiet"]);
+    assert_eq!(scan.code, 0, "{}", scan.stderr);
+    let saved = root.join("scan.json");
+    let files = root.join("files.json");
+    std::fs::write(&saved, scan.stdout).expect("save scan");
+    std::fs::write(&files, "[]").expect("save scope");
+    let scoped = run_fallow_in_root(
+        "report",
+        root,
+        &[
+            "--from",
+            saved.to_str().expect("path"),
+            "--changed-files",
+            files.to_str().expect("path"),
+            "--format",
+            "json",
+        ],
+    );
+    assert_eq!(scoped.code, 0, "{}", scoped.stderr);
+    assert_eq!(parse_json(&scoped)["matches_without_source_evidence"], 1);
+    std::fs::write(&saved, scoped.stdout).expect("save report");
+    let replay = run_fallow_in_root(
+        "report",
+        root,
+        &[
+            "--from",
+            saved.to_str().expect("path"),
+            "--format",
+            "github-summary",
+        ],
+    );
+    assert_eq!(replay.code, 0, "{}", replay.stderr);
+    for expected in [
+        "1 match without source evidence",
+        "--candidates",
+        "original scan",
+    ] {
+        assert!(replay.stdout.contains(expected), "{}", replay.stdout);
+    }
+    assert!(!replay.stdout.contains("No security candidates matched"));
 }
 
 #[test]
