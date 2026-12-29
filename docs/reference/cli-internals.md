@@ -331,9 +331,10 @@ incomparable scopes. A valid empty diff passes.
     "legacy"` in JSON. It never fails the run.
   - The audit numbers repeated keys with `dead_code_occurrence_keys` (`:~1`,
     `:~2`, in collection order), so the base and the head compare by count
-    and the rename remap still sees the path as its own segment. An
-    unlisted-dependency finding is the package, not an import site, so a new
-    import site of a package that the base already reports stays inherited.
+    and the rename remap still sees the path as its own segment. Audit groups
+    unlisted dependencies and binaries by name. It also compares their
+    root-relative files and package script names so editing an existing
+    caller does not hide a new one.
     A change to
     the audit key form must bump `AUDIT_BASE_SNAPSHOT_CACHE_VERSION` in
     `crates/cli/src/audit_cache.rs`. The cache key comes from the inputs of
