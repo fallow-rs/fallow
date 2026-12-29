@@ -668,6 +668,7 @@ fn build_combined_duplication_options<'a>(
             QUIET: opts.flags.contains(CombinedFlags::QUIET),
             FAIL_ON_STALE_BASELINE: opts.flags.contains(CombinedFlags::FAIL_ON_STALE_BASELINE),
             FAIL_ON_FINDINGS: opts.flags.contains(CombinedFlags::FAIL_ON_FINDINGS),
+            FAIL_ON_PARSE_ERROR: opts.flags.contains(CombinedFlags::FAIL_ON_PARSE_ERROR),
             USE_SHARED_DIFF_INDEX: true,
             NO_PACKAGE_BASELINES: opts.flags.contains(CombinedFlags::NO_PACKAGE_BASELINES),
             EXPLAIN: opts.flags.contains(CombinedFlags::EXPLAIN),

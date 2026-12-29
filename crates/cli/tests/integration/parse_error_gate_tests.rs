@@ -98,7 +98,7 @@ fn assert_names_the_broken_file(entry: &Value) {
     );
 }
 
-const COMMANDS: [&str; 4] = ["dead-code", "architecture", "health", ""];
+const COMMANDS: [&str; 5] = ["dead-code", "architecture", "health", "duplication", ""];
 
 #[test]
 fn an_unarmed_run_keeps_its_exit_code_and_envelope() {
@@ -344,13 +344,217 @@ fn the_ci_comment_names_the_file_in_the_gate_summary() {
 
 /// The rejection names every command that runs the gate.
 #[test]
-fn the_duplication_rejection_names_every_gated_command() {
+fn a_rejection_names_every_gated_command() {
     let project = broken_project(WARN_UNUSED_FILES);
-    let (output, json) = run_json(&project, "duplication", &["--fail-on-parse-error"]);
+    let (output, json) = run_json(&project, "flags", &["--fail-on-parse-error"]);
     assert_eq!(output.code, 2, "stderr: {}", output.stderr);
     let message = json["message"].as_str().unwrap_or_default();
-    for command in ["dead-code", "architecture", "health", "audit", "bare run"] {
+    for command in [
+        "dead-code",
+        "architecture",
+        "duplication",
+        "health",
+        "audit",
+        "bare run",
+    ] {
         assert!(message.contains(command), "{command}: {message}");
+    }
+}
+
+const COPIED_FUNCTION: &str = "export function normalise(values: Array<string>, limit: number) {
+  const seen = new Set<string>();
+  const result: Array<string> = [];
+  for (const value of values) {
+    const trimmed = value.trim().toLowerCase();
+    if (trimmed === '' || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    result.push(trimmed);
+    if (result.length >= limit) break;
+  }
+  return result;
+}
+";
+
+/// A branch that adds a copy of a function of `main`, then `tail`, in
+/// `src/copy.ts` (issue #7876).
+fn cloned_branch(config: &str, tail: &str) -> TempDir {
+    let dir = TempDir::new().expect("temp project");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("src")).expect("src dir");
+    for (path, content) in [
+        (
+            "package.json",
+            r#"{"name":"clone-gate-fx","private":true,"type":"module","main":"src/index.ts"}"#,
+        ),
+        (".fallowrc.json", config),
+        ("src/helper.ts", COPIED_FUNCTION),
+        ("src/index.ts", "export { normalise } from './helper.ts';\n"),
+    ] {
+        std::fs::write(root.join(path), content).expect("fixture file");
+    }
+    git(root, &["init", "-q", "-b", "main"]);
+    commit_all(root, "base");
+    git(root, &["checkout", "-q", "-b", "change"]);
+    let copy = COPIED_FUNCTION.replace("normalise", "normaliseCopy");
+    std::fs::write(root.join("src/copy.ts"), format!("{copy}{tail}")).expect("copy");
+    std::fs::write(
+        root.join("src/index.ts"),
+        "export { normalise } from './helper.ts';\nexport { normaliseCopy } from './copy.ts';\n",
+    )
+    .expect("index");
+    commit_all(root, "change");
+    dir
+}
+
+const CLONE_IS_ERROR: &str =
+    r#"{"rules":{"code-duplication":"error","introduced-clone-group":"error"}}"#;
+const CLONE_IS_ERROR_ARMED: &str = r#"{"rules":{"code-duplication":"error","introduced-clone-group":"error"},"failOnParseError":true}"#;
+const SYNTAX_ERROR: &str = "\nexport const broken = {\n";
+
+/// Each run in which only the duplication analysis can see the broken file.
+const DUPLICATION_RUNS: [&[&str]; 3] = [
+    &["audit", "--base", "main", "--only-analyses", "duplication"],
+    &["duplication"],
+    &["", "--only-analyses", "duplication"],
+];
+
+#[test]
+fn a_parse_error_hides_a_clone_unless_the_gate_is_armed() {
+    let intact = cloned_branch(CLONE_IS_ERROR, "");
+    let broken = cloned_branch(CLONE_IS_ERROR, SYNTAX_ERROR);
+    let armed_by_config = cloned_branch(CLONE_IS_ERROR_ARMED, SYNTAX_ERROR);
+    let armed_and_intact = cloned_branch(r#"{"failOnParseError":true}"#, "");
+    for args in DUPLICATION_RUNS {
+        let run = |project: &TempDir, extra: &[&str]| {
+            run_json(project, args[0], &[&args[1..], extra].concat())
+        };
+        let (output, json) = run(&intact, &[]);
+        assert_eq!(output.code, 1, "{args:?} stderr: {}", output.stderr);
+        assert!(
+            json["gate_outcomes"].get("parse-error").is_none(),
+            "{args:?}: {}",
+            json["gate_outcomes"]
+        );
+
+        let (output, json) = run(&broken, &[]);
+        assert_eq!(output.code, 0, "{args:?} stderr: {}", output.stderr);
+        assert!(
+            json["gate_outcomes"].get("parse-error").is_none(),
+            "{args:?}: {}",
+            json["gate_outcomes"]
+        );
+        assert!(
+            json["workspace_diagnostics"]
+                .as_array()
+                .expect("diagnostics")
+                .iter()
+                .any(|entry| entry["kind"] == "source-parse-degraded"
+                    && entry["path"] == "src/copy.ts"),
+            "{args:?}: {}",
+            json["workspace_diagnostics"]
+        );
+
+        for (project, extra) in [
+            (&broken, &["--fail-on-parse-error"][..]),
+            (&armed_by_config, &[]),
+        ] {
+            let (output, json) = run(project, extra);
+            assert_eq!(output.code, 1, "{args:?} stderr: {}", output.stderr);
+            assert_eq!(
+                json["gate_outcomes"]["parse-error"],
+                serde_json::json!({
+                    "status": "fail",
+                    "enforced": true,
+                    "observed": 1.0,
+                    "files": [{ "path": "src/copy.ts", "error_count": 1, "panicked": true }],
+                }),
+                "{args:?}"
+            );
+            assert_eq!(
+                output
+                    .stderr
+                    .matches("Parse-error gate failed: fallow could not parse 1 file cleanly.")
+                    .count(),
+                1,
+                "{args:?} stderr: {}",
+                output.stderr
+            );
+        }
+
+        let (output, json) = run(&armed_and_intact, &["--no-findings-gate"]);
+        assert_eq!(output.code, 0, "{args:?} stderr: {}", output.stderr);
+        assert_eq!(
+            json["gate_outcomes"]["parse-error"]["status"], "pass",
+            "{args:?}: {}",
+            json["gate_outcomes"]
+        );
+    }
+}
+
+/// Duplication can walk files that the other analyses leave out. The gate of
+/// the whole run counts them too.
+#[test]
+fn a_file_that_only_duplication_reads_counts_for_the_whole_run() {
+    let project = broken_project(WARN_UNUSED_FILES);
+    let root = project.path();
+    std::fs::write(root.join("src/Broken.tsx"), "export const Broken = 1;\n").expect("fixed");
+    git(root, &["init", "-q", "-b", "main"]);
+    commit_all(root, "base");
+    git(root, &["checkout", "-q", "-b", "change"]);
+    std::fs::write(root.join("vite.config.ts"), "const = 1;\n").expect("broken config");
+    commit_all(root, "change");
+    for args in [&["audit", "--base", "main"][..], &[""]] {
+        let extra = [
+            &args[1..],
+            &[
+                "--production-dead-code",
+                "--production-health",
+                "--fail-on-parse-error",
+            ],
+        ]
+        .concat();
+        let (output, json) = run_json(&project, args[0], &extra);
+        assert_eq!(output.code, 1, "{args:?} stderr: {}", output.stderr);
+        assert_eq!(
+            json["gate_outcomes"]["parse-error"]["files"][0]["path"], "vite.config.ts",
+            "{args:?}: {}",
+            json["gate_outcomes"]
+        );
+    }
+}
+
+#[test]
+fn a_failed_gate_replaces_the_clean_duplication_status_line() {
+    let project = broken_project(WARN_UNUSED_FILES);
+    // The bare run states the parse error in its dead-code section.
+    for command in [&["duplication"][..], &[]] {
+        for extra in [&[][..], &["--summary"], &["--group-by", "directory"]] {
+            let args = [
+                command,
+                &[
+                    "--root",
+                    root_arg(&project),
+                    "--no-cache",
+                    "--fail-on-parse-error",
+                ],
+                extra,
+            ]
+            .concat();
+            let output = run_fallow_raw(&args);
+            assert_eq!(output.code, 1, "{args:?} stderr: {}", output.stderr);
+            assert!(
+                output
+                    .stderr
+                    .contains("0 clone groups, parse-error gate failed: 1 file did not parse"),
+                "{args:?} stderr: {}",
+                output.stderr
+            );
+            assert!(
+                !output.stderr.contains("No code duplication found"),
+                "{args:?} stderr: {}",
+                output.stderr
+            );
+        }
     }
 }
 
@@ -409,16 +613,8 @@ fn commands_without_the_gate_reject_the_flag() {
     let project = broken_project(WARN_UNUSED_FILES);
     let root = root_arg(&project);
     for args in [
-        vec!["duplication", "--root", root, "--fail-on-parse-error"],
         vec!["fix", "--dry-run", "--root", root, "--fail-on-parse-error"],
         vec!["flags", "--root", root, "--fail-on-parse-error"],
-        vec![
-            "--root",
-            root,
-            "--only-analyses",
-            "duplication",
-            "--fail-on-parse-error",
-        ],
     ] {
         let output = run_fallow_raw(&args);
         assert_eq!(output.code, 2, "{args:?} stderr: {}", output.stderr);

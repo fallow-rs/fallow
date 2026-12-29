@@ -1240,6 +1240,7 @@ fn dispatch_duplication_run(
             QUIET: quiet,
             FAIL_ON_STALE_BASELINE: cli.fail_on_stale_baseline,
             FAIL_ON_FINDINGS: dispatch.fail_on_findings,
+            FAIL_ON_PARSE_ERROR: cli.fail_on_parse_error,
             USE_SHARED_DIFF_INDEX: true,
             NO_PACKAGE_BASELINES: cli.no_package_baselines,
             EXPLAIN: cli.explain,

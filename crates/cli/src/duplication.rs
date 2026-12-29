@@ -9,8 +9,8 @@ use fallow_types::duplication::{DefaultIgnoreSkips, DuplicationReport};
 use self::baseline_file::apply_duplication_baseline;
 use crate::baseline_gate::refuse_save_before_analysis;
 use crate::check::resolve_workspace_scope;
+use crate::error::emit_input_error;
 use crate::report::{self, ReportContextFlags};
-use crate::{error::emit_input_error, exit_codes::INVALID_INPUT};
 use fallow_engine::baseline::BaselineKind;
 use fallow_engine::{duplication::apply_top, workspace_scope::WorkspaceScope};
 
@@ -233,34 +233,6 @@ fn filter_duplication_report(
     Ok(())
 }
 
-/// Message for the one flag pair `duplication` cannot serve at once.
-///
-/// The refusal and the reason for it are separate strings so the terminal shows
-/// the actionable half on one line. As a single sentence this soft-wrapped to
-/// four lines and buried "run one or the other" at the end of the fourth.
-const TOP_WITH_GROUP_BY_MESSAGE: &str = "--top and --group-by cannot be combined on duplication";
-
-/// The `hint:` half of [`TOP_WITH_GROUP_BY_MESSAGE`].
-const TOP_WITH_GROUP_BY_HINT: &str = "run one flag or the other; per-bucket stats cover every \
-     clone group in the bucket, so a global top-N would leave them describing groups the listing \
-     no longer holds";
-
-/// Refuse `--top` together with `--group-by` instead of dropping one of them.
-///
-/// A grouped bucket describes every finding it contains. A display cap within
-/// a bucket would need separate counts for shown and omitted findings.
-fn validate_duplication_flag_combination(opts: &DuplicationOptions<'_>) -> Result<(), ExitCode> {
-    if opts.top.is_some() && opts.group_by.is_some() {
-        return Err(crate::error::emit_error_with_hint(
-            TOP_WITH_GROUP_BY_MESSAGE,
-            TOP_WITH_GROUP_BY_HINT,
-            INVALID_INPUT,
-            opts.output,
-        ));
-    }
-    Ok(())
-}
-
 /// The change-scope request of one `duplication` run.
 fn change_scope_request<'a>(
     opts: &DuplicationOptions<'_>,
@@ -294,11 +266,10 @@ fn execute_duplication_inner(
 ) -> Result<DuplicationResult, ExitCode> {
     let start = Instant::now();
 
-    validate_duplication_flag_combination(opts)?;
+    analysis::validate_flag_combination(opts)?;
 
-    let mut config = opts.run.config().clone();
-    let duplication_config = build_duplication_config(opts, &config.duplication);
-    config.duplication = duplication_config.clone();
+    let config = analysis::run_config(opts);
+    let duplication_config = config.duplication.clone();
 
     let (changed_files_from_since, opened_session) =
         analysis::resolve_changed_since_and_session(opts, &config, pre_discovered.is_some());
@@ -411,6 +382,9 @@ pub struct DuplicationRenderOptions<'a> {
     pub result: &'a DuplicationResult,
     /// Flags for this request.
     pub(crate) flags: DuplicationRenderFlags,
+    /// Files that failed the armed `parse-error` gate of the run that owns
+    /// this section. The dead-code section can hold their diagnostics.
+    pub(crate) run_failed_parse_files: usize,
     pub json_style: crate::json_style::JsonStyle,
 }
 
@@ -426,6 +400,7 @@ fn print_scoped_duplication_result(
     print_duplication_result_with_grouping(DuplicationResultGroupingInput {
         result: options.result,
         flags: options.flags,
+        run_failed_parse_files: options.run_failed_parse_files,
         opt_out_scope,
         group_by: None,
         json_style: options.json_style,
@@ -470,6 +445,7 @@ pub fn run_duplication(opts: &DuplicationOptions<'_>) -> ExitCode {
             SUMMARY_HEADING: true,
             SHOW_EXPLAIN_TIP: true,
         }),
+        run_failed_parse_files: 0,
         opt_out_scope: DuplicationOptOutScope::Subcommand,
         group_by: resolver,
         json_style: opts.json_style,
@@ -535,6 +511,7 @@ fn print_duplication_performance(result: &DuplicationResult, output: OutputForma
 struct DuplicationResultGroupingInput<'a> {
     result: &'a DuplicationResult,
     flags: DuplicationRenderFlags,
+    run_failed_parse_files: usize,
     /// Select hints that apply to the active command.
     opt_out_scope: DuplicationOptOutScope,
     group_by: Option<report::OwnershipResolver>,
@@ -548,12 +525,16 @@ fn print_duplication_result_with_grouping(input: DuplicationResultGroupingInput<
         result.baseline_staleness.as_ref(),
         flags.contains(DuplicationResultFlags::FAIL_ON_STALE_BASELINE),
     );
+    // `audit` and the bare run apply the gate over all their sections.
+    let owns_exit_code = matches!(input.opt_out_scope, DuplicationOptOutScope::Subcommand);
+    let (parse_error, failed_parse_files) = analysis::parse_error_gate(result, owns_exit_code);
     let gate_outcomes =
         crate::gates::duplication_gate_outcomes(&crate::gates::DuplicationGateInputs {
             clones: result.clones,
             baseline_staleness: baseline_staleness.as_ref(),
             fail_on_stale_baseline: flags.contains(DuplicationResultFlags::FAIL_ON_STALE_BASELINE),
             marker_errors: result.report.marker_errors(),
+            parse_error,
         });
     let mut ctx = report::ReportContext {
         package_baselines: &result.package_baselines,
@@ -570,7 +551,7 @@ fn print_duplication_result_with_grouping(input: DuplicationResultGroupingInput<
         baseline_staleness,
         finding_id_query: None,
         gate_outcomes,
-        failed_parse_files: 0,
+        failed_parse_files: failed_parse_files.max(input.run_failed_parse_files),
         json_style: input.json_style,
         architecture_layout: report::ArchitectureLayout::Embedded,
     };
@@ -586,36 +567,12 @@ fn print_duplication_result_with_grouping(input: DuplicationResultGroupingInput<
         return report_code;
     }
 
-    let threshold = ctx
-        .gate_outcomes
-        .as_ref()
-        .and_then(|gates| gates.get(&fallow_output::GateName::DuplicationThreshold))
-        .filter(|gate| gate.status == fallow_output::GateStatus::Fail)
-        .and_then(|gate| gate.threshold);
-    if let Some(limit) = threshold {
-        errln!(
-            "Duplication ({:.1}%) exceeds threshold ({limit:.1}%)",
-            result.report.stats.duplication_percentage
-        );
-    }
-
-    // Evaluated even when the threshold gate already failed. The duplication
-    // percentage is printed in the report, a stale baseline is not, so
-    // returning on the threshold first would exit 1 without a word about the
-    // baseline the user explicitly gated on.
-    crate::baseline_gate::gate_failed(
-        result.baseline_staleness.as_ref(),
-        result
-            .flags
-            .contains(DuplicationResultFlags::FAIL_ON_STALE_BASELINE),
-        fallow_engine::baseline::BaselineKind::Duplication,
-        &result.config.root,
-    );
+    analysis::print_failed_gates(result, ctx.gate_outcomes.as_ref());
 
     let code = fallow_engine::programmatic::gates::exit_code(ctx.gate_outcomes.as_ref());
     // Only the standalone command owns its exit code. `audit` owns its own,
     // and the bare run prints one line for all its sections.
-    if matches!(input.opt_out_scope, DuplicationOptOutScope::Subcommand) {
+    if owns_exit_code {
         crate::gates::print_exit_reason(&crate::gates::ExitReason {
             gates: ctx.gate_outcomes.as_ref(),
             code,
@@ -889,6 +846,9 @@ fn print_ignore_imports_note(
 
 #[cfg(test)]
 mod tests {
+    use super::analysis::{
+        TOP_WITH_GROUP_BY_HINT, TOP_WITH_GROUP_BY_MESSAGE, validate_flag_combination,
+    };
     use super::*;
     use crate::baseline::{DuplicationBaselineData, filter_new_clone_groups, recompute_stats};
     use crate::report::ci::diff_filter::DiffIndex;
@@ -1000,8 +960,8 @@ mod tests {
         opts.top = Some(1);
         opts.group_by = Some(crate::GroupBy::Directory);
 
-        let code = validate_duplication_flag_combination(&opts)
-            .expect_err("--top with --group-by must be refused");
+        let code =
+            validate_flag_combination(&opts).expect_err("--top with --group-by must be refused");
 
         assert_eq!(code, crate::exit_codes::exit_invalid_input());
         assert!(
@@ -1025,14 +985,14 @@ mod tests {
         let root = Path::new("/project");
         let mut top_only = default_opts_for_config(root, DuplicationMode::Exact);
         top_only.top = Some(1);
-        assert!(validate_duplication_flag_combination(&top_only).is_ok());
+        assert!(validate_flag_combination(&top_only).is_ok());
 
         let mut grouped_only = default_opts_for_config(root, DuplicationMode::Exact);
         grouped_only.group_by = Some(crate::GroupBy::Directory);
-        assert!(validate_duplication_flag_combination(&grouped_only).is_ok());
+        assert!(validate_flag_combination(&grouped_only).is_ok());
 
         let neither = default_opts_for_config(root, DuplicationMode::Exact);
-        assert!(validate_duplication_flag_combination(&neither).is_ok());
+        assert!(validate_flag_combination(&neither).is_ok());
     }
 
     #[test]

@@ -26,10 +26,26 @@ pub(super) const DOCS_DUPLICATION: &str = "https://fallow.tools/docs/explanation
 /// annotates.
 pub const MAX_CLONE_GROUPS: usize = 10;
 
+/// The final status line of a report without a clone group. A failed
+/// `parse-error` gate fails the run, so the line then names the gate.
+fn no_clones_line(subject: &str, elapsed: Duration, failed_parse_files: usize) -> String {
+    if failed_parse_files > 0 {
+        return super::failed_parse_line("clone groups", elapsed, failed_parse_files);
+    }
+    format!(
+        "\u{2713} No {subject} found ({:.2}s)",
+        elapsed.as_secs_f64()
+    )
+    .green()
+    .bold()
+    .to_string()
+}
+
 pub(in crate::report) fn print_duplication_human(
     report: &DuplicationReport,
     root: &Path,
     elapsed: Duration,
+    failed_parse_files: usize,
     options: HumanFlags,
 ) {
     let flags = options;
@@ -69,12 +85,7 @@ pub(in crate::report) fn print_duplication_human(
         if !quiet {
             errln!(
                 "{}",
-                format!(
-                    "\u{2713} No code duplication found ({:.2}s)",
-                    elapsed.as_secs_f64()
-                )
-                .green()
-                .bold()
+                no_clones_line("code duplication", elapsed, failed_parse_files)
             );
         }
         return;
@@ -565,17 +576,13 @@ pub(in crate::report) fn print_duplication_summary(
     quiet: bool,
     heading: bool,
     run_fails: bool,
+    failed_parse_files: usize,
 ) {
     if report.clone_groups_total() == 0 {
         if !quiet {
             errln!(
                 "{}",
-                format!(
-                    "\u{2713} No duplication found ({:.2}s)",
-                    elapsed.as_secs_f64()
-                )
-                .green()
-                .bold()
+                no_clones_line("duplication", elapsed, failed_parse_files)
             );
         }
         return;
@@ -675,14 +682,16 @@ pub(in crate::report) fn print_grouped_duplication_human(
     grouping: &DuplicationGrouping<EngineCloneMetadata>,
     root: &Path,
     elapsed: Duration,
-    quiet: bool,
-    run_fails: bool,
+    failed_parse_files: usize,
+    options: HumanFlags,
 ) {
+    let quiet = options.contains(HumanFlags::QUIET);
+    let run_fails = options.contains(HumanFlags::RUN_FAILS);
     if !quiet {
         errln!();
     }
 
-    if print_empty_grouped_duplication(grouping, elapsed, quiet) {
+    if print_empty_grouped_duplication(grouping, elapsed, quiet, failed_parse_files) {
         return;
     }
 
@@ -697,6 +706,7 @@ fn print_empty_grouped_duplication(
     grouping: &DuplicationGrouping<EngineCloneMetadata>,
     elapsed: Duration,
     quiet: bool,
+    failed_parse_files: usize,
 ) -> bool {
     if !grouping.groups.is_empty() {
         return false;
@@ -704,12 +714,7 @@ fn print_empty_grouped_duplication(
     if !quiet {
         errln!(
             "{}",
-            format!(
-                "\u{2713} No code duplication found ({:.2}s)",
-                elapsed.as_secs_f64()
-            )
-            .green()
-            .bold()
+            no_clones_line("code duplication", elapsed, failed_parse_files)
         );
     }
     true

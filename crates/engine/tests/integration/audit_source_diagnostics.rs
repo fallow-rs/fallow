@@ -7,8 +7,9 @@
 )]
 
 use fallow_engine::programmatic::{
-    AnalysisOptions, AuditOptions, CombinedOptions, run_combined,
-    serialize_audit_programmatic_json, serialize_combined_programmatic_json,
+    AnalysisOptions, AuditOptions, CombinedFlags, CombinedOptions, DuplicationOptions,
+    run_combined, run_duplication, serialize_audit_programmatic_json,
+    serialize_combined_programmatic_json, serialize_duplication_programmatic_json,
 };
 
 use crate::common::{commit, git, run_audit, write};
@@ -207,5 +208,65 @@ fn a_run_without_dead_code_states_the_unmatched_ignore_globs() {
         .and_then(serialize_audit_programmatic_json)
         .expect("audit runs");
         assert_eq!(paths_and_kinds(&report), expected, "{selection}");
+    }
+}
+
+/// `failOnParseError` applies to a typed run in which only the duplication
+/// analysis reads the broken file (issue #7876).
+#[test]
+fn the_parse_error_gate_counts_a_file_that_only_duplication_reads() {
+    for (config, armed) in [("{}", false), (r#"{"failOnParseError":true}"#, true)] {
+        let project = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(project.path()).expect("canonical root");
+        git(&root, &["init", "-q"]);
+        write(
+            &root,
+            "package.json",
+            r#"{"name":"gate","main":"index.ts"}"#,
+        );
+        write(&root, ".fallowrc.json", config);
+        write(&root, "index.ts", "export const entry = 1;\n");
+        commit(&root, "base");
+        write(&root, "broken.ts", "const = ;");
+        commit(&root, "head");
+        let analysis = || AnalysisOptions {
+            root: Some(root.clone()),
+            no_cache: true,
+            ..AnalysisOptions::default()
+        };
+        let reports = [
+            run_duplication(&DuplicationOptions {
+                analysis: analysis(),
+                ..DuplicationOptions::default()
+            })
+            .and_then(serialize_duplication_programmatic_json),
+            run_combined(&CombinedOptions {
+                analysis: analysis(),
+                flags: CombinedFlags::ALL_DOMAINS
+                    .without(CombinedFlags::DEAD_CODE)
+                    .without(CombinedFlags::HEALTH),
+                ..CombinedOptions::default()
+            })
+            .and_then(serialize_combined_programmatic_json),
+            run_audit(&AuditOptions {
+                analysis: analysis(),
+                base: Some("HEAD~1".to_owned()),
+                dead_code: Some(false),
+                health: Some(false),
+                ..AuditOptions::default()
+            })
+            .and_then(serialize_audit_programmatic_json),
+        ];
+        for report in reports {
+            let report = report.expect("the analysis runs");
+            assert_eq!(report["exit_code"], u8::from(armed), "{report}");
+            let gate = &report["gate_outcomes"]["parse-error"];
+            if armed {
+                assert_eq!(gate["status"], "fail", "{report}");
+                assert_eq!(gate["files"][0]["path"], "broken.ts", "{report}");
+            } else {
+                assert!(gate.is_null(), "{report}");
+            }
+        }
     }
 }

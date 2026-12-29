@@ -175,8 +175,9 @@ pub(crate) struct ReportContext<'a> {
     /// `None` when the run evaluated none, which keeps the key off the wire.
     pub(crate) gate_outcomes: Option<fallow_output::GateOutcomes>,
     /// The number of files an armed `parse-error` gate failed on, 0 when the
-    /// gate is off or passed. The human dead-code status line reads it, so a
-    /// run with no finding does not say it is clean while the gate fails it.
+    /// gate is off or passed. The human status lines of dead code and
+    /// duplication read it, so a run with no finding does not say it is clean
+    /// while the gate fails it.
     pub(crate) failed_parse_files: usize,
     /// Presentation style for report JSON. Non-JSON renderers ignore it.
     pub(crate) json_style: crate::json_style::JsonStyle,
@@ -847,6 +848,7 @@ pub(crate) fn print_duplication_report(
                     ctx.flags.contains(ReportContextFlags::QUIET),
                     ctx.flags.contains(ReportContextFlags::SUMMARY_HEADING),
                     duplication_run_fails(ctx),
+                    ctx.failed_parse_files,
                 );
                 if let Some(resolver) = &ctx.group_by {
                     let grouping = duplication_grouping::build_duplication_grouping(
@@ -868,6 +870,7 @@ pub(crate) fn print_duplication_report(
                     report,
                     ctx.root,
                     ctx.elapsed,
+                    ctx.failed_parse_files,
                     fallow_types::flag_set!(HumanFlags {
                         QUIET: ctx.flags.contains(ReportContextFlags::QUIET),
                         SHOW_EXPLAIN_TIP: ctx.flags.contains(ReportContextFlags::SHOW_EXPLAIN_TIP),
@@ -1001,8 +1004,11 @@ fn print_grouped_duplication_report(
                 grouping,
                 ctx.root,
                 ctx.elapsed,
-                ctx.flags.contains(ReportContextFlags::QUIET),
-                duplication_run_fails(ctx),
+                ctx.failed_parse_files,
+                fallow_types::flag_set!(HumanFlags {
+                    QUIET: ctx.flags.contains(ReportContextFlags::QUIET),
+                    RUN_FAILS: duplication_run_fails(ctx),
+                }),
             );
             ExitCode::SUCCESS
         }

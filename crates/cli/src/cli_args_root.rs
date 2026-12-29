@@ -555,9 +555,9 @@ pub struct GlobalArgs {
     /// or `source-nesting-too-deep` entry in `workspace_diagnostics[]` fails
     /// the run and is listed in `gate_outcomes["parse-error"]`. Off by default
     /// because valid syntax newer than the parser can trigger parse errors.
-    /// Applies to `dead-code`, `architecture`, `health`, `audit`, and bare
-    /// `fallow`, in every output format. Also configurable via
-    /// `failOnParseError` in the config file.
+    /// Applies to `dead-code`, `architecture`, `duplication`, `health`,
+    /// `audit`, and bare `fallow`, in every output format. Also configurable
+    /// via `failOnParseError` in the config file.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Gates")]
     pub fail_on_parse_error: bool,
 

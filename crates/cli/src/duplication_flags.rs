@@ -59,6 +59,9 @@ fallow_types::flag_set! {
         /// `--fail-on-findings` or `--ci`: fail the run when a clone group remains
         /// after the baseline and suppression filters.
         FAIL_ON_FINDINGS,
+        /// `--fail-on-parse-error`: fail the run when a file does not parse
+        /// cleanly. The `failOnParseError` config key arms the same gate.
+        FAIL_ON_PARSE_ERROR,
         USE_SHARED_DIFF_INDEX,
         /// `--no-package-baselines`: ignore `workspaces.changedSince` for this run.
         NO_PACKAGE_BASELINES,

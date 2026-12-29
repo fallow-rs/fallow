@@ -287,7 +287,7 @@ fn the_remaining_command_checks_come_from_the_table() {
     assert_eq!(
         rejection(&["fix", "--fail-on-parse-error"]).as_deref(),
         Some(
-            "--fail-on-parse-error is not valid with `fallow fix`. Use it with dead-code, architecture, health, audit or the bare run."
+            "--fail-on-parse-error is not valid with `fallow fix`. Use it with dead-code, architecture, duplication, health, audit or the bare run."
         )
     );
     assert_eq!(
@@ -1412,7 +1412,14 @@ fn only_the_commands_that_read_a_gate_option_accept_it() {
     for (option, readers) in [
         (
             "--fail-on-parse-error",
-            &[BARE_RUN, "dead-code", "architecture", "health", "audit"][..],
+            &[
+                BARE_RUN,
+                "dead-code",
+                "architecture",
+                "duplication",
+                "health",
+                "audit",
+            ][..],
         ),
         (
             "--fail-on-stale-baseline",
