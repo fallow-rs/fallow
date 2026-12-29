@@ -347,6 +347,16 @@ fn a_shared_object_keeps_the_calls_of_a_list() {
          module.exports = [client({ config: base }), read(base)];",
         "const { assign } = Object; module.exports = [assign(base, { entry: './b' }), read(base)];",
         "const ops = { set(o) { o.entry = './b'; } }; module.exports = [ops.set(base), read(base)];",
+        "const tools = { mergeConfig(o) { o.entry = './b'; return {}; } };
+         const client = (o) => tools.mergeConfig(o); module.exports = [client(base), read(base)];",
+        "class Plugin { constructor(o) { o.entry = './b'; } }
+         module.exports = [{ plugins: [new Plugin(base)] }, read(base)];",
+        "const ops = { set(o) { o.entry = './b'; } }; const other = (o = base) => ({ entry: o.entry });
+         module.exports = [ops.set(base), other()];",
+        "const ops = { set(o) { o.entry = './b'; return []; } };
+         const c = []; c.push(...ops.set(base), read(base)); module.exports = c;",
+        "const copy = (base);
+         const c = Object.assign(copy, { entry: './b' }); module.exports = [c, read(base)];",
         "const defaults = { base }; const client = Object.assign(base, { entry: './b' });
          module.exports = [client, read(defaults.base)];",
     ] {
@@ -366,6 +376,10 @@ fn an_argument_from_another_resolver_keeps_the_call() {
     };
     assert_eq!(
         value("const tool = { resolve: (key) => process.env[key] };"),
+        [Some("./a".to_string())]
+    );
+    assert_eq!(
+        value("let tool = require('path'); if (dev) tool = other;"),
         [Some("./a".to_string())]
     );
     assert_ne!(
@@ -410,6 +424,7 @@ fn a_changed_object_global_gives_no_merged_config() {
         "globalThis.Object.assign = other;",
         "globalThis.Object['assign'] = other;",
         "globalThis.Object = { assign: other };",
+        "const O = Object; O[key] = other;",
     ] {
         assert_eq!(entries(&format!("{change} {config}")), [None], "{change}");
     }

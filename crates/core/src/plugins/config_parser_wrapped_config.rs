@@ -45,6 +45,10 @@ pub(super) fn find_variable_init_object<'a>(
     name: &str,
     budget: WrapperBudget,
 ) -> Option<&'a ObjectExpression<'a>> {
+    // Each search reads the program, so none starts without a hop.
+    if budget.hops.get() == 0 {
+        return None;
+    }
     let Some(init) = find_variable_init(program, name) else {
         return find_function_declaration(program, name).and_then(extract_object_from_function);
     };

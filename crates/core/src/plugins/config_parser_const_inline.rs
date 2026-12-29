@@ -158,7 +158,7 @@ impl<'a, 'v> Inliner<'a, 'v> {
         let count = *self.node_counts.entry(key).or_insert_with(|| {
             let mut counter = NodeCounter::default();
             counter.visit_expression(value);
-            counter.count
+            counter.size()
         });
         self.charge(count)
     }
@@ -170,7 +170,7 @@ impl<'a, 'v> Inliner<'a, 'v> {
         let count = *self.node_counts.entry(key).or_insert_with(|| {
             let mut counter = NodeCounter::default();
             counter.visit_object_expression(object);
-            counter.count
+            counter.size()
         });
         self.charge(count)
     }
@@ -472,7 +472,7 @@ const TEXT_BYTES_PER_NODE: usize = 16;
 pub(super) fn node_count(value: &Expression<'_>) -> usize {
     let mut counter = NodeCounter::default();
     counter.visit_expression(value);
-    counter.count + counter.text_bytes / TEXT_BYTES_PER_NODE
+    counter.size()
 }
 
 /// Counts the AST nodes of a value, and the bytes of its names and literals.
@@ -480,6 +480,12 @@ pub(super) fn node_count(value: &Expression<'_>) -> usize {
 struct NodeCounter {
     count: usize,
     text_bytes: usize,
+}
+
+impl NodeCounter {
+    const fn size(&self) -> usize {
+        self.count + self.text_bytes / TEXT_BYTES_PER_NODE
+    }
 }
 
 impl<'a> Visit<'a> for NodeCounter {

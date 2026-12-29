@@ -1362,11 +1362,13 @@ like a call to a function of another file. Examples:
 - the function hides an argument, as in `[options.entry].flat()`;
 - an argument for a parameter with a default can be `undefined`, as in
   `process.env.ENTRY`. A call gives a value only when it is a helper of the
-  `path` module or `require.resolve`;
-- another value names the target of `Object.assign(base, ..)`;
-- one part of a list passes an object to a function that the file does not
-  show, and another part reads that object, as in
-  `[helpers.change(base), make(base)]`;
+  `path` module or `require.resolve`, and the file does not change that name;
+- another value names the target of `Object.assign(base, ..)`, or the target is
+  not an object literal or a module;
+- one part of a list passes an object to a call that can change it, and another
+  part reads that object, as in `[helpers.change(base), make(base)]`. A function
+  of the file only reads its arguments when its code has no write to an object
+  and no call to another unknown function;
 - a later statement, or another part of the exported value, changes a name that
   the call or the function reads;
 - a write changes the name of the function, or a parameter has the name of

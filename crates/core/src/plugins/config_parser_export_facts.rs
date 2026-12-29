@@ -19,9 +19,12 @@ pub(super) struct Declarations {
     /// The number of statements such as `name.key = value` for each name. They
     /// change the object, but nothing else can read the object through them.
     pub(super) own_changes: FxHashMap<String, usize>,
-    /// The names from the `path` module.
-    pub(super) path_names: FxHashSet<String>,
-    /// The names from the modules with functions that keep their arguments.
+    /// The names of the imports.
+    pub(super) imports: FxHashSet<String>,
+    /// The names that always hold the `path` module.
+    path_names: FxHashSet<String>,
+    /// The names that always hold a module with functions that keep their
+    /// arguments, or a function of such a module.
     pub(super) reading_names: FxHashSet<String>,
     /// The `name.push(...)` and `name.unshift(...)` statements of each name.
     pub(super) additions: FxHashMap<String, Vec<usize>>,
@@ -36,7 +39,11 @@ impl Declarations {
                 Statement::ImportDeclaration(import) => {
                     let mut names = BoundNames::default();
                     names.visit_import_declaration(import);
-                    found.add_module(&import.source, names);
+                    found.imports.extend(names.0.iter().cloned());
+                    let is_whole = import.specifiers.iter().flatten().all(|specifier| {
+                        !matches!(specifier, ImportDeclarationSpecifier::ImportSpecifier(_))
+                    });
+                    found.add_module(&import.source, names, is_whole);
                     continue;
                 }
                 Statement::FunctionDeclaration(function) => {
@@ -66,7 +73,8 @@ impl Declarations {
                 if let Some(module) = declarator.init.as_ref().and_then(required_module) {
                     let mut names = BoundNames::default();
                     names.visit_binding_pattern(&declarator.id);
-                    found.add_module(module, names);
+                    let is_whole = matches!(&declarator.id, BindingPattern::BindingIdentifier(_));
+                    found.add_module(module, names, is_whole);
                 }
                 if let BindingPattern::BindingIdentifier(id) = &declarator.id {
                     let name = id.name.to_string();
@@ -74,19 +82,48 @@ impl Declarations {
                 }
             }
         }
+        found.keep_unchanged_modules(program);
         found
     }
 
-    /// Record the names that the file takes from `module`.
-    fn add_module(&mut self, module: &StringLiteral<'_>, names: BoundNames) {
+    /// Record the names that the file takes from `module`. `is_whole` is true
+    /// when each name holds the module itself.
+    fn add_module(&mut self, module: &StringLiteral<'_>, names: BoundNames, is_whole: bool) {
         match module.value.as_str() {
             Some("path" | "node:path") => {
-                self.path_names.extend(names.0.iter().cloned());
+                if is_whole {
+                    self.path_names.extend(names.0.iter().cloned());
+                }
                 self.reading_names.extend(names.0);
             }
             Some("webpack-merge") => self.reading_names.extend(names.0),
             _ => {}
         }
+    }
+
+    /// Forget the modules in names that the file changes, and the modules that
+    /// another `require` gives.
+    fn keep_unchanged_modules(&mut self, program: &Program<'_>) {
+        if self.path_names.is_empty() && self.reading_names.is_empty() {
+            return;
+        }
+        let mut changes = ChangedNames::default();
+        changes.visit_program(program);
+        let has_node_require = self.has_node_require(program);
+        let imports = std::mem::take(&mut self.imports);
+        let is_kept = |name: &String| {
+            !changes.names.contains(name) && (has_node_require || imports.contains(name))
+        };
+        self.path_names.retain(is_kept);
+        self.reading_names.retain(is_kept);
+        self.imports = imports;
+    }
+
+    /// Whether a top-level statement declares `name`.
+    pub(super) fn is_declared(&self, name: &str) -> bool {
+        self.functions.contains(name)
+            || self.variables.contains_key(name)
+            || self.imports.contains(name)
     }
 
     /// Whether `name` is a top-level function.
@@ -195,7 +232,7 @@ fn changed_object(statement: &Statement<'_>) -> Option<String> {
 }
 
 /// The module of a `require('module')` call.
-fn required_module<'e, 'a>(value: &'e Expression<'a>) -> Option<&'e StringLiteral<'a>> {
+pub(super) fn required_module<'e, 'a>(value: &'e Expression<'a>) -> Option<&'e StringLiteral<'a>> {
     let Expression::CallExpression(call) = value.get_inner_expression() else {
         return None;
     };
@@ -220,13 +257,31 @@ pub(super) fn last_changes(program: &Program<'_>) -> FxHashMap<String, usize> {
     last
 }
 
-/// Whether the program declares its own `Object`, or writes to the global one.
+/// Finds a second name for the global `Object`, as in `const O = Object`.
+#[derive(Default)]
+struct ObjectAlias(bool);
+
+impl<'a> Visit<'a> for ObjectAlias {
+    fn visit_variable_declarator(&mut self, declarator: &VariableDeclarator<'a>) {
+        self.0 |= matches!(&declarator.id, BindingPattern::BindingIdentifier(_))
+            && matches!(declarator.init.as_ref().map(Expression::get_inner_expression),
+                Some(Expression::Identifier(id)) if id.name == "Object");
+        walk::walk_variable_declarator(self, declarator);
+    }
+}
+
+/// Whether the program declares its own `Object`, or can write to the global one.
 pub(super) fn changes_object(program: &Program<'_>) -> bool {
     let mut names = BoundNames::default();
     names.visit_program(program);
     let mut changes = ChangedNames::default();
     changes.visit_program(program);
-    names.0.contains("Object") || changes.names.contains("Object") || changes.writes_assign
+    let mut alias = ObjectAlias::default();
+    alias.visit_program(program);
+    alias.0
+        || names.0.contains("Object")
+        || changes.names.contains("Object")
+        || changes.writes_assign
 }
 
 /// The list in a `name.push(...)` or `name.unshift(...)` statement.

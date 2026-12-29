@@ -36,7 +36,7 @@ use arguments::{ArgumentBinder, KeyReader, has_known_keys, keep_last_keys, prope
 use effects::Effects;
 use facts::{
     BoundNames, ChangedNames, Declarations, ReferencedNames, adding_call, changed_names_from,
-    changes_object, is_exports_target, last_changes, referenced_names,
+    changes_object, is_exports_target, last_changes, referenced_names, required_module,
 };
 
 /// The maximum number of names that lead from the export to its value, as in
@@ -479,7 +479,8 @@ impl<'a> ExportRewriter<'_, 'a> {
     /// Whether nothing else names the target of an `Object.assign` call. The new
     /// form of the call does not change the target, and an earlier function or
     /// object can read the target later. A statement such as `target.key = value`
-    /// is no such reader.
+    /// is no such reader. The target must be an object literal or a module, because
+    /// another value can be a second name for an object of the file.
     fn can_change_target(&self, value: &Expression<'a>) -> bool {
         let Expression::CallExpression(call) = value else {
             return false;
@@ -490,12 +491,17 @@ impl<'a> ExportRewriter<'_, 'a> {
         let Expression::Identifier(id) = target.get_inner_expression() else {
             return true;
         };
-        let is_alias = self
-            .variable_init(&id.name)
-            .is_some_and(|init| init.is_identifier_reference() || init.is_member_expression());
         let name = id.name.as_str();
+        let is_new = match self
+            .variable_init(name)
+            .map(Expression::get_inner_expression)
+        {
+            Some(Expression::ObjectExpression(_)) => true,
+            Some(init) => required_module(init).is_some(),
+            None => self.declarations.imports.contains(name),
+        };
         let changes = self.declarations.own_changes.get(name).copied();
-        !is_alias && self.references.get(name) == Some(&(1 + changes.unwrap_or(0)))
+        is_new && self.references.get(name) == Some(&(1 + changes.unwrap_or(0)))
     }
 
     fn is_local_function(&self, callee: &Expression<'a>) -> bool {
@@ -694,7 +700,10 @@ impl<'a> ExportRewriter<'_, 'a> {
             references.visit_arguments(&arguments);
             let values: Vec<_> = arguments
                 .iter()
-                .filter_map(Argument::as_expression)
+                .filter_map(|argument| match argument {
+                    Argument::SpreadElement(spread) => Some(&spread.argument),
+                    argument => argument.as_expression(),
+                })
                 .collect();
             let has_side_effect = self.has_effect_on_variables(&changes, &references, &values);
             self.stable_names = None;
