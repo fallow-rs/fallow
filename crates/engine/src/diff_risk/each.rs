@@ -1,0 +1,391 @@
+//! A literal table registers one test per row. Its inline callback runs once
+//! for each of those tests, even though the assertions appear only once.
+//!
+//! When any changed test file in a diff has a parameterized or loop-registered
+//! test with an unknown row count, all changed test files fall back to
+//! declaration-based counts so refactors and cross-file moves do not report a
+//! false drop.
+
+use oxc_ast::ast::{
+    Argument, CallExpression, DoWhileStatement, Expression, ForInStatement, ForOfStatement,
+    ForStatement, TaggedTemplateExpression, WhileStatement,
+};
+use oxc_ast_visit::{Visit, walk};
+use oxc_span::{GetSpan, SourceType, Span};
+
+use super::{assertion_count, is_suite, is_test_case, test_case_count};
+
+/// Comparable test-case and assertion counts for the base and head of one file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::diff_risk) struct FileTestCounts {
+    pub base_cases: usize,
+    pub head_cases: usize,
+    pub base_asserts: usize,
+    pub head_asserts: usize,
+    pub base_ordinary_asserts: usize,
+    pub head_ordinary_asserts: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ScannedCounts {
+    cases: usize,
+    assertions: usize,
+    ordinary_cases: usize,
+    ordinary_assertions: usize,
+    unknown_rows: bool,
+    unknown_assertions: bool,
+}
+
+pub(in crate::diff_risk) fn diff_file_test_counts(
+    files: &[(&str, &str, &str)],
+) -> Vec<FileTestCounts> {
+    let any_table_syntax = files
+        .iter()
+        .any(|(_, base, head)| has_table_syntax(base) || has_table_syntax(head));
+    if !any_table_syntax {
+        return files
+            .iter()
+            .map(|(_, base, head)| {
+                let base_cases = test_case_count(base);
+                let head_cases = test_case_count(head);
+                let base_asserts = assertion_count(base);
+                let head_asserts = assertion_count(head);
+                FileTestCounts {
+                    base_cases,
+                    head_cases,
+                    base_asserts,
+                    head_asserts,
+                    base_ordinary_asserts: base_asserts,
+                    head_ordinary_asserts: head_asserts,
+                }
+            })
+            .collect();
+    }
+
+    let scanned: Vec<(ScannedCounts, ScannedCounts)> = files
+        .iter()
+        .map(|(path, base, head)| (scan_test_counts(path, base), scan_test_counts(path, head)))
+        .collect();
+    let fallback_cases = scanned
+        .iter()
+        .any(|(base, head)| base.unknown_rows || head.unknown_rows);
+    let fallback_asserts = fallback_cases
+        || scanned
+            .iter()
+            .any(|(base, head)| base.unknown_assertions || head.unknown_assertions);
+
+    scanned
+        .into_iter()
+        .map(|(base, head)| FileTestCounts {
+            base_cases: if fallback_cases {
+                base.ordinary_cases
+            } else {
+                base.cases
+            },
+            head_cases: if fallback_cases {
+                head.ordinary_cases
+            } else {
+                head.cases
+            },
+            base_asserts: if fallback_asserts {
+                base.ordinary_assertions
+            } else {
+                base.assertions
+            },
+            head_asserts: if fallback_asserts {
+                head.ordinary_assertions
+            } else {
+                head.assertions
+            },
+            base_ordinary_asserts: base.ordinary_assertions,
+            head_ordinary_asserts: head.ordinary_assertions,
+        })
+        .collect()
+}
+
+fn has_table_syntax(source: &str) -> bool {
+    // Avoid parsing diffs that only contain unrelated methods such as .forEach.
+    source.contains(".each")
+        || source
+            .split(".for")
+            .skip(1)
+            .any(|tail| tail.trim_start().starts_with(['(', '<', '/', '`']))
+}
+
+fn scan_test_counts(path: &str, source: &str) -> ScannedCounts {
+    let ordinary_cases = test_case_count(source);
+    let ordinary_assertions = assertion_count(source);
+    let ordinary = ScannedCounts {
+        cases: ordinary_cases,
+        assertions: ordinary_assertions,
+        ordinary_cases,
+        ordinary_assertions,
+        unknown_rows: false,
+        unknown_assertions: false,
+    };
+    if source.is_empty() {
+        return ordinary;
+    }
+    let kind = SourceType::from_path(path).unwrap_or_default();
+    fallow_extract::parse_bounded_or_default(source, kind, |parsed| {
+        if parsed.fatal_error || parsed.diagnostics.has_errors() {
+            return None;
+        }
+        let mut counter = Counter {
+            source,
+            cases: ordinary_cases,
+            assertions: ordinary_assertions,
+            unknown_rows: false,
+            unknown_assertions: false,
+            loop_depth: 0,
+            handled_table_span: None,
+        };
+        counter.visit_program(&parsed.program);
+        Some(ScannedCounts {
+            cases: counter.cases,
+            assertions: counter.assertions,
+            ordinary_cases,
+            ordinary_assertions,
+            unknown_rows: counter.unknown_rows,
+            unknown_assertions: counter.unknown_assertions,
+        })
+    })
+    .unwrap_or(ScannedCounts {
+        unknown_rows: true,
+        unknown_assertions: true,
+        ..ordinary
+    })
+}
+
+struct Counter<'s> {
+    source: &'s str,
+    cases: usize,
+    assertions: usize,
+    unknown_rows: bool,
+    unknown_assertions: bool,
+    loop_depth: usize,
+    handled_table_span: Option<Span>,
+}
+
+impl<'a> Visit<'a> for Counter<'_> {
+    fn visit_for_statement(&mut self, stmt: &ForStatement<'a>) {
+        self.loop_depth += 1;
+        walk::walk_for_statement(self, stmt);
+        self.loop_depth -= 1;
+    }
+
+    fn visit_for_in_statement(&mut self, stmt: &ForInStatement<'a>) {
+        self.loop_depth += 1;
+        walk::walk_for_in_statement(self, stmt);
+        self.loop_depth -= 1;
+    }
+
+    fn visit_for_of_statement(&mut self, stmt: &ForOfStatement<'a>) {
+        self.loop_depth += 1;
+        walk::walk_for_of_statement(self, stmt);
+        self.loop_depth -= 1;
+    }
+
+    fn visit_while_statement(&mut self, stmt: &WhileStatement<'a>) {
+        self.loop_depth += 1;
+        walk::walk_while_statement(self, stmt);
+        self.loop_depth -= 1;
+    }
+
+    fn visit_do_while_statement(&mut self, stmt: &DoWhileStatement<'a>) {
+        self.loop_depth += 1;
+        walk::walk_do_while_statement(self, stmt);
+        self.loop_depth -= 1;
+    }
+
+    fn visit_tagged_template_expression(&mut self, tagged: &TaggedTemplateExpression<'a>) {
+        if is_test_table_callee(&tagged.tag) || is_suite_table_callee(&tagged.tag) {
+            self.unknown_rows = true;
+        }
+        walk::walk_tagged_template_expression(self, tagged);
+    }
+
+    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        let mut prev_handled = None;
+        let mut pushed_handled = false;
+        let mut entered_iteration = false;
+
+        match call.callee.get_inner_expression() {
+            Expression::CallExpression(table) if is_test_table_callee(&table.callee) => {
+                prev_handled = self.handled_table_span.replace(table.span);
+                pushed_handled = true;
+                if let Some(rows) = literal_array_rows(table) {
+                    // Replace just the registration counted by the line scanner. A
+                    // generic or line-broken callee may have contributed no call.
+                    let registration = table.span.source_text(self.source);
+                    self.cases = self.cases.saturating_sub(test_case_count(registration)) + rows;
+                    // Options can precede the callback and a timeout can follow it.
+                    if let Some(callback) = call
+                        .arguments
+                        .iter()
+                        .skip(1)
+                        .find(|arg| is_inline_function(arg))
+                    {
+                        let checks = assertion_count(callback.span().source_text(self.source));
+                        self.assertions = self.assertions.saturating_sub(checks) + rows * checks;
+                    } else if call.arguments.len() > 1 {
+                        self.unknown_assertions = true;
+                    }
+                } else {
+                    self.unknown_rows = true;
+                }
+            }
+            Expression::CallExpression(table) if is_suite_table_callee(&table.callee) => {
+                self.unknown_rows = true;
+            }
+            Expression::StaticMemberExpression(member)
+                if matches!(member.property.name.as_str(), "forEach" | "map" | "flatMap") =>
+            {
+                entered_iteration = true;
+            }
+            _ => {}
+        }
+
+        if self.handled_table_span != Some(call.span)
+            && (is_test_table_callee(&call.callee) || is_suite_table_callee(&call.callee))
+        {
+            self.unknown_rows = true;
+        }
+
+        if self.loop_depth > 0 && is_test_case_callee(&call.callee) {
+            self.unknown_rows = true;
+        }
+
+        if entered_iteration {
+            self.visit_expression(&call.callee);
+            self.loop_depth += 1;
+            self.visit_arguments(&call.arguments);
+            self.loop_depth -= 1;
+        } else {
+            walk::walk_call_expression(self, call);
+        }
+
+        if pushed_handled {
+            self.handled_table_span = prev_handled;
+        }
+    }
+}
+
+fn callee_chain<'a>(mut callee: &'a Expression<'a>) -> Option<Vec<&'a str>> {
+    let mut chain = Vec::new();
+    loop {
+        match callee.get_inner_expression() {
+            Expression::StaticMemberExpression(member) => {
+                chain.push(member.property.name.as_str());
+                callee = &member.object;
+            }
+            Expression::CallExpression(call) if !chain.is_empty() => {
+                callee = &call.callee;
+            }
+            Expression::Identifier(root) => {
+                chain.push(root.name.as_str());
+                break;
+            }
+            _ => return None,
+        }
+    }
+    chain.reverse();
+    Some(chain)
+}
+
+fn is_test_table_callee(callee: &Expression<'_>) -> bool {
+    callee_chain(callee).is_some_and(|chain| {
+        matches!(chain.last().copied(), Some("each" | "for")) && is_test_case(&chain)
+    })
+}
+
+fn is_suite_table_callee(callee: &Expression<'_>) -> bool {
+    callee_chain(callee).is_some_and(|chain| {
+        matches!(chain.last().copied(), Some("each" | "for")) && is_suite(&chain)
+    })
+}
+
+fn is_test_case_callee(callee: &Expression<'_>) -> bool {
+    callee_chain(callee).is_some_and(|chain| is_test_case(&chain))
+}
+
+fn literal_array_rows(table: &CallExpression<'_>) -> Option<usize> {
+    let [arg] = table.arguments.as_slice() else {
+        return None;
+    };
+    let Expression::ArrayExpression(array) = arg.as_expression()?.get_inner_expression() else {
+        return None;
+    };
+    if array
+        .elements
+        .iter()
+        .any(|row| row.is_spread() || row.is_elision())
+    {
+        return None;
+    }
+    Some(array.elements.len())
+}
+
+fn is_inline_function(arg: &Argument<'_>) -> bool {
+    arg.as_expression().is_some_and(|expr| {
+        matches!(
+            expr.get_inner_expression(),
+            Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scan_test_counts;
+
+    fn test_counts(path: &str, source: &str) -> (usize, usize) {
+        let scanned = scan_test_counts(path, source);
+        (scanned.cases, scanned.assertions)
+    }
+
+    #[test]
+    fn literal_each_rows_count_cases_and_inline_assertions() {
+        let counts = |source| test_counts("double.test.ts", source);
+        let ordinary = "it('one', () => expect(double(1)).toBe(2));\nit('two', () => expect(double(2)).toBe(4));";
+        let two =
+            "it.each([\n [1, 2],\n [2, 4],\n])('double %i', (x, y) => expect(double(x)).toBe(y));";
+        let three = "test.concurrent.each([[1, 2], [2, 4], [3, 6]])('double %i', (x, y) => expect(double(x)).toBe(y), 5000);";
+        assert_eq!(counts(two), counts(ordinary));
+        assert_eq!(counts(three), (3, 3));
+        assert_eq!(
+            counts("it.each([])('case', () => expect(1).toBe(1))"),
+            (0, 0)
+        );
+    }
+
+    #[test]
+    fn vitest_for_counts_rows_and_inline_assertions() {
+        let counts = |source| test_counts("flags.test.ts", source);
+        let two = "test.for([true, false])('flag %s', flag => expect(flag).toBeDefined())";
+        let one = "test.for([true])('flag %s', flag => expect(flag).toBeDefined())";
+        assert_eq!(counts(two), (2, 2));
+        assert_eq!(counts(one), (1, 1));
+        assert_eq!(
+            counts("it.for([[1, 2], [2, 4]] as const)('pair', ([x, y]) => expect(x * 2).toBe(y))"),
+            (2, 2)
+        );
+        assert_eq!(
+            counts("test.for /* flags */ ([true, false])('flag', check)"),
+            (2, 0)
+        );
+        assert_eq!(counts("it.for(rows)('dynamic', check)"), (1, 0));
+        assert_eq!(counts("items.for([1, 2])('other', check)"), (0, 0));
+    }
+
+    #[test]
+    fn only_known_rows_in_test_registrations_expand() {
+        let source = r"
+            it.each(rows)('dynamic', check);
+            it.each([1, ...rest])('spread', check);
+            collection.each([1, 2])('other', check);
+            test.each([{x: 'a,b'}, {x: 'c'}] as const)('object', check);
+        ";
+        assert_eq!(test_counts("rows.test.ts", source), (4, 0));
+    }
+}

@@ -35,7 +35,9 @@ use crate::MemberKind;
 /// 4080: record returned object keys and static reads of call results.
 /// 4081: refine Vue component-contract template shadowing, built-in tags,
 /// native `<component is>` selectors, and `defineProps` template credit.
-pub const CACHE_VERSION: u32 = 4081;
+/// 4082: an `import()` with a run-time query on a static path, such as
+/// `` `./x.js?t=${Date.now()}` ``, records that path.
+pub const CACHE_VERSION: u32 = 4082;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
