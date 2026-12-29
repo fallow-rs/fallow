@@ -161,6 +161,12 @@ struct ModuleReads<'a> {
 }
 
 impl<'a> ModuleReads<'a> {
+    /// Add the reads of the full namespace.
+    fn add_full(&mut self, other: &Self) {
+        self.all = self.all.or(other.all);
+        self.star = self.star.or(other.star);
+    }
+
     fn of(&self, name: &str) -> Option<&'a UnresolvedImportFact> {
         let star = self.star.filter(|_| name != "default");
         self.named.get(name).copied().or(self.all).or(star)
@@ -216,18 +222,18 @@ impl<'a> AliasReads<'a> {
         );
         for target in targets {
             let found = &by_specifier[target.specifier];
-            if found.all.is_some() || found.star.is_some() {
-                let names: Vec<&str> = found.named.keys().copied().collect();
-                for module in target.modules_with(graph, &names) {
-                    let entry = reads.by_module.entry(module).or_default();
-                    entry.all = entry.all.or(found.all);
-                    entry.star = entry.star.or(found.star);
-                }
+            for &module in target.modules() {
+                reads.by_module.entry(module).or_default().add_full(found);
             }
             for (&name, &fact) in &found.named {
-                for module in target.modules_with(graph, &[name]) {
+                for module in target.modules_with(graph, name) {
                     let entry = reads.by_module.entry(module).or_default();
                     entry.named.entry(name).or_insert(fact);
+                    // A namespace object can come from this module too. The
+                    // read of `default` is often optional, so it proves less.
+                    if name != "default" {
+                        entry.add_full(found);
+                    }
                 }
             }
         }
@@ -295,9 +301,10 @@ impl<'a> AliasReads<'a> {
 /// The modules that one alias specifier can name.
 ///
 /// The alias config is not known, so the first segment has no meaning. A
-/// module that matches all other segments and exports the names that the code
-/// reads wins. Without such a module, the alias can map a directory to one with
-/// another name, and the modules that match the last segment count.
+/// module that matches all other segments is the most probable target. Without
+/// one, or when it does not export a name that the code reads, the alias can
+/// map a directory to one with another name. The modules that match the last
+/// segment then count.
 struct AliasTarget<'s> {
     specifier: &'s str,
     /// The path below the first segment, without a script extension.
@@ -311,25 +318,31 @@ struct AliasTarget<'s> {
 }
 
 impl AliasTarget<'_> {
-    /// The modules that can give each export in `names`. A module that does not
-    /// export a name that the code reads is not the target. When no module
-    /// exports all names, each module that matches the last segment counts.
-    fn modules_with(&self, graph: &ModuleGraph, names: &[&str]) -> Vec<FileId> {
-        let exports_names = |&module: &FileId| {
-            names.iter().all(|name| {
-                [ExportNamespace::Value, ExportNamespace::Type]
-                    .into_iter()
-                    .any(|namespace| {
-                        graph.resolve_export(module, name, namespace)
-                            != EffectiveExportResolution::Missing
-                    })
-            })
+    /// The modules that export `name`. The modules that match the full path
+    /// win only when one of them exports it.
+    fn modules_with(&self, graph: &ModuleGraph, name: &str) -> Vec<FileId> {
+        let exports_name = |&module: &FileId| {
+            [ExportNamespace::Value, ExportNamespace::Type]
+                .into_iter()
+                .any(|namespace| {
+                    graph.resolve_export(module, name, namespace)
+                        != EffectiveExportResolution::Missing
+                })
         };
         [&self.full, &self.last]
             .into_iter()
-            .map(|modules| modules.iter().copied().filter(exports_names).collect())
+            .map(|modules| modules.iter().copied().filter(exports_name).collect())
             .find(|modules: &Vec<FileId>| !modules.is_empty())
-            .unwrap_or_else(|| self.last.clone())
+            .unwrap_or_default()
+    }
+
+    /// The modules that a read of the full namespace can name.
+    fn modules(&self) -> &[FileId] {
+        if self.full.is_empty() {
+            &self.last
+        } else {
+            &self.full
+        }
     }
 }
 
@@ -496,9 +509,7 @@ mod tests {
         ] {
             let modules = (0..).map(FileId).zip(paths.map(Path::new));
             let targets = alias_targets(std::iter::once(specifier), modules);
-            let AliasTarget { full, last, .. } = &targets[0];
-            let modules = if full.is_empty() { last } else { full };
-            let found: Vec<u32> = modules.iter().map(|id| id.0).collect();
+            let found: Vec<u32> = targets[0].modules().iter().map(|id| id.0).collect();
             assert_eq!(found, expected, "{specifier}");
         }
     }

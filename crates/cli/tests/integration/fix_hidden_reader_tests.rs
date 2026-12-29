@@ -245,10 +245,11 @@ fn fix_does_not_mistake_an_unrelated_module_for_the_target_of_an_alias() {
         "pad: kept_import",
         "spare: removed",
     ];
-    // A function above the call can pass the full namespace on.
+    // A function above the call can pass the full namespace on, and each of the
+    // two modules can be the target.
     let namespace = [
         "live: kept_import",
-        "obsolete: removed",
+        "obsolete: kept_import",
         "pad: kept_import",
         "spare: kept_import",
     ];
