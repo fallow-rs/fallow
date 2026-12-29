@@ -8,6 +8,7 @@
 
 mod adjustments;
 mod audit_base;
+mod base_usage;
 mod config_fingerprint;
 mod env_policy;
 mod notices;

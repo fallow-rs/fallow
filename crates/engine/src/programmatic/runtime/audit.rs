@@ -21,7 +21,8 @@ use crate::audit::audit_run::{
 };
 use crate::programmatic::AnalysisOptions;
 use crate::programmatic::analysis_context::{
-    ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
+    ComparedDeadCode, ProgrammaticAnalysisContext, changed_files_for_run,
+    resolve_programmatic_analysis_context,
 };
 use crate::programmatic::run::{
     self, AnalysisSlot, ProgrammaticEntry, ResolvedRun, RouteSettings, resolve_route_run,
@@ -414,6 +415,12 @@ impl<'a> AuditHost for ReportHost<'a> {
                 run_audit_subanalyses_in_context(self.options, self.analysis, self.resolved, pass)?;
             return Ok(ProgrammaticAuditAnalyses {
                 subanalyses,
+                compared: self
+                    .resolved
+                    .compared_dead_code
+                    .get()
+                    .cloned()
+                    .unwrap_or_default(),
                 config: self.config,
                 own_config_unused_code: None,
                 base_projects: Vec::new(),
@@ -432,6 +439,9 @@ impl<'a> AuditHost for ReportHost<'a> {
             root: Some(base_root.to_path_buf()),
             config_path,
             changed_since: None,
+            // The diff has head lines, and its path can be relative to the
+            // head root.
+            diff_file: None,
             explain: false,
             ..self.options.analysis.clone()
         };
@@ -455,7 +465,6 @@ impl<'a> AuditHost for ReportHost<'a> {
                 base_analysis: &base_analysis,
                 head_root,
                 head_run: self.run,
-                head_config: self.config,
                 head_config_path: base_analysis.config_path.as_deref(),
                 base_root,
                 focus,
@@ -470,6 +479,7 @@ impl<'a> AuditHost for ReportHost<'a> {
             .map_or_default(|settings| settings.projects.value().clone());
         Ok(ProgrammaticAuditAnalyses {
             subanalyses,
+            compared: resolved.compared_dead_code.into_inner().unwrap_or_default(),
             config: self.config,
             base_projects,
             own_config_unused_code,
@@ -481,6 +491,7 @@ impl<'a> AuditHost for ReportHost<'a> {
 /// decides severities and styling gates.
 struct ProgrammaticAuditAnalyses<'a> {
     subanalyses: AuditSubanalyses,
+    compared: ComparedDeadCode,
     config: &'a ResolvedConfig,
     base_projects: Vec<PathBuf>,
     /// Unused-code keys of a base side under the config of the base commit.
@@ -504,7 +515,8 @@ impl AuditAnalyses for ProgrammaticAuditAnalyses<'_> {
                     .meta
                     .as_ref()
                     .and_then(|meta| meta.type_aware.as_ref()),
-                syntactic_keys: None,
+                syntactic_keys: self.compared.syntactic_keys.as_ref(),
+                hidden: self.compared.hidden.as_ref(),
                 public_api: None,
                 public_api_consumers: None,
                 public_api_signatures: None,
@@ -872,21 +884,6 @@ impl AuditSide<'_> {
     const fn is_base(self) -> bool {
         self.snapshot.is_base()
     }
-}
-
-fn run_audit_subanalyses(
-    options: &AuditOptions,
-    analysis: &AnalysisOptions,
-    files: AuditFiles<'_>,
-) -> ProgrammaticResult<AuditSubanalyses> {
-    let resolved = audit_section_context(analysis)?;
-    let run = resolve_audit_run(options, analysis)?;
-    run_audit_subanalyses_in_context(
-        options,
-        analysis,
-        &resolved,
-        AuditPass::new(options, &run, files, false),
-    )
 }
 
 fn run_audit_subanalyses_in_context(

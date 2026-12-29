@@ -29,6 +29,7 @@ pub(super) fn attribute_preloaded_run(
             },
             renames: &[],
             changed_files: &changed_files,
+            unscoped_changed_files: None,
             shared_diff: shared_diff(),
             finding_diff: shared_diff().map(|diff| diff.index),
         },

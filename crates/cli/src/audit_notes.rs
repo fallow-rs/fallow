@@ -75,8 +75,11 @@ fn note_stale_baseline_gate_inert(opts: &AuditOptions<'_>) {
 /// otherwise sees a pass. A shallow clone without a base gets a warning that
 /// names the missing history instead, because a pull request run has the same
 /// empty scope there and the generic advice does not fix it.
+///
+/// A path argument can also empty the scope. The audit still compares the
+/// files that it names, so an introduced finding is evidence.
 pub(super) fn note_empty_audit_scope(result: &AuditResult) {
-    if result.changed_files_count != 0 {
+    if result.changed_files_count != 0 || result.attribution.dead_code_introduced != 0 {
         return;
     }
     if result.shallow_clone_without_base {

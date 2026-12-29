@@ -188,6 +188,10 @@ pub enum BaseConfig {
     /// discovery from the base root. An explicit file outside the head root
     /// has no base copy, so the base side reads that file.
     BaseCopy,
+    /// The file of [`Self::BaseCopy`], with each option of the head run that
+    /// only decides what a report of unused code shows. Every rule for unused
+    /// code runs.
+    BaseUsage,
 }
 
 /// The base side of a comparison with a base ref.
@@ -268,11 +272,12 @@ fn resolve_base_side(
     // the change renames or adds a rule pack file.
     let head_root =
         (matches!(config, BaseConfig::Head) && file.is_some()).then(|| head.root.value().as_path());
-    let fallback_roots = if matches!(config, BaseConfig::BaseCopy) {
-        vec![head.root.value().clone()]
-    } else {
+    let fallback_roots = if matches!(config, BaseConfig::Head) {
         Vec::new()
+    } else {
+        vec![head.root.value().clone()]
     };
+    let reported_as = matches!(config, BaseConfig::BaseUsage).then_some(&head.file);
     let rule_pack_root = head_root.map(|root| head.config().config_base(root));
     let mut inputs = (*head.inputs).clone();
     if head_decisions {
@@ -289,10 +294,13 @@ fn resolve_base_side(
         ctx.load_snapshot(
             file.as_ref()
                 .map(|(path, source)| (path.as_path(), source.clone())),
-            snapshot,
-            head_root,
-            Some(head.root.value().as_path()),
-            fallback_roots,
+            Revision {
+                snapshot,
+                head_root,
+                install_root: Some(head.root.value().as_path()),
+                fallback_roots,
+                reported_as,
+            },
         )
     })
 }
@@ -405,8 +413,8 @@ fn base_config_file(
                 from: "head-config",
             },
         )),
-        BaseConfig::BaseCopy if !explicit => None,
-        BaseConfig::BaseCopy => {
+        BaseConfig::BaseCopy | BaseConfig::BaseUsage if !explicit => None,
+        BaseConfig::BaseCopy | BaseConfig::BaseUsage => {
             let canonical = dunce::canonicalize(path).unwrap_or_else(|_| path.clone());
             match canonical.strip_prefix(head.root.value()) {
                 Ok(relative) => {
@@ -696,6 +704,19 @@ struct Context<'a> {
     code_config_trust: CodeConfigTrust,
 }
 
+/// The revision that [`Context::load_snapshot`] loads a config for. A head
+/// run uses the default.
+#[derive(Default)]
+struct Revision<'a> {
+    snapshot: AnalysisSnapshot,
+    head_root: Option<&'a Path>,
+    install_root: Option<&'a Path>,
+    fallback_roots: Vec<PathBuf>,
+    /// The config that gives the report options for unused code, see
+    /// [`BaseConfig::BaseUsage`].
+    reported_as: Option<&'a FallowConfig>,
+}
+
 /// The result of the steps after the root and the config path.
 struct Loaded {
     snapshot: AnalysisSnapshot,
@@ -770,7 +791,7 @@ impl Context<'_> {
     /// `explicit` is a config file with its source; `None` discovers the
     /// config from the root.
     fn load(&self, explicit: Option<(&Path, Source)>) -> Result<Loaded, ResolveError> {
-        self.load_snapshot(explicit, AnalysisSnapshot::Current, None, None, Vec::new())
+        self.load_snapshot(explicit, Revision::default())
     }
 
     /// [`Self::load`] for the given revision. The base revision of
@@ -779,11 +800,15 @@ impl Context<'_> {
     fn load_snapshot(
         &self,
         explicit: Option<(&Path, Source)>,
-        snapshot: AnalysisSnapshot,
-        head_root: Option<&Path>,
-        install_root: Option<&Path>,
-        fallback_roots: Vec<PathBuf>,
+        revision: Revision<'_>,
     ) -> Result<Loaded, ResolveError> {
+        let Revision {
+            snapshot,
+            head_root,
+            install_root,
+            fallback_roots,
+            reported_as,
+        } = revision;
         let cache_dir = self
             .inputs
             .cache_dir
@@ -800,7 +825,7 @@ impl Context<'_> {
         .with_cache_dir(cache_dir)
         .with_fallback_roots(fallback_roots);
         let ConfigFile {
-            config,
+            mut config,
             path,
             chain,
         } = load_snapshot_config(
@@ -810,6 +835,9 @@ impl Context<'_> {
             head_root,
         )
         .map_err(ResolveError::ConfigLoad)?;
+        if let Some(head) = reported_as {
+            super::base_usage::report_unused_code_as(&mut config, head);
+        }
         steps::validate_command_config(
             self.inputs.command,
             self.root,

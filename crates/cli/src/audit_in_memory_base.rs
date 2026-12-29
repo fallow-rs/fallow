@@ -744,6 +744,7 @@ fn compute_in_memory_base_snapshot(
             root: &base_config.root,
             type_aware: None,
             syntactic_keys: None,
+            hidden: None,
             public_api: base_public_api.as_ref(),
             public_api_consumers: base_public_api_consumers.as_ref(),
             public_api_signatures: None,

@@ -70,6 +70,9 @@ pub struct RunChange<'a> {
     pub shared: Option<SharedDiff<'a>>,
     /// The files that the change touched or deleted.
     pub changed_files: &'a FxHashSet<PathBuf>,
+    /// The changed files before a path scope narrowed them. A dead-code
+    /// finding can move from a file outside the scope into it.
+    unscoped_files: Option<&'a FxHashSet<PathBuf>>,
     /// The merge-base worktree diff, read by the first phase that needs it.
     /// The inner `None` records that git gave no diff.
     worktree: std::cell::OnceCell<Option<fallow_output::DiffIndex>>,
@@ -89,8 +92,18 @@ impl<'a> RunChange<'a> {
             base_ref,
             shared,
             changed_files,
+            unscoped_files: None,
             worktree: std::cell::OnceCell::new(),
         }
+    }
+
+    /// Set the changed files before a path scope narrowed them.
+    pub(super) const fn with_unscoped_files(
+        mut self,
+        files: Option<&'a FxHashSet<PathBuf>>,
+    ) -> Self {
+        self.unscoped_files = files;
+        self
     }
 
     /// The diff of the run: the shared diff when one is active, else the
@@ -186,7 +199,10 @@ pub fn compare(
                         &ledger,
                         &MovedDeadCode {
                             base: base_keys,
-                            changed: &changed_paths_of(change.changed_files, dead_code.root),
+                            changed: &changed_paths_of(
+                                change.unscoped_files.unwrap_or(change.changed_files),
+                                dead_code.root,
+                            ),
                             also_reported: dead_code.syntactic_keys.filter(|_| syntactic_fallback),
                             added_line_names: &|path, symbol| {
                                 change.diff_index().is_some_and(|index| {

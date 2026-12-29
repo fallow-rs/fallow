@@ -23,7 +23,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::AuditKeySnapshot;
 use crate::audit::audit_keys::{
-    ComparedFinding, SplitPart, append_compared_findings, key_omits_use_site, set_members,
+    FindingCounts, SplitPart, append_compared_findings, key_omits_use_site, set_members,
     split_compared_findings, visit_compared_findings,
 };
 use crate::result_scope::{
@@ -225,7 +225,7 @@ impl<'a> ReportedSets<'a> {
 /// The keys of the head findings, before and after the audit narrows them.
 #[derive(Debug, Default)]
 pub(super) struct NarrowedKeys {
-    /// Keys of the whole head side.
+    /// Keys of the whole head side, with the hidden findings.
     pub(super) reported: FxHashSet<String>,
     /// Keys of the inherited findings in the report.
     pub(super) inherited: FxHashSet<String>,
@@ -239,10 +239,15 @@ pub(super) struct NarrowedKeys {
 /// in a root-relative file. Of two equal findings, the one on the added line
 /// is the new one.
 ///
+/// `hidden` holds the head findings that the surface keeps out of the report,
+/// for example with a baseline. The head still has them, so a base finding
+/// that equals one of them is not evidence for a finding in the report.
+///
 /// The returned inherited keys number the findings of the report, so they
 /// agree with the keys that the ledger and the renderers take from it.
 pub(super) fn scope_head_findings(
     results: &mut AnalysisResults,
+    hidden: Option<&AnalysisResults>,
     root: &Path,
     change: &ChangeFindings<'_>,
     base: Option<&BaseEvidence<'_>>,
@@ -254,7 +259,7 @@ pub(super) fn scope_head_findings(
     };
     let mut reported = FxHashSet::default();
     let [mut introduced, mut compared] =
-        split_compared_findings(results, root, on_added_line, |collection, key| {
+        split_compared_findings(results, hidden, root, on_added_line, |collection, key| {
             let part = match base.origin(collection, key) {
                 Origin::Introduced => SplitPart::First,
                 Origin::ComparesInChange => SplitPart::Second,
@@ -266,7 +271,7 @@ pub(super) fn scope_head_findings(
     change.retain(results);
     change.retain(&mut compared);
     let [mut in_change, _] =
-        split_compared_findings(&mut compared, root, on_added_line, |_, key| {
+        split_compared_findings(&mut compared, None, root, on_added_line, |_, key| {
             if base.reports_in_change(key) {
                 SplitPart::Stays
             } else {
@@ -288,30 +293,6 @@ pub(super) fn scope_head_findings(
     NarrowedKeys {
         reported,
         inherited,
-    }
-}
-
-/// The number of findings with one key and one position.
-struct FindingCounts(FxHashMap<ComparedFinding, usize>);
-
-impl FindingCounts {
-    fn of(results: &AnalysisResults, root: &Path) -> Self {
-        let mut counts: FxHashMap<ComparedFinding, usize> = FxHashMap::default();
-        visit_compared_findings(results, root, |finding, _| {
-            *counts.entry(finding).or_default() += 1;
-        });
-        Self(counts)
-    }
-
-    /// Remove one such finding. `false` when none is left.
-    fn take(&mut self, finding: &ComparedFinding) -> bool {
-        match self.0.get_mut(finding) {
-            Some(count) if *count > 0 => {
-                *count -= 1;
-                true
-            }
-            _ => false,
-        }
     }
 }
 

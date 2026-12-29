@@ -19,8 +19,8 @@ use rustc_hash::FxHashSet;
 
 use crate::programmatic::AnalysisOptions;
 use crate::programmatic::analysis_context::{
-    ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
-    workspace_roots_for_session,
+    ComparedDeadCode, ProgrammaticAnalysisContext, changed_files_for_run,
+    resolve_programmatic_analysis_context, workspace_roots_for_session,
 };
 use crate::programmatic::next_steps::{
     audit_changed_applicable, default_workspace_ref_for_workspaces, setup_pointer_applicable,
@@ -934,6 +934,7 @@ fn run_report<T>(
         type_aware_meta: None,
         sidecar_missing: false,
         baseline: None,
+        compared: ComparedDeadCode::default(),
     };
     let pipeline = DeadCodePipeline {
         scope: crate::dead_code::DeadCodeScope {
@@ -949,6 +950,10 @@ fn run_report<T>(
         retain_for_health,
     };
     let (output, evidence) = execute(pipeline, &mut host)?;
+    if host.compares_with_base() {
+        // A health section can run a second pass, which is not the report.
+        let _ = resolved.compared_dead_code.set(host.compared);
+    }
     Ok((
         output,
         FinishedDeadCode {
@@ -972,6 +977,35 @@ struct ReportHost<'a> {
     type_aware_meta: Option<fallow_types::envelope::TypeAwareMeta>,
     sidecar_missing: bool,
     baseline: Option<LoadedDeadCodeBaseline>,
+    compared: ComparedDeadCode,
+}
+
+impl ReportHost<'_> {
+    fn compares_with_base(&self) -> bool {
+        self.resolved.change_scope_owner
+            == crate::change_scope::ChangeScopeOwner::CallerComparingWithBase
+    }
+
+    fn apply_baseline(&mut self, results: &mut AnalysisResults) -> ProgrammaticResult<()> {
+        self.baseline = apply_run_dead_code_baseline(
+            results,
+            self.resolved,
+            self.session,
+            |category| {
+                self.family.reports_baseline_category(category)
+                    && reports_baseline_category(&self.options.selection, category)
+            },
+            run_scope_reasons(
+                self.options,
+                self.resolved,
+                self.session,
+                self.change_reason,
+                self.family,
+            ),
+            self.type_aware_meta.as_ref(),
+        )?;
+        Ok(())
+    }
 }
 
 impl DeadCodeHost for ReportHost<'_> {
@@ -994,6 +1028,15 @@ impl DeadCodeHost for ReportHost<'_> {
         self.options.analysis.type_aware.requested()
     }
 
+    fn selected(&mut self, results: &AnalysisResults) {
+        if self.compares_with_base() && self.needs_refinement() {
+            self.compared.syntactic_keys = Some(crate::audit::audit_keys::dead_code_keys(
+                results,
+                self.session.root(),
+            ));
+        }
+    }
+
     fn refine(
         &mut self,
         results: &mut AnalysisResults,
@@ -1009,24 +1052,20 @@ impl DeadCodeHost for ReportHost<'_> {
     }
 
     fn baseline(&mut self, results: &mut AnalysisResults) -> ProgrammaticResult<()> {
-        self.baseline = apply_run_dead_code_baseline(
-            results,
-            self.resolved,
-            self.session,
-            |category| {
-                self.family.reports_baseline_category(category)
-                    && reports_baseline_category(&self.options.selection, category)
-            },
-            run_scope_reasons(
-                self.options,
-                self.resolved,
-                self.session,
-                self.change_reason,
-                self.family,
-            ),
-            self.type_aware_meta.as_ref(),
-        )?;
-        Ok(())
+        let applies = self
+            .resolved
+            .baseline(crate::baseline::BaselineKind::DeadCode)
+            .is_some();
+        if !applies || !self.compares_with_base() {
+            return self.apply_baseline(results);
+        }
+        let root = self.session.root();
+        let (applied, hidden) =
+            crate::audit::audit_keys::hiding_compared_findings(results, root, |results| {
+                self.apply_baseline(results)
+            });
+        self.compared.hidden = Some(hidden);
+        applied
     }
 }
 

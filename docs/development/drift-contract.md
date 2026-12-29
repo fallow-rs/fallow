@@ -136,7 +136,8 @@ tests are in `crates/engine/src/changed_files.rs`,
   - The head findings are the keys of `dead-code`, `architecture`,
     `duplication` and `health` on the head commit. A key is in scope when one
     of its paths is a changed file: a file whose content differs from the base
-    commit, or a new path.
+    commit, or a new path. An introduced dead-code key is in scope in every
+    file.
     A dependency finding has its manifest as its path.
   - The base findings are the keys of the same commands on a copy of the
     base commit. Their paths follow the renames of the head commit.

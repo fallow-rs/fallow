@@ -462,6 +462,7 @@ fn analyses_view<'a>(
             root: &check.config.root,
             type_aware: check.type_aware_meta.as_ref(),
             syntactic_keys: check.syntactic_dead_code_keys.as_ref(),
+            hidden: check.hidden_findings.as_ref(),
             public_api: check.public_api_keys.as_ref(),
             public_api_consumers: check.public_api_consumers.as_ref(),
             public_api_signatures: check.public_api_signatures.side(),

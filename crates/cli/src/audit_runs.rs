@@ -203,7 +203,7 @@ pub(super) fn own_config_run(
     base_root: &Path,
     no_cache: bool,
 ) -> Option<ResolvedRun> {
-    let side = worktree_side(base_root, "--base", BaseConfig::BaseCopy, no_cache);
+    let side = worktree_side(base_root, "--base", BaseConfig::BaseUsage, no_cache);
     resolve_base_run_with_head_decisions(head, side).ok()
 }
 

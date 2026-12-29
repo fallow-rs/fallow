@@ -373,6 +373,19 @@ fn dependency_findings_stay_only_for_changed_manifests() {
     let unchanged_manifest = root.join("package.json");
     let mut results = AnalysisResults::default();
     fill_dependency_collections(&mut results, &changed_manifest, &unchanged_manifest);
+    results
+        .unused_exports
+        .push(UnusedExportFinding::with_actions(UnusedExport {
+            path: root.join("src/unchanged.ts"),
+            export_name: "value".to_string(),
+            is_type_only: false,
+            line: 1,
+            col: 0,
+            span_start: 0,
+            is_re_export: false,
+            deprecated: false,
+            deprecated_reason: None,
+        }));
     let changed: FxHashSet<PathBuf> = std::iter::once(changed_manifest).collect();
 
     retain_change(&mut results, &root, &changed);
@@ -403,6 +416,7 @@ fn dependency_findings_stay_only_for_changed_manifests() {
     for (collection, names) in collections {
         assert_eq!(names, vec!["kept"], "{collection}");
     }
+    assert!(results.unused_exports.is_empty());
 }
 
 /// A catalog finding carries its file relative to the analysis root.
@@ -964,6 +978,7 @@ impl AuditAnalyses for StubAnalyses {
                 root: &self.root,
                 type_aware: None,
                 syntactic_keys: None,
+                hidden: None,
                 public_api: None,
                 public_api_consumers: None,
                 public_api_signatures: None,
@@ -1792,7 +1807,7 @@ fn narrow_against(head: &mut AnalysisResults, base_keys: &[&str]) -> FxHashSet<S
     );
     let change = ChangeFindings::new(&root, &changed, None, IgnoredFindings::of(&config));
     let base = BaseEvidence::new(&snapshot, false, None);
-    scope_head_findings(head, &root, &change, Some(&base), &|_, _| false).inherited
+    scope_head_findings(head, None, &root, &change, Some(&base), &|_, _| false).inherited
 }
 
 fn duplicate_export(files: &[&str]) -> DuplicateExportFinding {

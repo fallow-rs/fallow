@@ -287,6 +287,9 @@ pub struct CheckResult {
     /// back to syntactic attribution when base and head semantic identities
     /// cannot be compared.
     pub syntactic_dead_code_keys: Option<rustc_hash::FxHashSet<String>>,
+    /// The findings that a baseline or an audit scope keeps out of `results`.
+    /// `None` in a run that an audit does not compare with a base.
+    pub hidden_findings: Option<AnalysisResults>,
     /// The match and eager closure of each `--critical-entry` selector of an
     /// audit on the brief path. `None` elsewhere.
     pub critical_entries: Option<fallow_engine::critical_entries::CriticalEntrySide>,
@@ -670,6 +673,7 @@ struct CheckCompletionInput<'a> {
     type_coupling: Option<fallow_types::semantic::TypeCouplingReport>,
     public_api_signatures: PublicApiSignatures,
     syntactic_dead_code_keys: Option<rustc_hash::FxHashSet<String>>,
+    hidden_findings: Option<AnalysisResults>,
     finding_id_query: Option<fallow_output::FindingIdQuery>,
     /// Pre-filter findings for the health section of a combined run.
     health_results: Option<AnalysisResults>,
@@ -692,6 +696,7 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
         type_coupling,
         public_api_signatures,
         syntactic_dead_code_keys,
+        hidden_findings,
         finding_id_query,
         health_results,
     } = input;
@@ -773,6 +778,7 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
         workspace_diagnostics,
         discovered_file_count,
         syntactic_dead_code_keys,
+        hidden_findings,
         critical_entries: None,
         impact_closure: None,
         co_change_gaps: Vec::new(),
@@ -932,6 +938,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
         type_coupling,
         public_api_signatures,
         syntactic_dead_code_keys,
+        hidden_findings,
         baseline_staleness,
         elapsed,
         analysis_identity,
@@ -977,6 +984,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
         type_coupling,
         public_api_signatures,
         syntactic_dead_code_keys,
+        hidden_findings,
         finding_id_query,
         health_results,
     }))

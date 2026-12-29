@@ -26,8 +26,13 @@ pub enum SplitPart {
 /// finding. `on_added_line` decides the occurrence number of equal findings,
 /// see [`keys_with_added_lines_last`]. Only the collections of the audit
 /// ledger take part.
+///
+/// `hidden` holds findings of the same side that `results` does not have.
+/// They take part first, so `part_of` also gets their keys, and an equal
+/// finding in `results` gets a later occurrence number. They do not move.
 pub fn split_compared_findings(
     results: &mut AnalysisResults,
+    hidden: Option<&AnalysisResults>,
     root: &Path,
     on_added_line: &dyn Fn(&str, u32) -> bool,
     mut part_of: impl FnMut(&str, &str) -> SplitPart,
@@ -36,12 +41,16 @@ pub fn split_compared_findings(
     let mut second = AnalysisResults::default();
     macro_rules! split {
         ($(@no_slot)? $field:ident, $collection:literal) => {
-            if !$field.is_empty() {
-                let parts: Vec<SplitPart> = keys_with_added_lines_last($field, root, on_added_line)
-                    .iter()
-                    .map(|key| part_of($collection, key))
-                    .collect();
-                for (finding, part) in std::mem::take($field).into_iter().zip(parts) {
+            let hidden = hidden.map_or(&[][..], |hidden| &hidden.$field);
+            if !$field.is_empty() || !hidden.is_empty() {
+                let mut findings = hidden.to_vec();
+                findings.append($field);
+                let parts: Vec<SplitPart> =
+                    keys_with_added_lines_last(&findings, hidden.len(), root, on_added_line)
+                        .iter()
+                        .map(|key| part_of($collection, key))
+                        .collect();
+                for (finding, part) in findings.into_iter().zip(parts).skip(hidden.len()) {
                     match part {
                         SplitPart::Stays => $field.push(finding),
                         SplitPart::First => first.$field.push(finding),
@@ -62,9 +71,11 @@ pub fn split_compared_findings(
 /// Equal findings have the same key, so the base keys cannot tell them apart.
 /// The finding that the change wrote then gets the occurrence that the base
 /// does not have. `on_added_line` gets a root-relative path and a line, and
-/// runs only for equal findings.
+/// runs only for equal findings. The first `hidden` items come before every
+/// other equal finding.
 fn keys_with_added_lines_last<T: IdentifiedFinding>(
     items: &[T],
+    hidden: usize,
     root: &Path,
     on_added_line: &dyn Fn(&str, u32) -> bool,
 ) -> Vec<String> {
@@ -92,7 +103,9 @@ fn keys_with_added_lines_last<T: IdentifiedFinding>(
             .map(|&index| std::mem::take(&mut keys[index]))
             .collect();
         let mut order = indexes;
-        order.sort_by_cached_key(|&index| on_added_line(&path, items[index].tiebreak_position().0));
+        order.sort_by_cached_key(|&index| {
+            index >= hidden && on_added_line(&path, items[index].tiebreak_position().0)
+        });
         for (index, key) in order.into_iter().zip(numbered) {
             keys[index] = key;
         }
@@ -121,6 +134,54 @@ pub fn visit_compared_findings(
         };
     }
     for_each_ledger_collection!(results, visit_collection);
+}
+
+/// Run `narrow` on `results`, and return its result with the findings of the
+/// audit ledger collections that it removed or changed.
+pub fn hiding_compared_findings<R>(
+    results: &mut AnalysisResults,
+    root: &Path,
+    narrow: impl FnOnce(&mut AnalysisResults) -> R,
+) -> (R, AnalysisResults) {
+    let mut hidden = clone_compared_findings(results);
+    let output = narrow(results);
+    let mut kept = FindingCounts::of(results, root);
+    let paths = IdentityPaths::new(root);
+    macro_rules! remove_kept {
+        ($(@no_slot)? $field:ident, $collection:literal) => {
+            $field.retain(|finding| {
+                let key = finding.canonical_key(&paths);
+                !kept.take(&($collection, key, finding.tiebreak_position()))
+            });
+        };
+    }
+    let compared = &mut hidden;
+    for_each_ledger_collection!(compared, remove_kept);
+    (output, hidden)
+}
+
+/// The number of findings with one key and one position.
+pub struct FindingCounts(FxHashMap<ComparedFinding, usize>);
+
+impl FindingCounts {
+    pub fn of(results: &AnalysisResults, root: &Path) -> Self {
+        let mut counts: FxHashMap<ComparedFinding, usize> = FxHashMap::default();
+        visit_compared_findings(results, root, |finding, _| {
+            *counts.entry(finding).or_default() += 1;
+        });
+        Self(counts)
+    }
+
+    /// Remove one such finding. `false` when none is left.
+    pub fn take(&mut self, finding: &ComparedFinding) -> bool {
+        match self.0.get_mut(finding) {
+            Some(count) if *count > 0 => {
+                *count -= 1;
+                true
+            }
+            _ => false,
+        }
+    }
 }
 
 /// Move every finding of the audit ledger collections of `from` to the end of

@@ -473,3 +473,133 @@ fn typed_audit_uses_its_own_workers() {
     let report = fallow_engine::programmatic::run_audit(&options).unwrap();
     assert_eq!(report.changed_files_count, 1);
 }
+
+fn audit_options(root: &Path) -> AuditOptions {
+    AuditOptions {
+        analysis: AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            no_cache: true,
+            ..AnalysisOptions::default()
+        },
+        base: Some("HEAD~1".to_string()),
+        ..AuditOptions::default()
+    }
+}
+
+fn audit_report(options: &AuditOptions) -> Value {
+    run_audit(options)
+        .and_then(serialize_audit_programmatic_json)
+        .map(crate::common::analysis)
+        .expect("run the programmatic audit")
+}
+
+/// The workspace setting hid the unused dependency at the base, so its removal
+/// only shows an old finding.
+#[test]
+fn removing_a_workspace_setting_does_not_introduce_an_old_finding() {
+    let dir = repository();
+    let root = dir.path().join("project");
+    write(
+        &root,
+        "package.json",
+        r#"{"name":"root","private":true,"workspaces":["packages/*"]}"#,
+    );
+    write(
+        &root,
+        "packages/a/package.json",
+        r#"{"name":"@org/a","private":true,"main":"index.ts","dependencies":{"left-pad":"1.0.0"}}"#,
+    );
+    write(&root, "packages/a/index.ts", "console.log(1);\n");
+    write(
+        &root,
+        ".fallowrc.json",
+        r#"{"workspaces":{"settings":{"packages/a":{"ignoreDependencies":["left-pad"]}}}}"#,
+    );
+    commit(&root, "base");
+    write(&root, ".fallowrc.json", "{}");
+    commit(&root, "remove the setting");
+
+    let report = audit_report(&audit_options(&root));
+
+    assert_eq!(
+        report["attribution"]["dead_code_introduced"], 0,
+        "{report:#}"
+    );
+    assert_eq!(report["verdict"], "pass");
+}
+
+/// The path of the diff is relative to the head root. The base pass has another
+/// root and does not read the diff.
+#[test]
+fn a_relative_diff_file_works_with_a_base() {
+    let dir = dependency_repository();
+    let root = dir.path().join("project");
+    write(&root, "src/util.ts", "export const value = 2;\n");
+    commit(&root, "change value");
+    git(&root, &["diff", "--output=.git/pr.diff", "HEAD~1", "HEAD"]);
+    let mut options = audit_options(&root);
+    options.analysis.diff_file = Some(".git/pr.diff".into());
+
+    assert_eq!(audit_report(&options)["changed_files_count"], 1);
+}
+
+/// The compiler options of the two sides differ, so their semantic findings do
+/// not compare. A finding that only the semantic pass gives is then inherited.
+#[test]
+fn a_degraded_comparison_does_not_introduce_a_semantic_finding() {
+    use fallow_types::semantic::{
+        SemanticAnalysisIdentity, SemanticAnalysisMode, SemanticCompleteness,
+    };
+    let dir = dependency_repository();
+    let root = dir.path().join("project");
+    write(
+        &root,
+        "src/index.ts",
+        "import { value } from \"./util\";\nconsole.log(value);\n",
+    );
+    write(&root, "src/util.ts", "export const value = 2;\n");
+    write(&root, "semantic", "");
+    commit(&root, "change the project");
+    let mut options = audit_options(&root);
+    options.analysis.type_aware.enabled = Some(true);
+    options.analysis.semantic_refinement = Some(|_, _, session, results| {
+        let head = session.root().join("semantic").exists();
+        if head {
+            results.unused_exports.push(
+                fallow_types::output_dead_code::UnusedExportFinding::with_actions(
+                    fallow_types::results::UnusedExport {
+                        path: session.root().join("src/util.ts"),
+                        export_name: "value".to_string(),
+                        is_type_only: false,
+                        line: 1,
+                        col: 0,
+                        span_start: 0,
+                        is_re_export: false,
+                        deprecated: false,
+                        deprecated_reason: None,
+                    },
+                ),
+            );
+        }
+        Ok(Some(fallow_types::envelope::TypeAwareMeta {
+            identity: Some(SemanticAnalysisIdentity {
+                mode: SemanticAnalysisMode::TypeAware,
+                semantic_schema_version: 1,
+                capabilities: Vec::new(),
+                project_config_hash: format!("head-{head}"),
+                backend_family: "test".to_string(),
+                completeness: SemanticCompleteness::Complete,
+            }),
+            executed: true,
+            ..Default::default()
+        }))
+    });
+
+    let report = audit_report(&options);
+
+    assert_eq!(
+        introduced_by_name(&report, "unused_exports", "export_name"),
+        [("value".to_string(), false)],
+        "{report:#}"
+    );
+}

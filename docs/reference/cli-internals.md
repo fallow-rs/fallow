@@ -332,9 +332,10 @@ incomparable scopes. A valid empty diff passes.
   - The audit numbers repeated keys with `dead_code_occurrence_keys` (`:~1`,
     `:~2`, in collection order), so the base and the head compare by count
     and the rename remap still sees the path as its own segment. An
-    unlisted-dependency finding is the package, not an import site, so a new
-    import site of a package that the base already reports stays inherited.
-    A change to
+    unlisted-dependency finding is the package, not an import site. A new
+    import site of a package that the base already reports is introduced when
+    no changed file has an old import site of that package. When a changed
+    file has one, the finding stays inherited (#7971). A change to
     the audit key form must bump `AUDIT_BASE_SNAPSHOT_CACHE_VERSION` in
     `crates/cli/src/audit_cache.rs`. The cache key comes from the inputs of
     the base pass. `BaseRunInputs` in `crates/cli/src/audit_base_run.rs`
@@ -560,6 +561,9 @@ incomparable scopes. A valid empty diff passes.
   the new one. `AuditKeySnapshot::settle_dead_code` then writes the origins
   into the base key sets, so the ledger, the renderers and the moved-code step
   agree. A finding that the base cannot prove is not introduced.
+  A baseline or a path argument hides a head finding, but the head still has
+  it. `DeadCodeView::hidden` gives these findings to `scope_head_findings`, so
+  a hidden finding takes its base key, and a copy of it is introduced.
   A path argument narrows the report, not the comparison:
   `AuditRunInput::unscoped_changed_files` decides whether a base pass runs and
   which files its focus has. The base pass uses the head config, so a removed entry point is not visible there.
@@ -568,18 +572,22 @@ incomparable scopes. A valid empty diff passes.
   one more syntactic dead-code pass with the config of the base commit and
   stores its unused-code keys in `AuditKeySnapshot::own_config_unused_code`.
   `own_config_unused_code_keys` (`crates/engine/src/audit/audit_run/own_config.rs`)
-  covers unused files, exports, types, members and dependencies. It also adds
-  each such finding of the base pass with the head config that the base config
-  hides (`ignorePatterns`, `ignoreFindings`, `ignoreExports`,
-  `ignoreDependencies`, a rule that is off, or a more permissive option), and
-  each finding in a file that the base config reports as an unused file. The base
-  config cannot prove that such code was in use. `config_path_under_root`
+  covers unused files, exports, types, members and dependencies. The pass uses
+  `BaseConfig::BaseUsage`: the base config decides which code is in use (entry
+  points, plugins, ignored paths), and the head config gives each option that
+  only decides what a report shows (`ignoreFindings`, `ignoreExports`,
+  `ignoreDependencies`, `usedClassMembers`, `keepExportTags` and the like, see
+  `crates/engine/src/resolved_run/base_usage.rs`). Every rule for unused code
+  runs in it. Thus a change of a report option or a rule neither introduces an
+  old finding nor hides a new one. The set also has each finding of the base
+  pass with the head config in a file that the base config ignores or reports
+  as an unused file, because the base config cannot prove that such code was in
+  use. `config_path_under_root`
   canonicalizes the config path and the root, so a relative `-c` path or a
   path through a symlink still starts the pass.
   `forget_unused_code_used_under_own_config` then removes each head key that
   this set lacks from the base keys. The set is `None` when the base config
-  does not load or turns `unused-files` or `unused-exports` off, so a rule
-  that the change turns on does not gate old findings. The programmatic
+  does not load. The programmatic
   backend gives the same verdict: its audit sections use the same change
   scope owner, and its base pass runs the same second pass with the base
   config (`crates/engine/src/programmatic/runtime/audit_own_config.rs`).

@@ -87,6 +87,7 @@ struct Audit {
     introduced: Vec<String>,
     /// The same label of each inherited dead-code finding in the report.
     inherited: Vec<String>,
+    stderr: String,
 }
 
 fn symbol_of(finding: &serde_json::Value) -> String {
@@ -145,7 +146,10 @@ fn audit_against(dir: &Path, base: Option<&str>, extra: &[&str]) -> Audit {
                 .replace('\\', "/"),
             symbol_of(finding)
         );
-        if finding["details"]["introduced"] == true {
+        if finding["details"]["introduced"]
+            .as_bool()
+            .expect("each finding has an introduced flag")
+        {
             introduced.push(label);
         } else {
             inherited.push(label);
@@ -158,6 +162,7 @@ fn audit_against(dir: &Path, base: Option<&str>, extra: &[&str]) -> Audit {
         verdict: json["verdict"].as_str().unwrap().to_owned(),
         introduced,
         inherited,
+        stderr: output.stderr,
     }
 }
 
@@ -322,6 +327,14 @@ fn renaming_a_file_does_not_introduce_its_old_findings() {
     let result = audit(dir, &["--no-cache"]);
 
     assert_eq!(result.introduced, Vec::<String>::new());
+    assert_eq!(
+        result.inherited,
+        [
+            "unused-class-member src/shapes.ts oldMethod",
+            "unused-enum-member src/shapes.ts OldMember",
+            "unused-type src/shapes.ts OldType",
+        ]
+    );
     assert_eq!(result.verdict, "pass");
 }
 
@@ -557,6 +570,59 @@ fn removing_an_entry_introduces_the_unused_type_and_enabling_a_rule_does_not() {
     );
 }
 
+/// An option that only decides what a report shows can change together with an
+/// entry point. It does not hide the finding that the removed entry point
+/// introduced, and alone it introduces nothing.
+#[test]
+fn a_report_option_does_not_change_which_code_was_in_use() {
+    const LIB: &str = "\
+export class Box { size(): number { return 1; } grow(): number { return 2; } }
+export type Shape = { a: number };
+/** @public */
+export type Kept = { b: number };
+";
+    const INDEX: &str = "import { Box } from \"./lib\";\nconsole.log(new Box().size());\n";
+    let config = |entries: &str, options: &str| {
+        format!(
+            r#"{{"entry": [{entries}], "rules": {{"unused-type": "error", "unused-class-member": "error", "unused-export": "off"}}{options}}}"#
+        )
+    };
+    let edit = |base: &str, head: &str| {
+        let tmp = change(
+            &[
+                (".fallowrc.json", base),
+                ("src/index.ts", INDEX),
+                ("src/lib.ts", LIB),
+            ],
+            &[],
+            &[(".fallowrc.json", head)],
+        );
+        audit(tmp.path(), &["--no-cache"]).introduced
+    };
+    let both = r#""src/index.ts", "src/lib.ts""#;
+    let one = r#""src/index.ts""#;
+    let introduced = [
+        "unused-class-member src/lib.ts grow",
+        "unused-type src/lib.ts Shape",
+    ];
+
+    for (base_option, head_option) in [
+        ("", ""),
+        ("", r#", "usedClassMembers": ["size"]"#),
+        (r#", "ignoreExportsUsedInFile": true"#, ""),
+    ] {
+        assert_eq!(
+            edit(&config(both, base_option), &config(one, head_option)),
+            introduced,
+            "{base_option} {head_option}"
+        );
+    }
+    assert_eq!(
+        edit(&config(one, ""), &config(one, r#", "keepExportTags": []"#)),
+        Vec::<String>::new()
+    );
+}
+
 /// The edit is outside the scope, and the finding that it introduced is inside.
 #[test]
 fn a_scope_without_changed_files_reports_the_finding_that_an_outside_edit_introduced() {
@@ -567,9 +633,11 @@ fn a_scope_without_changed_files_reports_the_finding_that_an_outside_edit_introd
 
     assert_eq!(result.code, 1);
     assert_eq!(result.introduced, [ORPHANED[0], ORPHANED[2], ORPHANED[3]]);
+    assert!(!result.stderr.contains("checked nothing"));
 
     let unrelated = audit(tmp.path(), &[".fallowrc.json"]);
     assert_eq!((unrelated.code, unrelated.verdict.as_str()), (0, "pass"));
+    assert!(unrelated.stderr.contains("checked nothing"));
 }
 
 /// The head still reports the export in `src/a.ts`, although the diff hides it.
@@ -647,4 +715,53 @@ fn the_equal_finding_on_the_added_line_is_the_introduced_one() {
         .collect();
 
     assert_eq!(origins, [(1, true), (3, false)]);
+}
+
+const EXPORT_RULE: &str = r#"{"entry": ["src/index.ts"], "rules": {"duplicate-export": "off", "unused-export": "error"}}"#;
+const SHARED: &str = "export const shared = 1;\n";
+
+/// A change of `src/a.ts` to `a` that also adds the export of `src/a.ts` to
+/// `src/b.ts`.
+fn add_shared_export(a: &str) -> TempDir {
+    change(
+        &[
+            (".fallowrc.json", EXPORT_RULE),
+            ("src/index.ts", "import \"./a\";\nimport \"./b\";\n"),
+            ("src/a.ts", SHARED),
+            ("src/b.ts", "console.log(5);\n"),
+        ],
+        &[],
+        &[
+            ("src/a.ts", a),
+            ("src/b.ts", &format!("console.log(5);\n{SHARED}")),
+        ],
+    )
+}
+
+/// The head still has the export in `src/a.ts`, although the baseline or the
+/// path argument hides it. The export in `src/b.ts` is then a copy.
+#[test]
+fn a_hidden_finding_is_no_origin_of_moved_code() {
+    let copied = add_shared_export(&format!("{SHARED}console.log(2);\n"));
+    let dir = copied.path();
+    git(dir, &["checkout", "main"]);
+    let saved = run_fallow_raw_in_dir(
+        dir,
+        &["dead-code", "--save-baseline", "base.diff", "--quiet"],
+    );
+    git(dir, &["checkout", "head"]);
+    assert!(dir.join("base.diff").exists(), "{}", saved.stderr);
+    let moved = add_shared_export("console.log(2);\n");
+
+    for extra in [&["--dead-code-baseline", "base.diff"][..], &["src/b.ts"]] {
+        assert_eq!(
+            audit(dir, extra).introduced,
+            ["unused-export src/b.ts shared"],
+            "{extra:?}"
+        );
+    }
+    assert_eq!(
+        audit(moved.path(), &["src/b.ts"]).inherited,
+        ["unused-export src/b.ts shared"]
+    );
 }

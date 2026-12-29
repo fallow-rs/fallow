@@ -15,9 +15,10 @@ mod renames;
 mod styling;
 
 pub(crate) use compared::{
-    ComparedFinding, SplitPart, append_compared_findings, clone_compared_findings,
-    keeping_compared_findings, split_compared_findings, visit_compared_findings,
+    FindingCounts, SplitPart, clone_compared_findings, keeping_compared_findings,
+    split_compared_findings, visit_compared_findings,
 };
+pub use compared::{append_compared_findings, hiding_compared_findings};
 pub(crate) use renames::{
     key_omits_use_site, remap_dead_code_key, remap_dead_code_keys, remap_key_for_renames,
     remap_keys_for_renames, remap_public_export_key, set_members, unescape_key_part,

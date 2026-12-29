@@ -88,6 +88,10 @@ pub struct DeadCodeView<'a> {
     /// Dead-code keys before type-aware refinement, when the surface captured
     /// them.
     pub syntactic_keys: Option<&'a FxHashSet<String>>,
+    /// Findings of a head side that a baseline or a path scope keeps out of
+    /// `results`. The change did not remove them, so the audit does not match
+    /// their base findings with other head findings.
+    pub hidden: Option<&'a AnalysisResults>,
     /// Exports-aware public-export keys, when the surface computed them.
     pub public_api: Option<&'a FxHashSet<String>>,
     /// Workspace consumers of each public export, when the surface computed
@@ -489,6 +493,9 @@ pub struct AuditAttributionInput<'a> {
     /// Changed files of the run. A dead-code finding outside them stays only
     /// when the base does not report it.
     pub changed_files: &'a FxHashSet<PathBuf>,
+    /// The changed files before a path scope narrowed them (see
+    /// [`AuditRunInput::unscoped_changed_files`]).
+    pub unscoped_changed_files: Option<&'a FxHashSet<PathBuf>>,
     /// The opt-in shared diff of the run.
     pub shared_diff: Option<SharedDiff<'a>>,
     /// The diff that narrows the inherited dead-code findings (see
@@ -887,7 +894,7 @@ pub fn run<B: AuditBackend>(
         base_ref,
         cache_dir: _,
         changed_files,
-        unscoped_changed_files: _,
+        unscoped_changed_files,
         inherited_base_refs,
         compare_line_counts: _,
     } = input;
@@ -895,12 +902,8 @@ pub fn run<B: AuditBackend>(
     // A reused head has no introduced finding. Narrow it before it stands in
     // for the base, so the base keys match the report.
     if matches!(resolved_base, ResolvedBasePass::ReusedHead { .. }) {
-        narrow_head_findings(
-            &mut analyses,
-            &RunChange::new(root, base_ref, backend.shared_diff(), &changed_files),
-            backend.finding_diff(),
-            None,
-        );
+        let change = RunChange::new(root, base_ref, backend.shared_diff(), &changed_files);
+        narrow_head_findings(&mut analyses, &change, backend.finding_diff(), None);
     }
     let BuiltAuditBase {
         renames,
@@ -940,6 +943,7 @@ pub fn run<B: AuditBackend>(
                     base,
                     renames: &renames,
                     changed_files: &changed_files,
+                    unscoped_changed_files: unscoped_changed_files.as_ref(),
                     shared_diff: backend.shared_diff(),
                     finding_diff: backend.finding_diff(),
                 },
@@ -1070,6 +1074,7 @@ pub fn attribute<A: AuditAnalyses>(
         base,
         renames,
         changed_files,
+        unscoped_changed_files,
         shared_diff,
         finding_diff,
     } = input;
@@ -1092,7 +1097,8 @@ pub fn attribute<A: AuditAnalyses>(
                 .and_then(|dead_code| dead_code.type_aware),
         )
     };
-    let change = RunChange::new(root, base_ref, shared_diff, changed_files);
+    let change = RunChange::new(root, base_ref, shared_diff, changed_files)
+        .with_unscoped_files(unscoped_changed_files);
     let narrowed = narrow_head_findings(
         analyses,
         &change,
@@ -1206,7 +1212,7 @@ fn narrow_head_findings<A: AuditAnalyses>(
     diff: Option<&fallow_output::DiffIndex>,
     base: Option<(&AuditKeySnapshot, bool)>,
 ) -> NarrowedKeys {
-    let (dead_code_root, ignored, base) = {
+    let (dead_code_root, ignored, hidden, base) = {
         let view = analyses.view();
         let Some(dead_code) = view.dead_code.as_ref() else {
             return NarrowedKeys::default();
@@ -1214,6 +1220,7 @@ fn narrow_head_findings<A: AuditAnalyses>(
         (
             dead_code.root.to_path_buf(),
             IgnoredFindings::of(dead_code.config),
+            dead_code.hidden.cloned(),
             base.map(|(snapshot, syntactic)| {
                 let head_syntactic = dead_code.syntactic_keys.filter(|_| syntactic).cloned();
                 BaseEvidence::new(snapshot, syntactic, head_syntactic)
@@ -1237,6 +1244,7 @@ fn narrow_head_findings<A: AuditAnalyses>(
     };
     scope_head_findings(
         results,
+        hidden.as_ref(),
         &dead_code_root,
         &change,
         base.as_ref(),

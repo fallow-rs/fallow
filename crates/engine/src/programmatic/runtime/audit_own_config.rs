@@ -2,12 +2,15 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_config::{PlannedAnalysis, ResolvedConfig, Severity};
+use fallow_config::PlannedAnalysis;
 use fallow_types::results::AnalysisResults;
 use rustc_hash::FxHashSet;
 
 use crate::programmatic::AuditOptions;
 use crate::programmatic::{AnalysisOptions, TypeAwareOptions, run};
+use crate::resolved_run::{
+    BaseConfig, BaseSide, ResolvedRun, resolve_base_run_with_head_decisions,
+};
 
 /// The inputs of one base pass under the config of the base commit.
 pub(super) struct BaseOwnConfigInput<'a> {
@@ -16,9 +19,7 @@ pub(super) struct BaseOwnConfigInput<'a> {
     pub(super) base_analysis: &'a AnalysisOptions,
     pub(super) head_root: &'a Path,
     /// The head run, for the base copy of its config file.
-    pub(super) head_run: &'a crate::resolved_run::ResolvedRun,
-    /// The config of the head run.
-    pub(super) head_config: &'a ResolvedConfig,
+    pub(super) head_run: &'a ResolvedRun,
     /// The config file of the head run.
     pub(super) head_config_path: Option<&'a Path>,
     pub(super) base_root: &'a Path,
@@ -34,11 +35,10 @@ pub(super) struct BaseOwnConfigInput<'a> {
 ///
 /// This second dead-code pass runs only when the change touched the config
 /// file of the head run, as in `fallow audit`. It returns `None` when the
-/// change did not touch it, when the base config does not load or the pass
-/// fails, and when the base config turns the `unused-files` or
-/// `unused-export` rule off. Then the base pass with the head config is the
-/// only evidence. A finding of that pass in code that the base config ignores
-/// also counts as unused under the base config (see
+/// change did not touch it, and when the base config does not load or the
+/// pass fails. Then the base pass with the head config is the only evidence. A
+/// finding of that pass in code that the base config ignores also counts as
+/// unused under the base config (see
 /// [`crate::audit::audit_run::own_config_unused_code_keys`]).
 pub(super) fn base_own_config_unused_code(
     input: &BaseOwnConfigInput<'_>,
@@ -61,10 +61,12 @@ pub(super) fn base_own_config_unused_code(
     if !config_touched && !helper_touched {
         return None;
     }
-    let base_config_path = base_copy_run(input)?.config_file().value().clone();
-    let own_config = base_config_reporting_unused_code(input, base_config_path.as_deref())?;
+    let run = base_usage_run(input)?;
+    let own_config = run::runnable(&run, PlannedAnalysis::DeadCode)
+        .ok()?
+        .config();
     let analysis = AnalysisOptions {
-        config_path: base_config_path,
+        config_path: run.config_file().value().clone(),
         // A syntactic pass reports at least the unused code of a type-aware
         // pass, so it can only make fewer head findings look introduced.
         type_aware: TypeAwareOptions {
@@ -82,53 +84,33 @@ pub(super) fn base_own_config_unused_code(
         coverage_root: None,
         ..input.options.clone()
     };
+    let resolved = super::audit_section_context(&analysis).ok()?;
+    let pass = super::AuditPass::new(&options, &run, super::AuditFiles::Base(Some(focus)), false);
     let subanalyses =
-        super::run_audit_subanalyses(&options, &analysis, super::AuditFiles::Base(Some(focus)))
-            .ok()?;
+        super::run_audit_subanalyses_in_context(&options, &analysis, &resolved, pass).ok()?;
     let dead_code = subanalyses.dead_code?;
     Some(crate::audit::audit_run::own_config_unused_code_keys(
         &dead_code.output.results,
-        &own_config,
+        own_config,
         input.base_results,
-        input.head_config,
         &dead_code.root,
     ))
 }
 
 /// The base run with the base copy of the head config file, by the rule of
-/// [`crate::resolved_run::BaseConfig::BaseCopy`]. `None` when the
-/// base config does not resolve.
-fn base_copy_run(input: &BaseOwnConfigInput<'_>) -> Option<crate::resolved_run::ResolvedRun> {
-    crate::resolved_run::resolve_base_run(
+/// [`BaseConfig::BaseUsage`]. `None` when the base config does not resolve.
+fn base_usage_run(input: &BaseOwnConfigInput<'_>) -> Option<ResolvedRun> {
+    resolve_base_run_with_head_decisions(
         input.head_run,
-        crate::resolved_run::BaseSide {
+        BaseSide {
             root: fallow_types::sourced::Given {
                 value: input.base_root.to_path_buf(),
                 origin: fallow_types::sourced::Origin::ApiOption("audit.base"),
             },
-            config: crate::resolved_run::BaseConfig::BaseCopy,
+            config: BaseConfig::BaseUsage,
             cache_dir: None,
             snapshot: fallow_config::AnalysisSnapshot::Base,
         },
     )
     .ok()
-}
-
-/// The base config, when it loads and keeps both unused-code rules on.
-fn base_config_reporting_unused_code(
-    input: &BaseOwnConfigInput<'_>,
-    base_config_path: Option<&Path>,
-) -> Option<ResolvedConfig> {
-    let analysis = AnalysisOptions {
-        root: Some(input.base_root.to_path_buf()),
-        config_path: base_config_path.map(Path::to_path_buf),
-        ..input.base_analysis.clone()
-    };
-    let run = run::resolve_programmatic_run(&analysis, &run::ProgrammaticEntry::DeadCode).ok()?;
-    let config = run::runnable(&run, PlannedAnalysis::DeadCode)
-        .ok()?
-        .config();
-    let rules = &config.rules;
-    (rules.unused_files != Severity::Off && rules.unused_exports != Severity::Off)
-        .then(|| config.clone())
 }

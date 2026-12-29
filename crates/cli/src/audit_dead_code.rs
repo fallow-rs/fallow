@@ -240,17 +240,12 @@ fn run_audit_check<'a>(
     }) {
         Ok(mut result) => {
             if let Some(changed_files) = pass.changed_files {
-                let root = result.config.root.clone();
-                scope_audit_dead_code(
-                    opts,
-                    &mut result.results,
-                    &root,
-                    AuditFindingScope {
-                        changed_files,
-                        compares_with_base,
-                        snapshot: pass.snapshot,
-                    },
-                );
+                let scope = AuditFindingScope {
+                    changed_files,
+                    compares_with_base,
+                    snapshot: pass.snapshot,
+                };
+                scope_audit_dead_code(opts, &mut result, scope);
             }
             Ok(Some(result))
         }
@@ -285,14 +280,16 @@ struct AuditFindingScope<'a> {
 /// also outside the changed files. The attribution then keeps such a finding
 /// only when the base does not report it, because the change introduced it.
 /// On the head side, a `--scope` path still bounds these findings, and the
-/// `--walkthrough-file` response never counts as one.
+/// `--walkthrough-file` response never counts as one. The check result keeps
+/// the compared findings that such a path takes out of the report.
 fn scope_audit_dead_code(
     opts: &AuditOptions<'_>,
-    results: &mut fallow_types::results::AnalysisResults,
-    root: &Path,
+    check: &mut CheckResult,
     scope: AuditFindingScope<'_>,
 ) {
+    use fallow_engine::audit::audit_keys::{append_compared_findings, hiding_compared_findings};
     use fallow_engine::changed_files as filter;
+    let results = &mut check.results;
     if !scope.compares_with_base {
         filter::filter_results_by_changed_files(results, scope.changed_files);
         return;
@@ -306,13 +303,18 @@ fn scope_audit_dead_code(
     let walkthrough_file = opts
         .walkthrough_file
         .and_then(|path| dunce::canonicalize(path).ok());
-    filter::retain_findings_in_files(results, root, |path| {
+    let in_scope = |path: &Path| {
         walkthrough_file.as_deref() != Some(path)
             && opts
                 .scope
                 .as_deref()
                 .is_none_or(|scope| crate::scope_path::scope_covers(scope, path))
+    };
+    let root = &check.config.root;
+    let ((), mut hidden) = hiding_compared_findings(results, root, |results| {
+        filter::retain_findings_in_files(results, root, in_scope);
     });
+    append_compared_findings(check.hidden_findings.get_or_insert_default(), &mut hidden);
 }
 
 pub(super) struct BaseOwnConfigInput<'a> {
@@ -335,11 +337,10 @@ pub(super) struct BaseOwnConfigInput<'a> {
 ///
 /// This second dead-code pass runs only when the change touched the config
 /// file of the head run, with the dead-code production mode of the head run.
-/// It returns `None` when the change did not touch it, when the base config
-/// does not resolve, and when the base config turns the `unused-files` or
-/// `unused-export` rule off. Then the base pass with the head config is the
-/// only evidence. A finding of that pass in code that the
-/// base config ignores also counts as unused under the base config (see
+/// It returns `None` when the change did not touch it, and when the base
+/// config does not resolve. Then the base pass with the head config is the
+/// only evidence. A finding of that pass in code that the base config ignores
+/// also counts as unused under the base config (see
 /// `fallow_engine::audit::audit_run::own_config_unused_code_keys`).
 pub(super) fn base_own_config_unused_code(
     input: &BaseOwnConfigInput<'_>,
@@ -393,18 +394,11 @@ pub(super) fn base_own_config_unused_code(
         delta_duplication: None,
     };
     let check = run_audit_check(&own_opts, syntactic, pass).ok()??;
-    let rules = &check.config.rules;
-    if rules.unused_files == fallow_config::Severity::Off
-        || rules.unused_exports == fallow_config::Severity::Off
-    {
-        return None;
-    }
     Some(
         fallow_engine::audit::audit_run::own_config_unused_code_keys(
             &check.results,
             &check.config,
             &base_check.results,
-            &base_check.config,
             &check.config.root,
         ),
     )
