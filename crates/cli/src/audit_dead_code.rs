@@ -144,8 +144,8 @@ pub(super) fn run_audit_check_and_duplication<'a>(
 /// Run dead code analysis for the audit pipeline.
 /// Without `changed_files`, results are left unfiltered rather than filtered
 /// against an empty set, which would drop every finding. A base pass, and a
-/// head pass under `--gate new-only`, keep unused files, exports, types and members
-/// (see [`scope_audit_dead_code`]).
+/// head pass under `--gate new-only`, keep unused files, exports, types and
+/// members (see [`scope_audit_dead_code`]).
 fn run_audit_check<'a>(
     opts: &'a AuditOptions<'a>,
     type_aware: AuditTypeAwareOptions<'a>,
@@ -353,9 +353,9 @@ pub(super) struct BaseOwnConfigInput<'a> {
 /// This second dead-code pass runs only when the change touched the config
 /// file of the head run, with the dead-code production mode of the head run.
 /// It returns `None` when the change did not touch it, when the base config
-/// does not resolve or when the pass fails. Then the base pass with the head config is the
-/// only evidence. A finding of that pass in code that the
-/// base config ignores also counts as unused under the base config (see
+/// does not resolve or when the pass fails. Then the base pass with the head
+/// config is the only evidence. A finding of that pass in code that the base
+/// config ignores also counts as unused under the base config (see
 /// `fallow_engine::audit::audit_run::own_config_unused_code_keys`).
 pub(super) fn base_own_config_unused_code(
     input: &BaseOwnConfigInput<'_>,
@@ -389,8 +389,8 @@ pub(super) fn base_own_config_unused_code(
     }
     // With `--config`, the base config is the base version of that file. A
     // file that the change added has no base version, so discovery decides.
-    let run = runs::own_config_run(head, base_root, opts.flags.contains(AuditFlags::NO_CACHE))?;
-    let base_config_path = run.config_file().value().clone();
+    let own = runs::own_config_run(head, base_root, opts.flags.contains(AuditFlags::NO_CACHE))?;
+    let base_config_path = own.run.config_file().value().clone();
     let own_opts = base_run.options(opts, base_root, &base_config_path, base_cache_dir);
     // A syntactic pass reports at least the unused code of a type-aware pass,
     // so it can only make fewer head findings look introduced.
@@ -399,7 +399,7 @@ pub(super) fn base_own_config_unused_code(
         ..AuditTypeAwareOptions::default()
     };
     let pass = CheckPass {
-        run: &run,
+        run: &own.run,
         changed_since: None,
         changed_files: Some(focus),
         retain_modules_for_health: false,
@@ -414,6 +414,7 @@ pub(super) fn base_own_config_unused_code(
             &check.results,
             &check.config,
             &base_check.results,
+            &own.base_used_class_members,
             &base_check.config.used_class_members,
             &check.config.root,
         ),

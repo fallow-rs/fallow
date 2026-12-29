@@ -29,8 +29,9 @@ pub use adjustments::{SessionAdjustments, SessionAdjustmentsFlags};
 pub use audit_base::{AuditBaseDecision, decide_audit_base};
 pub use option_values::{validate_max_crap, validate_tolerance};
 pub use resolve::{
-    BaseConfig, BaseSide, EmptyCause, InputField, InputProblem, PolicySource, ResolveError,
-    resolve_base_run, resolve_base_run_with_head_decisions, resolve_run,
+    BaseConfig, BaseSide, EmptyCause, InputField, InputProblem, OwnConfigBaseRun, PolicySource,
+    ResolveError, resolve_base_own_config_run, resolve_base_run,
+    resolve_base_run_with_head_decisions, resolve_run,
 };
 pub(crate) use resolve::{resolve_code_config_trust_for_surface, resolve_policy_run};
 pub use type_aware::{

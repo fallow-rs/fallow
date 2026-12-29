@@ -129,13 +129,14 @@ pub struct AuditKeySnapshot {
     /// only when it is introduced against `health` and against each of these.
     pub inherited_health: Vec<ComplexityBaseline>,
     /// Keys of the unused files and declarations that the base reports under
-    /// the config of the base commit. The other key sets come from a base pass
-    /// with the head config, so a rule that the change turns on does not make
-    /// old findings look new. That pass cannot see a file that a config change
-    /// made unreachable, for example a removed entry point. The set also holds
-    /// the unused code of the base that the base config ignores, because that
-    /// config cannot prove that such code was in use. `None` when the change
-    /// did not touch the config or the base config pass failed.
+    /// the base commit's reachability config overlaid with head reporting
+    /// options (see [`crate::resolved_run::resolve_base_own_config_run`]). The
+    /// other key sets come from a base pass with the head config, which cannot
+    /// see a file or declaration that a config change made unreachable, such as
+    /// a removed entry point. The set also holds candidates excluded by base
+    /// `ignorePatterns` or `ignoreWorkspaces` and removed `usedClassMembers`
+    /// rules. `None` when the change did not touch the config or the base
+    /// config pass failed.
     pub own_config_unused_code: Option<FxHashSet<String>>,
     /// The match and eager closure of each `--critical-entry` selector on
     /// this side. `None` when the run selected no entry or kept no module
@@ -289,6 +290,40 @@ impl AuditKeySnapshot {
                 .syntactic_dead_code
                 .as_ref()
                 .is_some_and(|syntactic| syntactic.contains(key))
+    }
+
+    /// Whether the base own-config pass reported `path` as an unused file.
+    ///
+    /// Reads only `own_config_unused_code` so a file removed from `entry` in
+    /// the head config does not look unused on base when the change also adds
+    /// an import to it.
+    #[must_use]
+    pub(crate) fn reports_unused_file(&self, paths: &IdentityPaths<'_>, path: &Path) -> bool {
+        let rel = paths.key(path);
+        let file_key = dead_code_canonical_key("unused-file", &[&rel]);
+        self.own_config_unused_code
+            .as_ref()
+            .is_some_and(|own| own.contains(&file_key))
+    }
+
+    /// Whether the base own-config pass reported the parent export of a member
+    /// as unused.
+    ///
+    /// Reads only `own_config_unused_code` so a parent removed from `entry` in
+    /// the head config does not look unused on base when the change also adds
+    /// an import to it.
+    #[must_use]
+    pub(crate) fn reports_unused_parent(
+        &self,
+        paths: &IdentityPaths<'_>,
+        path: &Path,
+        parent_name: &str,
+    ) -> bool {
+        let rel = paths.key(path);
+        let parent_key = dead_code_canonical_key("unused-export", &[&rel, parent_name]);
+        self.own_config_unused_code
+            .as_ref()
+            .is_some_and(|own| own.contains(&parent_key))
     }
 
     /// Remove the key of each unused file and declaration that this
