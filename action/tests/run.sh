@@ -246,6 +246,12 @@ else
   fail "sarif: nested root URIs rebase onto the repository checkout" "regression test failed"
 fi
 
+if node --test "$DIR/cache-key.test.mjs"; then
+  pass "cache: repeated steps reuse the first restore and warn on artifacts-dir inside .fallow"
+else
+  fail "cache: repeated steps reuse the first restore and warn on artifacts-dir inside .fallow" "regression test failed"
+fi
+
 INSTALL_TMP=$(mktemp -d)
 trap 'rm -rf "$INSTALL_TMP"' EXIT
 mkdir -p "$INSTALL_TMP/pinned" "$INSTALL_TMP/range" "$INSTALL_TMP/unsafe" "$INSTALL_TMP/empty"
