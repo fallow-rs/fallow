@@ -65,7 +65,7 @@ use scope::inherited_renamed_files;
 pub use scope::{
     BaseCoverageInputs, base_coverage_inputs, base_focus_files, remap_focus_files, renamed_files,
 };
-pub use snapshot::{AuditKeySnapshot, branching_keys};
+pub use snapshot::{AuditKeySnapshot, UnlistedSites, branching_keys};
 use snapshot::{
     split_facts_keys, type_aware_attribution_degrade_reason, type_aware_degrade_warning,
 };
@@ -1101,7 +1101,7 @@ pub fn attribute<A: AuditAnalyses>(
     lower_complexity_gate_severities(analyses, root, gate, gate_test_files);
     // The head keys that stand in for a skipped base are head paths already.
     if !skipped && let Some(snapshot) = base_snapshot.as_mut() {
-        prepare_base_snapshot(analyses, snapshot, inherited, renames, root);
+        prepare_base_snapshot(analyses, snapshot, inherited, renames, changed_files, root);
     }
     let degrade_reason = {
         let view = analyses.view();
@@ -1199,13 +1199,15 @@ fn dupe_base<'a>(
     }
 }
 
-/// Bring the base keys to head paths, add the inherited commits, and forget
-/// the unused code that was in use under the config of the base commit.
+/// Bring the base keys to head paths and add the inherited commits. Then forget
+/// the unused code that was in use under the config of the base commit, and the
+/// unlisted packages and binaries that got a new caller.
 fn prepare_base_snapshot<A: AuditAnalyses>(
     analyses: &A,
     snapshot: &mut AuditKeySnapshot,
     inherited: Vec<AuditKeySnapshot>,
     renames: &[RenamedFile],
+    changed_files: &FxHashSet<PathBuf>,
     root: &Path,
 ) {
     snapshot.remap_for_renames(renames, root);
@@ -1214,6 +1216,7 @@ fn prepare_base_snapshot<A: AuditAnalyses>(
     }
     if let Some(dead_code) = analyses.view().dead_code.as_ref() {
         snapshot.forget_unused_code_used_under_own_config(dead_code);
+        snapshot.forget_new_unlisted_sites(dead_code, changed_files);
     }
 }
 

@@ -434,7 +434,7 @@ fallow duplication --format json --quiet --threshold 5 --skip-local
 fallow migrate --dry-run
 ```
 
-Shows what config would be generated. Auto-detects `knip.json`, `.knip.json`, `knip.jsonc`, `.knip.jsonc`, or `package.json#knip`.
+Check the [source files and Knip mappings](cli/migrate.md#detected-source-configs).
 
 ### Step 2: Apply migration
 
@@ -442,15 +442,14 @@ Shows what config would be generated. Auto-detects `knip.json`, `.knip.json`, `k
 fallow migrate
 ```
 
-Creates `.fallowrc.json` with mapped settings:
-- knip `rules`/`exclude`/`include` → fallow `rules` (error/warn/off)
-- knip `ignore` → fallow `ignoreFindings` (matching dead-code findings are
-  hidden, but matching files remain in the module graph; leading `!` exceptions
-  are preserved; multi-source findings stay visible unless every source owner
-  matches)
-- knip `ignoreDependencies` → fallow `ignoreDependencies` (a regex such as `@org/.+` becomes the glob `@org/*` when the glob matches the same packages; other regexes are skipped with a warning)
-- knip `ignoreExportsUsedInFile` → fallow `ignoreExportsUsedInFile` (boolean and `{ type, interface }` object form both supported; fallow groups type aliases and interfaces under one finding, so the two type-kind fields behave identically)
-- Unmappable fields generate warnings with suggestions
+- `rules`, `exclude` and `include` set `rules`. An `include` list with only `nsExports`, `nsTypes` or `classMembers` keeps the default checks.
+- `ignore` becomes `ignoreFindings`. Files stay in the graph.
+- Fallow converts `ignoreDependencies` patterns to equivalent globs.
+- `ignoreExportsUsedInFile` keeps booleans, `type` and `interface`. All four value kinds together enable `unusedExports`.
+- `ignoreUnresolved` becomes `ignoreUnresolvedImports`.
+- `cycles` becomes `circularDependencies`. Fallow skips lazy imports unless `dynamicImports` is true.
+
+Check the warnings for settings that need manual changes.
 
 ### Step 3: Compare results
 

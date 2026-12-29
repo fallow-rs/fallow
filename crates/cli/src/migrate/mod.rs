@@ -1,4 +1,5 @@
 mod baseline;
+mod config_files;
 mod duplication;
 mod jscpd;
 mod jsonc;
@@ -26,6 +27,7 @@ pub use baseline::convert_dead_code_baseline;
 
 use crate::exit_codes::exit_invalid_input;
 use crate::setup_hooks::symlink_guard::{check_refusal_message, refusal_message};
+use config_files::{TOOLS, skipped_file};
 use jscpd::migrate_jscpd_with_patterns;
 use jsonc::{generate_json, generate_jsonc};
 use knip::migrate_knip;
@@ -136,7 +138,7 @@ pub fn run_migrate(
     }
 
     let result = from.map_or_else(
-        || migrate_auto_detect(root),
+        || Ok(migrate_auto_detect(root)),
         |path| migrate_from_file(root, path),
     );
 
@@ -194,7 +196,12 @@ fn emit_empty_migration_error(
         "No knip, jscpd, or stylelint configuration could be migrated."
     };
     if matches!(report_format, fallow_config::OutputFormat::Json) {
-        return crate::error::emit_input_error(message, report_format);
+        use std::fmt::Write as _;
+        let mut detail = message.to_owned();
+        for warning in warnings {
+            let _ = write!(detail, " {warning}");
+        }
+        return crate::error::emit_input_error(&detail, report_format);
     }
     errln!("{message}");
     if !warnings.is_empty() {
@@ -358,186 +365,89 @@ fn report_warnings(warnings: &[MigrationWarning]) {
     }
 }
 
-/// Auto-detect and migrate from knip, jscpd, and/or stylelint configs in the given root.
-fn migrate_auto_detect(root: &Path) -> Result<MigrationResult, String> {
-    let mut config = serde_json::Map::new();
+/// Keep the first readable file for each tool and any applicable manifest keys.
+fn migrate_auto_detect(root: &Path) -> MigrationResult {
     let mut warnings = Vec::new();
+    let path = root.join("package.json");
+    let mut package = serde_json::Map::new();
+    if detected_file_readable(root, &path, "package.json", &mut warnings) {
+        match read_package_json(Some(root), &path) {
+            Ok(keys) => package = keys,
+            Err(message) => warnings.push(skipped_file("package.json", "package.json", message)),
+        }
+    }
+    migrate_tools(root, None, package, warnings)
+}
+
+/// An explicit manifest limits the migration to the keys in that file.
+fn migrate_tools(
+    root: &Path,
+    manifest: Option<&Path>,
+    mut package: serde_json::Map<String, serde_json::Value>,
+    mut warnings: Vec<MigrationWarning>,
+) -> MigrationResult {
+    let mut config = serde_json::Map::new();
     let mut sources = Vec::new();
-
-    migrate_first_knip_file(root, &mut config, &mut warnings, &mut sources)?;
-
-    let found_knip_file = !sources.is_empty();
-    let mut found_jscpd_file = false;
-    let jscpd_path = root.join(".jscpd.json");
-    if jscpd_path.exists() && detected_file_readable(root, &jscpd_path, "jscpd", &mut warnings) {
-        let jscpd_value = load_json_or_jsonc(Some(root), &jscpd_path)?;
-        migrate_jscpd_with_patterns(
-            &jscpd_value,
-            &mut config,
-            &mut warnings,
-            v4::config::V3TestPatterns::matching_in(root),
-        );
-        sources.push(".jscpd.json".to_string());
-        found_jscpd_file = true;
+    let mut embedded = Vec::new();
+    let path = manifest.unwrap_or_else(|| Path::new("package.json"));
+    for tool in TOOLS {
+        let file = match manifest {
+            Some(_) => None,
+            None => tool.read_first_file(root, &mut warnings),
+        };
+        let mut key = if file.is_none() || tool.source == "knip" {
+            package.remove(tool.source)
+        } else {
+            None
+        };
+        if key.as_ref().is_some_and(|value| !value.is_object()) {
+            warnings.push(skipped_file(
+                tool.source,
+                &path.display().to_string(),
+                format!("Expected a config object in the `{}` key.", tool.source),
+            ));
+            key = None;
+        }
+        let value = if let Some((name, mut value)) = file {
+            sources.push(name.to_owned());
+            if let Some(serde_json::Value::Object(defaults)) = key
+                && merge_knip_defaults(&mut value, defaults)
+            {
+                embedded.push(format!("{} (knip key)", path.display()));
+            }
+            value
+        } else if let Some(value) = key {
+            embedded.push(format!("{} ({} key)", path.display(), tool.source));
+            value
+        } else {
+            continue;
+        };
+        (tool.migrate)(root, &value, &mut config, &mut warnings);
     }
-
-    migrate_first_stylelint_file(root, &mut config, &mut warnings, &mut sources)?;
-
-    let package_needs = PackageJsonMigrationNeeds {
-        knip: !found_knip_file,
-        jscpd: !found_jscpd_file,
-        stylelint: !sources.iter().any(|source| source.contains("stylelint")),
-    };
-    if package_needs.any() {
-        migrate_package_json_keys(
-            root,
-            package_needs,
-            &mut config,
-            &mut warnings,
-            &mut sources,
-        )?;
-    }
-
-    Ok(MigrationResult {
+    sources.extend(embedded);
+    MigrationResult {
         config: serde_json::Value::Object(config),
         warnings,
         sources,
-    })
-}
-
-/// Find and migrate the first standalone knip config file under `root`.
-/// A `.ts` config is recorded as an unparseable warning and skipped.
-#[expect(
-    clippy::case_sensitive_file_extension_comparisons,
-    reason = "JS/TS extensions are always lowercase"
-)]
-fn migrate_first_knip_file(
-    root: &Path,
-    config: &mut serde_json::Map<String, serde_json::Value>,
-    warnings: &mut Vec<MigrationWarning>,
-    sources: &mut Vec<String>,
-) -> Result<(), String> {
-    let knip_files = [
-        "knip.json",
-        "knip.jsonc",
-        ".knip.json",
-        ".knip.jsonc",
-        "knip.ts",
-        "knip.config.ts",
-    ];
-
-    for name in &knip_files {
-        let path = root.join(name);
-        if path.exists() && detected_file_readable(root, &path, "knip", warnings) {
-            if name.ends_with(".ts") {
-                warnings.push(MigrationWarning {
-                    source: "knip",
-                    field: name.to_string(),
-                    message: format!(
-                        "TypeScript config files ({name}) cannot be parsed. \
-                         Convert to knip.json first, then re-run migrate."
-                    ),
-                    suggestion: None,
-                });
-                continue;
-            }
-            let knip_value = load_json_or_jsonc(Some(root), &path)?;
-            migrate_knip(&knip_value, config, warnings);
-            sources.push(name.to_string());
-            break; // Only use the first knip config found
-        }
-    }
-    Ok(())
-}
-
-/// Find and migrate the first standalone Stylelint config under `root`.
-fn migrate_first_stylelint_file(
-    root: &Path,
-    config: &mut serde_json::Map<String, serde_json::Value>,
-    warnings: &mut Vec<MigrationWarning>,
-    sources: &mut Vec<String>,
-) -> Result<(), String> {
-    let stylelint_files = [
-        ".stylelintrc",
-        ".stylelintrc.json",
-        ".stylelintrc.jsonc",
-        "stylelint.config.js",
-        "stylelint.config.cjs",
-        "stylelint.config.mjs",
-    ];
-
-    for name in &stylelint_files {
-        let path = root.join(name);
-        if path.exists() && detected_file_readable(root, &path, "stylelint", warnings) {
-            let stylelint_value = load_stylelint_config(Some(root), &path)?;
-            migrate_stylelint(&stylelint_value, config, warnings);
-            sources.push(name.to_string());
-            break;
-        }
-    }
-    Ok(())
-}
-
-/// Migrate the `knip` / `jscpd` / `stylelint` keys embedded in `package.json` when no
-/// standalone config supplied them.
-#[derive(Clone, Copy)]
-struct PackageJsonMigrationNeeds {
-    knip: bool,
-    jscpd: bool,
-    stylelint: bool,
-}
-
-impl PackageJsonMigrationNeeds {
-    const fn any(self) -> bool {
-        self.knip || self.jscpd || self.stylelint
     }
 }
 
-fn migrate_package_json_keys(
-    root: &Path,
-    needs: PackageJsonMigrationNeeds,
-    config: &mut serde_json::Map<String, serde_json::Value>,
-    warnings: &mut Vec<MigrationWarning>,
-    sources: &mut Vec<String>,
-) -> Result<(), String> {
-    let pkg_path = root.join("package.json");
-    if !pkg_path.exists() || !detected_file_readable(root, &pkg_path, "package.json", warnings) {
-        return Ok(());
+/// Knip replaces each top-level key from the manifest with the value from the file.
+fn merge_knip_defaults(
+    file: &mut serde_json::Value,
+    defaults: serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let Some(settings) = file.as_object_mut() else {
+        return false;
+    };
+    let original_len = settings.len();
+    for (name, value) in defaults {
+        settings.entry(name).or_insert(value);
     }
-    let pkg_content = read_config_text(Some(root), &pkg_path)?;
-    let pkg_value: serde_json::Value = serde_json::from_str(&pkg_content)
-        .map_err(|e| format!("failed to parse package.json: {e}"))?;
-    if needs.knip
-        && let Some(knip_config) = pkg_value.get("knip")
-    {
-        migrate_knip(knip_config, config, warnings);
-        sources.push("package.json (knip key)".to_string());
-    }
-    if needs.jscpd
-        && let Some(jscpd_config) = pkg_value.get("jscpd")
-    {
-        migrate_jscpd_with_patterns(
-            jscpd_config,
-            config,
-            warnings,
-            v4::config::V3TestPatterns::matching_in(root),
-        );
-        sources.push("package.json (jscpd key)".to_string());
-    }
-    if needs.stylelint
-        && let Some(stylelint_config) = pkg_value.get("stylelint")
-    {
-        migrate_stylelint(stylelint_config, config, warnings);
-        sources.push("package.json (stylelint key)".to_string());
-    }
-    Ok(())
+    settings.len() != original_len
 }
 
-/// Migrate from a specific config file.
-#[expect(
-    clippy::case_sensitive_file_extension_comparisons,
-    reason = "JS/TS extensions are always lowercase"
-)]
+/// Read the file that the user specified.
 fn migrate_from_file(root: &Path, path: &Path) -> Result<MigrationResult, String> {
     if !path.exists() {
         return Err(format!("config file not found: {}", path.display()));
@@ -558,27 +468,20 @@ fn migrate_from_file(root: &Path, path: &Path) -> Result<MigrationResult, String
     ) {
         return Err(fallow_types::MIGRATE_V4_HINT.into());
     }
-    if filename.contains("knip") {
-        if filename.ends_with(".ts") {
-            return Err(format!(
-                "TypeScript config files ({filename}) cannot be parsed. \
-                 Convert to knip.json first, then re-run migrate."
-            ));
-        }
-        let knip_value = load_json_or_jsonc(None, path)?;
-        migrate_knip(&knip_value, &mut config, &mut warnings);
-        sources.push(path.display().to_string());
-    } else if filename.contains("jscpd") {
-        let jscpd_value = load_json_or_jsonc(None, path)?;
-        let live = v4::config::V3TestPatterns::matching_in(root);
-        migrate_jscpd_with_patterns(&jscpd_value, &mut config, &mut warnings, live);
-        sources.push(path.display().to_string());
-    } else if filename.contains("stylelint") || filename.starts_with(".stylelintrc") {
-        let stylelint_value = load_stylelint_config(None, path)?;
-        migrate_stylelint(&stylelint_value, &mut config, &mut warnings);
+    if let Some(tool) = TOOLS.iter().find(|tool| filename.contains(tool.source)) {
+        let value = tool.read(None, path)?;
+        (tool.migrate)(root, &value, &mut config, &mut warnings);
         sources.push(path.display().to_string());
     } else if filename == "package.json" {
-        migrate_package_json_file(root, path, &mut config, &mut warnings, &mut sources)?;
+        let package = read_package_json(None, path)?;
+        let result = migrate_tools(root, Some(path), package, warnings);
+        if result.sources.is_empty() && result.warnings.is_empty() {
+            return Err(format!(
+                "no knip, jscpd, or stylelint configuration found in {}",
+                path.display()
+            ));
+        }
+        return Ok(result);
     } else {
         migrate_unnamed_config_file(root, path, &mut config, &mut warnings, &mut sources)?;
     }
@@ -590,37 +493,13 @@ fn migrate_from_file(root: &Path, path: &Path) -> Result<MigrationResult, String
     })
 }
 
-/// Migrate the `knip` / `jscpd` / `stylelint` keys from an explicitly named `package.json`.
-fn migrate_package_json_file(
-    root: &Path,
+fn read_package_json(
+    root: Option<&Path>,
     path: &Path,
-    config: &mut serde_json::Map<String, serde_json::Value>,
-    warnings: &mut Vec<MigrationWarning>,
-    sources: &mut Vec<String>,
-) -> Result<(), String> {
-    let content = read_config_text(None, path)?;
-    let pkg_value: serde_json::Value = serde_json::from_str(&content)
-        .map_err(|e| format!("failed to parse {}: {e}", path.display()))?;
-    if let Some(knip_config) = pkg_value.get("knip") {
-        migrate_knip(knip_config, config, warnings);
-        sources.push(format!("{} (knip key)", path.display()));
-    }
-    if let Some(jscpd_config) = pkg_value.get("jscpd") {
-        let live = v4::config::V3TestPatterns::matching_in(root);
-        migrate_jscpd_with_patterns(jscpd_config, config, warnings, live);
-        sources.push(format!("{} (jscpd key)", path.display()));
-    }
-    if let Some(stylelint_config) = pkg_value.get("stylelint") {
-        migrate_stylelint(stylelint_config, config, warnings);
-        sources.push(format!("{} (stylelint key)", path.display()));
-    }
-    if sources.is_empty() {
-        return Err(format!(
-            "no knip, jscpd, or stylelint configuration found in {}",
-            path.display()
-        ));
-    }
-    Ok(())
+) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    let content = read_config_text(root, path)?;
+    serde_json::from_str(&content)
+        .map_err(|e| format!("failed to parse {}: {e}", source_path(root, path).display()))
 }
 
 /// Migrate a config file whose name does not reveal its tool by sniffing
@@ -649,6 +528,7 @@ fn migrate_unnamed_config_file(
         || value.get("rules").is_some()
         || value.get("project").is_some()
         || value.get("ignoreDependencies").is_some()
+        || value.get("ignoreUnresolved").is_some()
         || value.get("ignoreExportsUsedInFile").is_some()
     {
         migrate_knip(&value, config, warnings);
@@ -677,6 +557,12 @@ fn detected_file_readable(
     source: &'static str,
     warnings: &mut Vec<MigrationWarning>,
 ) -> bool {
+    if path
+        .symlink_metadata()
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    {
+        return false;
+    }
     let base = read_scope_base(root);
     if path.is_file() && fallow_io::read_guard::is_inside_root(&base, path) {
         return true;
@@ -694,6 +580,11 @@ fn detected_file_readable(
     false
 }
 
+fn source_path<'a>(root: Option<&Path>, path: &'a Path) -> &'a Path {
+    root.and_then(|base| path.strip_prefix(base).ok())
+        .unwrap_or(path)
+}
+
 /// Read a config file. A file that migrate detects under `root` must resolve
 /// inside the read scope of the project. A file that the user names has no root. Each file must be a
 /// regular file of a bounded size.
@@ -706,7 +597,7 @@ fn read_config_text(root: Option<&Path>, path: &Path) -> Result<String, String> 
         }
         None => fallow_io::read_guard::read_to_string_bounded(path, max),
     }
-    .map_err(|e| format!("failed to read {}: {e}", path.display()))
+    .map_err(|e| format!("failed to read {}: {e}", source_path(root, path).display()))
 }
 
 /// Load a JSON or JSONC file, accepting comments and trailing commas.
@@ -717,61 +608,7 @@ fn load_json_or_jsonc(root: Option<&Path>, path: &Path) -> Result<serde_json::Va
     // them with the same JSONC dialect it accepts for its own config, so the
     // catalogue lives once in `fallow_config::jsonc`.
     fallow_config::jsonc::parse_to_value::<serde_json::Value>(&content)
-        .map_err(|e| format!("failed to parse {}: {e}", path.display()))
-}
-
-#[expect(
-    clippy::case_sensitive_file_extension_comparisons,
-    reason = "config file extensions are always lowercase"
-)]
-fn load_stylelint_config(root: Option<&Path>, path: &Path) -> Result<serde_json::Value, String> {
-    let filename = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or_default();
-    if filename.ends_with(".js") || filename.ends_with(".cjs") || filename.ends_with(".mjs") {
-        return load_stylelint_js_config(root, path);
-    }
-    load_json_or_jsonc(root, path)
-}
-
-fn load_stylelint_js_config(root: Option<&Path>, path: &Path) -> Result<serde_json::Value, String> {
-    let content = read_config_text(root, path)?;
-    let Some(start) = content.find('{') else {
-        return Err(format!(
-            "failed to parse {}: no object literal found",
-            path.display()
-        ));
-    };
-    let Some(end) = content.rfind('}') else {
-        return Err(format!(
-            "failed to parse {}: no object literal end found",
-            path.display()
-        ));
-    };
-    if start >= end {
-        return Err(format!(
-            "failed to parse {}: invalid object literal",
-            path.display()
-        ));
-    }
-    let object = &content[start..=end];
-    jsonc_parser::parse_to_serde_value(
-        object,
-        &jsonc_parser::ParseOptions {
-            allow_comments: true,
-            allow_loose_object_property_names: true,
-            allow_trailing_commas: true,
-            allow_missing_commas: false,
-            allow_single_quoted_strings: true,
-            allow_hexadecimal_numbers: false,
-            allow_unary_plus_numbers: false,
-            allow_bare_decimal_point_numbers: false,
-            allow_extended_string_escapes: false,
-            allow_non_finite_numbers: false,
-        },
-    )
-    .map_err(|e| format!("failed to parse {}: {e}", path.display()))
+        .map_err(|e| format!("failed to parse {}: {e}", source_path(root, path).display()))
 }
 
 /// Strip any trailing ` (...)` suffix from a `MigrationResult.sources` entry,

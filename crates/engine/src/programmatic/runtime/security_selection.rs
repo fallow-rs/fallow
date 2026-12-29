@@ -4,6 +4,7 @@
 use fallow_config::{ResolvedConfig, Severity};
 use fallow_security::{report_security_finding, resolve_security_finding_severity};
 use fallow_types::results::SecurityFinding;
+use fallow_types::rules::Rule;
 
 use super::SecurityOptions;
 use super::{SecurityFlags, input_error};
@@ -15,11 +16,15 @@ pub(super) fn select_findings(
     config: &ResolvedConfig,
     findings: &mut Vec<SecurityFinding>,
 ) -> super::ProgrammaticResult<usize> {
-    let categories = fallow_types::rules::resolve_rule_names(
+    let mut categories = fallow_types::rules::resolve_rule_names(
         config.security.candidates.iter().map(String::as_str),
         fallow_types::rules::RuleSurface::Security,
     )
     .map_err(input_error)?;
+    categories.insert_if(
+        Rule::ClientServerLeak,
+        opts.selection.explicit().contains(Rule::ClientServerLeak),
+    );
     let fail_on_any = opts.gate.is_some() || opts.flags.contains(SecurityFlags::FAIL_ON_FINDINGS);
     let check_severity = !fail_on_any && fallow_security::security_rules_can_error(config);
     let mut removed_failure = false;

@@ -8,8 +8,8 @@
 use serde_json::{Map, Value};
 
 use super::knip_fields::{
-    migrate_ignore, migrate_ignore_binaries, migrate_ignore_deps, migrate_namespace_issue_type,
-    warn_unmapped_rule_key,
+    migrate_ignore, migrate_ignore_binaries, migrate_ignore_deps, migrate_ignore_unresolved,
+    migrate_namespace_issue_type, warn_unmapped_rule_key,
 };
 use super::knip_tables::{
     KNIP_PLUGIN_KEYS, KNIP_RULE_MAP, KNIP_UNMAPPABLE_FIELDS, KNIP_UNSUPPORTED_PLUGIN_KEYS,
@@ -489,12 +489,24 @@ fn migrate_workspace_field(
                 .get("ignoreDependencies")
                 .map_or_default(string_or_array);
         }
-        "ignoreBinaries" => {
-            if migrate_ignore_binaries(value, &scope.field(name), config, warnings) {
+        "ignoreBinaries" | "ignoreUnresolved" => {
+            let field = scope.field(name);
+            let (target, migrated) = if name == "ignoreUnresolved" {
+                (
+                    "ignoreUnresolvedImports",
+                    migrate_ignore_unresolved(value, &field, config, warnings),
+                )
+            } else {
+                (
+                    "ignoreBinaries",
+                    migrate_ignore_binaries(value, &field, config, warnings),
+                )
+            };
+            if migrated {
                 warnings.push(MigrationWarning {
                     source: "knip",
-                    field: scope.field(name),
-                    message: "merged into the global ignoreBinaries list; fallow has no per-workspace list, so the entries apply to every workspace".to_string(),
+                    field,
+                    message: format!("Fallow merged these entries into the global {target} list. They apply to every workspace."),
                     suggestion: None,
                 });
             }

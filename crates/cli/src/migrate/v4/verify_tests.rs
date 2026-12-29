@@ -202,6 +202,25 @@ fn an_unexpected_finding_is_different() {
 }
 
 #[test]
+fn client_leak_defaults_explain_only_omissions_with_ordinary_names() {
+    let mut case = Case::load("security");
+    let rule = "client-server-leak";
+    case.v4["report"]["config"]["rules"][rule] = json!({"effective":"warn"});
+    let row = &mut case.v3["report"]["security_findings"][0];
+    row["kind"] = json!(rule);
+    row["category"] = json!(rule);
+    row["trace"] = json!([{"role":"secret-source", "secret_reads":[{"name":"process.env.PORT"}]}]);
+    assert_eq!(case.compare().verdict, VerifyVerdict::Explained);
+
+    case.v4["args"] = json!(["security", "--only-rules", rule]);
+    assert_eq!(case.compare().verdict, VerifyVerdict::Different);
+    case.v4["args"] = json!(["security"]);
+    case.v3["report"]["security_findings"][0]["trace"][0]["secret_reads"] =
+        json!([{"name":"process.env.PORT"}, {"name":"process.env.API_TOKEN"}]);
+    assert_eq!(case.compare().verdict, VerifyVerdict::Different);
+}
+
+#[test]
 fn a_change_without_its_evidence_explains_nothing() {
     // The migration lost a complexity limit.
     let mut case = Case::load("health");

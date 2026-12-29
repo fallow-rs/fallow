@@ -224,9 +224,11 @@ pub enum Command {
 
     /// Find local security candidates for verification (opt-in).
     ///
-    /// By default, report `weak-crypto`, `insecure-randomness`,
-    /// `postmessage-wildcard-origin`, `client-server-leak`, and sinks whose
-    /// arguments trace to an untrusted source. List codes or groups in
+    /// By default, fallow reports `weak-crypto`, `insecure-randomness`,
+    /// `postmessage-wildcard-origin`, and sinks whose arguments trace to an
+    /// untrusted source. For `client-server-leak`, fallow requires a sensitive
+    /// name such as `API_TOKEN`. Use `--only-rules client-server-leak` to see
+    /// all matches for this rule. List codes or groups in
     /// `security.candidates` to report matches without source evidence.
     /// Enable `hardcoded-secret` and `secret-to-network` individually with
     /// `warn` or `error` in rules. An explicit `off` disables the rule.

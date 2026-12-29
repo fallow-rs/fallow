@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 
 type Object = Map<String, Value>;
 
-pub(super) const DEFAULT_SCOPE_NOTE: &str = "By default v4 reports only source-backed security matches except for client-server-leak, insecure-randomness, postmessage-wildcard-origin and weak-crypto. Use --preserve-v3-defaults to keep the v3 detection scope.";
+pub(super) const DEFAULT_SCOPE_NOTE: &str = "By default v4 requires a sensitive name for client-server-leak. Other rules require source evidence except for insecure-randomness, postmessage-wildcard-origin and weak-crypto. Use --preserve-v3-defaults to keep the v3 detection scope.";
 
 /// Remove legacy v3 top-level `"off"` settings for the two security rules.
 ///
