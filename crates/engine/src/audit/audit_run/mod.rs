@@ -50,7 +50,9 @@ pub use base_files::{
     inspect_base_files_for_in_memory, is_git_ancestor, is_in_memory_base_path_candidate,
 };
 pub use clone_regions::{CloneChange, CloneRegion, CloneRegions, edits_base_clone};
-use finding_scope::{BaseEvidence, ChangeFindings, IgnoredFindings, scope_head_findings};
+use finding_scope::{
+    BaseEvidence, ChangeFindings, IgnoredFindings, NarrowedKeys, scope_head_findings,
+};
 pub use manifests::{AuditManifestDeltas, ManifestReadInput};
 use outcome::realign_styling_introductions;
 pub use outcome::{
@@ -431,12 +433,25 @@ pub struct AuditRunInput<'a> {
     pub cache_dir: Option<&'a Path>,
     /// Changed files of the run, after any narrowing of the surface.
     pub changed_files: FxHashSet<PathBuf>,
+    /// The changed files before a path scope narrowed them, `None` without a
+    /// scope. An edit outside the scope can introduce a finding inside it, so
+    /// the base side covers all of them.
+    pub unscoped_changed_files: Option<FxHashSet<PathBuf>>,
     /// Commits whose findings are inherited in addition to the base, see
     /// [`crate::repo_refs::merged_default_branch_refs`].
     pub inherited_base_refs: &'a [String],
     /// The file-length check (`health.maxFileLines`) is on, so a change that
     /// keeps the tokens but changes the line count still needs a real base.
     pub compare_line_counts: bool,
+}
+
+impl AuditRunInput<'_> {
+    /// The changed files that decide what the base side compares.
+    fn compared_files(&self) -> &FxHashSet<PathBuf> {
+        self.unscoped_changed_files
+            .as_ref()
+            .unwrap_or(&self.changed_files)
+    }
 }
 
 /// The base snapshot that attribution compares with.
@@ -574,7 +589,7 @@ fn needs_real_base(input: &AuditRunInput<'_>) -> bool {
             input.root,
             input.cache_dir,
             input.base_ref,
-            &input.changed_files,
+            input.compared_files(),
             input.compare_line_counts,
         )
 }
@@ -651,7 +666,7 @@ fn resolve_and_run_base<B: AuditBackend>(
             precomputed_diff_risk,
         });
     }
-    let focus = base_focus_files(&input.changed_files, &renames);
+    let focus = base_focus_files(input.compared_files(), &renames);
     let cache_key = backend.base_cache_key(input.base_ref, &focus)?;
     if let Some(snapshot) = cache_key
         .as_ref()
@@ -835,7 +850,7 @@ fn run_head_and_base<B: AuditBackend>(
 ) -> Result<(B::Analyses, ResolvedBasePass<B>), B::Error> {
     // The in-memory comparison treats Markdown as documentation. A source
     // page needs the imports and clone groups of the actual base revision.
-    let changed_page = backend.has_changed_markdown_source(&input.changed_files);
+    let changed_page = backend.has_changed_markdown_source(input.compared_files());
     if matches!(input.gate, AuditGate::NewOnly)
         && !changed_page
         && let Some(in_memory) = backend.run_head_with_in_memory_base(input)?
@@ -859,7 +874,7 @@ pub fn run<B: AuditBackend>(
     backend: &B,
     input: AuditRunInput<'_>,
 ) -> Result<Option<AuditRun<B::Analyses>>, B::Error> {
-    if input.changed_files.is_empty() {
+    if input.compared_files().is_empty() {
         return Ok(None);
     }
     let (mut analyses, resolved_base) = run_head_and_base(backend, &input)?;
@@ -872,6 +887,7 @@ pub fn run<B: AuditBackend>(
         base_ref,
         cache_dir: _,
         changed_files,
+        unscoped_changed_files: _,
         inherited_base_refs,
         compare_line_counts: _,
     } = input;
@@ -881,8 +897,7 @@ pub fn run<B: AuditBackend>(
     if matches!(resolved_base, ResolvedBasePass::ReusedHead { .. }) {
         narrow_head_findings(
             &mut analyses,
-            root,
-            &changed_files,
+            &RunChange::new(root, base_ref, backend.shared_diff(), &changed_files),
             backend.finding_diff(),
             None,
         );
@@ -1077,18 +1092,18 @@ pub fn attribute<A: AuditAnalyses>(
                 .and_then(|dead_code| dead_code.type_aware),
         )
     };
-    let introduced_outside = narrow_head_findings(
+    let change = RunChange::new(root, base_ref, shared_diff, changed_files);
+    let narrowed = narrow_head_findings(
         analyses,
-        root,
-        changed_files,
+        &change,
         finding_diff,
         base_snapshot
             .as_ref()
             .map(|snapshot| (snapshot, degrade_reason.is_some())),
     );
     if !skipped && let Some(snapshot) = base_snapshot.as_mut() {
-        snapshot.forget_dead_code(&introduced_outside);
         apply_base_gaps(analyses, snapshot, root);
+        snapshot.settle_dead_code(&narrowed);
     }
     let type_aware_degrade_warning = degrade_reason.map(type_aware_degrade_warning);
     record_comparison_warnings(
@@ -1099,7 +1114,6 @@ pub fn attribute<A: AuditAnalyses>(
 
     let (comparison, dupe_demotion_diff_source, result) = {
         let view = analyses.view();
-        let change = RunChange::new(root, base_ref, shared_diff, changed_files);
         let degraded = degrade_reason.is_some();
         let mut comparison = compare(&view, base_snapshot.as_ref(), degraded, &change);
         comparison.clear_worsened_when_off(worsened);
@@ -1185,40 +1199,49 @@ fn prepare_base_snapshot<A: AuditAnalyses>(
 /// [`scope_head_findings`]).
 ///
 /// `base` is the base snapshot, and whether the comparison is degraded to
-/// syntactic keys. Returns the keys of the introduced findings outside the
-/// change.
+/// syntactic keys.
 fn narrow_head_findings<A: AuditAnalyses>(
     analyses: &mut A,
-    root: &Path,
-    changed_files: &FxHashSet<PathBuf>,
+    run_change: &RunChange<'_>,
     diff: Option<&fallow_output::DiffIndex>,
     base: Option<(&AuditKeySnapshot, bool)>,
-) -> FxHashSet<String> {
+) -> NarrowedKeys {
     let (dead_code_root, ignored, base) = {
         let view = analyses.view();
         let Some(dead_code) = view.dead_code.as_ref() else {
-            return FxHashSet::default();
+            return NarrowedKeys::default();
         };
         (
             dead_code.root.to_path_buf(),
             IgnoredFindings::of(dead_code.config),
-            base.map(|(snapshot, syntactic)| BaseEvidence {
-                snapshot,
-                syntactic,
-                head_syntactic: dead_code.syntactic_keys.filter(|_| syntactic).cloned(),
+            base.map(|(snapshot, syntactic)| {
+                let head_syntactic = dead_code.syntactic_keys.filter(|_| syntactic).cloned();
+                BaseEvidence::new(snapshot, syntactic, head_syntactic)
             }),
         )
     };
     let Some(results) = analyses.dead_code_results_mut() else {
-        return FxHashSet::default();
+        return NarrowedKeys::default();
     };
     let change = ChangeFindings::new(
         &dead_code_root,
-        changed_files,
-        diff.map(|diff| (diff, root)),
+        run_change.changed_files,
+        diff.map(|diff| (diff, run_change.root)),
         ignored,
     );
-    scope_head_findings(results, &dead_code_root, &change, base.as_ref())
+    let on_added_line = |path: &str, line: u32| {
+        run_change.diff_index().is_some_and(|diff| {
+            diff.key_for(&dead_code_root.join(path), run_change.root)
+                .is_some_and(|key| diff.line_is_added(&key, u64::from(line)))
+        })
+    };
+    scope_head_findings(
+        results,
+        &dead_code_root,
+        &change,
+        base.as_ref(),
+        &on_added_line,
+    )
 }
 
 /// Treat the head findings that the base could not check as inherited.

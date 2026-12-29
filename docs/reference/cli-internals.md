@@ -551,20 +551,28 @@ incomparable scopes. A valid empty diff passes.
   `dead_code`. `audit_run::attribute` calls `scope_head_findings`
   (`crates/engine/src/audit/audit_run/finding_scope.rs`). A finding that the
   base does not report stays in any file and with any diff filter. A finding
-  that the base also reports stays only when the change touches its file. A
-  cycle or a duplicate export that only lost files is not a new finding. A
-  class that the base cannot prove is not a new finding outside the change.
-  An own-config pass exists only for unused files and unused exports. The base
-  pass uses the head config, so a removed entry point is not visible there.
+  that the base also reports stays only when the change touches its file. The
+  origin of a finding comes from the keys of the whole head side, before the
+  report scope removes findings and file locations. A duplicate export that
+  only lost files is inherited, and one that got a file is introduced and
+  names all its files. A cycle that only lost files is not introduced outside
+  the change. Of two equal findings, the one on an added line of the diff is
+  the new one. `AuditKeySnapshot::settle_dead_code` then writes the origins
+  into the base key sets, so the ledger, the renderers and the moved-code step
+  agree. A finding that the base cannot prove is not introduced.
+  A path argument narrows the report, not the comparison:
+  `AuditRunInput::unscoped_changed_files` decides whether a base pass runs and
+  which files its focus has. The base pass uses the head config, so a removed entry point is not visible there.
   When the change touches the config file of the head run,
   `base_own_config_unused_code` (`crates/cli/src/audit_dead_code.rs`) runs
   one more syntactic dead-code pass with the config of the base commit and
   stores its unused-code keys in `AuditKeySnapshot::own_config_unused_code`.
   `own_config_unused_code_keys` (`crates/engine/src/audit/audit_run/own_config.rs`)
-  also adds each unused file or unused export of the base pass with the head
-  config that the base config ignores (`ignorePatterns`, `ignoreFindings`,
-  `ignoreExports`, or an override that turns the rule off), and each unused
-  export in a file that the base config reports as an unused file. The base
+  covers unused files, exports, types, members and dependencies. It also adds
+  each such finding of the base pass with the head config that the base config
+  hides (`ignorePatterns`, `ignoreFindings`, `ignoreExports`,
+  `ignoreDependencies`, a rule that is off, or a more permissive option), and
+  each finding in a file that the base config reports as an unused file. The base
   config cannot prove that such code was in use. `config_path_under_root`
   canonicalizes the config path and the root, so a relative `-c` path or a
   path through a symlink still starts the pass.

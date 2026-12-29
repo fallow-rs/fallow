@@ -286,7 +286,7 @@ pub(super) struct AuditFindingScope<'a> {
 /// only when the base does not report it, because the change introduced it.
 /// On the head side, a `--scope` path still bounds these findings, and the
 /// `--walkthrough-file` response never counts as one.
-pub(super) fn scope_audit_dead_code(
+fn scope_audit_dead_code(
     opts: &AuditOptions<'_>,
     results: &mut fallow_types::results::AnalysisResults,
     root: &Path,
@@ -329,8 +329,8 @@ pub(super) struct BaseOwnConfigInput<'a> {
     pub(super) base_check: Option<&'a CheckResult>,
 }
 
-/// The keys of the unused files and unused exports of the base under the
-/// config of the base commit (see
+/// The keys of the unused code of the base under the config of the base
+/// commit (see
 /// `fallow_engine::audit::audit_run::AuditKeySnapshot::own_config_unused_code`).
 ///
 /// This second dead-code pass runs only when the change touched the config
@@ -404,6 +404,7 @@ pub(super) fn base_own_config_unused_code(
             &check.results,
             &check.config,
             &base_check.results,
+            &base_check.config,
             &check.config.root,
         ),
     )

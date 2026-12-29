@@ -955,9 +955,11 @@ fn execute_audit_for_host(
     {
         changed_files.remove(&walkthrough_file);
     }
-    if let Some(scope) = opts.scope.as_deref() {
+    let unscoped_changed_files = opts.scope.as_deref().map(|scope| {
+        let unscoped = changed_files.clone();
         changed_files.retain(|file| crate::scope_path::scope_covers(scope, file));
-    }
+        unscoped
+    });
     let changed_files_count = changed_files.len();
 
     let staged = (host_root != opts.root)
@@ -969,7 +971,16 @@ fn execute_audit_for_host(
         active_head,
         opts.analyses.architecture,
     );
-    if changed_files.is_empty() {
+    // An edit outside the scope can introduce a dead-code finding inside it.
+    let edits_outside_scope = unscoped_changed_files
+        .as_ref()
+        .is_some_and(|files| !files.is_empty())
+        && matches!(opts.gate, fallow_config::AuditGate::NewOnly)
+        && opts
+            .analyses
+            .flags
+            .contains(AuditAnalysisSelectionFlags::DEAD_CODE);
+    if changed_files.is_empty() && !edits_outside_scope {
         validate_empty_audit_baselines(opts)?;
         return Ok(empty_audit_result(base, opts, skipped, start.elapsed()));
     }
@@ -986,11 +997,14 @@ fn execute_audit_for_host(
     let compare_commit = base.compare_commit(opts.root);
     let audit = fallow_engine::programmatic::run_audit(host.prepared(
         &options,
-        changed_files,
+        (changed_files, unscoped_changed_files),
         &compare_commit,
         &base.inherited_refs,
     ))?;
-    let Some(run) = audit.comparison else {
+    let Some(run) = audit
+        .comparison
+        .filter(|run| changed_files_count > 0 || run.outcome.attribution.dead_code_introduced > 0)
+    else {
         return Ok(empty_audit_result(base, opts, skipped, start.elapsed()));
     };
     Ok(finish_audit_result(

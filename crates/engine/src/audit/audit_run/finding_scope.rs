@@ -10,9 +10,10 @@
 //!   does not touch.
 //!
 //! A finding outside the change that the base also reports is not in the
-//! report.
+//! report. A duplicate export that the change introduced or extended names all
+//! its files. An inherited one names only its changed files.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::path::{Path, PathBuf};
 
 use fallow_config::{FindingIgnoreMatcher, ResolvedConfig};
@@ -21,7 +22,10 @@ use fallow_types::results::{AnalysisResults, SecurityFinding};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::AuditKeySnapshot;
-use crate::audit::audit_keys::{append_compared_findings, dead_code_keys, take_compared_findings};
+use crate::audit::audit_keys::{
+    ComparedFinding, SplitPart, append_compared_findings, key_omits_use_site, set_members,
+    split_compared_findings, visit_compared_findings,
+};
 use crate::result_scope::{
     Anchor, ComponentRule, OwnerRule, ProjectFinding, ResultScope, SiteRule, retain_in_scope,
 };
@@ -83,33 +87,69 @@ impl<'a> ChangeFindings<'a> {
 
 /// The base evidence that decides whether a head finding is new.
 pub(super) struct BaseEvidence<'a> {
-    pub(super) snapshot: &'a AuditKeySnapshot,
+    snapshot: &'a AuditKeySnapshot,
     /// The type-aware identities of the two sides do not compare, so the
     /// syntactic keys decide.
-    pub(super) syntactic: bool,
+    syntactic: bool,
     /// The syntactic keys of the head, when the surface captured them.
-    pub(super) head_syntactic: Option<FxHashSet<String>>,
+    head_syntactic: Option<FxHashSet<String>>,
+    /// The file sets of the base duplicates and cycles, built for the first
+    /// head finding that needs them.
+    sets: OnceCell<ReportedSets<'a>>,
 }
 
-impl BaseEvidence<'_> {
-    /// Whether the change introduced the finding with `key`: no file of the
-    /// base reports it, and the base could have reported it.
-    fn is_introduced(&self, collection: &str, key: &str) -> bool {
+/// What the base says about one head finding.
+enum Origin {
+    /// No file of the base reports the finding, and the base could have
+    /// reported it.
+    Introduced,
+    /// The base reports the finding or could not check it.
+    Inherited,
+    /// The base reports a finding with this identity, possibly at another use
+    /// site. The report keeps the finding only in the change, and the keys of
+    /// the base findings in the change decide.
+    ComparesInChange,
+}
+
+impl<'a> BaseEvidence<'a> {
+    pub(super) const fn new(
+        snapshot: &'a AuditKeySnapshot,
+        syntactic: bool,
+        head_syntactic: Option<FxHashSet<String>>,
+    ) -> Self {
+        Self {
+            snapshot,
+            syntactic,
+            head_syntactic,
+            sets: OnceCell::new(),
+        }
+    }
+
+    /// The keys of the whole base side.
+    fn reported(&self) -> &'a FxHashSet<String> {
+        self.snapshot
+            .syntactic_dead_code
+            .as_ref()
+            .filter(|_| self.syntactic)
+            .unwrap_or(&self.snapshot.unscoped_dead_code)
+    }
+
+    fn origin(&self, collection: &str, key: &str) -> Origin {
         let base = self.snapshot;
         if base.unprovable_dead_code.contains(collection)
             || base.assumed_used_types.contains_key(key)
         {
-            return false;
+            return Origin::Inherited;
         }
-        let reported = if self.syntactic {
-            base.syntactic_dead_code
-                .as_ref()
-                .unwrap_or(&base.unscoped_dead_code)
-        } else {
-            &base.unscoped_dead_code
-        };
-        if reported.contains(key) {
-            return false;
+        let is_duplicate = key.starts_with("duplicate-export:");
+        if self.reported().contains(key) {
+            // The base keys in the change name only the changed files of a
+            // duplicate, so the key of the whole duplicate decides.
+            return if is_duplicate {
+                Origin::Inherited
+            } else {
+                Origin::ComparesInChange
+            };
         }
         // Without a comparable base, a finding that only semantic evidence
         // gives has no counterpart to compare with.
@@ -119,79 +159,160 @@ impl BaseEvidence<'_> {
                 .as_ref()
                 .is_some_and(|head| !head.contains(key))
         {
-            return false;
+            return Origin::Inherited;
         }
-        !is_part_of_reported_set(key, reported)
+        // The base reports the same duplicate or cycle with more files, so
+        // the change removed a file from it. A cycle that the change edited
+        // can be a new, shorter path through the same files.
+        let sets = self.sets.get_or_init(|| ReportedSets::of(self.reported()));
+        match (sets.contain(key), is_duplicate) {
+            (true, true) => Origin::Inherited,
+            (true, false) => Origin::ComparesInChange,
+            (false, _) => Origin::Introduced,
+        }
+    }
+
+    /// Whether the base findings in the change have the finding with `key`.
+    fn reports_in_change(&self, key: &str) -> bool {
+        // The keys without a use site are syntactic, and only the keys of the
+        // findings in the change tell a new use site from an old one.
+        self.snapshot
+            .syntactic_dead_code
+            .as_ref()
+            .filter(|_| self.syntactic && !key_omits_use_site(key))
+            .unwrap_or(&self.snapshot.dead_code)
+            .contains(key)
     }
 }
 
-/// The key of a finding about a set of files, split into the text before the
-/// set and the members. `None` for a finding about one symbol.
-fn file_set_key(key: &str) -> Option<(&str, FxHashSet<&str>)> {
-    let set_part = match key.split(':').next()? {
-        "circular-dependency" | "package-cycle" => 1,
-        "duplicate-export" | "re-export-cycle" => 2,
-        _ => return None,
-    };
-    let set = key.split(':').nth(set_part)?;
-    let prefix = key.split_inclusive(':').take(set_part).map(str::len).sum();
-    Some((&key[..prefix], set.split('|').collect()))
+/// The file sets of the duplicate and cycle keys of a base, by member.
+#[derive(Default)]
+struct ReportedSets<'a> {
+    sets: Vec<FxHashSet<&'a str>>,
+    /// The sets that hold a member, by the text before the set and the member.
+    by_member: FxHashMap<(&'a str, &'a str), Vec<usize>>,
 }
 
-/// Whether the base reports the same duplicate or cycle with more files. The
-/// change then removed a file from it, and introduced nothing.
-fn is_part_of_reported_set(key: &str, reported: &FxHashSet<String>) -> bool {
-    let Some((prefix, members)) = file_set_key(key) else {
-        return false;
-    };
-    reported
-        .iter()
-        .filter(|base| base.starts_with(prefix))
-        .filter_map(|base| file_set_key(base))
-        .any(|(_, base)| members.is_subset(&base))
+impl<'a> ReportedSets<'a> {
+    fn of(keys: &'a FxHashSet<String>) -> Self {
+        let mut index = Self::default();
+        for (prefix, members) in keys.iter().filter_map(|key| set_members(key)) {
+            for member in &members {
+                index
+                    .by_member
+                    .entry((prefix, member))
+                    .or_default()
+                    .push(index.sets.len());
+            }
+            index.sets.push(members);
+        }
+        index
+    }
+
+    /// Whether one set holds every member of the set in `key`.
+    fn contain(&self, key: &str) -> bool {
+        let Some((prefix, members)) = set_members(key) else {
+            return false;
+        };
+        members
+            .iter()
+            .next()
+            .and_then(|member| self.by_member.get(&(prefix, *member)))
+            .is_some_and(|sets| sets.iter().any(|&set| members.is_subset(&self.sets[set])))
+    }
+}
+
+/// The keys of the head findings, before and after the audit narrows them.
+#[derive(Debug, Default)]
+pub(super) struct NarrowedKeys {
+    /// Keys of the whole head side.
+    pub(super) reported: FxHashSet<String>,
+    /// Keys of the inherited findings in the report.
+    pub(super) inherited: FxHashSet<String>,
 }
 
 /// Narrow the head findings to the report of the audit: the findings that
 /// belong to the change, and each finding that the change introduced.
 ///
 /// Without `base` (`--gate all`), only the findings that belong to the change
-/// stay. Returns the keys of the introduced findings outside the change, as
-/// the narrowed collections number them. The caller removes them from the
-/// base keys: an occurrence number counts the findings in the report, so the
-/// second of two equal findings gets the key of the first one when only the
-/// second one is in the report.
+/// stay. `on_added_line` tells whether the change wrote the line of a finding
+/// in a root-relative file. Of two equal findings, the one on the added line
+/// is the new one.
+///
+/// The returned inherited keys number the findings of the report, so they
+/// agree with the keys that the ledger and the renderers take from it.
 pub(super) fn scope_head_findings(
     results: &mut AnalysisResults,
     root: &Path,
     change: &ChangeFindings<'_>,
     base: Option<&BaseEvidence<'_>>,
-) -> FxHashSet<String> {
-    let mut introduced = base.map_or_else(AnalysisResults::default, |base| {
-        take_compared_findings(results, root, |collection, key| {
-            base.is_introduced(collection, key)
-        })
-    });
+    on_added_line: &dyn Fn(&str, u32) -> bool,
+) -> NarrowedKeys {
+    let Some(base) = base else {
+        change.retain(results);
+        return NarrowedKeys::default();
+    };
+    let mut reported = FxHashSet::default();
+    let [mut introduced, mut compared] =
+        split_compared_findings(results, root, on_added_line, |collection, key| {
+            let part = match base.origin(collection, key) {
+                Origin::Introduced => SplitPart::First,
+                Origin::ComparesInChange => SplitPart::Second,
+                Origin::Inherited => SplitPart::Stays,
+            };
+            reported.insert(key.to_string());
+            part
+        });
     change.retain(results);
-    // A duplicate with two or more changed files lists only those files.
-    let duplicates = std::mem::take(&mut introduced.duplicate_exports);
-    for duplicate in duplicates {
-        let mut in_change = AnalysisResults::default();
-        in_change.duplicate_exports.push(duplicate.clone());
-        change.retain(&mut in_change);
-        if in_change.duplicate_exports.is_empty() {
-            introduced.duplicate_exports.push(duplicate);
-        } else {
-            results
-                .duplicate_exports
-                .append(&mut in_change.duplicate_exports);
-        }
-    }
-    let in_change = dead_code_keys(results, root);
+    change.retain(&mut compared);
+    let [mut in_change, _] =
+        split_compared_findings(&mut compared, root, on_added_line, |_, key| {
+            if base.reports_in_change(key) {
+                SplitPart::Stays
+            } else {
+                SplitPart::First
+            }
+        });
+    append_compared_findings(&mut introduced, &mut in_change);
+    append_compared_findings(results, &mut compared);
+
+    let mut new_findings = FindingCounts::of(&introduced, root);
     append_compared_findings(results, &mut introduced);
     results.sort();
-    let mut keys = dead_code_keys(results, root);
-    keys.retain(|key| !in_change.contains(key));
-    keys
+    let mut inherited = FxHashSet::default();
+    visit_compared_findings(results, root, |finding, key| {
+        if !new_findings.take(&finding) {
+            inherited.insert(key.to_string());
+        }
+    });
+    NarrowedKeys {
+        reported,
+        inherited,
+    }
+}
+
+/// The number of findings with one key and one position.
+struct FindingCounts(FxHashMap<ComparedFinding, usize>);
+
+impl FindingCounts {
+    fn of(results: &AnalysisResults, root: &Path) -> Self {
+        let mut counts: FxHashMap<ComparedFinding, usize> = FxHashMap::default();
+        visit_compared_findings(results, root, |finding, _| {
+            *counts.entry(finding).or_default() += 1;
+        });
+        Self(counts)
+    }
+
+    /// Remove one such finding. `false` when none is left.
+    fn take(&mut self, finding: &ComparedFinding) -> bool {
+        match self.0.get_mut(finding) {
+            Some(count) if *count > 0 => {
+                *count -= 1;
+                true
+            }
+            _ => false,
+        }
+    }
 }
 
 /// The changed files of one audit, for a membership test of finding paths.

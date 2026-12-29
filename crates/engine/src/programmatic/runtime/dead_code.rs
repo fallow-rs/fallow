@@ -1408,6 +1408,32 @@ fn file_scope(options: &DeadCodeOptions, root: &Path) -> Option<FxHashSet<std::p
     )
 }
 
+/// Bring the totals, the gates and the exit code of a finished run in line
+/// with its findings, after an audit removed findings from it. `options` are
+/// the options of that run. The next steps are for the caller to set.
+pub(super) fn recount_narrowed_findings(
+    options: &DeadCodeOptions,
+    config: &fallow_config::ResolvedConfig,
+    run: &mut DeadCodeProgrammaticOutput,
+) {
+    let output = &mut run.output;
+    output.total_findings = output.results.total_findings();
+    output.summary = fallow_output::build_check_summary(&output.results);
+    if let Some(meta) = output.meta.as_mut() {
+        fallow_output::retain_reported_rules(meta, [&output.results]);
+    }
+    output.gate_outcomes = check_gates(options, config, output, output.baseline_staleness.as_ref());
+    let enforce = options.analysis.gates.fail_on_stale_baseline;
+    // Status 2 of an enforced baseline does not depend on the findings.
+    if !(enforce && run.exit_code == 2) {
+        run.exit_code = super::gates::status_with_baseline(
+            output.gate_outcomes.as_ref(),
+            output.baseline_staleness.as_ref(),
+            enforce,
+        );
+    }
+}
+
 fn check_gates(
     options: &DeadCodeOptions,
     config: &fallow_config::ResolvedConfig,

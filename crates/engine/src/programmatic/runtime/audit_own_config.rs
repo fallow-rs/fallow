@@ -17,6 +17,8 @@ pub(super) struct BaseOwnConfigInput<'a> {
     pub(super) head_root: &'a Path,
     /// The head run, for the base copy of its config file.
     pub(super) head_run: &'a crate::resolved_run::ResolvedRun,
+    /// The config of the head run.
+    pub(super) head_config: &'a ResolvedConfig,
     /// The config file of the head run.
     pub(super) head_config_path: Option<&'a Path>,
     pub(super) base_root: &'a Path,
@@ -26,8 +28,8 @@ pub(super) struct BaseOwnConfigInput<'a> {
     pub(super) base_results: &'a AnalysisResults,
 }
 
-/// The keys of the unused files and unused exports of the base under the
-/// config of the base commit (see
+/// The keys of the unused code of the base under the config of the base
+/// commit (see
 /// [`crate::audit::audit_run::AuditKeySnapshot::own_config_unused_code`]).
 ///
 /// This second dead-code pass runs only when the change touched the config
@@ -88,6 +90,7 @@ pub(super) fn base_own_config_unused_code(
         &dead_code.output.results,
         &own_config,
         input.base_results,
+        input.head_config,
         &dead_code.root,
     ))
 }

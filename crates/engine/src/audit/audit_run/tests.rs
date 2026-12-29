@@ -2,11 +2,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use fallow_types::output_dead_code::{
-    DuplicateExportFinding, UnresolvedImportFinding, UnusedDependencyFinding, UnusedExportFinding,
+    BoundaryViolationFinding, CircularDependencyFinding, DuplicateExportFinding,
+    UnlistedDependencyFinding, UnresolvedImportFinding, UnusedDependencyFinding,
+    UnusedExportFinding,
 };
 use fallow_types::results::{
-    DependencyLocation, DuplicateExport, DuplicateLocation, UnresolvedImport, UnusedDependency,
-    UnusedExport,
+    BoundaryViolation, BoundaryViolationReason, CircularDependency, DependencyLocation,
+    DuplicateExport, DuplicateLocation, ImportSite, UnlistedDependency, UnresolvedImport,
+    UnusedDependency, UnusedExport,
 };
 use rustc_hash::FxHashSet;
 
@@ -1060,6 +1063,7 @@ fn a_declared_markdown_change_needs_a_base_snapshot() {
         base_ref: "HEAD",
         cache_dir: None,
         changed_files,
+        unscoped_changed_files: None,
         inherited_base_refs: &[],
         compare_line_counts: false,
     };
@@ -1107,6 +1111,7 @@ fn a_reused_head_run_keeps_the_head_keys_as_the_base_snapshot() {
             base_ref: "HEAD",
             cache_dir: None,
             changed_files: changed,
+            unscoped_changed_files: None,
             inherited_base_refs: &[],
             compare_line_counts: false,
         },
@@ -1197,6 +1202,7 @@ fn reused_head_scopes_dependency_findings_before_taking_base_snapshot() {
             base_ref: "HEAD",
             cache_dir: None,
             changed_files: changed,
+            unscoped_changed_files: None,
             inherited_base_refs: &[],
             compare_line_counts: false,
         },
@@ -1317,6 +1323,7 @@ fn gate_all_skips_prepare_and_inherited_base_waits_for_primary_checkout_drop() {
             base_ref: "HEAD",
             cache_dir: None,
             changed_files: changed.clone(),
+            unscoped_changed_files: None,
             inherited_base_refs: &[],
             compare_line_counts: false,
         },
@@ -1337,6 +1344,7 @@ fn gate_all_skips_prepare_and_inherited_base_waits_for_primary_checkout_drop() {
             base_ref: "HEAD",
             cache_dir: None,
             changed_files: changed,
+            unscoped_changed_files: None,
             inherited_base_refs: &inherited,
             compare_line_counts: false,
         },
@@ -1439,6 +1447,7 @@ fn early_diff_risk_matches_deferred_diff_risk_on_all_gate_and_reused_head() {
             base_ref: "HEAD",
             cache_dir: None,
             changed_files: changed.clone(),
+            unscoped_changed_files: None,
             inherited_base_refs: &[],
             compare_line_counts: false,
         };
@@ -1699,6 +1708,44 @@ fn a_base_snapshot_keeps_the_keys_outside_the_focus_apart() {
     base.results
         .unused_dependencies
         .push(unused_dependency("stale-pkg", &root.join("package.json")));
+    base.results
+        .unlisted_dependencies
+        .push(UnlistedDependencyFinding::with_actions(
+            UnlistedDependency {
+                package_name: "left-pad".to_string(),
+                imported_from: vec![ImportSite {
+                    path: root.join("src/unchanged.ts"),
+                    line: 1,
+                    col: 0,
+                }],
+            },
+        ));
+    base.results
+        .boundary_violations
+        .push(BoundaryViolationFinding::with_actions(BoundaryViolation {
+            from_path: root.join("src/domain.ts"),
+            to_path: root.join("src/app.ts"),
+            from_zone: "domain".to_string(),
+            to_zone: "app".to_string(),
+            import_specifier: "./app".to_string(),
+            line: 1,
+            col: 0,
+            reason: BoundaryViolationReason::default(),
+            public_files: Vec::new(),
+            via_path: None,
+        }));
+    base.results
+        .circular_dependencies
+        .push(CircularDependencyFinding::with_actions(
+            CircularDependency {
+                files: vec![root.join("src/x.ts"), root.join("src/y.ts")],
+                length: 2,
+                line: 1,
+                col: 0,
+                edges: Vec::new(),
+                is_cross_package: false,
+            },
+        ));
     let focus: FxHashSet<PathBuf> = std::iter::once(root.join("src/util.ts")).collect();
 
     let snapshot = AuditKeySnapshot::from_base_view(&base.view(), Some(&focus));
@@ -1709,14 +1756,25 @@ fn a_base_snapshot_keeps_the_keys_outside_the_focus_apart() {
         snapshot.dead_code,
         std::iter::once(export.clone()).collect::<FxHashSet<_>>()
     );
+    for key in [
+        export,
+        dependency,
+        "unlisted-dependency:left-pad".to_string(),
+    ] {
+        assert!(snapshot.unscoped_dead_code.contains(&key), "{key}");
+    }
     assert_eq!(
-        snapshot.unscoped_dead_code,
-        [export, dependency].into_iter().collect::<FxHashSet<_>>()
+        snapshot.boundary_edges,
+        std::iter::once("domain->-app".to_string()).collect::<FxHashSet<_>>()
+    );
+    assert_eq!(
+        snapshot.cycles,
+        std::iter::once("src/x.ts|src/y.ts".to_string()).collect::<FxHashSet<_>>()
     );
 }
 
 /// Narrow `head` against a base that reports `base_keys`, with `src/a.ts` as
-/// the only changed file.
+/// the only changed file. Returns the inherited keys of the report.
 fn narrow_against(head: &mut AnalysisResults, base_keys: &[&str]) -> FxHashSet<String> {
     let root = PathBuf::from("/repo");
     let changed: FxHashSet<PathBuf> = std::iter::once(root.join("src/a.ts")).collect();
@@ -1733,12 +1791,8 @@ fn narrow_against(head: &mut AnalysisResults, base_keys: &[&str]) -> FxHashSet<S
         None,
     );
     let change = ChangeFindings::new(&root, &changed, None, IgnoredFindings::of(&config));
-    let base = BaseEvidence {
-        snapshot: &snapshot,
-        syntactic: false,
-        head_syntactic: None,
-    };
-    scope_head_findings(head, &root, &change, Some(&base))
+    let base = BaseEvidence::new(&snapshot, false, None);
+    scope_head_findings(head, &root, &change, Some(&base), &|_, _| false).inherited
 }
 
 fn duplicate_export(files: &[&str]) -> DuplicateExportFinding {
@@ -1763,20 +1817,20 @@ fn a_duplicate_export_is_introduced_only_with_a_file_the_base_set_does_not_have(
     shrunk
         .duplicate_exports
         .push(duplicate_export(&["src/b.ts", "src/c.ts"]));
-    let keys = narrow_against(
+    let inherited = narrow_against(
         &mut shrunk,
         &["duplicate-export:shared:src/a.ts|src/b.ts|src/c.ts"],
     );
     assert!(shrunk.duplicate_exports.is_empty());
-    assert!(keys.is_empty());
+    assert!(inherited.is_empty());
 
     let mut created = AnalysisResults::default();
     created
         .duplicate_exports
         .push(duplicate_export(&["src/a.ts", "src/b.ts"]));
-    let keys = narrow_against(&mut created, &[]);
+    let inherited = narrow_against(&mut created, &[]);
     assert_eq!(created.duplicate_exports[0].export.locations.len(), 2);
-    assert!(keys.contains("duplicate-export:shared:src/a.ts|src/b.ts"));
+    assert!(inherited.is_empty());
 }
 
 /// The base has one of two equal findings outside the change. Only the second
@@ -1796,11 +1850,11 @@ fn a_second_equal_finding_outside_the_change_stays_introduced() {
     head.unresolved_imports
         .extend([unresolved(1), unresolved(5)]);
 
-    let keys = narrow_against(&mut head, &["unresolved-import:src/b.ts:./gone"]);
+    let inherited = narrow_against(&mut head, &["unresolved-import:src/b.ts:./gone"]);
 
     assert_eq!(head.unresolved_imports.len(), 1);
     assert_eq!(head.unresolved_imports[0].import.line, 5);
-    assert!(keys.contains("unresolved-import:src/b.ts:./gone"));
+    assert!(inherited.is_empty());
 }
 
 #[test]

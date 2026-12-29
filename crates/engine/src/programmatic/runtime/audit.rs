@@ -190,6 +190,7 @@ fn audit_in_context(
         base_ref: &compare_commit,
         inherited_base_refs: &resolved_base.inherited_refs,
         changed_files,
+        unscoped_changed_files: None,
         include_base_sha: false,
         retain_modules: false,
         compare_line_counts: compares_line_counts(config, resolved),
@@ -207,6 +208,7 @@ fn audit_in_context(
         .is_some()
         .then_some(&outcome.comparison);
     annotate_audit_duplication(head.duplication.as_mut(), base, config);
+    recount_dead_code(&mut head, options, &host)?;
     let next_steps = audit_next_steps(head.dead_code.as_ref(), head.complexity.as_ref());
     let base_snapshot = crate::audit::audit_run::programmatic_base_snapshot(&outcome);
     let cleared_complexity = head.complexity.as_ref().and_then(|health| {
@@ -239,6 +241,27 @@ fn audit_in_context(
     };
     let output = finish_audit(options, output, facts.stale_gate, AuditBase::Compared);
     Ok((output, outcome.manifests))
+}
+
+/// Bring the dead-code section in line with its findings after the comparison
+/// removed the old findings outside the changed files.
+fn recount_dead_code(
+    head: &mut AuditSubanalyses,
+    options: &AuditOptions,
+    host: &ReportHost<'_>,
+) -> ProgrammaticResult<()> {
+    let Some(dead_code) = head
+        .dead_code
+        .as_mut()
+        .filter(|run| run.output.total_findings != run.output.results.total_findings())
+    else {
+        return Ok(());
+    };
+    let mut section = audit_subanalysis_options(options, host.analysis, false).dead_code;
+    type_aware_config::resolve_for_host(&mut section.analysis, host.run)?;
+    super::dead_code::recount_narrowed_findings(&section, host.config, dead_code);
+    dead_code.output.next_steps = audit_next_steps(Some(&*dead_code), None);
+    Ok(())
 }
 
 /// The base needs its line counts for the file-size check and for a health
@@ -432,6 +455,7 @@ impl<'a> AuditHost for ReportHost<'a> {
                 base_analysis: &base_analysis,
                 head_root,
                 head_run: self.run,
+                head_config: self.config,
                 head_config_path: base_analysis.config_path.as_deref(),
                 base_root,
                 focus,

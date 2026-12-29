@@ -10,13 +10,14 @@ use fallow_types::identity::{IdentityPaths, dead_code_canonical_key};
 use fallow_types::trace::SignatureBackingReason;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::finding_scope::{ChangeFindings, IgnoredFindings};
+use super::finding_scope::{ChangeFindings, IgnoredFindings, NarrowedKeys};
+use super::own_config::unused_code_keys;
 use super::{AuditAnalysesView, DeadCodeView};
 use crate::audit::audit_keys::{
     ComplexityBaseline, clone_compared_findings, collection_keys, complexity_baseline,
     complexity_baseline_keys, dead_code_audit_ledger, dead_code_keys, key_omits_use_site,
-    remap_complexity_baseline_for_renames, remap_key_for_renames, remap_keys_for_renames,
-    remap_public_export_key, remap_unscoped_dead_code_keys, styling_keys,
+    remap_complexity_baseline_for_renames, remap_dead_code_key, remap_dead_code_keys,
+    remap_keys_for_renames, remap_public_export_key, styling_keys,
 };
 use crate::programmatic::public_signature_coverage::PublicSignatureSide;
 use fallow_output::runtime_output::AuditProgrammaticKeySnapshot;
@@ -124,8 +125,8 @@ pub struct AuditKeySnapshot {
     /// [`AuditKeySnapshot::absorb_inherited`]). A head finding is introduced
     /// only when it is introduced against `health` and against each of these.
     pub inherited_health: Vec<ComplexityBaseline>,
-    /// Keys of the unused files and unused exports that the base reports under
-    /// the config of the base commit. The other key sets come from a base pass
+    /// Keys of the unused files, exports, types, members and dependencies that
+    /// the base reports under the config of the base commit. The other key sets come from a base pass
     /// with the head config, so a rule that the change turns on does not make
     /// old findings look new. That pass cannot see a file that a config change
     /// made unreachable, for example a removed entry point. The set also holds
@@ -262,6 +263,23 @@ impl AuditKeySnapshot {
         }
     }
 
+    /// Make every set that the attribution compares with agree with the
+    /// origin of the head findings in the report.
+    ///
+    /// The keys of the report number only the findings in it, so they can
+    /// differ from the keys of the whole head. A base key that the head still
+    /// reports outside the report leaves the sets, so its finding is not a
+    /// candidate for moved code.
+    pub(super) fn settle_dead_code(&mut self, head: &NarrowedKeys) {
+        for keys in [&mut self.dead_code, &mut self.unscoped_dead_code]
+            .into_iter()
+            .chain(self.syntactic_dead_code.as_mut())
+        {
+            keys.retain(|key| !head.reported.contains(key));
+            keys.extend(head.inherited.iter().cloned());
+        }
+    }
+
     /// Whether this side reports the dead-code finding with `key`, in the
     /// refined or in the syntactic key set.
     #[must_use]
@@ -273,8 +291,8 @@ impl AuditKeySnapshot {
                 .is_some_and(|syntactic| syntactic.contains(key))
     }
 
-    /// Remove the key of each head unused file and unused export that this
-    /// side does not report under the config of the base commit.
+    /// Remove the key of each head finding about unused code that this side
+    /// does not report under the config of the base commit.
     ///
     /// The change touched the config, and the old config used that code (for
     /// example as an entry point), so the head finding is introduced.
@@ -282,9 +300,7 @@ impl AuditKeySnapshot {
         let Some(own) = self.own_config_unused_code.as_ref() else {
             return;
         };
-        let used_at_base: Vec<String> = collection_keys(&head.results.unused_files, head.root)
-            .into_iter()
-            .chain(collection_keys(&head.results.unused_exports, head.root))
+        let used_at_base: Vec<String> = unused_code_keys(head.results, head.root)
             .filter(|key| !own.contains(key))
             .collect();
         self.forget_dead_code(&used_at_base);
@@ -334,7 +350,7 @@ impl AuditKeySnapshot {
             own.extend(
                 inherited
                     .own_config_unused_code
-                    .unwrap_or_else(|| inherited.dead_code.clone()),
+                    .unwrap_or_else(|| inherited.unscoped_dead_code.clone()),
             );
         }
         if refined_keys_compare {
@@ -445,19 +461,18 @@ impl AuditKeySnapshot {
         if rename_map.is_empty() {
             return;
         }
-        self.dead_code = remap_keys_for_renames(&self.dead_code, &rename_map);
+        self.dead_code = remap_dead_code_keys(&self.dead_code, &rename_map);
         if let Some(syntactic) = self.syntactic_dead_code.as_mut() {
-            *syntactic = remap_keys_for_renames(syntactic, &rename_map);
+            *syntactic = remap_dead_code_keys(syntactic, &rename_map);
         }
         self.assumed_used_types = self
             .assumed_used_types
             .drain()
-            .map(|(key, config)| (remap_key_for_renames(&key, &rename_map), config))
+            .map(|(key, config)| (remap_dead_code_key(&key, &rename_map), config))
             .collect();
-        self.unscoped_dead_code =
-            remap_unscoped_dead_code_keys(&self.unscoped_dead_code, &rename_map);
+        self.unscoped_dead_code = remap_dead_code_keys(&self.unscoped_dead_code, &rename_map);
         if let Some(own) = self.own_config_unused_code.as_mut() {
-            *own = remap_keys_for_renames(own, &rename_map);
+            *own = remap_dead_code_keys(own, &rename_map);
         }
         self.health =
             remap_complexity_baseline_for_renames(std::mem::take(&mut self.health), &rename_map);

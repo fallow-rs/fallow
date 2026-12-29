@@ -407,3 +407,244 @@ fn a_diff_file_hides_an_old_unused_style_export() {
     assert_eq!(style_findings(&[]), 1);
     assert_eq!(style_findings(&["--diff-file", diff.to_str().unwrap()]), 0);
 }
+
+/// A repository with `base` on `main` and `head` as one commit on a branch.
+/// `moves` runs before `head` is written. The diff of the branch is in
+/// `pr.diff`.
+fn change(base: &[(&str, &str)], moves: &[(&str, &str)], head: &[(&str, &str)]) -> TempDir {
+    let tmp = TempDir::new().expect("failed to create temp dir");
+    let dir = tmp.path();
+    let write = |files: &[(&str, &str)]| {
+        for (path, content) in files {
+            let path = dir.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, content).unwrap();
+        }
+    };
+    write(&[
+        (".gitignore", ".fallow\n*.diff\n"),
+        ("package.json", r#"{"name": "app", "private": true}"#),
+    ]);
+    write(base);
+    git(dir, &["init", "-b", "main"]);
+    git(dir, &["config", "core.autocrlf", "false"]);
+    commit_all(dir, "baseline");
+    git(dir, &["checkout", "-b", "head"]);
+    for (from, to) in moves {
+        git(dir, &["mv", from, to]);
+    }
+    write(head);
+    commit_all(dir, "change");
+    fs::write(dir.join("pr.diff"), git_capture(dir, &["diff", "main"])).unwrap();
+    tmp
+}
+
+const TYPE_RULE: &str = r#"{"entry": ["src/index.ts"], "rules": {"unused-type": "error"}}"#;
+const USES_LIB: &str = "import { used } from \"./lib\";\nconsole.log(used);\n";
+const LIB_WITH_TYPE: &str = "export const used = 1;\nexport type Shape = { a: number };\n";
+
+/// Git reports the rename of a root file, and an old unused type has the name
+/// of that file. Only the paths in the base keys move.
+#[test]
+fn renaming_a_root_file_does_not_introduce_a_symbol_of_the_same_name() {
+    let tmp = change(
+        &[
+            (".fallowrc.json", TYPE_RULE),
+            ("src/index.ts", USES_LIB),
+            ("src/lib.ts", LIB_WITH_TYPE),
+            ("Shape", "some\ntext\n"),
+        ],
+        &[("Shape", "NOTES")],
+        &[],
+    );
+
+    let result = audit(tmp.path(), &[]);
+
+    assert_eq!((result.code, result.introduced), (0, Vec::new()));
+}
+
+fn duplicate_locations(dir: &Path) -> Vec<(bool, usize)> {
+    let output = run_fallow_raw_in_dir(
+        dir,
+        &["audit", "--base", "main", "--format", "json", "--quiet"],
+    );
+    parse_json(&output)["dead_code"]["findings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|finding| finding["rule"] == "duplicate-export")
+        .map(|finding| {
+            (
+                finding["details"]["introduced"].as_bool().unwrap(),
+                finding["details"]["locations"].as_array().unwrap().len(),
+            )
+        })
+        .collect()
+}
+
+/// The origin of a duplicate export depends on all its files. A duplicate that
+/// got a file is introduced and names each file. One that lost a file is not.
+#[test]
+fn a_duplicate_export_compares_all_its_files() {
+    const RULES: &str = r#"{"entry": ["src/index.ts"], "rules": {"duplicate-export": "error", "unused-export": "off"}}"#;
+    const TWO: &str = "import \"./a\";\nimport \"./b\";\n";
+    const THREE: &str = "import \"./a\";\nimport \"./b\";\nimport \"./c\";\n";
+    const OLD: &str = "export const shared = 1;\n";
+    const EDITED: &str = "export const shared = 2;\n";
+    let files = |index| {
+        [
+            (".fallowrc.json", RULES),
+            ("src/index.ts", index),
+            ("src/a.ts", OLD),
+            ("src/b.ts", OLD),
+            ("src/c.ts", OLD),
+        ]
+    };
+
+    let grown = change(
+        &files(TWO),
+        &[],
+        &[
+            ("src/index.ts", THREE),
+            ("src/a.ts", EDITED),
+            ("src/b.ts", EDITED),
+        ],
+    );
+    assert_eq!(duplicate_locations(grown.path()), [(true, 3)]);
+
+    let shrunk = change(
+        &files(THREE),
+        &[],
+        &[
+            ("src/a.ts", "console.log(1);\n"),
+            ("src/b.ts", EDITED),
+            ("src/c.ts", EDITED),
+        ],
+    );
+    assert_eq!(duplicate_locations(shrunk.path()), [(false, 2)]);
+}
+
+/// Issue #7963: without its entry, the file reports the type that no module
+/// uses, so the config edit introduced the finding. A rule that the config edit
+/// turns on only shows an old finding.
+#[test]
+fn removing_an_entry_introduces_the_unused_type_and_enabling_a_rule_does_not() {
+    const TWO_ENTRIES: &str =
+        r#"{"entry": ["src/index.ts", "src/lib.ts"], "rules": {"unused-type": "error"}}"#;
+    const RULE_OFF: &str = r#"{"entry": ["src/index.ts"], "rules": {"unused-type": "off"}}"#;
+    let edit_config = |base| {
+        change(
+            &[
+                (".fallowrc.json", base),
+                ("src/index.ts", USES_LIB),
+                ("src/lib.ts", LIB_WITH_TYPE),
+            ],
+            &[],
+            &[(".fallowrc.json", TYPE_RULE)],
+        )
+    };
+
+    let removed_entry = edit_config(TWO_ENTRIES);
+    assert_eq!(
+        audit(removed_entry.path(), &[]).introduced,
+        ["unused-type src/lib.ts Shape"]
+    );
+
+    let enabled_rule = edit_config(RULE_OFF);
+    assert_eq!(
+        audit(enabled_rule.path(), &[]).introduced,
+        Vec::<String>::new()
+    );
+}
+
+/// The edit is outside the scope, and the finding that it introduced is inside.
+#[test]
+fn a_scope_without_changed_files_reports_the_finding_that_an_outside_edit_introduced() {
+    let tmp = fixture();
+    drop_uses(tmp.path());
+
+    let result = audit(tmp.path(), &["src/lib.ts"]);
+
+    assert_eq!(result.code, 1);
+    assert_eq!(result.introduced, [ORPHANED[0], ORPHANED[2], ORPHANED[3]]);
+
+    let unrelated = audit(tmp.path(), &[".fallowrc.json"]);
+    assert_eq!((unrelated.code, unrelated.verdict.as_str()), (0, "pass"));
+}
+
+/// The head still reports the export in `src/a.ts`, although the diff hides it.
+/// The export in `src/b.ts` is then a copy, not moved code.
+#[test]
+fn a_diff_file_does_not_make_a_copied_export_look_moved() {
+    const RULES: &str = r#"{"entry": ["src/index.ts"], "rules": {"duplicate-export": "off", "unused-export": "error"}}"#;
+    let tmp = change(
+        &[
+            (".fallowrc.json", RULES),
+            ("src/index.ts", "import \"./a\";\nimport \"./b\";\n"),
+            (
+                "src/a.ts",
+                "export const shared = 1;\nconsole.log(1);\nconsole.log(2);\nconsole.log(3);\nconsole.log(4);\nconsole.log(5);\n",
+            ),
+            ("src/b.ts", "console.log(5);\n"),
+        ],
+        &[],
+        &[
+            (
+                "src/a.ts",
+                "export const shared = 1;\nconsole.log(1);\nconsole.log(2);\nconsole.log(3);\nconsole.log(4);\nconsole.log(6);\n",
+            ),
+            ("src/b.ts", "console.log(5);\nexport const shared = 1;\n"),
+        ],
+    );
+
+    let result = audit(tmp.path(), &["--diff-file", "pr.diff"]);
+
+    assert_eq!(result.code, 1);
+    assert_eq!(result.introduced, ["unused-export src/b.ts shared"]);
+}
+
+/// Two stale suppressions of one rule have the same identity. The one on the
+/// added line is the new one, also when it comes first in the file.
+#[test]
+fn the_equal_finding_on_the_added_line_is_the_introduced_one() {
+    const OLD: &str = "// fallow-ignore-next-line unused-export -- old\nexport const kept = 1;\n";
+    let new =
+        format!("// fallow-ignore-next-line unused-export -- new\nexport const now = 2;\n{OLD}");
+    let tmp = change(
+        &[
+            (".fallowrc.json", r#"{"entry": ["src/index.ts"]}"#),
+            (
+                "src/index.ts",
+                "import { kept } from \"./lib\";\nconsole.log(kept);\n",
+            ),
+            ("src/lib.ts", OLD),
+        ],
+        &[],
+        &[
+            (
+                "src/index.ts",
+                "import { kept, now } from \"./lib\";\nconsole.log(kept, now);\n",
+            ),
+            ("src/lib.ts", &new),
+        ],
+    );
+
+    let output = run_fallow_raw_in_dir(
+        tmp.path(),
+        &["audit", "--base", "main", "--format", "json", "--quiet"],
+    );
+    let json = parse_json(&output);
+    let origins: Vec<(u64, bool)> = json["dead_code"]["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|finding| {
+            (
+                finding["location"]["line"].as_u64().unwrap(),
+                finding["details"]["introduced"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+
+    assert_eq!(origins, [(1, true), (3, false)]);
+}

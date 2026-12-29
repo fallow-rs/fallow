@@ -138,7 +138,7 @@ fn run_worktree_snapshot(
 ) -> AuditKeySnapshot {
     let focus = base_focus_files(changed_files, &[]);
     let options = backend.opts.engine_options();
-    let backend = backend.prepared(&options, FxHashSet::default(), base_ref, &[]);
+    let backend = backend.prepared(&options, (FxHashSet::default(), None), base_ref, &[]);
     let checkout = backend
         .create_base_checkout(base_ref, None)
         .expect("base worktree should be created");
@@ -201,6 +201,7 @@ fn run_in_memory_check(
         base_ref,
         cache_dir: Some(cache_dir),
         changed_files: changed_files.clone(),
+        unscoped_changed_files: None,
         inherited_base_refs: &[],
         compare_line_counts,
     };
@@ -240,6 +241,7 @@ fn in_memory_base_keeps_inspected_sources_and_cache_key_on_the_same_commit() {
         base_ref: backend.base_ref,
         cache_dir: Some(&cache_dir),
         changed_files: std::iter::once(source.clone()).collect(),
+        unscoped_changed_files: None,
         inherited_base_refs: &[],
         compare_line_counts: false,
     };
@@ -434,6 +436,7 @@ fn in_memory_base_falls_back_when_base_file_is_minified_generated_js() {
         base_ref: "HEAD~1",
         cache_dir: Some(&cache_dir),
         changed_files,
+        unscoped_changed_files: None,
         inherited_base_refs: &[],
         compare_line_counts: false,
     };
@@ -500,6 +503,7 @@ fn in_memory_base_falls_back_on_storybook_config_edit() {
         base_ref: "HEAD~1",
         cache_dir: Some(&cache_dir),
         changed_files,
+        unscoped_changed_files: None,
         inherited_base_refs: &[],
         compare_line_counts: false,
     };
@@ -553,6 +557,7 @@ fn in_memory_base_falls_back_on_symlink_alias_and_base_symlink_mode() {
         base_ref: "HEAD~1",
         cache_dir: Some(&cache_dir),
         changed_files,
+        unscoped_changed_files: None,
         inherited_base_refs: &[],
         compare_line_counts: false,
     };
@@ -579,6 +584,7 @@ fn in_memory_base_falls_back_on_symlink_alias_and_base_symlink_mode() {
         base_ref: "HEAD~1",
         cache_dir: Some(&cache_dir),
         changed_files,
+        unscoped_changed_files: None,
         inherited_base_refs: &[],
         compare_line_counts: false,
     };
@@ -635,6 +641,7 @@ fn in_memory_base_falls_back_on_deleted_or_added_imported_doc() {
         base_ref: "HEAD~1",
         cache_dir: Some(&cache_dir),
         changed_files,
+        unscoped_changed_files: None,
         inherited_base_refs: &[],
         compare_line_counts: false,
     };
@@ -666,6 +673,7 @@ fn in_memory_base_falls_back_on_deleted_or_added_imported_doc() {
         base_ref: "HEAD~1",
         cache_dir: Some(&cache_dir),
         changed_files,
+        unscoped_changed_files: None,
         inherited_base_refs: &[],
         compare_line_counts: false,
     };
@@ -839,6 +847,7 @@ fn in_memory_base_declines_diverged_base_and_disallowed_modes_before_head() {
         base_ref: "main",
         cache_dir: Some(&cache_dir),
         changed_files,
+        unscoped_changed_files: None,
         inherited_base_refs: &[],
         compare_line_counts: false,
     };
@@ -900,6 +909,7 @@ fn in_memory_base_declines_scoped_non_source_and_ignore_exports_used_in_file() {
         base_ref: "HEAD",
         cache_dir: Some(&cache_dir),
         changed_files: pkg_changed,
+        unscoped_changed_files: None,
         inherited_base_refs: &[],
         compare_line_counts: false,
     };
@@ -928,6 +938,7 @@ fn in_memory_base_declines_scoped_non_source_and_ignore_exports_used_in_file() {
         base_ref: "HEAD",
         cache_dir: Some(&cache_dir),
         changed_files: src_changed,
+        unscoped_changed_files: None,
         inherited_base_refs: &[],
         compare_line_counts: false,
     };
@@ -1001,6 +1012,7 @@ fn no_cache_audit_without_head_styling_findings_matches_worktree_audit() {
         base_ref: "HEAD",
         cache_dir: None,
         changed_files: changed_files.clone(),
+        unscoped_changed_files: None,
         inherited_base_refs: &[],
         compare_line_counts: false,
     };
@@ -1066,6 +1078,7 @@ fn assert_no_cache_in_memory_matches_worktree_attribution(
         base_ref: "HEAD",
         cache_dir: None,
         changed_files: changed_files.clone(),
+        unscoped_changed_files: None,
         inherited_base_refs: &[],
         compare_line_counts,
     };

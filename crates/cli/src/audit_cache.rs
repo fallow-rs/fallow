@@ -175,7 +175,7 @@ pub(super) struct CachedAuditKeySnapshot {
     /// syntactic sets on both sides even on a warm cache.
     pub(super) syntactic_dead_code: Option<Vec<String>>,
     pub(super) dead_code: Vec<String>,
-    /// Unscoped dead-code keys whose identity omits the use-site file, sorted.
+    /// Dead-code keys of the whole base, sorted.
     pub(super) unscoped_dead_code: Vec<String>,
     /// Dead-code collections that the base could not prove, sorted.
     pub(super) unprovable_dead_code: Vec<String>,

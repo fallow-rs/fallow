@@ -49,7 +49,9 @@ fn introduced_by_name(report: &Value, kind: &str, field: &str) -> Vec<(String, b
         .map(|item| {
             (
                 item[field].as_str().unwrap_or_default().to_string(),
-                item["introduced"].as_bool().unwrap_or(true),
+                item["introduced"]
+                    .as_bool()
+                    .expect("each finding has an introduced flag"),
             )
         })
         .collect()
@@ -200,6 +202,46 @@ fn a_dependency_that_a_source_edit_made_unused_is_introduced() {
         introduced_by_name(&report, "unused_dependencies", "package_name"),
         Vec::<(String, bool)>::new(),
         "{report:#}"
+    );
+}
+
+/// The typed output counts the findings of the report, not the findings that
+/// the comparison dropped.
+#[test]
+fn the_typed_totals_and_gates_agree_with_the_narrowed_findings() {
+    let dir = repository();
+    let root = dir.path().join("project");
+    write(
+        &root,
+        "package.json",
+        r#"{"name":"totals-fixture","private":true,"main":"src/a.ts","dependencies":{"lodash":"4.17.21"}}"#,
+    );
+    write(&root, "src/a.ts", "console.log(1);\n");
+    commit(&root, "base");
+    write(&root, "src/a.ts", "console.log(2);\n");
+    commit(&root, "edit");
+
+    let output = run_audit(&AuditOptions {
+        analysis: AnalysisOptions {
+            root: Some(root),
+            no_cache: true,
+            ..AnalysisOptions::default()
+        },
+        base: Some("HEAD~1".to_string()),
+        ..AuditOptions::default()
+    })
+    .expect("run the programmatic audit");
+    let dead_code = output.dead_code.expect("the audit ran dead code");
+
+    assert_eq!(dead_code.results().total_findings(), 0);
+    assert_eq!(dead_code.output.total_findings, 0);
+    assert_eq!(dead_code.output.summary.total_findings, 0);
+    assert_eq!(dead_code.exit_code, 0);
+    assert!(
+        dead_code
+            .output
+            .gate_outcomes
+            .is_none_or(|gates| !gates.fails_run())
     );
 }
 
