@@ -39,16 +39,7 @@ pub(super) fn push_manual_entry_matches(
     }
 }
 
-/// Push the files that a `supportEntry` glob matches: support entry points in
-/// default mode, and files that take no part in the analysis in production
-/// mode. A file that another entry source also seeds stays an entry point,
-/// because the dedup of the categorized entry points drops it from the
-/// excluded set.
-#[expect(
-    clippy::expect_used,
-    reason = "supportEntry glob patterns are validated before entry point discovery"
-)]
-pub(super) fn push_support_entry_matches(
+fn push_yarn_constraints(
     discovery: &mut EntryPointDiscovery,
     config: &ResolvedConfig,
     root_pkg: Option<&fallow_config::PackageJson>,
@@ -79,6 +70,25 @@ pub(super) fn push_support_entry_matches(
             });
         }
     }
+}
+
+/// Push the files that a `supportEntry` glob matches: support entry points in
+/// default mode, and files that take no part in the analysis in production
+/// mode. A file that another entry source also seeds stays an entry point,
+/// because the dedup of the categorized entry points drops it from the
+/// excluded set.
+#[expect(
+    clippy::expect_used,
+    reason = "supportEntry glob patterns are validated before entry point discovery"
+)]
+pub(super) fn push_support_entry_matches(
+    discovery: &mut EntryPointDiscovery,
+    config: &ResolvedConfig,
+    root_pkg: Option<&fallow_config::PackageJson>,
+    relative_paths: &[String],
+    files: &[DiscoveredFile],
+) {
+    push_yarn_constraints(discovery, config, root_pkg, relative_paths, files);
 
     if let Some(code) = &config.code {
         for input in &code.inputs.modules {
