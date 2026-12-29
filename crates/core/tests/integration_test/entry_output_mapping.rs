@@ -142,6 +142,12 @@ fn svelte_package_wildcards_use_only_the_library_tree() {
         ("packages/ui/src/Demo.svelte", "<div/>"),
         ("packages/ui/src/icons/demo.ts", "export const demo = 1;"),
         (
+            "packages/chart/package.json",
+            r#"{"name":"chart","scripts":{"prepack":"svelte-package --input src"},
+                "exports":{"./*":"./dist/*.svelte"}}"#,
+        ),
+        ("packages/chart/src/Plot.svelte", "<div/>"),
+        (
             "packages/plain/package.json",
             r#"{"name":"plain","exports":{"./icons/*":"./dist/icons/*"}}"#,
         ),

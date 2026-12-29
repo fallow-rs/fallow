@@ -108,7 +108,10 @@ pub(super) fn expand_wildcard_entries(
         push(pattern, Capture::Any, entries);
     }
     let has_direct_match = entries.len() > before;
-    let svelte = field == PackageEntryField::Exports && pkg.is_svelte_package();
+    // A package can use `svelte-package --input src` without a library directory.
+    let svelte = field == PackageEntryField::Exports
+        && pkg.is_svelte_package()
+        && super::project_read::is_probed_dir(&base.join("src/lib"));
     for candidate in wildcard_source_patterns(pattern, has_direct_match, svelte) {
         let start = entries.len();
         for variant in source_extension_patterns(candidate) {
