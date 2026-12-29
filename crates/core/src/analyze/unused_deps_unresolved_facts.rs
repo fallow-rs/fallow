@@ -1,6 +1,8 @@
 //! The imports without a target: the `unresolved-import` findings, and the
 //! facts that `fallow fix` reads.
 
+use std::path::Path;
+
 use rustc_hash::FxHashSet;
 
 use fallow_config::ResolvedConfig;
@@ -93,27 +95,41 @@ fn reads(edge: &ResolvedSourceEdge<'_>, module: &ResolvedModule) -> Vec<Unresolv
             ("*", "*") => UnresolvedRead::Star,
             ("*", _) => UnresolvedRead::Namespace,
             (name, _) if edge.is_type_only() => UnresolvedRead::Member(name.to_owned()),
+            (name, _) if is_javascript(&module.path) => UnresolvedRead::Value(name.to_owned()),
             (name, _) => UnresolvedRead::Name(name.to_owned()),
         },
     };
     vec![read]
 }
 
-/// The read of the export `name` by an import binding. A declaration in another
-/// file can supply a type, so the target can lack a name that the code uses
-/// only as a type.
+/// The read of the export `name` by an import binding.
+///
+/// In a TypeScript file, a declaration in another file can supply a type, and a
+/// value reference can belong to another variable or to `export { name }`. So a
+/// name with a type reference is optional, and the other names can be a type or
+/// a value. In a JavaScript file, each import reads a value.
 fn import_read(module: &ResolvedModule, import: &ImportInfo, name: &str) -> UnresolvedRead {
-    let is_in = |bindings: &[String]| bindings.iter().any(|local| local == import.local_name());
     let name = name.to_owned();
-    if import.is_type_only || is_call(import) {
+    if import.is_type_only
+        || is_call(import)
+        || module
+            .type_referenced_import_bindings
+            .iter()
+            .any(|local| local == import.local_name())
+    {
         UnresolvedRead::Member(name)
-    } else if is_in(&module.value_referenced_import_bindings) {
+    } else if is_javascript(&module.path) {
         UnresolvedRead::Value(name)
-    } else if is_in(&module.type_referenced_import_bindings) {
-        UnresolvedRead::Member(name)
     } else {
         UnresolvedRead::Name(name)
     }
+}
+
+fn is_javascript(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|extension| extension.to_str()),
+        Some("js" | "jsx" | "mjs" | "cjs")
+    )
 }
 
 /// The members that `module` reads from a namespace binding. The list also has

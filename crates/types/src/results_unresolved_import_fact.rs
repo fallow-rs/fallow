@@ -5,9 +5,9 @@ use std::path::PathBuf;
 /// What an import without a target reads from that target.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum UnresolvedRead {
-    /// The export that the code reads at run time through a static import. The
-    /// target must export a value with this name. The default export has the
-    /// name `default`.
+    /// The export that a static import or re-export of a JavaScript file needs.
+    /// The target must export a value with this name. The default export has
+    /// the name `default`.
     Value(String),
     /// The export that a static import or re-export needs. The syntax does not
     /// show whether it is a type or a value.
