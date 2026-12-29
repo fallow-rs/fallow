@@ -621,6 +621,8 @@ fn print_audit_duplication_section(
             EXPLAIN: explain,
             SUMMARY_HEADING: true,
         }),
+        // The audit prints its own final status line.
+        run_failed_parse_files: 0,
         json_style: crate::json_style::JsonStyle::Compact,
     });
 }

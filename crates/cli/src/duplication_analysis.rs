@@ -27,6 +27,35 @@ impl DuplicationResult {
     }
 }
 
+/// Message for the one flag pair `duplication` cannot serve at once.
+///
+/// The refusal and the reason for it are separate strings so the terminal shows
+/// the actionable half on one line. As a single sentence this soft-wrapped to
+/// four lines and buried "run one or the other" at the end of the fourth.
+pub(super) const TOP_WITH_GROUP_BY_MESSAGE: &str =
+    "--top and --group-by cannot be combined on duplication";
+
+/// The `hint:` half of [`TOP_WITH_GROUP_BY_MESSAGE`].
+pub(super) const TOP_WITH_GROUP_BY_HINT: &str = "run one flag or the other; per-bucket stats cover every \
+     clone group in the bucket, so a global top-N would leave them describing groups the listing \
+     no longer holds";
+
+/// Refuse `--top` together with `--group-by` instead of dropping one of them.
+///
+/// A grouped bucket describes every finding it contains. A display cap within
+/// a bucket would need separate counts for shown and omitted findings.
+pub(super) fn validate_flag_combination(opts: &DuplicationOptions<'_>) -> Result<(), ExitCode> {
+    if opts.top.is_some() && opts.group_by.is_some() {
+        return Err(crate::error::emit_error_with_hint(
+            TOP_WITH_GROUP_BY_MESSAGE,
+            TOP_WITH_GROUP_BY_HINT,
+            crate::exit_codes::INVALID_INPUT,
+            opts.output,
+        ));
+    }
+    Ok(())
+}
+
 /// The `parse-error` gate of the standalone command, and the number of files
 /// that failed an armed gate.
 ///

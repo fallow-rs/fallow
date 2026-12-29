@@ -526,32 +526,35 @@ fn a_file_that_only_duplication_reads_counts_for_the_whole_run() {
 #[test]
 fn a_failed_gate_replaces_the_clean_duplication_status_line() {
     let project = broken_project(WARN_UNUSED_FILES);
-    for extra in [&[][..], &["--summary"], &["--group-by", "directory"]] {
-        let args = [
-            &[
-                "duplication",
-                "--root",
-                root_arg(&project),
-                "--no-cache",
-                "--fail-on-parse-error",
-            ],
-            extra,
-        ]
-        .concat();
-        let output = run_fallow_raw(&args);
-        assert_eq!(output.code, 1, "{extra:?} stderr: {}", output.stderr);
-        assert!(
-            output
-                .stderr
-                .contains("0 clone groups, parse-error gate failed: 1 file did not parse"),
-            "{extra:?} stderr: {}",
-            output.stderr
-        );
-        assert!(
-            !output.stderr.contains('\u{2713}'),
-            "{extra:?} stderr: {}",
-            output.stderr
-        );
+    // The bare run states the parse error in its dead-code section.
+    for command in [&["duplication"][..], &[]] {
+        for extra in [&[][..], &["--summary"], &["--group-by", "directory"]] {
+            let args = [
+                command,
+                &[
+                    "--root",
+                    root_arg(&project),
+                    "--no-cache",
+                    "--fail-on-parse-error",
+                ],
+                extra,
+            ]
+            .concat();
+            let output = run_fallow_raw(&args);
+            assert_eq!(output.code, 1, "{args:?} stderr: {}", output.stderr);
+            assert!(
+                output
+                    .stderr
+                    .contains("0 clone groups, parse-error gate failed: 1 file did not parse"),
+                "{args:?} stderr: {}",
+                output.stderr
+            );
+            assert!(
+                !output.stderr.contains("No code duplication found"),
+                "{args:?} stderr: {}",
+                output.stderr
+            );
+        }
     }
 }
 
