@@ -65,7 +65,7 @@ expression: redact_version(&json_str)
     {
       "id": "trace-unused-export",
       "command": "fallow dead-code --trace=src/helpers.ts:capitalize",
-      "reason": "verify an export is truly unused before deleting"
+      "reason": "check reachability_caveats before you remove an export that appears unused"
     }
   ],
   "exit_code": 0,

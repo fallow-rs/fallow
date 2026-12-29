@@ -66,6 +66,7 @@ impl GraphChoice {
             trace_provenance.take_analysis_facts(root, results);
         } else {
             results.analysis_dependency_credits.clear();
+            results.unread_sources = fallow_types::trace::UnreadSources::default();
         }
         results.signature_backed_types = assumed;
     }

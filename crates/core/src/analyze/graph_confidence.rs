@@ -122,6 +122,7 @@ use rustc_hash::FxHashSet;
 
 use fallow_config::FindingIgnoreMatcher;
 use fallow_types::output_dead_code::{CaveatedFinding, ReachabilityCaveat};
+use fallow_types::trace::UnreadSources;
 use fallow_types::workspace::{WorkspaceDiagnostic, WorkspaceDiagnosticKind};
 
 use crate::extract::ModuleInfo;
@@ -236,6 +237,21 @@ impl<'a> GraphConfidenceContext<'a> {
             &config.ignore_findings,
             &config.root,
         )
+    }
+
+    /// Give traces the same paths and reachability limits as the findings.
+    pub(super) fn unread_sources(&self, root: &Path) -> UnreadSources {
+        let mut paths: Vec<_> = self
+            .incomplete_paths
+            .iter()
+            .map(|path| path.strip_prefix(root).unwrap_or(path).to_path_buf())
+            .collect();
+        paths.sort_unstable();
+        paths.dedup();
+        UnreadSources {
+            paths,
+            graph_incomplete: self.graph_incomplete,
+        }
     }
 
     /// Whether any discovered source file was unread or parsed with errors.
@@ -533,6 +549,29 @@ mod tests {
                 declared_and_imported_in: Vec::new(),
             }));
         results
+    }
+
+    #[test]
+    fn trace_paths_include_unreachable_sources_without_extending_reachability() {
+        let graph = graph();
+        let root = Path::new(ROOT);
+        let facts = |errors| {
+            GraphConfidenceContext::new(&graph, &modules(errors), &[], &no_ignores(), root)
+                .unread_sources(root)
+        };
+        assert_eq!(facts([0, 0, 0]), UnreadSources::default());
+        let orphan = facts([0, 0, 1]);
+        assert!(!orphan.graph_incomplete);
+        assert_eq!(orphan.paths, [PathBuf::from("src/orphan.ts")]);
+        let reachable = facts([1, 1, 0]);
+        assert!(reachable.graph_incomplete);
+        assert_eq!(
+            reachable.paths,
+            [
+                PathBuf::from("src/helper.ts"),
+                PathBuf::from("src/index.ts")
+            ]
+        );
     }
 
     #[test]

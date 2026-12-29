@@ -263,6 +263,8 @@ pub fn trace_export(
         let ambiguity = star_export_ambiguity?;
         let namespace = ambiguity.namespaces.first().copied().unwrap_or_default();
         return Some(ExportTrace {
+            reachability_caveats: Vec::new(),
+            unread_sources: Vec::new(),
             file: relative_module_path(&module.path, root),
             export_name: export_name.to_string(),
             namespace,
@@ -310,6 +312,8 @@ pub fn trace_export(
     let (is_used, kept_by_tag, reason) = (verdict.is_used, verdict.kept_by_tag, verdict.reason);
 
     Some(ExportTrace {
+        reachability_caveats: Vec::new(),
+        unread_sources: Vec::new(),
         file: relative_module_path(&module.path, root),
         export_name: export_name.to_string(),
         namespace: match namespace {
@@ -543,12 +547,7 @@ pub fn trace_class_member(
         .max_by_key(|(export, _, _)| (!export.references.is_empty(), !export.is_type_only))?;
 
     let owner_name = owner.name.to_string();
-    // Reuse the export trace to compute the owner's reachability / usage /
-    // references consistently with a plain `--trace FILE:OWNER`. The `?` here is
-    // a belt-and-suspenders guard: `owner` was just located in this module's
-    // `exports`, so `trace_export` resolves it in practice; the fallthrough to
-    // `None` (and the caller's "not found" error) is unreachable barring a graph
-    // inconsistency.
+    // The owner and its members share the same reachability and references.
     let owner_trace = trace_export(graph, root, file_path, &owner_name)?;
 
     use fallow_types::rules::Rule;
@@ -575,6 +574,8 @@ pub fn trace_class_member(
     );
 
     Some(ClassMemberTrace {
+        reachability_caveats: Vec::new(),
+        unread_sources: Vec::new(),
         file: owner_trace.file,
         member_name: member_name.to_string(),
         member_kind: kind_str.to_string(),
@@ -938,6 +939,8 @@ fn impact_closure_trace(
         .collect();
 
     Some(ImpactClosureTrace {
+        reachability_caveats: Vec::new(),
+        unread_sources: Vec::new(),
         seed,
         affected_not_shown: paths.affected_not_shown,
         coordination_gap,
@@ -3011,17 +3014,12 @@ mod tests {
         assert!(find_module(&graph, root, "src/utils.ts").is_some());
     }
 
-    /// Regression for the MCP e2e trace_export / trace_file failures: even
-    /// after `find_module` correctly identified the file on Windows, the
-    /// trace output struct's `file: PathBuf` field serialized the stored
-    /// backslash-shaped path verbatim. JSON consumers (MCP agents, CI
-    /// pipelines, the cross-platform trace_file assertion in
-    /// `e2e_trace_file_returns_json`) expect forward-slash. Pin the
-    /// contract via raw-string Windows-shaped `PathBuf::from` so the test
-    /// runs cross-platform.
+    /// Trace paths use forward slashes even when the host stores backslashes.
     #[test]
     fn export_trace_serializes_windows_path_with_forward_slashes() {
         let trace = ExportTrace {
+            reachability_caveats: Vec::new(),
+            unread_sources: Vec::new(),
             file: PathBuf::from(r"src\utils.ts"),
             export_name: "foo".to_string(),
             namespace: fallow_types::semantic::SemanticNamespace::Value,

@@ -42,6 +42,8 @@ pub fn credit_semantic_export_use(graph: &ModuleGraph, root: &Path, trace: &mut 
         return;
     }
     trace.is_used = true;
+    trace.reachability_caveats.clear();
+    trace.unread_sources.clear();
     trace.kept_by_tag = None;
     trace.kept_by_signature = None;
     trace.reason = format!(

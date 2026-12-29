@@ -117,6 +117,7 @@ fn print_human(trace: &SymbolChainTrace, quiet: bool) {
     crate::report::sink::textln!("  symbol: {}:{}", trace.file.display(), trace.symbol);
     outln!("  found:  {}", trace.symbol_found);
     outln!("  depth:  {}", trace.depth);
+    crate::report::print_trace_caveat(&trace.reachability_caveats, &trace.unread_sources);
     outln!();
     // Prose, like `trace.reason` below: `--quiet` drops the explanation from
     // human output. Both stay in the JSON payload either way.
