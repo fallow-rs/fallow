@@ -324,6 +324,8 @@ impl ModuleInfoExtractor {
             ModulePathBinding::Directory
         } else if self.is_current_module_file_expression(expr) {
             ModulePathBinding::File
+        } else if self.is_working_directory(expr) {
+            ModulePathBinding::WorkingDirectory
         } else if MODULE_PATH_GLOBALS.contains(&name) {
             ModulePathBinding::Other
         } else {
@@ -405,6 +407,17 @@ impl ModuleInfoExtractor {
             }
             Expression::ParenthesizedExpression(paren) => {
                 self.is_current_module_file_expression(&paren.expression)
+            }
+            _ => false,
+        }
+    }
+
+    fn is_working_directory(&self, expr: &Expression<'_>) -> bool {
+        match expr.get_inner_expression() {
+            Expression::CallExpression(call) => self.is_process_cwd_call(call),
+            Expression::Identifier(id) => {
+                self.module_path_binding(id.name.as_str())
+                    == Some(ModulePathBinding::WorkingDirectory)
             }
             _ => false,
         }

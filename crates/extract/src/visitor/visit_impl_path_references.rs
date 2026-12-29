@@ -467,10 +467,10 @@ impl ModuleInfoExtractor {
                             .quasis
                             .get(1)
                             .is_some_and(|part| part.value.raw.starts_with('/'))
-                        && tpl
-                            .expressions
-                            .first()
-                            .is_some_and(|expr| self.is_trusted_static_path_expr(expr)),
+                        && tpl.expressions.first().is_some_and(|expr| {
+                            self.is_current_module_dir_expression(expr)
+                                || self.is_working_directory(expr)
+                        }),
                 );
                 let Some(part) = tpl.quasis.get(index) else {
                     return;
@@ -488,7 +488,10 @@ impl ModuleInfoExtractor {
             Expression::BinaryExpression(binary) if binary.operator == BinaryOperator::Addition => {
                 super::visit_vite_config::static_string_expr(&binary.right)
                     .and_then(|text| crate::node_modules_path::package(&text))
-                    .filter(|_| self.is_trusted_static_path_expr(&binary.left))
+                    .filter(|_| {
+                        self.is_current_module_dir_expression(&binary.left)
+                            || self.is_working_directory(&binary.left)
+                    })
             }
             _ => None,
         };

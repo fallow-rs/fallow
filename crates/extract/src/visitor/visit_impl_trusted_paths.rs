@@ -176,7 +176,7 @@ impl ModuleInfoExtractor {
         require_base(self.args_trust(&new_expr.arguments))
     }
 
-    fn is_process_cwd_call(&self, call: &CallExpression<'_>) -> bool {
+    pub(in crate::visitor) fn is_process_cwd_call(&self, call: &CallExpression<'_>) -> bool {
         let Expression::StaticMemberExpression(member) = unwrap_static_expr(&call.callee) else {
             return false;
         };
