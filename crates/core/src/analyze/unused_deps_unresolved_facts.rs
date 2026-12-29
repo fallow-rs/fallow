@@ -212,21 +212,37 @@ impl<'a> ModuleFacts<'a> {
     }
 }
 
+/// The project data that each module needs to classify its imports.
+struct Detector<'a> {
+    input: &'a UnresolvedImportInput<'a>,
+    filters: UnresolvedImportFilters<'a>,
+    gitignored: GitignoredTargets<'a>,
+}
+
 /// Find the imports that have no target.
 pub fn find_unresolved_imports(input: &UnresolvedImportInput<'_>) -> UnresolvedImports {
     let compiled_provided_rules = compile_provided_dependency_rules(input.provided_dependencies);
-    let filters = UnresolvedImportFilters {
-        config: input.config,
-        virtual_prefixes: input.virtual_prefixes,
-        generated_patterns: input.generated_patterns,
-        generated_type_prefixes: input.generated_type_prefixes,
-        checked_alias_prefixes: input.checked_alias_prefixes,
-        provided_rules: &compiled_provided_rules,
+    let mut detector = Detector {
+        input,
+        filters: UnresolvedImportFilters {
+            config: input.config,
+            virtual_prefixes: input.virtual_prefixes,
+            generated_patterns: input.generated_patterns,
+            generated_type_prefixes: input.generated_type_prefixes,
+            checked_alias_prefixes: input.checked_alias_prefixes,
+            provided_rules: &compiled_provided_rules,
+        },
+        gitignored: GitignoredTargets::new(&input.config.root),
     };
-    let mut gitignored = GitignoredTargets::new(&input.config.root);
     let mut found = UnresolvedImports::default();
-
     for module in input.resolved_modules {
+        detector.add_module(module, &mut found);
+    }
+    found
+}
+
+impl Detector<'_> {
+    fn add_module(&mut self, module: &ResolvedModule, found: &mut UnresolvedImports) {
         // A multi-binding re-export statement yields one edge per binding, all
         // with the same unresolvable specifier. Report each specifier once per
         // module, anchored on the first edge in source order. The dedup key is
@@ -242,67 +258,81 @@ pub fn find_unresolved_imports(input: &UnresolvedImportInput<'_>) -> UnresolvedI
         for edge in module.all_resolved_source_edges() {
             let spec = match edge.target() {
                 ResolveResult::Unresolvable(spec) => spec.as_str(),
-                // An alias such as `@app/*` has the form of a package name.
                 ResolveResult::NpmPackage(package) | ResolveResult::CommonJsNpmPackage(package) => {
-                    let spec = edge.source_specifier();
-                    if !input.declared_deps.contains(package)
-                        && !is_builtin_module(spec)
-                        && !spec_is_provided(spec, &module.path, edge.is_type_only(), &filters)
-                    {
-                        facts.add(spec, &edge, false, true);
+                    if self.can_be_scoped_alias(module, &edge, package) {
+                        facts.add(edge.source_specifier(), &edge, false, true);
                     }
                     continue;
                 }
                 _ => continue,
             };
             let is_known = reported_specs.contains(spec);
-            if !is_known {
-                if spec_is_provided(spec, &module.path, edge.is_type_only(), &filters) {
-                    continue;
+            if !is_known && spec_is_provided(spec, &module.path, edge.is_type_only(), &self.filters)
+            {
+                continue;
+            }
+            if !is_known && self.is_expected(module, spec) {
+                if can_be_alias(spec) {
+                    facts.add(spec, &edge, false, true);
                 }
-                if spec_is_ignored(spec, input.config)
-                    || gitignored.ignores_missing_target(&module.path, spec)
-                    || module
-                        .missing_export_targets
-                        .iter()
-                        .find(|target| target.specifier == *spec)
-                        .is_some_and(|target| gitignored.ignores_missing_paths(&target.paths))
-                {
-                    if can_be_alias(spec) {
-                        facts.add(spec, &edge, false, true);
-                    }
-                    continue;
-                }
+                continue;
             }
             facts.add(spec, &edge, true, can_be_alias(spec));
-            if is_known {
-                continue;
+            if reported_specs.insert(spec) && self.input.report {
+                found.findings.extend(self.finding(module, &edge, spec));
             }
-            reported_specs.insert(spec);
-            if !input.report {
-                continue;
-            }
-            let (line, col, specifier_col) =
-                unresolved_import_location(&edge, module.file_id, input.line_offsets_by_file);
-            if unresolved_import_suppressed(
-                input.suppressions,
-                &edge,
-                module.file_id,
-                line,
-                input.line_offsets_by_file,
-            ) {
-                continue;
-            }
-            found.findings.push(UnresolvedImport {
-                path: module.path.clone(),
-                specifier: spec.to_owned(),
-                line,
-                col,
-                specifier_col,
-            });
         }
         found.facts.append(&mut facts.facts);
     }
 
-    found
+    /// Whether an undeclared package can be an alias: `@app/*` has the form of
+    /// a package name.
+    fn can_be_scoped_alias(
+        &self,
+        module: &ResolvedModule,
+        edge: &ResolvedSourceEdge<'_>,
+        package: &str,
+    ) -> bool {
+        let spec = edge.source_specifier();
+        !self.input.declared_deps.contains(package)
+            && !is_builtin_module(spec)
+            && !spec_is_provided(spec, &module.path, edge.is_type_only(), &self.filters)
+    }
+
+    /// Whether the config or a gitignore rule accepts that `spec` has no target.
+    fn is_expected(&mut self, module: &ResolvedModule, spec: &str) -> bool {
+        spec_is_ignored(spec, self.input.config)
+            || self.gitignored.ignores_missing_target(&module.path, spec)
+            || module
+                .missing_export_targets
+                .iter()
+                .find(|target| target.specifier == *spec)
+                .is_some_and(|target| self.gitignored.ignores_missing_paths(&target.paths))
+    }
+
+    /// The finding of an import, unless a comment suppresses it.
+    fn finding(
+        &self,
+        module: &ResolvedModule,
+        edge: &ResolvedSourceEdge<'_>,
+        spec: &str,
+    ) -> Option<UnresolvedImport> {
+        let line_offsets = self.input.line_offsets_by_file;
+        let (line, col, specifier_col) =
+            unresolved_import_location(edge, module.file_id, line_offsets);
+        let is_suppressed = unresolved_import_suppressed(
+            self.input.suppressions,
+            edge,
+            module.file_id,
+            line,
+            line_offsets,
+        );
+        (!is_suppressed).then(|| UnresolvedImport {
+            path: module.path.clone(),
+            specifier: spec.to_owned(),
+            line,
+            col,
+            specifier_col,
+        })
+    }
 }
