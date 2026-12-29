@@ -9,6 +9,10 @@
 //! Sass syntax recovers into a partial, inaccurate result rather than failing).
 //! A hard parse failure yields `None`.
 
+pub use crate::css_property_reads::{
+    has_condition_property_syntax, preprocessor_custom_property_reads,
+};
+
 use cssparser::{Delimiter, Parser, ParserInput, parse_important, serialize_identifier};
 use lightningcss::declaration::DeclarationBlock;
 use lightningcss::printer::PrinterOptions;
@@ -174,7 +178,9 @@ fn css_analytics_unbounded(source: &str) -> Option<CssAnalytics> {
         acc.container_style_property_reads.into_iter().collect();
     container_style_property_reads.sort_unstable();
     analytics.container_style_property_reads = container_style_property_reads;
-    analytics.fallback_custom_properties = sorted_vec(collector.fallback_custom_properties);
+    let mut advisory_custom_property_reads = FxHashSet::default();
+    crate::css_property_reads::collect_conditions(source, &mut advisory_custom_property_reads);
+    analytics.advisory_custom_property_reads = sorted_vec(advisory_custom_property_reads);
     analytics.font_sizes = sorted_vec(acc.font_sizes);
     analytics.z_indexes = sorted_vec(acc.z_indexes);
     analytics.box_shadows = sorted_vec(acc.box_shadows);
@@ -248,7 +254,6 @@ fn font_family_name(family: &FontFamily<'_>) -> Option<String> {
 struct ValueCollector {
     colors: FxHashSet<String>,
     referenced_custom_properties: FxHashSet<String>,
-    fallback_custom_properties: FxHashSet<String>,
 }
 
 impl Visitor<'_> for ValueCollector {

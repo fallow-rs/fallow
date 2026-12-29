@@ -76,7 +76,7 @@ pub(super) fn panda_layer_markers(
     let Some(required) = crate::core_backend::panda_postcss_layers(root, path) else {
         return Vec::new();
     };
-    let css = super::blank_comments(source, super::BlockComments::Blank);
+    let css = super::blank_comments(source);
     for (statement, end) in super::keyframe_hints::statements(&css) {
         if end == b';'
             && let Some(list) = statement.trim_start().strip_prefix("@layer")

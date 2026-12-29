@@ -19,7 +19,7 @@ pub(super) fn render(lines: &mut Vec<String>, css: &fallow_output::CssAnalyticsR
         return;
     }
     lines.push(
-        "  No CSS references found. Check dynamic reads and external consumers before removal."
+        "  No CSS references found. Check markup, JavaScript and external consumers before removal."
             .to_owned(),
     );
     for property in properties.iter().take(5) {

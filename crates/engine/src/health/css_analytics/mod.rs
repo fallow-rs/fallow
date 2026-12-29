@@ -136,9 +136,11 @@ struct CssTokenSets {
     box_shadows: rustc_hash::FxHashSet<String>,
     border_radii: rustc_hash::FxHashSet<String>,
     line_heights: rustc_hash::FxHashSet<String>,
-    defined_custom_props: rustc_hash::FxHashMap<String, Vec<fallow_output::CssPropertyLocation>>,
+    defined_custom_props: rustc_hash::FxHashSet<String>,
+    property_sites: Vec<custom_properties::PropertySites>,
     referenced_custom_props: rustc_hash::FxHashSet<String>,
-    fallback_custom_props: rustc_hash::FxHashSet<String>,
+    advisory_reads: rustc_hash::FxHashSet<String>,
+    advisory_read_prefixes: rustc_hash::FxHashSet<String>,
     defined_keyframes: rustc_hash::FxHashSet<String>,
     referenced_keyframes: rustc_hash::FxHashSet<String>,
     keyframes_definers: rustc_hash::FxHashMap<String, String>,
@@ -507,16 +509,7 @@ impl CssTokenSets {
         summary.unique_box_shadows = saturate_len(self.box_shadows.len());
         summary.unique_border_radii = saturate_len(self.border_radii.len());
         summary.unique_line_heights = saturate_len(self.line_heights.len());
-        summary.custom_properties_defined = saturate_len(self.defined_custom_props.len());
-        // Count-only (per panel review): a var() referenced but defined in no
-        // stylesheet is dominated by JS-set design tokens, so locating these
-        // would be net-noise. The count is an architecture signal.
-        summary.custom_properties_undefined = saturate_len(
-            self.referenced_custom_props
-                .iter()
-                .filter(|name| !self.defined_custom_props.contains_key(*name))
-                .count(),
-        );
+        self.summarize_custom_properties(summary);
         summary.keyframes_defined = saturate_len(self.defined_keyframes.len());
         summary.keyframes_unchecked = saturate_len(unchecked_keyframes.len());
         let covered_keyframes: rustc_hash::FxHashSet<String> = referenced_keyframes
@@ -1024,6 +1017,8 @@ struct ParsedCssFile {
     reported: bool,
     scoped_unused: Option<fallow_extract::sfc_css::ScopedUnusedClasses>,
     keyframe_hints: Option<KeyframeHints>,
+    preprocessor_properties: custom_properties::PreprocessorPropertyReads,
+    property_sites: Vec<(String, u32)>,
     tailwind_directives: TailwindDirectives,
     items: Vec<ParsedCssItem>,
     class_inventory: Option<FileClassInventory>,
@@ -1062,17 +1057,35 @@ fn parse_css_file(
     let scoped_unused = (kind == CssScanKind::Sfc)
         .then(|| fallow_extract::sfc_css::scoped_unused_classes_at(&source))
         .flatten();
-    let keyframe_hints =
-        preprocessor_source_of(&source, kind).map(|src| preprocessor_keyframe_hints(&src));
+    let preprocessor_source = preprocessor_source_of(&source, kind);
+    let keyframe_hints = preprocessor_source
+        .as_deref()
+        .map(preprocessor_keyframe_hints);
+    let mut properties = preprocessor_source
+        .as_deref()
+        .map_or_default(custom_properties::PreprocessorProperties::scan);
+    if kind == CssScanKind::Sfc {
+        properties
+            .reads
+            .extend_reads(custom_properties::sfc_extra_property_reads(&source));
+    }
     let rel = relative.to_string_lossy().replace('\\', "/");
     let reported = ctx
         .output_changed_files
         .is_none_or(|changed| css_output_path_in_changed_scope(&rel, ctx.config, changed));
+    let mut property_sites = Vec::new();
     let mut items = Vec::new();
     for item in css_report_scan_items(&source, &file.path, kind) {
-        let Some((analytics, stylesheet_tokens)) = parse_css_scan_item_analytics(&item) else {
+        let Some((mut analytics, stylesheet_tokens)) = parse_css_scan_item_analytics(&item) else {
             continue;
         };
+        if item.from_preprocessor {
+            properties.relocate(&mut analytics);
+        }
+        // A partial scan cannot rule out reads in files outside its scope.
+        if reported && ctx.changed_files.is_none() && ctx.ws_roots.is_none() {
+            property_sites.append(&mut analytics.custom_property_locations);
+        }
         let panda_layers =
             panda_layer_markers(&ctx.config.root, &file.path, &item.source, &analytics);
         items.push(ParsedCssItem {
@@ -1089,6 +1102,8 @@ fn parse_css_file(
         reported,
         scoped_unused,
         keyframe_hints,
+        preprocessor_properties: properties.reads,
+        property_sites,
         tailwind_directives: TailwindDirectives::of_file(&source, kind),
         items,
         class_inventory,
@@ -1117,6 +1132,11 @@ fn fold_parsed_css_file(parsed: ParsedCssFile, accum: &mut CssWalkAccum) {
     if let Some(hints) = parsed.keyframe_hints {
         accum.tokens.record_keyframe_hints(hints);
     }
+    accum.tokens.record_preprocessor_properties(
+        parsed.preprocessor_properties,
+        &parsed.rel,
+        parsed.property_sites,
+    );
     accum
         .tokens
         .record_tailwind_directives(parsed.tailwind_directives, &parsed.rel);
@@ -1302,10 +1322,8 @@ fn finalize_css_token_metrics(
         summary.unused_font_faces = saturate_len(unused_font_faces.len());
     }
 
-    let unreferenced_custom_properties = tokens.unreferenced_custom_properties();
-    summary.custom_properties_unreferenced = saturate_len(unreferenced_custom_properties.len());
     CssTokenMetrics {
-        unreferenced_custom_properties,
+        unreferenced_custom_properties: tokens.unreferenced_custom_properties(),
         unreferenced_keyframes,
         undefined_keyframes,
         duplicate_declaration_blocks,
@@ -1886,12 +1904,6 @@ fn retain_css_metrics_changed_scope(
     metrics: &mut CssTokenMetrics,
     in_scope: &impl Fn(&str) -> bool,
 ) {
-    metrics
-        .unreferenced_custom_properties
-        .retain_mut(|property| {
-            property.declarations.retain(|site| in_scope(&site.path));
-            !property.declarations.is_empty()
-        });
     metrics
         .unreferenced_keyframes
         .retain(|item| in_scope(&item.path));

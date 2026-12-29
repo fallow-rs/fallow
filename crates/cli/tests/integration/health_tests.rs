@@ -4807,7 +4807,12 @@ fn health_css_previews_five_unreferenced_custom_properties() {
     assert!(out.stdout.contains("styles.css:1: --a"), "{}", out.stdout);
     assert!(out.stdout.contains("styles.css:1: --e"));
     assert!(!out.stdout.contains("styles.css:1: --f"));
-    assert!(out.stdout.contains("external consumers"));
+    assert!(
+        out.stdout
+            .contains("Check markup, JavaScript and external consumers before removal."),
+        "{}",
+        out.stdout
+    );
     assert!(out.stdout.contains("--format json"));
 }
 
