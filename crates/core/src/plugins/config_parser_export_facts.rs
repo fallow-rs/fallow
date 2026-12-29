@@ -23,6 +23,8 @@ pub(super) struct Declarations {
     pub(super) imports: FxHashSet<String>,
     /// The names that always hold the `path` module.
     path_names: FxHashSet<String>,
+    /// Whether `require` is the function of Node, also through `createRequire`.
+    has_node_require: bool,
     /// The names that always hold a module with functions that keep their
     /// arguments, or a function of such a module.
     pub(super) reading_names: FxHashSet<String>,
@@ -104,12 +106,11 @@ impl Declarations {
     /// Forget the modules in names that the file changes, and the modules that
     /// another `require` gives.
     fn keep_unchanged_modules(&mut self, program: &Program<'_>) {
-        if self.path_names.is_empty() && self.reading_names.is_empty() {
-            return;
-        }
         let mut changes = ChangedNames::default();
         changes.visit_program(program);
-        let has_node_require = self.has_node_require(program);
+        let has_node_require =
+            !changes.names.contains("require") && self.takes_node_require(program);
+        self.has_node_require = has_node_require;
         let imports = std::mem::take(&mut self.imports);
         let is_kept = |name: &String| {
             !changes.names.contains(name) && (has_node_require || imports.contains(name))
@@ -131,8 +132,8 @@ impl Declarations {
         self.functions.contains(name) || self.init(program, name).is_some_and(is_function)
     }
 
-    /// Whether `require` is the function of Node, also through `createRequire`.
-    fn has_node_require(&self, program: &Program<'_>) -> bool {
+    /// Whether the file declares no other `require` than that of `createRequire`.
+    fn takes_node_require(&self, program: &Program<'_>) -> bool {
         !self.functions.contains("require")
             && (!self.variables.contains_key("require")
                 || self.init(program, "require").is_some_and(|init| {
@@ -144,7 +145,7 @@ impl Declarations {
 
     /// Whether `callee` always gives a string: `path.resolve`, `path.join`,
     /// or `require.resolve`.
-    pub(super) fn gives_string(&self, program: &Program<'_>, callee: &Expression<'_>) -> bool {
+    pub(super) fn gives_string(&self, callee: &Expression<'_>) -> bool {
         let Expression::StaticMemberExpression(member) = callee.get_inner_expression() else {
             return false;
         };
@@ -154,7 +155,7 @@ impl Declarations {
             member.object.get_inner_expression(),
         ) {
             ("resolve", Expression::Identifier(id)) if id.name == "require" => {
-                self.has_node_require(program)
+                self.has_node_require
             }
             ("resolve" | "join", Expression::Identifier(id)) => is_path(&id.name),
             ("resolve" | "join", Expression::StaticMemberExpression(flavor)) => {

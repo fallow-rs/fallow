@@ -1369,6 +1369,8 @@ like a call to a function of another file. Examples:
   part reads that object, as in `[helpers.change(base), make(base)]`. A function
   of the file only reads its arguments when its code has no write to an object
   and no call to another unknown function;
+- the value of a key decides the result, and the file passes its object to a call
+  that can change it;
 - a later statement, or another part of the exported value, changes a name that
   the call or the function reads;
 - a write changes the name of the function, or a parameter has the name of
@@ -1377,8 +1379,10 @@ like a call to a function of another file. Examples:
 - the file declares its own `Object`, or writes to `Object`.
 
 All exports stay when a write such as `module.exports.entry = value` changes a
-key that an object of the file has. The number of calls, the size of the copies
-and the number of key lookups have limits.
+key that an object of the file has. The number of calls, the nodes and the text
+of the copies, and the number of key lookups have limits. The limits for nodes
+and text are separate, so long names in a shared object take no nodes from a
+list of builds.
 
 The constant inline pass puts an exported list in the place of its name, as in
 `const configs = [a, b]; export default configs`. A list that `push` or

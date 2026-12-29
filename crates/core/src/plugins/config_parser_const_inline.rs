@@ -105,13 +105,13 @@ pub(super) struct Inliner<'a, 'v> {
     nesting: usize,
     /// The number of enclosing copies that come from an array spread or a call.
     list_copies: usize,
-    budget: usize,
+    budget: CopySize,
     /// The budget of the copies for array spreads and calls. A list that
     /// nothing uses then takes no budget from the names in the config.
-    list_budget: usize,
-    /// The node count of each value or object that was copied, by address.
+    list_budget: CopySize,
+    /// The size of each value or object that was copied, by address.
     /// The values do not change during a pass, so each count is computed once.
-    node_counts: FxHashMap<usize, usize>,
+    sizes: FxHashMap<usize, CopySize>,
     /// Active property scope controlling partial-list and conditional-spread inlining.
     scope: InlineScope,
     /// Whether a list element that [`has_object_argument`] accepts stays.
@@ -120,6 +120,7 @@ pub(super) struct Inliner<'a, 'v> {
 
 impl<'a, 'v> Inliner<'a, 'v> {
     pub(super) fn new(allocator: &'a Allocator, literals: &'v Literals<'a>, budget: usize) -> Self {
+        let budget = CopySize::budget(budget);
         Self {
             allocator,
             literals,
@@ -127,7 +128,7 @@ impl<'a, 'v> Inliner<'a, 'v> {
             list_copies: 0,
             budget,
             list_budget: budget,
-            node_counts: FxHashMap::default(),
+            sizes: FxHashMap::default(),
             scope: InlineScope::Default,
             keep_calls: false,
         }
@@ -141,38 +142,38 @@ impl<'a, 'v> Inliner<'a, 'v> {
         !self.scope.is_complete_list() || !self.literals.is_partial(expr)
     }
 
-    fn charge(&mut self, count: usize) -> Option<()> {
+    fn charge(&mut self, size: CopySize) -> Option<()> {
         let budget = if self.list_copies > 0 {
             &mut self.list_budget
         } else {
             &mut self.budget
         };
-        *budget = budget.checked_sub(count)?;
+        *budget = budget.checked_sub(size)?;
         Some(())
     }
 
-    /// Charge the node count of a value to the budget. Returns `None` when
+    /// Charge the size of a value to the budget. Returns `None` when
     /// the budget is too small.
     fn charge_value(&mut self, value: &Expression<'a>) -> Option<()> {
         let key = std::ptr::from_ref(value) as usize;
-        let count = *self.node_counts.entry(key).or_insert_with(|| {
-            let mut counter = NodeCounter::default();
+        let size = *self.sizes.entry(key).or_insert_with(|| {
+            let mut counter = CopySize::default();
             counter.visit_expression(value);
-            counter.size()
+            counter
         });
-        self.charge(count)
+        self.charge(size)
     }
 
-    /// Charge the node count of an object literal to the budget. Returns
+    /// Charge the size of an object literal to the budget. Returns
     /// `None` when the budget is too small.
     fn charge_object(&mut self, object: &ObjectExpression<'a>) -> Option<()> {
         let key = std::ptr::from_ref(object) as usize;
-        let count = *self.node_counts.entry(key).or_insert_with(|| {
-            let mut counter = NodeCounter::default();
+        let size = *self.sizes.entry(key).or_insert_with(|| {
+            let mut counter = CopySize::default();
             counter.visit_object_expression(object);
-            counter.size()
+            counter
         });
-        self.charge(count)
+        self.charge(size)
     }
 
     /// Replace `expr` with a copy of the value it names, then inline inside it.
@@ -211,7 +212,7 @@ impl<'a, 'v> Inliner<'a, 'v> {
                 Expression::Identifier(id) => name = id.name.to_string(),
                 // The pass already changed the elements of the declaration.
                 Expression::ArrayExpression(_) => {
-                    self.charge(node_count(init))?;
+                    self.charge(copy_size(init))?;
                     return Some(init.clone_in(self.allocator));
                 }
                 _ => return None,
@@ -464,35 +465,52 @@ fn has_object_argument(expr: &Expression<'_>) -> bool {
     }))
 }
 
-/// The number of bytes of text that count as one AST node.
-const TEXT_BYTES_PER_NODE: usize = 16;
+/// The most bytes of names and literals that the copies of one pass can have.
+/// A copy of a literal can also copy its text, so one long string in many
+/// copies needs a limit of its own.
+const MAX_COPIED_TEXT: usize = 4 * 1024 * 1024;
 
-/// The size of a copy of a value: its AST nodes, and its text in units of
-/// [`TEXT_BYTES_PER_NODE`]. A copy of a literal can also copy its text.
-pub(super) fn node_count(value: &Expression<'_>) -> usize {
-    let mut counter = NodeCounter::default();
-    counter.visit_expression(value);
-    counter.size()
+/// The size of a copy of a value, or what is left for more copies.
+#[derive(Clone, Copy, Default)]
+pub(super) struct CopySize {
+    /// The number of AST nodes.
+    nodes: usize,
+    /// The number of bytes of the names and literals.
+    text: usize,
 }
 
-/// Counts the AST nodes of a value, and the bytes of its names and literals.
-#[derive(Default)]
-struct NodeCounter {
-    count: usize,
-    text_bytes: usize,
-}
+impl CopySize {
+    pub(super) const fn budget(nodes: usize) -> Self {
+        Self {
+            nodes,
+            text: MAX_COPIED_TEXT,
+        }
+    }
 
-impl NodeCounter {
-    const fn size(&self) -> usize {
-        self.count + self.text_bytes / TEXT_BYTES_PER_NODE
+    pub(super) const fn is_used_up(self) -> bool {
+        self.nodes == 0
+    }
+
+    pub(super) fn checked_sub(self, size: Self) -> Option<Self> {
+        Some(Self {
+            nodes: self.nodes.checked_sub(size.nodes)?,
+            text: self.text.checked_sub(size.text)?,
+        })
     }
 }
 
-impl<'a> Visit<'a> for NodeCounter {
+/// The size of a copy of `value`.
+pub(super) fn copy_size(value: &Expression<'_>) -> CopySize {
+    let mut size = CopySize::default();
+    size.visit_expression(value);
+    size
+}
+
+impl<'a> Visit<'a> for CopySize {
     fn enter_node(&mut self, kind: oxc_ast::AstKind<'a>) {
         use oxc_ast::AstKind;
         use oxc_span::GetSpan;
-        self.count += 1;
+        self.nodes += 1;
         if matches!(
             kind,
             AstKind::StringLiteral(_)
@@ -504,7 +522,7 @@ impl<'a> Visit<'a> for NodeCounter {
                 | AstKind::IdentifierReference(_)
                 | AstKind::BindingIdentifier(_)
         ) {
-            self.text_bytes += kind.span().size() as usize;
+            self.text += kind.span().size() as usize;
         }
     }
 }

@@ -14,10 +14,10 @@ use oxc_allocator::{Allocator, CloneIn, TakeIn};
 use oxc_ast::ast::*;
 use oxc_ast::builder::AstBuilder;
 use oxc_ast_visit::{Visit, VisitMut, walk, walk_mut};
-use oxc_span::GetSpan;
+use oxc_span::{GetSpan, Span};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::const_inline::{binding_counts, clear_program_caches, node_count};
+use super::const_inline::{CopySize, binding_counts, clear_program_caches, copy_size};
 use super::merge_config::{is_define_config_callee, is_merge_config_callee};
 use super::visitors::is_object_assign_call;
 use super::wrapped_config::find_function_declaration;
@@ -176,9 +176,7 @@ fn default_specifier_name<'a>(program: &Program<'a>) -> Option<&'a str> {
 }
 
 /// Remove the `config as default` specifier and return the local name.
-fn take_default_specifier<'a>(
-    export: &mut ExportNamedDeclaration<'a>,
-) -> Option<(oxc_span::Span, &'a str)> {
+fn take_default_specifier<'a>(export: &mut ExportNamedDeclaration<'a>) -> Option<(Span, &'a str)> {
     if export.export_kind.is_type() {
         return None;
     }
@@ -252,7 +250,7 @@ fn normalize_exported_value<'a>(allocator: &'a Allocator, program: &mut Program<
     let last_changes = assigns_objects.then(|| last_changes(program));
     let mut rewriter = ExportRewriter {
         allocator,
-        budget: program.source_text.len(),
+        budget: CopySize::budget(program.source_text.len()),
         // A reassigned variable keeps its first value.
         rewritten: reassigned_names(program),
         program,
@@ -348,8 +346,8 @@ struct ExportRewriter<'p, 'a> {
     calls_left: usize,
     /// The same limit for the calls that the file does not show.
     unknown_calls_left: Cell<usize>,
-    /// The number of AST nodes that the copies can still have.
-    budget: usize,
+    /// What the copies can still take.
+    budget: CopySize,
 }
 
 impl<'a> ExportRewriter<'_, 'a> {
@@ -607,7 +605,9 @@ impl<'a> ExportRewriter<'_, 'a> {
         let Expression::Identifier(id) = value.get_inner_expression() else {
             return None;
         };
-        if !self.stable_names().contains(id.name.as_str()) {
+        if !self.stable_names().contains(id.name.as_str())
+            || self.effects.exposures.contains_key(id.name.as_str())
+        {
             return None;
         }
         let init = self
@@ -755,7 +755,8 @@ impl<'a> ExportRewriter<'_, 'a> {
             Some(name) => self.function_copy(name)?,
             None => call.callee.get_inner_expression().clone_in(self.allocator),
         };
-        let mut resolved = self.bind_arguments(name, call, &mut function)?;
+        let own = [call.span, function.span()];
+        let mut resolved = self.bind_arguments(name, call, &mut function, own)?;
         // The readers find the locals of a function when the program has one
         // copy of it.
         let is_only_copy = !needs_literal && name.is_none_or(|name| self.has_one_reference(name));
@@ -763,7 +764,7 @@ impl<'a> ExportRewriter<'_, 'a> {
             returned_literal(&function).map(|literal| literal.clone_in(self.allocator));
         if result.is_none()
             && !is_only_copy
-            && let Some((literal, has_all_locals)) = self.returned_with_locals(&function)
+            && let Some((literal, has_all_locals)) = self.returned_with_locals(&function, own)
         {
             result = Some(literal);
             resolved &= has_all_locals;
@@ -794,6 +795,7 @@ impl<'a> ExportRewriter<'_, 'a> {
     fn returned_with_locals(
         &mut self,
         function: &Expression<'a>,
+        own: [Span; 2],
     ) -> Option<(Expression<'a>, bool)> {
         let (Statement::ReturnStatement(returned), declarations) =
             function_statements(function)?.split_last()?
@@ -822,6 +824,8 @@ impl<'a> ExportRewriter<'_, 'a> {
                 stable_names: self.stable_names(),
                 declarations: Rc::clone(&self.declarations),
                 program: self.program,
+                exposures: Rc::clone(&self.effects.exposures),
+                own,
                 steps: Cell::new(0),
             },
             values: FxHashMap::default(),
@@ -916,6 +920,7 @@ impl<'a> ExportRewriter<'_, 'a> {
         name: Option<&str>,
         call: &CallExpression<'a>,
         function: &mut Expression<'a>,
+        own: [Span; 2],
     ) -> Option<bool> {
         let params = match function {
             Expression::ArrowFunctionExpression(arrow) => arrow.params.clone_in(self.allocator),
@@ -936,6 +941,8 @@ impl<'a> ExportRewriter<'_, 'a> {
                 stable_names: self.stable_names(),
                 declarations: Rc::clone(&self.declarations),
                 program: self.program,
+                exposures: Rc::clone(&self.effects.exposures),
+                own,
                 steps: Cell::new(0),
             },
             values: FxHashMap::default(),
@@ -1003,12 +1010,12 @@ impl<'a> ExportRewriter<'_, 'a> {
 
 /// Take the size of a copy of `value` from `budget`. A copy that is too large
 /// uses the rest of the budget, so nothing counts a large value two times.
-fn charge(budget: &mut usize, value: &Expression<'_>) -> Option<()> {
-    if *budget == 0 {
+fn charge(budget: &mut CopySize, value: &Expression<'_>) -> Option<()> {
+    if budget.is_used_up() {
         return None;
     }
-    let left = budget.checked_sub(node_count(value));
-    *budget = left.unwrap_or(0);
+    let left = budget.checked_sub(copy_size(value));
+    *budget = left.unwrap_or_default();
     left.map(|_| ())
 }
 

@@ -38,7 +38,7 @@ pub(super) fn awaited_expression<'a>(expr: &'a Expression<'a>) -> &'a Expression
 /// `const config = isDev ? nextConfig : withPlugin(nextConfig)`. The init
 /// resolves as a direct export does, because its nesting does not depend on
 /// where the variable is used. The name of a function declaration resolves to
-/// the object that the function returns. Each variable that is found spends one hop of
+/// the object that the function returns. Each name that is found spends one hop of
 /// `budget`, so `const a = b; const b = a` stops.
 pub(super) fn find_variable_init_object<'a>(
     program: &'a Program,
@@ -49,11 +49,15 @@ pub(super) fn find_variable_init_object<'a>(
     if budget.hops.get() == 0 {
         return None;
     }
-    let Some(init) = find_variable_init(program, name) else {
-        return find_function_declaration(program, name).and_then(extract_object_from_function);
+    let init = find_variable_init(program, name);
+    let function = match init {
+        Some(_) => None,
+        None => Some(find_function_declaration(program, name)?),
     };
-    let hops = budget.hops.get().checked_sub(1)?;
-    budget.hops.set(hops);
+    budget.hops.set(budget.hops.get().saturating_sub(1));
+    let Some(init) = init else {
+        return function.and_then(extract_object_from_function);
+    };
     let budget = WrapperBudget {
         depth: MAX_CONFIG_WRAPPER_DEPTH,
         ..budget

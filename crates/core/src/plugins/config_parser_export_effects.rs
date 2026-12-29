@@ -2,9 +2,11 @@
 //! make, and which calls of a value share an object with the rest of it.
 
 use std::cell::Cell;
+use std::rc::Rc;
 
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
+use oxc_span::Span;
 use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -19,6 +21,11 @@ const READING_GLOBALS: &[&str] = &[
     "require",
 ];
 
+/// Methods of an array or a string that call no function.
+const METHODS_WITHOUT_CALLBACK: &[&str] = &[
+    "concat", "flat", "includes", "indexOf", "join", "slice", "split", "toString", "trim",
+];
+
 /// The top-level functions with an effect on an object from outside.
 #[derive(Default)]
 pub(super) struct Effects {
@@ -29,7 +36,16 @@ pub(super) struct Effects {
     suspects: FxHashSet<String>,
     /// The names that each function reads.
     reads: FxHashMap<String, FxHashSet<String>>,
+    /// The calls that can change the object in each name, anywhere in the
+    /// program. After [`MAX_EXPOSURES`] calls, the list has [`ANY_CALL`].
+    pub(super) exposures: Rc<FxHashMap<String, Vec<Span>>>,
 }
+
+/// The most calls that one name records.
+const MAX_EXPOSURES: usize = 4;
+
+/// Stands for calls at an unknown place. No call contains it.
+const ANY_CALL: Span = Span::new(u32::MAX, u32::MAX);
 
 impl Effects {
     pub(super) fn new(program: &Program<'_>, declarations: &Declarations) -> Self {
@@ -70,11 +86,61 @@ impl Effects {
                 .or_default()
                 .extend(function.references);
         }
-        Self {
+        let mut effects = Self {
             mutators,
             suspects,
             reads,
+            exposures: Rc::default(),
+        };
+        let mut exposed = ExposedNames {
+            is_reading: |call: &CallExpression<'_>| effects.is_reading(declarations, call),
+            open_calls: Vec::new(),
+            found: Vec::new(),
+        };
+        exposed.visit_program(program);
+        effects.exposures = Rc::new(effects.spread_exposures(program, declarations, exposed.found));
+        effects
+    }
+
+    /// Whether `call` cannot change an object of its arguments.
+    fn is_reading(&self, declarations: &Declarations, call: &CallExpression<'_>) -> bool {
+        match call.callee.get_inner_expression() {
+            Expression::Identifier(id) if self.reads.contains_key(id.name.as_str()) => {
+                !self.suspects.contains(id.name.as_str())
+            }
+            _ => is_reading_call(declarations, call, |_| false),
         }
+    }
+
+    /// Give each call also to the names that the value of a name reads, because
+    /// that value can hold their objects.
+    fn spread_exposures(
+        &self,
+        program: &Program<'_>,
+        declarations: &Declarations,
+        mut open: Vec<(String, Span)>,
+    ) -> FxHashMap<String, Vec<Span>> {
+        let mut exposures: FxHashMap<String, Vec<Span>> = FxHashMap::default();
+        while let Some((name, call)) = open.pop() {
+            let calls = exposures.entry(name.clone()).or_default();
+            if calls.contains(&call) || calls.contains(&ANY_CALL) {
+                continue;
+            }
+            let call = if calls.len() < MAX_EXPOSURES {
+                call
+            } else {
+                ANY_CALL
+            };
+            calls.push(call);
+            if let Some(reads) = self.reads.get(&name) {
+                open.extend(reads.iter().map(|name| (name.clone(), call)));
+            } else if let Some(init) = declarations.init(program, &name)
+                && can_be_shared(init)
+            {
+                open.extend(referenced_names(init).into_iter().map(|name| (name, call)));
+            }
+        }
+        exposures
     }
 
     /// Whether a call in `values` can change an object that another part of
@@ -88,12 +154,8 @@ impl Effects {
         calls_left: &Cell<usize>,
     ) -> bool {
         let mut finder = UnknownCalls {
-            is_reading: |call: &CallExpression<'_>| match call.callee.get_inner_expression() {
-                Expression::Identifier(id) if self.reads.contains_key(id.name.as_str()) => {
-                    !self.suspects.contains(id.name.as_str())
-                }
-                _ => is_reading_call(declarations, call),
-            },
+            is_reading: |call: &CallExpression<'_>| self.is_reading(declarations, call),
+            depth: 0,
             calls: Vec::new(),
         };
         for value in values {
@@ -175,8 +237,13 @@ fn can_be_shared(init: &Expression<'_>) -> bool {
 
 /// Whether `call` cannot change an object of its arguments. A name proves this
 /// only for a global or an import that the file does not change, and a callback
-/// can change each object that it gets.
-fn is_reading_call(declarations: &Declarations, call: &CallExpression<'_>) -> bool {
+/// can change each object that it gets. `is_local` tells whether a name has
+/// another value in the current function.
+fn is_reading_call(
+    declarations: &Declarations,
+    call: &CallExpression<'_>,
+    is_local: impl Fn(&str) -> bool,
+) -> bool {
     if call
         .arguments
         .iter()
@@ -185,31 +252,42 @@ fn is_reading_call(declarations: &Declarations, call: &CallExpression<'_>) -> bo
         return false;
     }
     let reads = |name: &str| {
-        declarations.reading_names.contains(name)
-            || (READING_GLOBALS.contains(&name) && !declarations.is_declared(name))
+        !is_local(name)
+            && (declarations.reading_names.contains(name)
+                || (READING_GLOBALS.contains(&name) && !declarations.is_declared(name)))
     };
     match call.callee.get_inner_expression() {
         callee @ Expression::Identifier(id) => {
             reads(&id.name)
-                || (declarations.imports.contains(id.name.as_str())
+                || (!is_local(&id.name)
+                    && declarations.imports.contains(id.name.as_str())
                     && (is_merge_config_callee(callee) || is_define_config_callee(callee)))
         }
         Expression::StaticMemberExpression(member) => match member.object.get_inner_expression() {
             Expression::Identifier(id) => reads(&id.name),
-            // A method of a literal reads the literal.
             Expression::ArrayExpression(_)
             | Expression::StringLiteral(_)
-            | Expression::TemplateLiteral(_) => true,
+            | Expression::TemplateLiteral(_) => {
+                let has_boolean_callback = matches!(call.arguments.as_slice(),
+                    [Argument::Identifier(callback)] if callback.name == "Boolean");
+                has_boolean_callback
+                    || METHODS_WITHOUT_CALLBACK.contains(&member.property.name.as_str())
+            }
             _ => false,
         },
         _ => false,
     }
 }
 
+/// The most unknown calls inside each other that [`UnknownCalls`] reads.
+const MAX_CALL_DEPTH: usize = 8;
+
 /// Collects the names in each call, `new` expression and tagged template that
 /// can change an object of its arguments.
 struct UnknownCalls<F> {
     is_reading: F,
+    /// The number of unknown calls around the current one.
+    depth: usize,
     calls: Vec<ReferencedNames>,
 }
 
@@ -222,6 +300,12 @@ impl<'a, F: Fn(&CallExpression<'a>) -> bool> Visit<'a> for UnknownCalls<F> {
         let mut names = ReferencedNames::default();
         names.visit_call_expression(call);
         self.calls.push(names);
+        // One argument can change an object that the next argument reads.
+        if self.depth < MAX_CALL_DEPTH {
+            self.depth += 1;
+            walk::walk_call_expression(self, call);
+            self.depth -= 1;
+        }
     }
 
     fn visit_new_expression(&mut self, new: &NewExpression<'a>) {
@@ -234,6 +318,42 @@ impl<'a, F: Fn(&CallExpression<'a>) -> bool> Visit<'a> for UnknownCalls<F> {
         let mut names = ReferencedNames::default();
         names.visit_tagged_template_expression(template);
         self.calls.push(names);
+    }
+}
+
+/// Collects each name in a call that can change its object, with that call.
+struct ExposedNames<F> {
+    is_reading: F,
+    /// The unknown calls around the current name.
+    open_calls: Vec<Span>,
+    found: Vec<(String, Span)>,
+}
+
+impl<'a, F: Fn(&CallExpression<'a>) -> bool> Visit<'a> for ExposedNames<F> {
+    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        let is_unknown = !(self.is_reading)(call);
+        if is_unknown {
+            self.open_calls.push(call.span);
+        }
+        walk::walk_call_expression(self, call);
+        if is_unknown {
+            self.open_calls.pop();
+        }
+    }
+
+    fn visit_new_expression(&mut self, new: &NewExpression<'a>) {
+        self.open_calls.push(new.span);
+        walk::walk_new_expression(self, new);
+        self.open_calls.pop();
+    }
+
+    fn visit_identifier_reference(&mut self, id: &IdentifierReference<'a>) {
+        let calls = match self.open_calls.as_slice() {
+            calls if calls.len() <= MAX_EXPOSURES => calls,
+            _ => &[ANY_CALL],
+        };
+        self.found
+            .extend(calls.iter().map(|call| (id.name.to_string(), *call)));
     }
 }
 
@@ -304,8 +424,9 @@ impl<'a> FunctionEffects<'_, 'a> {
                 {
                     true
                 }
-                _ => is_reading_call(self.declarations, call),
+                _ => is_reading_call(self.declarations, call, |name| locals.contains(name)),
             },
+            depth: 0,
             calls: Vec::new(),
         });
         self.functions.push(FunctionEffect {

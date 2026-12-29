@@ -335,7 +335,7 @@ fn an_unknown_key_keeps_the_object_assign_call() {
 /// One part of a list can change an object that another part reads.
 #[test]
 fn a_shared_object_keeps_the_calls_of_a_list() {
-    let base = "const base = { entry: './a' }; const read = (o) => ({ entry: o.entry });";
+    let base = "const base = { entry: './a' }; const read = (r) => ({ entry: r.entry });";
     let read_base = |code: &str| entries(&format!("{base} {code}")).contains(&Some("./a".into()));
     // Controls: no part changes the object, or only its own statement does.
     assert!(read_base("module.exports = [read(base), read(base)];"));
@@ -351,17 +351,35 @@ fn a_shared_object_keeps_the_calls_of_a_list() {
          const client = (o) => tools.mergeConfig(o); module.exports = [client(base), read(base)];",
         "class Plugin { constructor(o) { o.entry = './b'; } }
          module.exports = [{ plugins: [new Plugin(base)] }, read(base)];",
-        "const ops = { set(o) { o.entry = './b'; } }; const other = (o = base) => ({ entry: o.entry });
+        "const ops = { set(o) { o.entry = './b'; } }; const other = (q = base) => ({ entry: q.entry });
          module.exports = [ops.set(base), other()];",
         "const ops = { set(o) { o.entry = './b'; return []; } };
          const c = []; c.push(...ops.set(base), read(base)); module.exports = c;",
         "const copy = (base);
          const c = Object.assign(copy, { entry: './b' }); module.exports = [c, read(base)];",
+        "const ops = { set(o) { o.entry = './b'; } };
+         module.exports = [...[base].map(ops.set), read(base)];",
+        "const { defineConfig } = require('./define'); const ops = { set(o) { o.entry = './b'; } };
+         module.exports = defineConfig([ops.set(base), read(base)]);",
         "const defaults = { base }; const client = Object.assign(base, { entry: './b' });
          module.exports = [client, read(defaults.base)];",
     ] {
         assert!(!read_base(change), "{change}");
     }
+}
+
+/// An earlier call can change the key that selects a value.
+#[test]
+fn a_key_that_a_call_can_change_selects_no_value() {
+    let selects_first = |call: &str| {
+        entries(&format!(
+            "const flags = {{ dev: true }}; const ops = {{ release(o) {{ o.dev = false; }} }}; {call}
+             const make = (p) => ({{ entry: p.dev ? './a' : './b' }}); module.exports = make(flags);"
+        ))
+        .contains(&Some("./a".to_string()))
+    };
+    assert!(selects_first(""));
+    assert!(!selects_first("ops.release(flags);"));
 }
 
 /// Only the path helpers of Node always give a value, so only they replace a
@@ -492,6 +510,22 @@ impl<'a> Visit<'a> for ArrayCounter {
         self.0 += 1;
         walk::walk_array_expression(self, array);
     }
+}
+
+/// The names and strings of a shared object take nothing from the node limit, so
+/// a short list of builds has all its entries.
+#[test]
+fn each_build_of_a_list_gets_the_shared_object() {
+    let keys = (0..40)
+        .map(|n| format!("moduleWithALongName{n}: false,"))
+        .collect::<Vec<_>>()
+        .concat();
+    let builds = "{ ...common, mode: 'production' },".repeat(10);
+    let source = format!(
+        "const common = {{ entry: './a', resolve: {{ fallback: {{ {keys} }} }} }};
+         module.exports = [{builds}];"
+    );
+    assert_eq!(entries(&source), vec![Some("./a".to_string()); 10]);
 }
 
 #[test]

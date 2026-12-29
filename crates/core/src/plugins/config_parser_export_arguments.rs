@@ -7,9 +7,10 @@ use oxc_allocator::{Allocator, CloneIn, TakeIn};
 use oxc_ast::ast::*;
 use oxc_ast::builder::AstBuilder;
 use oxc_ast_visit::{Visit, VisitMut, walk_mut};
-use oxc_span::GetSpan;
+use oxc_span::{GetSpan, Span};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::super::const_inline::CopySize;
 use super::super::visitors::is_object_assign_call;
 use super::facts::{BoundNames, Declarations, referenced_names};
 use super::{MAX_NAME_HOPS, charge, splice_literal_spreads};
@@ -32,6 +33,10 @@ pub(super) struct KeyReader<'e, 'a> {
     pub(super) program: &'e Program<'a>,
     pub(super) declarations: Rc<Declarations>,
     pub(super) stable_names: Rc<FxHashSet<String>>,
+    /// The result of [`Effects::exposures`](super::effects::Effects).
+    pub(super) exposures: Rc<FxHashMap<String, Vec<Span>>>,
+    /// The call that this reader resolves, and the function that it calls.
+    pub(super) own: [Span; 2],
     /// The number of properties read so far, with [`MAX_KEY_STEPS`] as limit.
     pub(super) steps: Cell<usize>,
 }
@@ -52,9 +57,7 @@ impl<'e, 'a> KeyReader<'e, 'a> {
             | Expression::ArrowFunctionExpression(_)
             | Expression::FunctionExpression(_)
             | Expression::NewExpression(_) => true,
-            Expression::CallExpression(call) => {
-                self.declarations.gives_string(self.program, &call.callee)
-            }
+            Expression::CallExpression(call) => self.declarations.gives_string(&call.callee),
             Expression::Identifier(id) => {
                 matches!(id.name.as_str(), "__dirname" | "__filename")
                     || (self.stable_names.contains(id.name.as_str())
@@ -68,6 +71,18 @@ impl<'e, 'a> KeyReader<'e, 'a> {
         }
     }
 
+    /// Whether a call can change the object in `name` before the own call reads
+    /// it. An outer call runs later, and the direct form of a function has the
+    /// same calls as the function.
+    fn is_exposed(&self, name: &str) -> bool {
+        let [call, function] = self.own;
+        self.exposures.get(name).is_some_and(|calls| {
+            calls
+                .iter()
+                .any(|other| !encloses(*other, call) && !encloses(function, *other))
+        })
+    }
+
     /// The value of `key` in `value`, also through the spreads of the object.
     pub(super) fn value(&self, value: &'e Expression<'a>, key: &str, hops: u8) -> KeyValue<'e, 'a> {
         self.steps.set(self.steps.get() + 1);
@@ -79,7 +94,9 @@ impl<'e, 'a> KeyReader<'e, 'a> {
         }
         let object = match value.get_inner_expression() {
             Expression::ObjectExpression(object) => object,
-            Expression::Identifier(id) if self.stable_names.contains(id.name.as_str()) => {
+            Expression::Identifier(id)
+                if self.stable_names.contains(id.name.as_str()) && !self.is_exposed(&id.name) =>
+            {
                 return match self.declarations.init(self.program, &id.name) {
                     Some(init) => self.value(init, key, hops),
                     None => KeyValue::Unknown,
@@ -108,6 +125,10 @@ impl<'e, 'a> KeyReader<'e, 'a> {
         }
         KeyValue::Absent
     }
+}
+
+fn encloses(outer: Span, inner: Span) -> bool {
+    outer.start <= inner.start && inner.end <= outer.end
 }
 
 /// The static key of a property, or `None` for a spread and a computed key.
@@ -157,7 +178,7 @@ pub(super) fn static_property_name(key: &PropertyKey<'_>) -> Option<String> {
 
 /// Puts a copy of the argument in the place of each parameter name, and a copy
 /// of the value of `argument.key` in the place of `parameter.key`. The copies
-/// take their number of nodes from `budget`.
+/// take their size from `budget`.
 pub(super) struct ArgumentBinder<'e, 'a> {
     pub(super) allocator: &'a Allocator,
     pub(super) keys: KeyReader<'e, 'a>,
@@ -177,7 +198,7 @@ pub(super) struct ArgumentBinder<'e, 'a> {
     pub(super) is_hidden: bool,
     /// The number of argument values in the function so far.
     pub(super) copies: usize,
-    pub(super) budget: &'e mut usize,
+    pub(super) budget: &'e mut CopySize,
 }
 
 impl<'e, 'a> ArgumentBinder<'e, 'a> {
@@ -313,7 +334,7 @@ impl<'e, 'a> ArgumentBinder<'e, 'a> {
         let keys = &self.keys;
         matches!(argument, Expression::CallExpression(call)
             if !is_object_assign_call(argument)
-                && !keys.declarations.gives_string(keys.program, &call.callee))
+                && !keys.declarations.gives_string(&call.callee))
     }
 
     pub(super) fn computed_key(
