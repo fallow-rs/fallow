@@ -30,7 +30,7 @@ const HAS_WINDOWS_DRIVE_RE = /^[A-Za-z]:[/\\]/;
 const HAS_COLON_SCHEME_RE = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 
 // Keep this list equal to AMBIENT_GIT_ENV_VARS in crates/engine/src/git_env.rs.
-const AMBIENT_GIT_ENV_VARS = [
+export const AMBIENT_GIT_ENV_VARS = [
   "GIT_DIR",
   "GIT_WORK_TREE",
   "GIT_INDEX_FILE",

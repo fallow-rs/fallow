@@ -15,12 +15,16 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  AMBIENT_GIT_ENV_VARS,
   buildResultsPathIndex,
   rebaseArtifactUri,
   rebaseSarifDocument,
   rebaseSarifFile,
   resolveSarifPrefix,
 } from "../scripts/rebase-sarif.mjs";
+
+// Git variables of the caller, for example a Git hook, redirect `git init` away from the fixtures.
+for (const name of AMBIENT_GIT_ENV_VARS) delete process.env[name];
 
 const SCRIPTS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../scripts");
 const CLEAN_RESULT = readFileSync(
