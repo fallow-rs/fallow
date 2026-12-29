@@ -175,6 +175,14 @@ impl<'a> ModuleReads<'a> {
     }
 }
 
+/// What one file reads through one unresolved specifier.
+#[derive(Default)]
+struct ImportReads<'a> {
+    reads: ModuleReads<'a>,
+    /// The names that the target must export.
+    required: Vec<&'a str>,
+}
+
 /// A re-export that gives an export of its source module another reader.
 struct Forward<'a> {
     barrel: FileId,
@@ -192,18 +200,24 @@ struct AliasReads<'a> {
 
 impl<'a> AliasReads<'a> {
     fn new(graph: &'a ModuleGraph, facts: &'a [UnresolvedImportFact]) -> Self {
-        let mut by_specifier: FxHashMap<&str, ModuleReads<'a>> = FxHashMap::default();
+        // The same specifier can name another module in another package, so the
+        // reads of each file stay separate.
+        let mut by_import: FxHashMap<(&Path, &str), ImportReads<'a>> = FxHashMap::default();
         for fact in facts.iter().filter(|fact| fact.can_be_alias) {
-            let reads = by_specifier.entry(&fact.specifier).or_default();
+            let found = by_import.entry((&fact.path, &fact.specifier)).or_default();
             match &fact.read {
                 UnresolvedRead::Name(name) => {
-                    reads.named.entry(name).or_insert(fact);
+                    found.required.push(name);
+                    found.reads.named.entry(name).or_insert(fact);
+                }
+                UnresolvedRead::Member(name) => {
+                    found.reads.named.entry(name).or_insert(fact);
                 }
                 UnresolvedRead::Star => {
-                    reads.star.get_or_insert(fact);
+                    found.reads.star.get_or_insert(fact);
                 }
                 UnresolvedRead::Namespace => {
-                    reads.all.get_or_insert(fact);
+                    found.reads.all.get_or_insert(fact);
                 }
                 UnresolvedRead::SideEffect => {}
             }
@@ -212,21 +226,26 @@ impl<'a> AliasReads<'a> {
             by_module: FxHashMap::default(),
             forwards: FxHashMap::default(),
         };
-        if by_specifier.is_empty() {
+        if by_import.is_empty() {
             return reads;
         }
-        let targets = alias_targets(
-            by_specifier.keys().copied(),
+        let specifiers: FxHashSet<&str> = by_import.keys().map(|&(_, spec)| spec).collect();
+        let targets: FxHashMap<&str, AliasTarget<'_>> = alias_targets(
+            specifiers.into_iter(),
             graph
                 .modules()
                 .iter()
                 .map(|node| (node.file_id, node.path.as_path())),
-        );
-        for target in targets {
-            let found = &by_specifier[target.specifier];
-            let names: Vec<&str> = found.named.keys().copied().collect();
-            for &module in target.modules(graph, &names) {
-                reads.by_module.entry(module).or_default().add(found);
+        )
+        .into_iter()
+        .map(|target| (target.specifier, target))
+        .collect();
+        // The first import in this order names the reader in the preview.
+        let mut imports: Vec<_> = by_import.iter().collect();
+        imports.sort_unstable_by_key(|&(key, _)| key);
+        for ((_, specifier), found) in imports {
+            for module in targets[specifier].modules(graph, found) {
+                reads.by_module.entry(module).or_default().add(&found.reads);
             }
         }
         for node in graph.modules() {
@@ -309,27 +328,37 @@ struct AliasTarget<'s> {
 }
 
 impl AliasTarget<'_> {
-    /// The modules that can be the target, when the code reads `names` from it.
+    /// The modules that can be the target of the import `found`.
     ///
     /// The modules that match the full path are sufficient only when one of
-    /// them exports all names. Else each module that matches the last segment
-    /// counts. A name can be optional, or can belong to another variable, so
-    /// the names do not select one of these modules.
-    fn modules(&self, graph: &ModuleGraph, names: &[&str]) -> &[FileId] {
-        let exports_names = |&module: &FileId| {
-            names.iter().all(|name| {
-                [ExportNamespace::Value, ExportNamespace::Type]
-                    .into_iter()
-                    .any(|namespace| {
-                        graph.resolve_export(module, name, namespace)
-                            != EffectiveExportResolution::Missing
-                    })
-            })
+    /// them exports all names that the code reads. Else each module that
+    /// matches the last segment counts, unless it lacks a name that a static
+    /// import needs. A member read can be optional, or can belong to another
+    /// variable, so it excludes no module.
+    fn modules(&self, graph: &ModuleGraph, found: &ImportReads<'_>) -> Vec<FileId> {
+        let exports = |module: FileId, name: &str| {
+            [ExportNamespace::Value, ExportNamespace::Type]
+                .into_iter()
+                .any(|namespace| {
+                    graph.resolve_export(module, name, namespace)
+                        != EffectiveExportResolution::Missing
+                })
         };
-        if self.full.iter().any(exports_names) {
-            &self.full
+        let is_sufficient =
+            |&module: &FileId| found.reads.named.keys().all(|name| exports(module, name));
+        if self.full.iter().any(is_sufficient) {
+            return self.full.clone();
+        }
+        let possible: Vec<FileId> = self
+            .last
+            .iter()
+            .copied()
+            .filter(|&module| found.required.iter().all(|name| exports(module, name)))
+            .collect();
+        if possible.is_empty() {
+            self.last.clone()
         } else {
-            &self.last
+            possible
         }
     }
 }
@@ -442,7 +471,12 @@ fn module_names(path: &Path) -> impl Iterator<Item = (&str, Option<&Path>, bool)
         .filter(|_| base == Some("index"))
         .and_then(|directory| Some((directory.file_name()?.to_str()?, directory.parent(), true)));
     let stem = stem.filter(|_| stem != base);
-    [file, stem, base]
+    // An alias can add a suffix: `config` can name `config.production.js`.
+    let variant = base
+        .and_then(|base| base.split_once('.'))
+        .map(|(name, _)| name)
+        .filter(|name| !name.is_empty());
+    [file, stem, base, variant]
         .into_iter()
         .flatten()
         .map(move |name| (name, directory, false))
@@ -489,6 +523,7 @@ mod tests {
             ("@/Card.vue", &[4]),
             ("~/api.client?raw", &[5]),
             ("@/types", &[6]),
+            ("@/api", &[5]),
             ("@/form", &[]),
             ("@/format/other", &[]),
             ("@/ui/card/.", &[3]),

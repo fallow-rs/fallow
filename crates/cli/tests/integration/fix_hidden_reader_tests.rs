@@ -277,3 +277,25 @@ fn fix_does_not_mistake_an_unrelated_module_for_the_target_of_an_alias() {
         assert_eq!(preview(&files, &[]), expected, "{import}");
     }
 }
+
+/// An import condition or an alias can add a suffix to the file name, and a
+/// static import cannot read a module that lacks the name.
+#[test]
+fn fix_keeps_the_export_of_a_file_variant_that_an_alias_can_name() {
+    let index = (
+        "src/index.ts",
+        "import { apiUrl } from '#app/config';\nimport './config.production';\nimport './other/config';\nconsole.log(apiUrl);\n",
+    );
+    let files = [
+        index,
+        (
+            "src/config.production.ts",
+            "export const apiUrl = 'a';\nexport const spare = 1;\n",
+        ),
+        ("src/other/config.ts", "export const obsolete = 1;\n"),
+    ];
+    assert_eq!(
+        preview(&files, &[]),
+        ["apiUrl: kept_import", "obsolete: removed", "spare: removed"]
+    );
+}

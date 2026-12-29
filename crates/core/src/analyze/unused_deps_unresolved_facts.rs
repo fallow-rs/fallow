@@ -79,6 +79,9 @@ fn unresolved_import_location(
 fn reads(edge: &ResolvedSourceEdge<'_>, module: &ResolvedModule) -> Vec<UnresolvedRead> {
     let read = match edge {
         ResolvedSourceEdge::Import(import) => match import.info.imported_name() {
+            ImportedName::Named(name) if is_call(&import.info) => {
+                UnresolvedRead::Member(name.to_owned())
+            }
             ImportedName::Named(name) => UnresolvedRead::Name(name.to_owned()),
             ImportedName::Default => UnresolvedRead::Name("default".to_owned()),
             ImportedName::Namespace => {
@@ -107,9 +110,7 @@ fn reads(edge: &ResolvedSourceEdge<'_>, module: &ResolvedModule) -> Vec<Unresolv
 /// so a function above the declaration can pass the object on without a record.
 fn namespace_reads(module: &ResolvedModule, import: &ImportInfo) -> Vec<UnresolvedRead> {
     let local = import.local_name();
-    // The span of a `* as ns` specifier ends before the source. The span of a
-    // call contains the source.
-    let is_call = import.span.end > import.source_span.start;
+    let is_call = is_call(import);
     let escapes = is_call
         || local.is_empty()
         || module.whole_object_uses.iter().any(|name| name == local)
@@ -127,12 +128,18 @@ fn namespace_reads(module: &ResolvedModule, import: &ImportInfo) -> Vec<Unresolv
         .filter(|access| !local.is_empty() && access.object == local)
         // The binding can hold the promise of an `import()`.
         .filter(|access| !is_call || !is_promise_method(&access.member))
-        .map(|access| UnresolvedRead::Name(access.member.clone()))
+        .map(|access| UnresolvedRead::Member(access.member.clone()))
         .collect();
     if escapes || reads.is_empty() {
         reads.push(UnresolvedRead::Namespace);
     }
     reads
+}
+
+/// Whether the import is a `require()` or `import()` call. The span of a call
+/// contains the source. The span of an import specifier ends before it.
+fn is_call(import: &ImportInfo) -> bool {
+    import.span.end > import.source_span.start
 }
 
 fn is_promise_method(name: &str) -> bool {
