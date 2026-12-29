@@ -33,6 +33,7 @@ use snapshot_input::{read_source_snapshot, withdraw_dropped_fixes};
 mod encoding;
 pub mod exports;
 mod snapshots;
+mod star_forwards;
 
 use encoding::bytes_with_optional_bom;
 pub use encoding::{EncodingError, EncodingMetadata, classify_source};
@@ -153,6 +154,7 @@ impl GraphFacts {
     ) -> Self {
         let mut re_exports = crate::module_graph::named_re_exports(graph);
         excluded_importers::include_star_exports(graph, &mut re_exports);
+        star_forwards::follow_star_forwards(graph, results, &mut re_exports);
         let export_paths: FxHashSet<&Path> = results
             .unused_exports
             .iter()

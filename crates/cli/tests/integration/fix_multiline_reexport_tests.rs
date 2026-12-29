@@ -376,3 +376,89 @@ fn fix_keeps_a_re_export_chain_whose_outer_link_stays() {
         "no link of the chain for `a` may go: {planned:?}"
     );
 }
+
+#[test]
+fn fix_keeps_an_export_that_a_kept_re_export_reads_through_export_star() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    // `s1` and `s2` form a star cycle. `ignoreExports` hides the names of
+    // `api`, and no file imports `unused`, so `fix` keeps both re-exports.
+    write_project(
+        root,
+        &[
+            (
+                "src/index.ts",
+                "import { version } from './api';\nimport { used } from './leaf';\n\n\
+                 console.log(version, used);\n",
+            ),
+            (
+                "src/api.ts",
+                "export { renamed as alias, hopped, own, Erased } from './s1';\n\
+                 export type { Dropped, Shape } from './s1';\nexport const version = 1;\n",
+            ),
+            ("src/unused.ts", "export { barrelled } from './s1';\n"),
+            ("src/s1.ts", "export * from './s2';\n"),
+            (
+                "src/s2.ts",
+                "export * from './s1';\nexport * from './owner';\n\
+                 export * from './hop';\nexport type * from './types';\n\
+                 export interface Dropped {}\nexport type Erased = number;\n",
+            ),
+            (
+                "src/owner.ts",
+                "export * from './leaf';\nexport const own = 1;\n",
+            ),
+            ("src/hop.ts", "export { inner as hopped } from './leaf';\n"),
+            (
+                "src/types.ts",
+                "export interface Shape {}\nexport interface Dropped {}\n",
+            ),
+            (
+                "src/leaf.ts",
+                "export const renamed = 1;\nexport const inner = 2;\n\
+                 export const barrelled = 3;\nexport const own = 4;\n\
+                 export const used = 5;\nexport const Erased = 6;\n",
+            ),
+            (
+                ".fallowrc.json",
+                r#"{"ignoreExports": [{"file": "src/api.ts", "exports": ["*"]}]}"#,
+            ),
+        ],
+    );
+
+    assert_eq!(
+        kept_re_export_entries(root),
+        (
+            vec![
+                removal("src/hop.ts", 1, "hopped"),
+                removal("src/leaf.ts", 1, "renamed"),
+                removal("src/leaf.ts", 2, "inner"),
+                removal("src/leaf.ts", 3, "barrelled"),
+                removal("src/leaf.ts", 6, "Erased"),
+                removal("src/owner.ts", 2, "own"),
+                removal("src/s2.ts", 5, "Dropped"),
+                removal("src/s2.ts", 6, "Erased"),
+                removal("src/types.ts", 1, "Shape"),
+            ],
+            9
+        )
+    );
+    // The `own` export of `owner` hides the one of `leaf`, and the `Dropped`
+    // type of `s2` hides the one of `types`. The `Erased` type of `s2` does not
+    // hide the value of `leaf`: a build erases the type and forwards the value.
+    assert_eq!(
+        planned_removals(root),
+        vec![
+            removal("src/leaf.ts", 4, "own"),
+            removal("src/types.ts", 2, "Dropped"),
+        ]
+    );
+
+    apply(root);
+    assert_eq!(
+        read(root, "src/leaf.ts"),
+        "export const renamed = 1;\nexport const inner = 2;\n\
+         export const barrelled = 3;\nconst own = 4;\nexport const used = 5;\n\
+         export const Erased = 6;\n"
+    );
+}
