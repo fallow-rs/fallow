@@ -29,7 +29,8 @@ use crate::MemberKind;
 /// 4075: store the low-signal test facts by default. An older cache holds them only for a
 /// project that turned the rule on.
 /// 4076: upgrade Oxc to 0.164 (`ToJsString` numeric key formatting and AST changes).
-pub const CACHE_VERSION: u32 = 4076;
+/// 4077: record the metadata type of a setter with a decorated parameter.
+pub const CACHE_VERSION: u32 = 4077;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the

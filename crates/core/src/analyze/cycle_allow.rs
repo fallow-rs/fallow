@@ -40,7 +40,8 @@ pub(super) fn find_unaccepted_cycles(
     search.cycles
 }
 
-/// Every cycle of `graph`, without the `circularDependencies` settings. The
+/// The listed cycles of `graph` (see [`ModuleGraph::find_cycles_accepting`]),
+/// without the `circularDependencies` settings. The
 /// compiler options of the project decide which imports TypeScript removes.
 #[must_use]
 pub fn runtime_cycles(graph: &ModuleGraph, root: &Path) -> Vec<Vec<FileId>> {

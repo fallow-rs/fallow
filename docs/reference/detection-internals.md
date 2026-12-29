@@ -1213,7 +1213,7 @@ error by suppressing a downstream detector.
   the constructor parameters of a decorated class or of a class with a
   decorated constructor parameter, the parameters and the return type of a
   decorated method or of a method with a decorated parameter, the type of a
-  decorated accessor, and the type of a decorated property. A type reference
+  decorated accessor, a decorated setter parameter, and the type of a decorated property. A type reference
   emits the root of its name, and a generic type emits only its outer name,
   so `Promise<Dto>` does not emit `Dto`. A union, an intersection or a
   conditional type emits a name only when each member emits the same plain

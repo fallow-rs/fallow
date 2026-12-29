@@ -59,8 +59,10 @@ impl ModuleGraph {
     /// filter of `options` runs before the SCC pass, so a skipped edge cannot
     /// merge files into one SCC and cannot use a slot of the per-SCC cycle cap.
     ///
-    /// Returns cycles sorted by length (shortest first), with files within each
-    /// cycle sorted by path for deterministic output. An accepted cycle does not
+    /// Returns cycles sorted by length (shortest first). Each cycle lists its
+    /// files in import order from the file with the first path. A cycle with
+    /// more than [`MAX_CYCLE_LENGTH`] files is not listed, and a group lists at
+    /// most [`MAX_CYCLES_PER_SCC`] cycles. An accepted cycle does not
     /// use a slot of the per-group cycle limit, so the enumeration continues
     /// past it. The callback gets each cycle once, in cycle order.
     ///

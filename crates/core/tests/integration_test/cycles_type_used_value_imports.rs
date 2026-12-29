@@ -59,6 +59,7 @@ fn imports_that_stay_in_the_output_still_close_a_cycle() {
         "src/generated-extends",
         "src/type-only-tsx",
         "src/namespace-metadata",
+        "src/namespace-metadata-setter",
         "src/namespace-exported",
         "src/namespace-alias",
         "src/namespace-tsx",

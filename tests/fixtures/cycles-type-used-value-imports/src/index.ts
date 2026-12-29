@@ -14,3 +14,4 @@ export * as namespaceMetadata from './namespace-metadata/a';
 export * as namespaceExported from './namespace-exported/a';
 export * as namespaceAlias from './namespace-alias/a';
 export * as namespaceTsx from './namespace-tsx/a';
+export * as namespaceMetadataSetter from './namespace-metadata-setter/a';

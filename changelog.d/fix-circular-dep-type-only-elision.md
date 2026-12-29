@@ -6,5 +6,7 @@
   also removes `export { Foo } from './a'` when `Foo` is only a type. Such a
   cycle does not exist at runtime. Fallow keeps the import when the compiler
   options keep it, for example with `verbatimModuleSyntax`. The
-  `graph.cycles` query now reads these compiler options too
+  `graph.cycles` query now reads these compiler options too. With
+  `emitDecoratorMetadata`, the type of a decorated setter parameter now keeps
+  its import
   ([#7877](https://github.com/fallow-rs/fallow/issues/7877)).

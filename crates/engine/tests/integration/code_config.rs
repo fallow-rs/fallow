@@ -785,8 +785,9 @@ fn assert_invalid_graph_queries(root: &Path) {
 /// `circular-dependency` rule does.
 #[test]
 fn cycles_query_keeps_the_re_exports_that_the_tsconfig_keeps() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures/cycles-elided-type-imports");
+    let root =
+        Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets the manifest folder"))
+            .join("../../tests/fixtures/cycles-elided-type-imports");
     let cycles_in = |folder: &str| {
         let output = run_graph_query(&GraphQueryOptions {
             analysis: AnalysisOptions {
