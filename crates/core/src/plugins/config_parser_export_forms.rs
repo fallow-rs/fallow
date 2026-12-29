@@ -32,7 +32,9 @@ mod arguments;
 mod effects;
 #[path = "config_parser_export_facts.rs"]
 mod facts;
-use arguments::{ArgumentBinder, KeyReader, has_known_keys, keep_last_keys, property_name};
+use arguments::{
+    ArgumentBinder, KeyReader, OwnObjects, has_known_keys, keep_last_keys, property_name,
+};
 use effects::Effects;
 use facts::{
     BoundNames, ChangedNames, Declarations, ReferencedNames, adding_call, changed_names_from,
@@ -738,10 +740,10 @@ impl<'a> ExportRewriter<'_, 'a> {
             Some(name) => self.function_copy(name)?,
             None => call.callee.get_inner_expression().clone_in(self.allocator),
         };
-        let mut resolved = self.bind_arguments(name, call, &mut function)?;
         // The readers find the locals of a function when the program has one
         // copy of it.
         let is_only_copy = !needs_literal && name.is_none_or(|name| self.has_one_reference(name));
+        let mut resolved = self.bind_arguments(name, call, &mut function, is_only_copy)?;
         let mut result =
             returned_literal(&function).map(|literal| literal.clone_in(self.allocator));
         if result.is_none()
@@ -805,7 +807,6 @@ impl<'a> ExportRewriter<'_, 'a> {
         {
             return None;
         }
-        let passes_object = self.passes_own_object(function);
         let counts = binding_counts(self.program, locals.iter().map(|(name, _)| *name), false);
         if counts.values().any(|count| !count.is_stable(false)) {
             return None;
@@ -822,7 +823,6 @@ impl<'a> ExportRewriter<'_, 'a> {
             values: FxHashMap::default(),
             unknown: FxHashSet::default(),
             omitted: FxHashSet::default(),
-            changing: FxHashSet::default(),
             arguments: Vec::new(),
             outer_key: None,
             is_hidden: false,
@@ -837,21 +837,9 @@ impl<'a> ExportRewriter<'_, 'a> {
                 .values
                 .insert(name.to_owned(), self.allocator.alloc(init));
         }
-        if passes_object {
-            binder.find_changing(function);
-        }
         let mut result = returned.argument.as_ref()?.clone_in(self.allocator);
         binder.visit_expression(&mut result);
         is_literal(&result).then_some((result, binder.resolved))
-    }
-
-    /// Whether a function passes one of its parameters or locals to a call that
-    /// can change it.
-    fn passes_own_object(&self, function: &Expression<'a>) -> bool {
-        let mut names = BoundNames::default();
-        names.visit_expression(function);
-        self.effects
-            .passes_name(self.program, &self.declarations, function, &names.0)
     }
 
     /// Whether the reader of a wrapper call finds a config in the arguments, or
@@ -918,12 +906,14 @@ impl<'a> ExportRewriter<'_, 'a> {
 
     /// Put a copy of each argument in the place of its parameter. Returns
     /// whether each use of an argument has its value. `None` when the name of a
-    /// parameter also names another value, because a reader can mix them up.
+    /// parameter also names another value, because a reader can mix them up, or
+    /// when a call can change an object before the function reads it.
     fn bind_arguments(
         &mut self,
         name: Option<&str>,
         call: &CallExpression<'a>,
         function: &mut Expression<'a>,
+        is_only_copy: bool,
     ) -> Option<bool> {
         let params = match function {
             Expression::ArrowFunctionExpression(arrow) => arrow.params.clone_in(self.allocator),
@@ -932,7 +922,6 @@ impl<'a> ExportRewriter<'_, 'a> {
         };
         let mut names = BoundNames::default();
         names.visit_formal_parameters(&params);
-        let passes_object = self.passes_own_object(function);
         // The copy of a declared function adds no binding to the program.
         let bindings = usize::from(name.is_some());
         let counts = binding_counts(self.program, names.0.iter().map(String::as_str), false);
@@ -951,7 +940,6 @@ impl<'a> ExportRewriter<'_, 'a> {
             values: FxHashMap::default(),
             unknown: FxHashSet::default(),
             omitted: FxHashSet::default(),
-            changing: FxHashSet::default(),
             arguments: Vec::new(),
             outer_key: None,
             is_hidden: false,
@@ -976,8 +964,16 @@ impl<'a> ExportRewriter<'_, 'a> {
         });
         let has_changed_parameter = counts.values().any(|count| !count.is_stable(false));
         binder.resolved &= !has_changed_parameter;
-        if passes_object {
-            binder.find_changing(function);
+        // An only copy without parameters stays as it is, also its locals.
+        let is_moved = is_only_copy && params.items.is_empty();
+        if !is_moved
+            && OwnObjects::can_change(
+                &binder,
+                &self.effects,
+                self.allocator.alloc(function.clone_in(self.allocator)),
+            )
+        {
+            return None;
         }
         binder.visit_expression(function);
         Some(binder.resolved)

@@ -1370,8 +1370,9 @@ like a call to a function of another file. Examples:
   not an object literal or a module;
 - the function reads a key that the argument also gives to the config, and the
   argument is a name, as in `make(base)` for `(o) => ({ entry: o.entry })`;
-- the function passes a literal argument to a call that can change it, and also
-  reads a key of that argument or spreads it;
+- the function passes a literal object, from an argument or a local, to a call
+  that can change it, and also uses that object outside the call. `OwnObjects`
+  makes this check once for each call, also through a second name;
 - a later statement, or another part of the exported value, changes a name that
   the call or the function reads;
 - a write changes the name of the function, or a parameter has the name of

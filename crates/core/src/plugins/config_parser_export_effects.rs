@@ -111,6 +111,22 @@ impl Effects {
         calls.visit_expression(value);
         !calls.names.is_disjoint(names)
     }
+
+    /// How `function` uses its own `names` in the calls that can change an
+    /// object, and the names that it uses outside these calls.
+    pub(super) fn own_uses(
+        &self,
+        program: &Program<'_>,
+        declarations: &Declarations,
+        function: &Expression<'_>,
+        names: &FxHashSet<String>,
+    ) -> (NameUses, FxHashSet<String>) {
+        let mut calls = UnknownCalls::new(|call: &CallExpression<'_>| {
+            self.is_reading(program, declarations, call, |name| names.contains(name))
+        });
+        calls.visit_expression(function);
+        (calls.uses, calls.outside)
+    }
 }
 
 /// Whether `call` cannot change an object of its arguments. A name proves this
@@ -161,6 +177,9 @@ struct UnknownCalls<F> {
     /// Whether the code has such a call.
     has_call: bool,
     names: FxHashSet<String>,
+    uses: NameUses,
+    /// The names outside each such call.
+    outside: FxHashSet<String>,
 }
 
 impl<F> UnknownCalls<F> {
@@ -170,6 +189,8 @@ impl<F> UnknownCalls<F> {
             depth: 0,
             has_call: false,
             names: FxHashSet::default(),
+            uses: NameUses::default(),
+            outside: FxHashSet::default(),
         }
     }
 }
@@ -177,6 +198,9 @@ impl<F> UnknownCalls<F> {
 impl<'a, F: Fn(&CallExpression<'a>) -> bool> Visit<'a> for UnknownCalls<F> {
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
         let unknown = usize::from(!(self.is_reading)(call));
+        if unknown > self.depth {
+            self.uses.visit_call_expression(call);
+        }
         self.has_call |= unknown > 0;
         self.depth += unknown;
         walk::walk_call_expression(self, call);
@@ -185,6 +209,9 @@ impl<'a, F: Fn(&CallExpression<'a>) -> bool> Visit<'a> for UnknownCalls<F> {
 
     fn visit_new_expression(&mut self, new: &NewExpression<'a>) {
         self.has_call = true;
+        if self.depth == 0 {
+            self.uses.visit_new_expression(new);
+        }
         self.depth += 1;
         walk::walk_new_expression(self, new);
         self.depth -= 1;
@@ -192,19 +219,25 @@ impl<'a, F: Fn(&CallExpression<'a>) -> bool> Visit<'a> for UnknownCalls<F> {
 
     fn visit_tagged_template_expression(&mut self, template: &TaggedTemplateExpression<'a>) {
         self.has_call = true;
+        if self.depth == 0 {
+            self.uses.visit_tagged_template_expression(template);
+        }
         self.depth += 1;
         walk::walk_tagged_template_expression(self, template);
         self.depth -= 1;
     }
 
     fn visit_identifier_reference(&mut self, id: &IdentifierReference<'a>) {
-        if self.depth > 0 {
-            self.names.insert(id.name.to_string());
-        }
+        let names = if self.depth > 0 {
+            &mut self.names
+        } else {
+            &mut self.outside
+        };
+        names.insert(id.name.to_string());
     }
 }
 
-/// How a function uses its names: the names that it uses as a whole value, and
+/// How a value uses its names: the names that it uses as a whole value, and
 /// the keys that it reads. A spread copies the keys, so it is no such use.
 #[derive(Default)]
 pub(super) struct NameUses {

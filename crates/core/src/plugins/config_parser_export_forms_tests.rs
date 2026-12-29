@@ -391,6 +391,35 @@ fn a_key_that_a_call_can_change_selects_no_value() {
             "{source}"
         );
     }
+    let calls = |body: &str, argument: &str| {
+        entries(&format!(
+            "const ops = {{ release(o) {{ o.dev = false; delete o.entry; }} }};
+             function make(config, p) {{ {body} }}
+             module.exports = make({{ entry: './b' }}, {argument});"
+        ))
+    };
+    for body in [
+        "const q = p; return { entry: q.dev ? './a' : './b', mode: ops.release(p) };",
+        "const q = p; return { entry: p.dev ? './a' : './b', mode: ops.release(q) };",
+        "const { q } = { q: p }; return { entry: p.dev ? './a' : './b', mode: ops.release(q) };",
+        "return { entry: './b', mode: ops.release(p), ...(p ?? {}) };",
+        "return { entry: './b', mode: ops.release(p), ...(p.dev ? p : {}) };",
+    ] {
+        let found = calls(body, "{ dev: true, entry: './a' }");
+        assert!(!found.contains(&Some("./a".to_string())), "{body}");
+    }
+    // The local has a literal, also when the call has no config argument.
+    let fallback = "const q = p || { entry: './a' };
+        return { entry: './b', mode: ops.release(q), ...q };";
+    assert!(!calls(fallback, "false").contains(&Some("./a".to_string())));
+    // A string, or an object with no other use, cannot change the result.
+    for body in [
+        "return { entry: p.entry, plugins: [new Html(p.name), new Env({ NAME: p.name })] };",
+        "const env = { NAME: p.name }; return { entry: p.entry, plugins: [new Env(env)] };",
+    ] {
+        let found = calls(body, "{ name: 'x', entry: './a' }");
+        assert_eq!(found, [Some("./a".to_string())], "{body}");
+    }
     // A spread copies the keys after the call.
     let spread = "const ops = { release(o) { o.entry = './b'; } };
         const make = (p) => ({ mode: ops.release(p), ...p });
