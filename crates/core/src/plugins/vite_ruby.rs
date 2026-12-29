@@ -181,11 +181,13 @@ impl Plugin for ViteRubyPlugin {
                 scope: dir.clone(),
                 prefix: "~/".to_string(),
                 replacement: dir.clone(),
+                fallback_scope: None,
             });
             aliases.push(ScopedPathAlias {
                 scope: dir.clone(),
                 prefix: "@/".to_string(),
                 replacement: dir,
+                fallback_scope: None,
             });
         }
         aliases

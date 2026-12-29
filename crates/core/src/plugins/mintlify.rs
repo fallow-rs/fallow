@@ -124,6 +124,7 @@ impl Plugin for MintlifyPlugin {
                 scope: relative_dir.to_owned(),
                 prefix: "/".to_owned(),
                 replacement: relative_dir.to_owned(),
+                fallback_scope: None,
             });
         }
 
@@ -274,6 +275,7 @@ mod tests {
                 scope: "apps/docs".to_string(),
                 prefix: "/".to_string(),
                 replacement: "apps/docs".to_string(),
+                fallback_scope: None,
             }]
         );
         for unrelated in [

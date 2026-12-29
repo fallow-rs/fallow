@@ -257,7 +257,7 @@ fn vitest_mock_operations_resolve_canonical_targets_and_abstain_on_missing() {
     ];
 
     let mut operations = resolve_vitest_mock_operations(FileId(0), &facts, &ctx, &test_file);
-    apply_specifier_upgrades(&mut [], &mut operations);
+    apply_specifier_upgrades(&mut [], &mut operations, |_, _, _| false);
     let targets = final_replaced_module_targets(operations);
 
     assert_eq!(
@@ -279,7 +279,7 @@ fn vitest_mock_operations_resolve_canonical_targets_and_abstain_on_missing() {
             .all(|operation| operation.target.internal_file_id() == Some(FileId(1))),
         "alias and explicit-extension spellings should resolve to one canonical target: {operations:?}"
     );
-    apply_specifier_upgrades(&mut [], &mut operations);
+    apply_specifier_upgrades(&mut [], &mut operations, |_, _, _| false);
     assert!(
         final_replaced_module_targets(operations).is_empty(),
         "the final unmock must clear an equivalent aliased mock target"
@@ -380,7 +380,7 @@ fn cross_tsconfig_bare_alias_upgrades_replacement_target() {
     assert!(matches!(operations[0].target, ResolveResult::NpmPackage(_)));
 
     let mut modules = vec![make_resolved_module(0, donor_imports, vec![], vec![])];
-    apply_specifier_upgrades(&mut modules, &mut operations);
+    apply_specifier_upgrades(&mut modules, &mut operations, |_, _, _| false);
 
     assert_eq!(operations[0].target.internal_file_id(), Some(FileId(2)));
 }
@@ -1065,7 +1065,7 @@ fn specifier_upgrades_does_not_upgrade_external_file() {
         ),
     ];
 
-    apply_specifier_upgrades(&mut modules, &mut []);
+    apply_specifier_upgrades(&mut modules, &mut [], |_, _, _| false);
 
     assert!(matches!(
         modules[1].resolved_imports[0].target,
@@ -1397,7 +1397,7 @@ fn specifier_upgrade_preserves_actual_require_mechanism() {
             ),
             make_resolved_module(1, require_imports, vec![], vec![]),
         ];
-        apply_specifier_upgrades(&mut modules, &mut []);
+        apply_specifier_upgrades(&mut modules, &mut [], |_, _, _| false);
 
         assert!(matches!(
             &modules[1].resolved_imports[0].target,

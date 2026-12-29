@@ -2979,6 +2979,7 @@ fn workspace_path_aliases_are_scoped_to_their_workspace() {
             scope: "apps/alpha".to_string(),
             prefix: "$lib/".to_string(),
             replacement: "apps/alpha/src/lib".to_string(),
+            fallback_scope: None,
         }]
     );
 }
@@ -3019,6 +3020,7 @@ fn workspace_parent_relative_aliases_resolve_and_drop_out_of_project_climbs() {
             scope: "apps/web".to_string(),
             prefix: "@shared".to_string(),
             replacement: "shared/shim.ts".to_string(),
+            fallback_scope: None,
         }]
     );
     assert_eq!(
@@ -3111,6 +3113,7 @@ fn workspace_path_alias_to_the_plugin_root_is_scoped_to_the_workspace_dir() {
             scope: "docs".to_string(),
             prefix: "@site/".to_string(),
             replacement: "docs".to_string(),
+            fallback_scope: None,
         }]
     );
 }

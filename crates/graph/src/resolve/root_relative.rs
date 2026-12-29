@@ -743,12 +743,14 @@ mod tests {
             scope: "docs".to_string(),
             prefix: "/".to_string(),
             replacement: "docs".to_string(),
+            fallback_scope: None,
         };
         // A second alias of the site folder that also matches `/ui/...`.
         let ui_alias = ScopedPathAlias {
             scope: "docs".to_string(),
             prefix: "/ui/".to_string(),
             replacement: "docs/ui-kit".to_string(),
+            fallback_scope: None,
         };
         let button = root.join("docs/ui/button.jsx");
         let demo = root.join("docs/demo/src/boot.jsx");

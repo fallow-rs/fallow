@@ -168,6 +168,7 @@ fn scope_aliases(result: &mut PluginResult, scope: &Path, aliases: &[(String, St
             scope: scope.clone(),
             prefix: prefix.clone(),
             replacement: replacement.clone(),
+            fallback_scope: None,
         }));
 }
 

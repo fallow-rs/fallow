@@ -397,6 +397,11 @@ pub struct ScopedPathAlias {
     /// The replacement path, relative to the project root, or a package
     /// specifier from [`super::package_alias_replacement`].
     pub replacement: String,
+    /// The wider scope that also holds a copy of this alias, for shared source
+    /// files that the package bundles. The empty scope is the project root, and
+    /// its copy is in the project-wide `path_aliases`. `None` when only the
+    /// files inside `scope` use the alias.
+    pub fallback_scope: Option<String>,
 }
 
 /// A wildcard alias mapping from a plugin config, such as Next.js

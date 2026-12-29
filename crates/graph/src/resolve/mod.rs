@@ -426,7 +426,18 @@ fn resolve_all_imports_inner(
     }
     work.canonicalize_calls += canonicalize_cache.distinct_paths() as u64;
 
-    apply_specifier_upgrades(&mut resolved, &mut vitest_mock_operations);
+    apply_specifier_upgrades(
+        &mut resolved,
+        &mut vitest_mock_operations,
+        |importer, specifier, target| {
+            let path = |file: FileId| file_paths.get(file.0 as usize).copied();
+            path(importer)
+                .zip(path(target))
+                .is_some_and(|(importer, target)| {
+                    workspace_alias::declares_other_package(&ctx, importer, specifier, target)
+                })
+        },
+    );
 
     missed_probes.in_scope(|| synthesize_project_edges(&mut resolved, input, &ctx));
 
