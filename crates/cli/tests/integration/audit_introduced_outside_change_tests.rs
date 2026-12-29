@@ -639,7 +639,7 @@ fn each_config_file_that_removes_an_entry_introduces_the_unused_type() {
     const BOTH: &str = r#"{"entry": ["src/index.ts", "src/lib.ts"]}"#;
     const ONE: &str = r#"{"entry": ["src/index.ts"]}"#;
     let shape = ["unused-type src/lib.ts Shape"];
-    let introduced = |dir: &str, base: &[(&str, &str)], deleted: &[&str], head: &[_]| {
+    let run = |dir: &str, base: &[(&str, &str)], deleted: &[&str], head: &[_], extra: &[&str]| {
         let (index, lib) = (format!("{dir}src/index.ts"), format!("{dir}src/lib.ts"));
         let mut files = vec![(index.as_str(), USES_LIB), (&lib, LIB_WITH_TYPE)];
         files.extend_from_slice(base);
@@ -647,8 +647,10 @@ fn each_config_file_that_removes_an_entry_introduces_the_unused_type() {
         for path in deleted {
             fs::remove_file(tmp.path().join(path)).unwrap();
         }
-        audit(&tmp.path().join(dir), &[]).introduced
+        audit(&tmp.path().join(dir), extra).introduced
     };
+    let introduced =
+        |dir: &str, base: &[_], deleted: &[&str], head: &[_]| run(dir, base, deleted, head, &[]);
 
     let extends = (".fallowrc.json", r#"{"extends": ["./base.json"]}"#);
     assert_eq!(
@@ -670,6 +672,32 @@ fn each_config_file_that_removes_an_entry_introduces_the_unused_type() {
         introduced("app/", &nested, &[], &[("base.json", ONE)]),
         shape,
         "extended file above the root"
+    );
+    let above = r#"{"entry": ["app/src/index.ts", "app/src/lib.ts"]}"#;
+    let explicit = [nested[0], ("policy.json", above)];
+    assert_eq!(
+        run(
+            "app/",
+            &explicit,
+            &[],
+            &[("policy.json", r#"{"entry": ["app/src/index.ts"]}"#)],
+            &["--config", "../policy.json"]
+        ),
+        shape,
+        "explicit file above the root"
+    );
+    // The globs of the copy are relative to `app/`, so `app/src/lib.ts` selects
+    // no file.
+    let parent = r#"{"entry": ["**/index.ts", "app/src/lib.ts"]}"#;
+    assert_eq!(
+        introduced(
+            "app/",
+            &[nested[0], (".fallowrc.json", parent)],
+            &[],
+            &[("app/.fallowrc.json", parent)]
+        ),
+        shape,
+        "copy of the file in another folder"
     );
     let (deleted, notes) = ([".fallowrc.json"], [("notes.md", "No config.\n")]);
     let fallback = ("fallow.toml", "entry = [\"src/index.ts\"]\n");
@@ -736,6 +764,70 @@ fn a_config_edit_introduces_the_test_only_findings() {
             "{finding}: {introduced:?}"
         );
     }
+}
+
+/// `src/beta.ts` was an entry point, so its export was no duplicate. The new
+/// entry point makes the only use of the dev dependency a production use.
+#[test]
+fn a_config_edit_introduces_the_duplicate_export_and_the_dev_dependency() {
+    let config = |entry: &str| {
+        format!(
+            r#"{{"entry": ["src/index.ts", "{entry}"], "rules": {{"duplicate-export": "error", "dev-dependency-in-production": "error"}}}}"#
+        )
+    };
+    let tmp = change(
+        &[
+            (".fallowrc.json", &config("src/beta.ts")),
+            (
+                "package.json",
+                r#"{"name": "app", "private": true, "devDependencies": {"kleur": "4.0.0", "vitest": "1.0.0"}}"#,
+            ),
+            (
+                "src/index.ts",
+                "import { size as a } from \"./alpha\";\nimport { size as b } from \"./beta\";\nconsole.log(a, b);\n",
+            ),
+            ("src/alpha.ts", "export const size = 1;\n"),
+            ("src/beta.ts", "export const size = 2;\n"),
+            (
+                "src/service.ts",
+                "import kleur from \"kleur\";\nexport const hello = () => console.log(kleur.red(\"hi\"));\n",
+            ),
+            (
+                "src/service.test.ts",
+                "import { test } from \"vitest\";\nimport { hello } from \"./service\";\ntest(\"hello\", () => hello());\n",
+            ),
+        ],
+        &[],
+        &[(".fallowrc.json", &config("src/service.ts"))],
+    );
+
+    assert_eq!(
+        audit(tmp.path(), &[]).introduced,
+        [
+            "dev-dependency-in-production package.json kleur",
+            "duplicate-export src/alpha.ts size"
+        ]
+    );
+}
+
+/// Only an override turns on the rule of the stale suppression.
+#[test]
+fn a_config_edit_without_effect_does_not_introduce_an_old_stale_suppression() {
+    const CONFIG: &str = r#"{"entry": ["src/index.ts"], "rules": {"unresolved-import": "off", "stale-suppression": "error"}, "overrides": [{"files": ["src/**"], "rules": {"unresolved-import": "error"}}]}"#;
+    let tmp = change(
+        &[
+            (".fallowrc.json", CONFIG),
+            (
+                "src/index.ts",
+                "// fallow-ignore-next-line unresolved-import\nimport { used } from \"./lib\";\nconsole.log(used);\n",
+            ),
+            ("src/lib.ts", "export const used = 1;\n"),
+        ],
+        &[],
+        &[(".fallowrc.json", &format!("{CONFIG}\n"))],
+    );
+
+    assert_eq!(audit(tmp.path(), &[]).introduced, Vec::<String>::new());
 }
 
 /// The config edit adds the only test that uses the export. The base already

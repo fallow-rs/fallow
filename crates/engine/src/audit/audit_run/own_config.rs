@@ -6,56 +6,55 @@ use fallow_config::ResolvedConfig;
 use fallow_types::results::AnalysisResults;
 use rustc_hash::FxHashSet;
 
-use crate::audit::audit_keys::{clone_compared_findings, collection_keys};
+use crate::audit::audit_keys::{clone_compared_findings, dead_code_keys};
 use crate::changed_files::retain_findings_in_files;
-use crate::resolved_run::ResolvedRun;
-
-/// The path of the config file `config_path`, relative to `root`.
-///
-/// The function canonicalizes both paths. Thus a relative `-c` path, or a
-/// path through a symlink such as the macOS `/tmp`, also resolves. `None` when
-/// the config file does not exist or is not below `root`.
-#[must_use]
-fn config_path_under_root(config_path: &Path, root: &Path) -> Option<PathBuf> {
-    let config_path = dunce::canonicalize(config_path).ok()?;
-    let root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    config_path.strip_prefix(&root).ok().map(Path::to_path_buf)
-}
+use crate::resolved_run::{ResolvedRun, path_in_base};
 
 /// Whether the base commit has another config than the head run `head`.
 ///
 /// `own` is the run that the config of the base commit gives. The function
-/// compares the text of the config file, of each local file that it extends,
-/// and of each file that a code config reads. Thus it also finds a config
-/// file that the change deleted or renamed, and one above the analysis root.
+/// compares the place and the text of the config file, of each local file that
+/// it extends, and of each file that a code config reads. The place counts,
+/// because the globs of a config are relative to its folder. Thus the function
+/// also finds a config file that the change deleted or moved, and one above
+/// the analysis root.
 ///
-/// `focus` holds the changed files, spelled under `base_root`. A head config
-/// file that the base does not have and that is not in `focus` is untracked,
-/// for example in `.gitignore`. Then the base commit gives no evidence.
+/// A head config file that the base does not have and that git ignores is not
+/// a part of the change. Then the base commit gives no evidence.
 #[must_use]
-#[expect(
-    clippy::implicit_hasher,
-    reason = "fallow standardizes on FxHashSet across the workspace"
-)]
-pub fn change_touches_config(
-    head: &ResolvedRun,
-    own: &ResolvedRun,
-    base_root: &Path,
-    focus: Option<&FxHashSet<PathBuf>>,
-) -> bool {
-    let untracked = head
-        .config_file()
-        .value()
-        .as_deref()
-        .and_then(|path| config_path_under_root(path, head.root().value()))
-        .map(|relative| base_root.join(relative))
-        .is_some_and(|copy| !copy.exists() && !focus.is_some_and(|focus| focus.contains(&copy)));
-    let text = |run: &ResolvedRun| -> Vec<Option<Vec<u8>>> {
-        run.local_config_files()
-            .map(|path| std::fs::read(path).ok())
-            .collect()
+pub fn change_touches_config(head: &ResolvedRun, own: &ResolvedRun, base_root: &Path) -> bool {
+    let head_root = head.root().value().as_path();
+    let in_base = |path: &Path| path_in_base(path, head_root, base_root);
+    let equal = |(path, own): (&Path, &Path)| {
+        let own_path = canonical(own);
+        let same_place = own_path == canonical(path)
+            || in_base(path).is_some_and(|copy| canonical(&copy) == own_path);
+        same_place && std::fs::read(path).ok() == std::fs::read(own).ok()
     };
-    !untracked && text(head) != text(own)
+    let (files, own_files): (Vec<_>, Vec<_>) = (
+        head.local_config_files().collect(),
+        own.local_config_files().collect(),
+    );
+    if files.len() == own_files.len() && files.iter().copied().zip(own_files).all(equal) {
+        return false;
+    }
+    !head.config_file().value().as_deref().is_some_and(|path| {
+        in_base(path).is_some_and(|copy| !copy.exists()) && is_git_ignored(head_root, path)
+    })
+}
+
+fn canonical(path: &Path) -> PathBuf {
+    dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn is_git_ignored(root: &Path, path: &Path) -> bool {
+    crate::changed_files::git_command_in(root)
+        .args(["check-ignore", "--quiet", "--"])
+        .arg(canonical(path))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 /// The keys for [`super::AuditKeySnapshot::own_config_unused_code`].
@@ -63,9 +62,8 @@ pub fn change_touches_config(
 /// `own` holds the results of the base pass under the config of the base
 /// commit, as [`crate::resolved_run::BaseConfig::BaseUsage`] gives it, and
 /// `own_config` is that config. `candidates` holds the results of the base
-/// pass under the head config. The set has the unused code that `own`
-/// reports, for each kind of [`unused_code_keys`]. It also has each candidate
-/// in a file that `own_config` ignores (`ignorePatterns`,
+/// pass under the head config. The set has each finding of `own`. It also has
+/// each candidate in a file that `own_config` ignores (`ignorePatterns`,
 /// `ignoreWorkspaces`), and each candidate in a file that `own` reports as an
 /// unused file. The base config cannot prove that such code was in use, so a
 /// config change that only shows old unused code does not make it introduced.
@@ -91,40 +89,9 @@ pub fn own_config_unused_code_keys(
         let path = relative(path, root);
         unused_files.contains(path) || own_config.is_path_ignored(path)
     });
-    unused_code_keys(own, root)
-        .chain(unused_code_keys(&unknown, root))
-        .collect()
-}
-
-/// The keys of the findings that a config change can introduce, because the
-/// config decides which files are entry points: unused files, exports, types,
-/// members, dependencies and package imports, those that only tests or types
-/// use, and the suppressions that no longer hide such a finding.
-pub(super) fn unused_code_keys(
-    results: &AnalysisResults,
-    root: &Path,
-) -> impl Iterator<Item = String> {
-    [
-        collection_keys(&results.unused_files, root),
-        collection_keys(&results.unused_exports, root),
-        collection_keys(&results.unused_types, root),
-        collection_keys(&results.unused_enum_members, root),
-        collection_keys(&results.unused_namespace_members, root),
-        collection_keys(&results.unused_store_members, root),
-        collection_keys(&results.unused_class_members, root),
-        collection_keys(&results.unused_protected_class_members, root),
-        collection_keys(&results.unused_dependencies, root),
-        collection_keys(&results.unused_dev_dependencies, root),
-        collection_keys(&results.unused_optional_dependencies, root),
-        collection_keys(&results.unused_package_imports, root),
-        collection_keys(&results.stale_suppressions, root),
-        collection_keys(&results.test_only_files, root),
-        collection_keys(&results.test_only_exports, root),
-        collection_keys(&results.test_only_dependencies, root),
-        collection_keys(&results.type_only_dependencies, root),
-    ]
-    .into_iter()
-    .flatten()
+    let mut keys = dead_code_keys(own, root);
+    keys.extend(dead_code_keys(&unknown, root));
+    keys
 }
 
 fn relative<'a>(path: &'a Path, root: &Path) -> &'a Path {

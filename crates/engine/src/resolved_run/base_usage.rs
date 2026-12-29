@@ -1,76 +1,70 @@
 //! The base config as evidence of the code that was in use at the base.
 
-use fallow_config::{FallowConfig, RulesConfig, Severity, WorkspaceConfig, WorkspaceSettings};
+use fallow_config::{FallowConfig, Severity, WorkspaceConfig};
 
-/// Change the base config `base` so that it finds the unused code of the base
-/// with the options of `head` that only decide what a report shows.
+/// Change the base config `base` into the config `head`, with only the options
+/// of `base` that decide which code is in use.
 ///
-/// The entry points, the plugins and the other options that decide which code
-/// is in use stay. A change of a report option then never makes old unused
-/// code look like code that was in use. The rules for unused code all run,
-/// because the head rules decide which findings the comparison needs.
-pub(super) fn report_unused_code_as(base: &mut FallowConfig, head: &FallowConfig) {
-    base.ignore_findings.clone_from(&head.ignore_findings);
-    base.ignore_dependencies
-        .clone_from(&head.ignore_dependencies);
-    base.ignore_exports.clone_from(&head.ignore_exports);
-    base.ignore_exports_used_in_file
-        .clone_from(&head.ignore_exports_used_in_file);
-    base.keep_export_tags.clone_from(&head.keep_export_tags);
-    base.ignore_decorators.clone_from(&head.ignore_decorators);
-    base.used_class_members.clone_from(&head.used_class_members);
-    base.effect = head.effect;
-    base.test_only_exports = head.test_only_exports;
-    base.include_entry_exports = head.include_entry_exports;
-    report_workspaces_as(&mut base.workspaces, head.workspaces.as_ref());
-    base.rules.clone_from(&head.rules);
-    base.overrides.clear();
-    report_unused_code(&mut base.rules);
+/// The run of this config then has the same checks and the same report
+/// options as the head run. Thus a finding that only one of the two runs
+/// reports comes from the entry points, the plugins or another option about
+/// use, not from a rule that the change turned on.
+pub(super) fn keep_usage_of(base: &mut FallowConfig, head: &FallowConfig) {
+    let usage = std::mem::replace(base, head.clone());
+    base.entry = usage.entry;
+    base.support_entry = usage.support_entry;
+    base.dynamically_loaded = usage.dynamically_loaded;
+    base.ignore_patterns = usage.ignore_patterns;
+    base.ignore_workspaces = usage.ignore_workspaces;
+    base.ignore_command_entries = usage.ignore_command_entries;
+    base.framework = usage.framework;
+    base.plugins = usage.plugins;
+    base.auto_imports = usage.auto_imports;
+    base.contract_consumers = usage.contract_consumers;
+    base.public_packages = usage.public_packages;
+    base.credit_merged_namespaces = usage.credit_merged_namespaces;
+    base.resolve = usage.resolve;
+    base.paths = usage.paths;
+    base.code = usage.code;
+    base.workspaces = workspaces(usage.workspaces, head.workspaces.as_ref());
+    // The policy comes from files of the head, and the audit compares it in a
+    // pass of its own.
+    base.rule_packs.clear();
+    base.banned_dependencies = fallow_config::BannedDependenciesConfig::default();
+    // Each finding in an unused file counts as unused code, so the run always
+    // needs the unused files.
+    base.rules.unused_files = Severity::Warn;
+    for group in &mut base.overrides {
+        group.rules.unused_files = None;
+    }
 }
 
-fn report_workspaces_as(base: &mut Option<WorkspaceConfig>, head: Option<&WorkspaceConfig>) {
-    if let Some(base) = base {
-        for settings in base.settings.values_mut() {
-            *settings = WorkspaceSettings {
-                ignore_plugin_entries: std::mem::take(&mut settings.ignore_plugin_entries),
-                ..WorkspaceSettings::default()
-            };
+/// The workspaces of `usage` with the report settings of `head`.
+fn workspaces(
+    usage: Option<WorkspaceConfig>,
+    head: Option<&WorkspaceConfig>,
+) -> Option<WorkspaceConfig> {
+    let Some(usage) = usage else {
+        let mut head = head?.clone();
+        head.patterns.clear();
+        for settings in head.settings.values_mut() {
+            settings.ignore_plugin_entries.clear();
         }
-    }
-    let Some(head) = head.filter(|head| !head.settings.is_empty()) else {
-        return;
+        return Some(head);
     };
-    let base = base.get_or_insert_with(|| WorkspaceConfig {
-        patterns: Vec::new(),
-        changed_since: std::collections::BTreeMap::default(),
-        settings: std::collections::BTreeMap::default(),
-        unknown_keys: std::collections::BTreeMap::default(),
-    });
-    for (workspace, head) in &head.settings {
-        let settings = base.settings.entry(workspace.clone()).or_default();
-        settings
-            .ignore_dependencies
-            .clone_from(&head.ignore_dependencies);
-        settings.include_entry_exports = head.include_entry_exports;
+    let mut merged = WorkspaceConfig {
+        settings: head.map_or_default(|head| head.settings.clone()),
+        ..usage.clone()
+    };
+    for settings in merged.settings.values_mut() {
+        settings.ignore_plugin_entries.clear();
     }
-}
-
-const fn report_unused_code(rules: &mut RulesConfig) {
-    rules.unused_files = Severity::Warn;
-    rules.unused_exports = Severity::Warn;
-    rules.unused_types = Severity::Warn;
-    rules.unused_enum_members = Severity::Warn;
-    rules.unused_namespace_members = Severity::Warn;
-    rules.unused_store_members = Severity::Warn;
-    rules.unused_class_members = Severity::Warn;
-    rules.unused_protected_class_members = Severity::Warn;
-    rules.unused_dependencies = Severity::Warn;
-    rules.unused_dev_dependencies = Severity::Warn;
-    rules.unused_optional_dependencies = Severity::Warn;
-    rules.unused_package_imports = Severity::Warn;
-    rules.stale_suppressions = Severity::Warn;
-    rules.test_only_files = Severity::Warn;
-    rules.test_only_exports = Severity::Warn;
-    rules.test_only_dependencies = Severity::Warn;
-    rules.type_only_dependencies = Severity::Warn;
+    for (workspace, settings) in usage.settings {
+        merged
+            .settings
+            .entry(workspace)
+            .or_default()
+            .ignore_plugin_entries = settings.ignore_plugin_entries;
+    }
+    Some(merged)
 }

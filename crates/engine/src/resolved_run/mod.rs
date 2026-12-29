@@ -33,7 +33,7 @@ pub use resolve::{
     BaseConfig, BaseSide, EmptyCause, InputField, InputProblem, PolicySource, ResolveError,
     resolve_base_run, resolve_base_run_with_head_decisions, resolve_run,
 };
-pub(crate) use resolve::{resolve_code_config_trust_for_surface, resolve_policy_run};
+pub(crate) use resolve::{path_in_base, resolve_code_config_trust_for_surface, resolve_policy_run};
 pub use type_aware::{
     TypeAwareConfigInput, TypeAwareSettings, decide_type_aware, validate_project_paths,
 };

@@ -356,7 +356,7 @@ pub(super) fn base_own_config_unused_code(
     // With `--config`, the base config is the base version of that file. A
     // file that the change added has no base version, so discovery decides.
     let run = runs::own_config_run(head, base_root, opts.flags.contains(AuditFlags::NO_CACHE))?;
-    if !fallow_engine::audit::audit_run::change_touches_config(head, &run, base_root, focus) {
+    if !fallow_engine::audit::audit_run::change_touches_config(head, &run, base_root) {
         return None;
     }
     let base_config_path = run.config_file().value().clone();

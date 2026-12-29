@@ -569,31 +569,29 @@ incomparable scopes. A valid empty diff passes.
   which files its focus has. The base pass uses the head config
   (`BaseConfig::HeadOnly`, no config file when the change deleted it), so a
   removed entry point is not visible there.
-  When the config of the base commit has another text than the head config
-  (`change_touches_config`: the config file, each local file that it extends,
-  and each file that a code config reads),
+  When the config of the base commit has another text or another place than
+  the head config (`change_touches_config`: the config file, each local file
+  that it extends, and each file that a code config reads),
   `base_own_config_unused_code` (`crates/cli/src/audit_dead_code.rs`) runs
   one more syntactic dead-code pass with the config of the base commit and
-  stores its unused-code keys in `AuditKeySnapshot::own_config_unused_code`.
-  `own_config_unused_code_keys` (`crates/engine/src/audit/audit_run/own_config.rs`)
-  covers unused files, exports, types, members, dependencies and package
-  imports, those that only tests or types use, and stale suppressions. The
-  pass uses
-  `BaseConfig::BaseUsage`: the base config decides which code is in use (entry
-  points, plugins, ignored paths), and the head config gives each option that
-  only decides what a report shows (`ignoreFindings`, `ignoreExports`,
-  `ignoreDependencies`, `usedClassMembers`, `keepExportTags` and the like, see
-  `crates/engine/src/resolved_run/base_usage.rs`). Every rule for unused code
-  runs in it. Thus a change of a report option or a rule neither introduces an
-  old finding nor hides a new one. The set also has each finding of the base
-  pass with the head config in a file that the base config ignores or reports
-  as an unused file, because the base config cannot prove that such code was in
-  use. A head config file that git does not track starts no such pass. An
+  stores its keys in `AuditKeySnapshot::own_config_unused_code`. The pass uses
+  `BaseConfig::BaseUsage`: the base config gives the options that decide which
+  code is in use (entry points, plugins, ignored paths and the like, see
+  `crates/engine/src/resolved_run/base_usage.rs`), and the head config gives
+  each other option. Thus both sides run the same checks, and a change of a
+  report option or a rule neither introduces an old finding nor hides a new
+  one. When you add a config option that decides which code is in use, add it
+  to that file. The key set (`own_config_unused_code_keys` in
+  `crates/engine/src/audit/audit_run/own_config.rs`) also has each finding of
+  the base pass with the head config in a file that the base config ignores or
+  reports as an unused file, because the base config cannot prove that such
+  code was in use. A head config file that git ignores starts no such pass. An
   explicit `--config` file that the change added or renamed has no base
   version, so config discovery in the base decides.
   `forget_unused_code_used_under_own_config` then removes each head key that
-  this set lacks from the base keys. The set is `None` when the base config
-  does not load. The programmatic
+  this set lacks from the base keys. It skips a policy finding, because the
+  pass has no policy, and a finding that only type-aware analysis gives. The
+  set is `None` when the base config does not load. The programmatic
   backend gives the same verdict: its audit sections use the same change
   scope owner, and its base pass runs the same second pass with the base
   config (`crates/engine/src/programmatic/runtime/audit_own_config.rs`).

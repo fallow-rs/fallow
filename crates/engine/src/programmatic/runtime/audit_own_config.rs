@@ -41,12 +41,7 @@ pub(super) fn base_own_config_unused_code(
     input: &BaseOwnConfigInput<'_>,
 ) -> Option<FxHashSet<String>> {
     let run = base_usage_run(input)?;
-    if !crate::audit::audit_run::change_touches_config(
-        input.head_run,
-        &run,
-        input.base_root,
-        input.focus,
-    ) {
+    if !crate::audit::audit_run::change_touches_config(input.head_run, &run, input.base_root) {
         return None;
     }
     let own_config = run::runnable(&run, PlannedAnalysis::DeadCode)

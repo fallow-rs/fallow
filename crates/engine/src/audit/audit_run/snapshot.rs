@@ -11,7 +11,6 @@ use fallow_types::trace::SignatureBackingReason;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::finding_scope::{ChangeFindings, IgnoredFindings, NarrowedKeys};
-use super::own_config::unused_code_keys;
 use super::{AuditAnalysesView, DeadCodeView};
 use crate::audit::audit_keys::{
     ComplexityBaseline, clone_compared_findings, collection_keys, complexity_baseline,
@@ -125,15 +124,15 @@ pub struct AuditKeySnapshot {
     /// [`AuditKeySnapshot::absorb_inherited`]). A head finding is introduced
     /// only when it is introduced against `health` and against each of these.
     pub inherited_health: Vec<ComplexityBaseline>,
-    /// Keys of the unused files, exports, types, members and dependencies that
-    /// the base reports under the config of the base commit, and of those that
-    /// only tests or types use. The other key sets come from a base pass with
-    /// the head config, so a rule that the change turns on does not make
-    /// old findings look new. That pass cannot see a file that a config change
-    /// made unreachable, for example a removed entry point. The set also holds
-    /// the unused code of the base that the base config ignores, because that
-    /// config cannot prove that such code was in use. `None` when the change
-    /// did not touch the config, or when the base config does not load.
+    /// Keys of the findings that the base reports with the entry points, the
+    /// plugins and the other options about use of the base commit. The other
+    /// key sets come from a base pass with the head config, so a rule that the
+    /// change turns on does not make old findings look new. That pass cannot
+    /// see a file that a config change made unreachable, for example a removed
+    /// entry point. The set also holds the findings in code that the base
+    /// config ignores, because that config cannot prove that such code was in
+    /// use. `None` when the change did not touch the config, or when the base
+    /// config does not load.
     pub own_config_unused_code: Option<FxHashSet<String>>,
     /// The match and eager closure of each `--critical-entry` selector on
     /// this side. `None` when the run selected no entry or kept no module
@@ -292,17 +291,24 @@ impl AuditKeySnapshot {
                 .is_some_and(|syntactic| syntactic.contains(key))
     }
 
-    /// Remove the key of each head finding about unused code that this side
-    /// does not report under the config of the base commit.
+    /// Remove the key of each head finding that this side does not report
+    /// under the config of the base commit.
     ///
     /// The change touched the config, and the old config used that code (for
-    /// example as an entry point), so the head finding is introduced.
+    /// example as an entry point), so the head finding is introduced. The pass
+    /// with the base config has no policy, so a policy finding stays.
     pub(crate) fn forget_unused_code_used_under_own_config(&mut self, head: &DeadCodeView<'_>) {
         let Some(own) = self.own_config_unused_code.as_ref() else {
             return;
         };
-        let used_at_base: Vec<String> = unused_code_keys(&head.with_hidden(), head.root)
-            .filter(|key| !own.contains(key))
+        let mut results = head.with_hidden().into_owned();
+        results.policy_violations.clear();
+        // The pass with the base config is syntactic, so it proves nothing
+        // about a finding that only type-aware analysis gives.
+        let syntactic = self.syntactic_dead_code.as_ref();
+        let used_at_base: Vec<String> = dead_code_keys(&results, head.root)
+            .into_iter()
+            .filter(|key| !own.contains(key) && syntactic.is_none_or(|keys| keys.contains(key)))
             .collect();
         self.forget_dead_code(&used_at_base);
     }

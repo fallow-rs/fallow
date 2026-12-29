@@ -193,9 +193,10 @@ pub enum BaseConfig {
     /// discovery from the base root. An explicit file outside the head root
     /// has no base copy, so the base side reads that file.
     BaseCopy,
-    /// The file of [`Self::BaseCopy`], with each option of the head run that
-    /// only decides what a report of unused code shows. Every rule for unused
-    /// code runs.
+    /// The options of the base config that decide which code is in use, with
+    /// each other option of the head run. The file is the one of
+    /// [`Self::BaseCopy`]. An explicit config file above the head root but in
+    /// the same repository has a base copy too.
     BaseUsage,
 }
 
@@ -406,6 +407,20 @@ fn keep_head_decisions(inputs: &mut RunInputs, head: &ResolvedRun, origin: Origi
     inputs.production_duplication = production(PlannedAnalysis::Duplication);
 }
 
+/// The path under the base checkout that matches `path` of the head side.
+/// `path` can be above `head_root`, but it must be in the same repository.
+pub fn path_in_base(path: &Path, head_root: &Path, base_root: &Path) -> Option<PathBuf> {
+    let path = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let head_root = dunce::canonicalize(head_root).unwrap_or_else(|_| head_root.to_path_buf());
+    if let Ok(relative) = path.strip_prefix(&head_root) {
+        return Some(base_root.join(relative));
+    }
+    let toplevel = crate::changed_files::resolve_git_toplevel(&head_root).ok()?;
+    let depth = head_root.strip_prefix(&toplevel).ok()?.components().count();
+    let relative = path.strip_prefix(&toplevel).ok()?;
+    Some(base_root.ancestors().nth(depth)?.join(relative))
+}
+
 /// The config file of a base side with its source, or `None` for discovery
 /// from the base root.
 fn base_config_file(
@@ -425,7 +440,13 @@ fn base_config_file(
             },
         )),
         BaseConfig::BaseCopy | BaseConfig::BaseUsage if !explicit => None,
-        BaseConfig::BaseCopy | BaseConfig::BaseUsage => {
+        BaseConfig::BaseUsage => match path_in_base(path, head.root.value(), base_root) {
+            Some(copy) => copy
+                .is_file()
+                .then_some((copy, Source::Derived { from: "base-copy" })),
+            None => Some((path.clone(), source.clone())),
+        },
+        BaseConfig::BaseCopy => {
             let canonical = dunce::canonicalize(path).unwrap_or_else(|_| path.clone());
             match canonical.strip_prefix(head.root.value()) {
                 Ok(relative) => {
@@ -723,8 +744,8 @@ struct Revision<'a> {
     head_root: Option<&'a Path>,
     install_root: Option<&'a Path>,
     fallback_roots: Vec<PathBuf>,
-    /// The config that gives the report options for unused code, see
-    /// [`BaseConfig::BaseUsage`].
+    /// The config that gives each option that does not decide which code is
+    /// in use, see [`BaseConfig::BaseUsage`].
     reported_as: Option<&'a FallowConfig>,
 }
 
@@ -847,7 +868,7 @@ impl Context<'_> {
         )
         .map_err(ResolveError::ConfigLoad)?;
         if let Some(head) = reported_as {
-            super::base_usage::report_unused_code_as(&mut config, head);
+            super::base_usage::keep_usage_of(&mut config, head);
         }
         steps::validate_command_config(
             self.inputs.command,
