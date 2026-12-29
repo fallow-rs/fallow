@@ -124,11 +124,11 @@ fn svelte_package_wildcards_use_only_the_library_tree() {
         ),
         (
             "packages/ui/src/lib/Card.svelte",
-            r#"<script>
+            r"<script>
                 import { label, fallback, count, fallbackCount } from './values';
             </script>
             {#each items as { label = fallback }}{label}{/each}
-            {#await p then { count = fallbackCount }}{count}{/await}"#,
+            {#await p then { count = fallbackCount }}{count}{/await}",
         ),
         (
             "packages/ui/src/lib/values.ts",
