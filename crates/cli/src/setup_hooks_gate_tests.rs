@@ -162,9 +162,38 @@ fn run_gate_with_env(
     run_gate_with_shell("bash", script, process_dir, home, payload, env)
 }
 
+#[derive(Clone, Copy)]
+struct ShellSpec<'a> {
+    program: &'a str,
+    timeout: Option<std::time::Duration>,
+}
+
 /// Same as `run_gate_with_env`, with the bash program `shell`.
 fn run_gate_with_shell(
     shell: &str,
+    script: &Path,
+    process_dir: &Path,
+    home: &Path,
+    payload: &serde_json::Value,
+    env: &[(&str, &str)],
+) -> GateRun {
+    run_gate_in_shell(
+        ShellSpec {
+            program: shell,
+            timeout: None,
+        },
+        script,
+        process_dir,
+        home,
+        payload,
+        env,
+    )
+}
+
+/// Runs `script` in `spec.program`, killing the child and panicking if it does
+/// not exit within `spec.timeout`.
+fn run_gate_in_shell(
+    spec: ShellSpec<'_>,
     script: &Path,
     process_dir: &Path,
     home: &Path,
@@ -183,7 +212,7 @@ fn run_gate_with_shell(
         bin.display(),
         std::env::var("PATH").unwrap_or_default()
     );
-    let mut cmd = Command::new(shell);
+    let mut cmd = Command::new(spec.program);
     cmd.arg(script)
         .current_dir(process_dir)
         .env("PATH", path)
@@ -202,13 +231,26 @@ fn run_gate_with_shell(
         cmd.env_remove(var);
     }
     cmd.envs(env.iter().copied());
+    let started = std::time::Instant::now();
     let mut child = cmd.spawn().expect("spawn bash");
-    child
-        .stdin
-        .as_mut()
-        .unwrap()
-        .write_all(payload.to_string().as_bytes())
-        .unwrap();
+    {
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(payload.to_string().as_bytes()).unwrap();
+    }
+    if let Some(limit) = spec.timeout {
+        let deadline = started + limit;
+        loop {
+            if child.try_wait().expect("try_wait").is_some() {
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("{} timed out after {:?}", spec.program, started.elapsed());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
     let output = child.wait_with_output().expect("wait");
     let audit_dirs = std::fs::read_to_string(&log)
         .unwrap_or_default()
@@ -2765,6 +2807,106 @@ fn gate_block_message_names_the_staged_content() {
             stderr.contains("Run git add for each corrected file"),
             named,
             "{command}: {stderr}"
+        );
+    }
+}
+
+/// `gate_index_differs` and the other `gate_git` calls disable
+/// `core.fsmonitor`, so a repository-configured fsmonitor program never runs
+/// during a gate check.
+#[test]
+fn gate_does_not_run_repository_core_fsmonitor() {
+    if skip_without_tools() {
+        return;
+    }
+    let (_tmp, repo, gate) = repo_with_a_stale_index();
+    let marker = repo.parent().unwrap().join("fsmonitor-ran");
+    let monitor = repo.join("fsmonitor.sh");
+    write_stub_executable(
+        &monitor,
+        "#!/bin/sh\necho ran >> \"$FALLOW_TEST_FSMONITOR_MARKER\"\nexit 1\n",
+    );
+    git(&repo, &["config", "core.fsmonitor", "./fsmonitor.sh"]);
+
+    let run = run_gate_with_env(
+        &gate,
+        &repo,
+        &repo.join("home"),
+        &command_payload(&repo, "git commit -m x"),
+        &[("FALLOW_TEST_FSMONITOR_MARKER", marker.to_str().unwrap())],
+    );
+    let stderr = String::from_utf8_lossy(&run.output.stderr);
+    assert_eq!(run.output.status.code(), Some(0), "{stderr}");
+    assert!(
+        !marker.exists(),
+        "core.fsmonitor must not execute during gate_git calls"
+    );
+    assert_eq!(run.audit_views, ["index"]);
+}
+
+/// Long CRLF commit messages over `GATE_TRACK_LIMIT` must finish promptly
+/// without quadratic CR parameter substitution and fall back to the work-tree
+/// audit view, while a CRLF message whose stripped length still fits within
+/// `GATE_TRACK_LIMIT` keeps the staged (`index`) view. Bash 5 on Linux handles
+/// CR replacement linearly, so macOS `/bin/bash` (bash 3.2) is what exercises
+/// the timeout regression.
+#[test]
+fn gate_handles_long_crlf_commit_message_without_hanging() {
+    if skip_without_tools() {
+        return;
+    }
+    let (_tmp, repo, gate) = repo_with_a_stale_index();
+    let shell = if Path::new("/bin/bash").exists() {
+        "/bin/bash"
+    } else {
+        "bash"
+    };
+    let body = (0..1500)
+        .map(|i| format!("line {i}: detail text"))
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    // Raw length exceeds 8192 bytes, while the CR-stripped length stays below
+    // 8192 bytes, so view classification must still audit the staged index.
+    let boundary_body = (0..360)
+        .map(|i| format!("line {i:03}: detail text"))
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    let boundary_cmd = format!("git commit -m \"{boundary_body}\"");
+    assert!(boundary_cmd.len() > 8192);
+    assert!(boundary_cmd.replace('\r', "").len() <= 8192);
+    let cases = [
+        (
+            "heredoc",
+            format!("git commit -m \"$(cat <<'EOF'\r\n{body}\r\nEOF\r\n)\""),
+            "tree",
+        ),
+        ("double-quoted", format!("git commit -m \"{body}\""), "tree"),
+        ("crlf-boundary", boundary_cmd, "index"),
+        (
+            "short-crlf",
+            "git commit -m \"line 1\r\nline 2\"".to_owned(),
+            "index",
+        ),
+    ];
+
+    for (label, command, expected_view) in cases {
+        let run = run_gate_in_shell(
+            ShellSpec {
+                program: shell,
+                timeout: Some(std::time::Duration::from_secs(10)),
+            },
+            &gate,
+            &repo,
+            &repo.join("home"),
+            &command_payload(&repo, &command),
+            &[],
+        );
+        let stderr = String::from_utf8_lossy(&run.output.stderr);
+        assert_eq!(run.output.status.code(), Some(0), "{label}: {stderr}");
+        assert_eq!(
+            run.audit_views,
+            [expected_view],
+            "{label}: wrong audit view"
         );
     }
 }
