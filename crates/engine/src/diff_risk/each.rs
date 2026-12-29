@@ -7,11 +7,13 @@
 //! false drop.
 
 use oxc_ast::ast::{
-    Argument, CallExpression, DoWhileStatement, Expression, ForInStatement, ForOfStatement,
-    ForStatement, TaggedTemplateExpression, WhileStatement,
+    Argument, ArrowFunctionExpression, CallExpression, DoWhileStatement, Expression,
+    ForInStatement, ForOfStatement, ForStatement, Function, TaggedTemplateExpression,
+    WhileStatement,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_span::{GetSpan, SourceType, Span};
+use oxc_syntax::scope::ScopeFlags;
 
 use super::{assertion_count, is_suite, is_test_case, test_case_count};
 
@@ -138,7 +140,9 @@ fn scan_test_counts(path: &str, source: &str) -> ScannedCounts {
             unknown_rows: false,
             unknown_assertions: false,
             loop_depth: 0,
+            helper_fn_depth: 0,
             handled_table_span: None,
+            suite_callback_span: None,
         };
         counter.visit_program(&parsed.program);
         Some(ScannedCounts {
@@ -164,10 +168,104 @@ struct Counter<'s> {
     unknown_rows: bool,
     unknown_assertions: bool,
     loop_depth: usize,
+    helper_fn_depth: usize,
     handled_table_span: Option<Span>,
+    suite_callback_span: Option<Span>,
+}
+
+impl Counter<'_> {
+    fn count_test_table(&mut self, table: &CallExpression<'_>, call: &CallExpression<'_>) {
+        let Some(rows) = literal_array_rows(table) else {
+            self.unknown_rows = true;
+            return;
+        };
+        // Replace just the registration counted by the line scanner. A
+        // generic or line-broken callee may have contributed no call.
+        let registration = table.span.source_text(self.source);
+        self.cases = self
+            .cases
+            .saturating_sub(test_case_count(registration))
+            .saturating_add(rows);
+        // Options can precede the callback and a timeout can follow it.
+        if let Some(callback) = call
+            .arguments
+            .iter()
+            .skip(1)
+            .find(|arg| is_inline_function(arg))
+        {
+            let checks = assertion_count(callback.span().source_text(self.source));
+            self.assertions = self
+                .assertions
+                .saturating_sub(checks)
+                .saturating_add(rows.saturating_mul(checks));
+        } else if call.arguments.len() > 1 {
+            self.unknown_assertions = true;
+        }
+    }
+
+    fn try_count_suite_table<'a>(
+        &mut self,
+        table: &CallExpression<'a>,
+        call: &CallExpression<'a>,
+    ) -> bool {
+        if self.loop_depth == 0
+            && let Some(rows) = literal_array_rows(table)
+            && let Some(callback) = call
+                .arguments
+                .iter()
+                .skip(1)
+                .find(|arg| is_inline_function(arg))
+        {
+            self.count_suite(callback, rows);
+            return true;
+        }
+        self.unknown_rows = true;
+        false
+    }
+
+    fn count_suite(&mut self, callback: &Argument<'_>, rows: usize) {
+        // Expand nested tables before multiplying the callback's counts.
+        // Keep uncertainty flags shared so unknown rows still trigger diff-wide fallback.
+        let body = callback.span().source_text(self.source);
+        let cases = test_case_count(body);
+        let assertions = assertion_count(body);
+        let outer_cases = std::mem::replace(&mut self.cases, cases).saturating_sub(cases);
+        let outer_assertions =
+            std::mem::replace(&mut self.assertions, assertions).saturating_sub(assertions);
+        let prev_suite_cb = self.suite_callback_span.take();
+        self.suite_callback_span = inline_function_span(callback);
+        self.visit_argument(callback);
+        self.suite_callback_span = prev_suite_cb;
+        if rows > 0 && self.cases == 0 {
+            self.unknown_rows = true;
+        }
+        self.cases = outer_cases.saturating_add(rows.saturating_mul(self.cases));
+        self.assertions = outer_assertions.saturating_add(rows.saturating_mul(self.assertions));
+    }
 }
 
 impl<'a> Visit<'a> for Counter<'_> {
+    fn visit_arrow_function_expression(&mut self, arrow: &ArrowFunctionExpression<'a>) {
+        let is_suite_cb = self.suite_callback_span == Some(arrow.span);
+        if !is_suite_cb {
+            self.helper_fn_depth += 1;
+        }
+        walk::walk_arrow_function_expression(self, arrow);
+        if !is_suite_cb {
+            self.helper_fn_depth -= 1;
+        }
+    }
+
+    fn visit_function(&mut self, func: &Function<'a>, flags: ScopeFlags) {
+        let is_suite_cb = self.suite_callback_span == Some(func.span);
+        if !is_suite_cb {
+            self.helper_fn_depth += 1;
+        }
+        walk::walk_function(self, func, flags);
+        if !is_suite_cb {
+            self.helper_fn_depth -= 1;
+        }
+    }
     fn visit_for_statement(&mut self, stmt: &ForStatement<'a>) {
         self.loop_depth += 1;
         walk::walk_for_statement(self, stmt);
@@ -208,35 +306,20 @@ impl<'a> Visit<'a> for Counter<'_> {
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
         let mut prev_handled = None;
         let mut pushed_handled = false;
+        let mut prev_suite_cb = None;
+        let mut pushed_suite_cb = false;
         let mut entered_iteration = false;
 
         match call.callee.get_inner_expression() {
             Expression::CallExpression(table) if is_test_table_callee(&table.callee) => {
                 prev_handled = self.handled_table_span.replace(table.span);
                 pushed_handled = true;
-                if let Some(rows) = literal_array_rows(table) {
-                    // Replace just the registration counted by the line scanner. A
-                    // generic or line-broken callee may have contributed no call.
-                    let registration = table.span.source_text(self.source);
-                    self.cases = self.cases.saturating_sub(test_case_count(registration)) + rows;
-                    // Options can precede the callback and a timeout can follow it.
-                    if let Some(callback) = call
-                        .arguments
-                        .iter()
-                        .skip(1)
-                        .find(|arg| is_inline_function(arg))
-                    {
-                        let checks = assertion_count(callback.span().source_text(self.source));
-                        self.assertions = self.assertions.saturating_sub(checks) + rows * checks;
-                    } else if call.arguments.len() > 1 {
-                        self.unknown_assertions = true;
-                    }
-                } else {
-                    self.unknown_rows = true;
-                }
+                self.count_test_table(table, call);
             }
             Expression::CallExpression(table) if is_suite_table_callee(&table.callee) => {
-                self.unknown_rows = true;
+                if self.try_count_suite_table(table, call) {
+                    return;
+                }
             }
             Expression::StaticMemberExpression(member)
                 if matches!(member.property.name.as_str(), "forEach" | "map" | "flatMap") =>
@@ -246,13 +329,20 @@ impl<'a> Visit<'a> for Counter<'_> {
             _ => {}
         }
 
+        if is_suite_callee(&call.callee)
+            && let Some(span) = call.arguments.iter().skip(1).find_map(inline_function_span)
+        {
+            prev_suite_cb = self.suite_callback_span.replace(span);
+            pushed_suite_cb = true;
+        }
+
         if self.handled_table_span != Some(call.span)
             && (is_test_table_callee(&call.callee) || is_suite_table_callee(&call.callee))
         {
             self.unknown_rows = true;
         }
 
-        if self.loop_depth > 0 && is_test_case_callee(&call.callee) {
+        if (self.loop_depth > 0 || self.helper_fn_depth > 0) && is_test_case_callee(&call.callee) {
             self.unknown_rows = true;
         }
 
@@ -263,6 +353,10 @@ impl<'a> Visit<'a> for Counter<'_> {
             self.loop_depth -= 1;
         } else {
             walk::walk_call_expression(self, call);
+        }
+
+        if pushed_suite_cb {
+            self.suite_callback_span = prev_suite_cb;
         }
 
         if pushed_handled {
@@ -305,6 +399,10 @@ fn is_suite_table_callee(callee: &Expression<'_>) -> bool {
     })
 }
 
+fn is_suite_callee(callee: &Expression<'_>) -> bool {
+    callee_chain(callee).is_some_and(|chain| is_suite(&chain))
+}
+
 fn is_test_case_callee(callee: &Expression<'_>) -> bool {
     callee_chain(callee).is_some_and(|chain| is_test_case(&chain))
 }
@@ -326,13 +424,17 @@ fn literal_array_rows(table: &CallExpression<'_>) -> Option<usize> {
     Some(array.elements.len())
 }
 
+fn inline_function_span(arg: &Argument<'_>) -> Option<Span> {
+    let expr = arg.as_expression()?.get_inner_expression();
+    matches!(
+        expr,
+        Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
+    )
+    .then(|| expr.span())
+}
+
 fn is_inline_function(arg: &Argument<'_>) -> bool {
-    arg.as_expression().is_some_and(|expr| {
-        matches!(
-            expr.get_inner_expression(),
-            Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
-        )
-    })
+    inline_function_span(arg).is_some()
 }
 
 #[cfg(test)]
@@ -376,6 +478,34 @@ mod tests {
         );
         assert_eq!(counts("it.for(rows)('dynamic', check)"), (1, 0));
         assert_eq!(counts("items.for([1, 2])('other', check)"), (0, 0));
+    }
+
+    #[test]
+    fn nested_suite_rows_multiply_only_their_own_tests_and_assertions() {
+        let source = r"
+            it('outside', () => expect(true).toBe(true));
+            describe.each([1, 2])('outer', x => {
+                it('positive', () => expect(x).toBeGreaterThan(0));
+                describe.shuffle.for([3, 4])('inner', (y => {
+                    test.each([5, 6, 7])('case', z => expect(z).toBeGreaterThan(y));
+                }));
+            });
+        ";
+        assert_eq!(test_counts("nested.test.ts", source), (15, 15));
+        let empty = source.replace("[1, 2]", "[]");
+        assert_eq!(test_counts("nested.test.ts", &empty), (1, 1));
+    }
+
+    #[test]
+    fn dynamic_rows_inside_a_literal_suite_keep_the_diff_wide_fallback() {
+        let source = "describe.each([1, 2])('suite', () => { it.each(rows)('case', check); });";
+        let literal = "it.each([1, 2])('case', () => expect(true).toBe(true));";
+        let counts = super::diff_file_test_counts(&[
+            ("suite.test.ts", source, source),
+            ("other.test.ts", literal, literal),
+        ]);
+        assert_eq!(counts[1].head_cases, 1);
+        assert_eq!(counts[1].head_asserts, 1);
     }
 
     #[test]
