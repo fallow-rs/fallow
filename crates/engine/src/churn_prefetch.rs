@@ -32,8 +32,8 @@ pub(super) fn has_promisor_pack(pack_dir: &Path) -> bool {
     })
 }
 
-/// Fetch the missing blobs that the churn walk over `revisions` reads, in
-/// one request to the promisor remote. A failure leaves the walk as it was:
+/// Fetch the missing blobs listed in `raw` (`git log --raw` output) in one
+/// request to the promisor remote. A failure leaves the walk as it was:
 /// git then fetches the blobs of each commit when it needs them.
 pub(super) fn prefetch_window_blobs(root: &Path, raw: &[u8]) {
     let ids = diff_blob_ids(raw);
@@ -246,7 +246,15 @@ pub(super) fn run_with_input(command: &mut Command, input: &[u8]) -> Option<std:
             stdin.write_all(input)
         });
         let output = child.wait_with_output().ok()?;
-        writer.join().ok()?.ok()?;
+        let written = writer.join().ok()?;
+        // When Git exits with an error before reading all stdin, keep its
+        // status and stderr instead of discarding them on a broken pipe.
+        if let Err(e) = written
+            && output.status.success()
+        {
+            tracing::warn!("churn: failed to write git stdin: {e}");
+            return None;
+        }
         Some(output)
     })
 }
@@ -351,5 +359,18 @@ mod tests {
              :100644 100644 short {new} M\tsrc/c.ts\n"
         );
         assert_eq!(diff_blob_ids(raw.as_bytes()), vec![old, new]);
+    }
+
+    #[test]
+    fn run_with_input_keeps_failed_git_output_on_broken_pipe() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let mut command = crate::git_env::git_command(dir.path());
+        command.arg("--no-such-option");
+        let input = vec![b'a'; 256 * 1024];
+
+        let output = super::run_with_input(&mut command, &input)
+            .expect("failed git output must be preserved after broken pipe");
+        assert!(!output.status.success());
+        assert!(!output.stderr.is_empty());
     }
 }

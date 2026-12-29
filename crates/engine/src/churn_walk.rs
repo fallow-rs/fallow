@@ -303,29 +303,35 @@ fn churn_log_command(
     log_output: LogOutput,
 ) -> Command {
     let mut command = crate::git_env::git_command(root);
-    command.current_dir(root);
-    if matches!(log_output, LogOutput::Commits) {
-        command.args(["rev-list", revisions, "--no-merges"]);
-    } else {
-        command.args(["log", revisions]);
-        diff_options(&mut command, log_output);
-    }
+    command.current_dir(root).args(["log", revisions]);
+    diff_options(&mut command, log_output);
     if let Some(cutoff) = cutoff_secs {
         command.arg(format!("{cutoff_flag}=@{cutoff}"));
     }
+    // When the project root is a subdirectory, the `.` pathspec skips commits
+    // and files outside it. It is a no-op at the toplevel.
     command.args(["--", "."]);
     command
 }
 
 fn diff_options(command: &mut Command, output: LogOutput) {
+    command.args(["--no-show-signature", "--no-merges"]);
     match output {
         LogOutput::Numstat => {
             command.args(["--numstat", "-z", "--format=format:%at|%ct|%H|%aE%x00"])
         }
         LogOutput::RawBlobIds => command.args(["--raw", "--no-abbrev", "--format="]),
-        LogOutput::Commits => return,
+        // `git rev-list` rejects an unknown flag without its name, so the
+        // cutoff fallback for Git older than 2.37 needs `git log` here.
+        LogOutput::Commits => {
+            command.arg("--format=%H");
+            return;
+        }
     };
-    command.args(["--no-merges", "--no-renames", "--use-mailmap", "--relative"]);
+    // Diff paths are relative to the git toplevel. When the project root is a
+    // subdirectory, `--relative` rewrites them relative to the root. It is a
+    // no-op at the toplevel.
+    command.args(["--no-renames", "--use-mailmap", "--relative"]);
 }
 
 fn source_diffs(root: &Path, ids: &[u8], output: LogOutput, extra: &[String]) -> Option<Output> {
@@ -699,6 +705,89 @@ mod tests {
             "fatal: unrecognized argument: --since-as-filter=@1"
         ));
         assert!(!is_unknown_cutoff_filter("fatal: bad revision 'abc'"));
+    }
+
+    #[test]
+    fn commit_selection_reports_unknown_cutoff_flag_in_stderr() {
+        let dir = tempfile::tempdir().expect("repo");
+        let root = dir.path();
+        init_repo(root);
+        commit(root, "a.ts");
+
+        let output = super::spawn_churn_log(
+            root,
+            Some(1),
+            "HEAD",
+            "--no-such-cutoff",
+            super::LogOutput::Commits,
+        )
+        .expect("spawn git");
+        assert!(!output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("--no-such-cutoff"),
+            "stderr must name the unknown cutoff flag so the --after fallback fires: {stderr}"
+        );
+    }
+
+    #[test]
+    fn commit_selection_ignores_log_show_signature() {
+        let dir = tempfile::tempdir().expect("repo");
+        let root = dir.path();
+        init_repo(root);
+        commit(root, "a.ts");
+
+        let meta = crate::git_env::git_command(root)
+            .args(["log", "-1", "--format=%T %ct", "HEAD"])
+            .output()
+            .expect("read commit metadata");
+        assert!(meta.status.success());
+        let meta = String::from_utf8_lossy(&meta.stdout);
+        let (tree, timestamp) = meta
+            .trim()
+            .split_once(' ')
+            .expect("tree and commit timestamp");
+
+        // Git rejects an unknown signature armor without starting gpg, so this
+        // test fails without `--no-show-signature` even when gpg is absent.
+        let commit_object = format!(
+            "tree {tree}\n\
+             author Churn Test <churn@example.test> {timestamp} +0000\n\
+             committer Churn Test <churn@example.test> {timestamp} +0000\n\
+             gpgsig -----BEGIN FAKE SIGNATURE-----\n \
+              fake\n \
+              -----END FAKE SIGNATURE-----\n\n\
+             signed\n"
+        );
+        let mut hash_object = crate::git_env::git_command(root);
+        hash_object.args(["hash-object", "-t", "commit", "-w", "--stdin"]);
+        let hashed = super::prefetch::run_with_input(&mut hash_object, commit_object.as_bytes())
+            .expect("hash commit");
+        assert!(hashed.status.success());
+        let signed = String::from_utf8_lossy(&hashed.stdout).trim().to_owned();
+
+        git(root, &["update-ref", "HEAD", &signed]);
+        git(root, &["config", "log.showSignature", "true"]);
+
+        let output = super::spawn_churn_log(
+            root,
+            None,
+            "HEAD",
+            super::CUTOFF_FILTER_FLAG,
+            super::LogOutput::Commits,
+        )
+        .expect("spawn git");
+        assert!(
+            output.status.success(),
+            "commit selection failed with log.showSignature=true: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), signed);
+
+        let since = parse_since("1y").expect("window");
+        let (health, _) = super::analyze_health_churn(root, &since, root, true, std::iter::empty())
+            .expect("health with log.showSignature=true");
+        assert_eq!(health.files[&root.join("a.ts")].commits, 1);
     }
 
     #[test]
