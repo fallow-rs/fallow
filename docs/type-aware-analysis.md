@@ -604,8 +604,10 @@ reads each function of a project. It answers two questions and returns
 evidence only. Fallow computes each verdict.
 
 - For a parameter with a default where each call passes an argument: can an
-  argument that is not a literal be `undefined`? When no argument can, the
-  default never applies (reason `unused-default`).
+  argument that is not a literal or object literal be `undefined`? When no
+  argument can, the default never applies (reason `unused-default`). Syntactic
+  mode already reports `unused-default` without `evidence` when each call
+  passes a defined literal or object literal.
 - For a method of an exported class whose module passes the gate: which calls
   does `getSignatureUsage` resolve, and can each argument be `undefined`? The
   verdicts are `never-passed` and `unused-default`. The finding names the

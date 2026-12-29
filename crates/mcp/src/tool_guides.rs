@@ -170,7 +170,7 @@ const ANALYZE_SECTIONS: &[ToolGuideSection] = &[
     ToolGuideSection {
         topic: "constant_parameters",
         summary: "Parameters that each visible call passes in one way.",
-        detail: r#"Set only_rules to ["constant-parameter"] to enable this default-off rule. Each candidate carries the function, the parameter, the reason (identical-argument or never-passed), the value, the call count, the condition reads and up to 20 inspected calls. The rule abstains when any caller can be invisible. Review the calls and the intent manually; a test caller counts unless production mode is on. Its actions are not auto-fixable."#,
+        detail: r#"Set only_rules to ["constant-parameter"] to enable this default-off rule. Each candidate carries the function, the parameter, the reason (identical-argument, never-passed, or unused-default), the value, the call count, the condition reads and up to 20 inspected calls. The rule abstains when any caller can be invisible. Review the calls and the intent manually; a test caller counts unless production mode is on. Its actions are not auto-fixable."#,
     },
     ToolGuideSection {
         topic: "namespace_escapes",

@@ -179,3 +179,55 @@ fn an_overloaded_method_does_not_break_the_request() {
         "{output:#}"
     );
 }
+
+#[test]
+fn distinct_defined_literals_report_unused_default_in_syntactic_and_type_aware_modes() {
+    let dir = tempfile::tempdir().expect("temporary project");
+    let root = dir.path();
+    std::fs::create_dir(root.join("src")).expect("source directory");
+    for (path, source) in [
+        (
+            "package.json",
+            r#"{"name":"literal-default","private":true,"main":"src/main.ts"}"#,
+        ),
+        (
+            "tsconfig.json",
+            r#"{"compilerOptions":{"strict":true,"module":"esnext","moduleResolution":"bundler","target":"es2022"},"include":["src"]}"#,
+        ),
+        (
+            "src/labels.ts",
+            "function label(utc = false) {\n  return utc ? 'utc' : 'local';\n}\nexport function labels() {\n  return [label(false), label(true)];\n}\n",
+        ),
+        (
+            "src/main.ts",
+            "import { labels } from './labels';\nconsole.log(labels());\n",
+        ),
+    ] {
+        std::fs::write(root.join(path), source).expect("fixture source");
+    }
+    let root_str = root.to_string_lossy();
+    let args = [
+        "dead-code",
+        "--root",
+        root_str.as_ref(),
+        "--only-rules=constant-parameter",
+        "--format",
+        "json",
+        "--quiet",
+        "--no-cache",
+    ];
+    let expected = vec![(
+        "label".to_string(),
+        "utc".to_string(),
+        "unused-default".to_string(),
+        None,
+    )];
+
+    let syntactic = parse_analysis(&run_fallow_raw(&args));
+    assert_eq!(findings(&syntactic), expected, "{syntactic:#}");
+
+    let mut type_aware = args.to_vec();
+    type_aware.push("--type-aware");
+    let typed = parse_analysis(&run_fallow_raw_with_type_aware_sidecar(&type_aware));
+    assert_eq!(findings(&typed), expected, "{typed:#}");
+}
