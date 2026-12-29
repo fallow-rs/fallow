@@ -128,14 +128,14 @@ pub struct AuditKeySnapshot {
     /// [`AuditKeySnapshot::absorb_inherited`]). A head finding is introduced
     /// only when it is introduced against `health` and against each of these.
     pub inherited_health: Vec<ComplexityBaseline>,
-    /// Keys of the unused files and unused exports that the base reports under
+    /// Keys of the unused files and declarations that the base reports under
     /// the config of the base commit. The other key sets come from a base pass
     /// with the head config, so a rule that the change turns on does not make
     /// old findings look new. That pass cannot see a file that a config change
     /// made unreachable, for example a removed entry point. The set also holds
     /// the unused code of the base that the base config ignores, because that
     /// config cannot prove that such code was in use. `None` when the change
-    /// did not touch the config, or when the base config turns either rule off.
+    /// did not touch the config or the base config pass failed.
     pub own_config_unused_code: Option<FxHashSet<String>>,
     /// The match and eager closure of each `--critical-entry` selector on
     /// this side. `None` when the run selected no entry or kept no module
@@ -291,7 +291,7 @@ impl AuditKeySnapshot {
                 .is_some_and(|syntactic| syntactic.contains(key))
     }
 
-    /// Remove the key of each head unused file and unused export that this
+    /// Remove the key of each unused file and declaration that this
     /// side does not report under the config of the base commit.
     ///
     /// The change touched the config, and the old config used that code (for
@@ -300,9 +300,7 @@ impl AuditKeySnapshot {
         let Some(own) = self.own_config_unused_code.as_ref() else {
             return;
         };
-        let head_keys = collection_keys(&head.results.unused_files, head.root)
-            .into_iter()
-            .chain(collection_keys(&head.results.unused_exports, head.root));
+        let head_keys = super::own_config::unused_code_keys(head.results, head.root);
         for key in head_keys.filter(|key| !own.contains(key)) {
             self.dead_code.remove(&key);
             if let Some(syntactic) = self.syntactic_dead_code.as_mut() {

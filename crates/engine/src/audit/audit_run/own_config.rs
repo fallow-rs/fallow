@@ -20,12 +20,30 @@ pub fn config_path_under_root(config_path: &Path, root: &Path) -> Option<PathBuf
     config_path.strip_prefix(&root).ok().map(Path::to_path_buf)
 }
 
+pub(super) fn unused_code_keys(
+    results: &AnalysisResults,
+    root: &Path,
+) -> impl Iterator<Item = String> {
+    collection_keys(&results.unused_files, root)
+        .into_iter()
+        .chain(collection_keys(&results.unused_exports, root))
+        .chain(collection_keys(&results.unused_types, root))
+        .chain(collection_keys(&results.unused_enum_members, root))
+        .chain(collection_keys(&results.unused_class_members, root))
+        .chain(collection_keys(
+            &results.unused_protected_class_members,
+            root,
+        ))
+        .chain(collection_keys(&results.unused_namespace_members, root))
+        .chain(collection_keys(&results.unused_store_members, root))
+}
+
 /// The keys for [`super::AuditKeySnapshot::own_config_unused_code`].
 ///
 /// `own` holds the results of the base pass under the config of the base
 /// commit, and `own_config` is that config. `candidates` holds the results of
 /// the base pass under the head config. The set has the unused files and
-/// unused exports that `own` reports. It also has each candidate that
+/// unused declarations that `own` reports. It also has each candidate that
 /// `own_config` keeps out of its report (an `ignorePatterns`,
 /// `ignoreFindings` or `ignoreExports` entry, or an override that turns the
 /// rule off), and each candidate export in a file that `own` reports as an
@@ -43,10 +61,7 @@ pub fn own_config_unused_code_keys(
     {
         let _ = fallow_config::refresh_ignore_workspaces_snapshot(own_config);
     }
-    let mut keys: FxHashSet<String> = collection_keys(&own.unused_files, root)
-        .into_iter()
-        .chain(collection_keys(&own.unused_exports, root))
-        .collect();
+    let mut keys: FxHashSet<String> = unused_code_keys(own, root).collect();
     let files = collection_keys(&candidates.unused_files, root);
     for (finding, key) in candidates.unused_files.iter().zip(files) {
         if hides_unused_file(own_config, relative(&finding.file.path, root)) {
@@ -67,7 +82,90 @@ pub fn own_config_unused_code_keys(
             keys.insert(key);
         }
     }
+    for (finding, key) in candidates
+        .unused_types
+        .iter()
+        .zip(collection_keys(&candidates.unused_types, root))
+    {
+        let path = relative(&finding.export.path, root);
+        if unused_files.contains(path)
+            || hides_path(own_config, path)
+            || own_config.resolve_rules_for_path(path).unused_types == Severity::Off
+            || ignores_export(own_config, path, &finding.export.export_name)
+        {
+            keys.insert(key);
+        }
+    }
+    let unused_parents: FxHashSet<_> = own
+        .unused_exports
+        .iter()
+        .map(|finding| {
+            (
+                relative(&finding.export.path, root),
+                finding.export.export_name.as_str(),
+            )
+        })
+        .collect();
+    let exempt = class_exemptions(own_config);
+    macro_rules! keep_hidden_members {
+        ($field:ident, $class:expr) => {
+            for (finding, key) in candidates
+                .$field
+                .iter()
+                .zip(collection_keys(&candidates.$field, root))
+            {
+                let member = &finding.member;
+                let path = relative(&member.path, root);
+                if unused_files.contains(path)
+                    || hides_path(own_config, path)
+                    || own_config.resolve_rules_for_path(path).$field == Severity::Off
+                    || ignores_export(own_config, path, &member.parent_name)
+                    || unused_parents.contains(&(path, member.parent_name.as_str()))
+                    || ($class && exempt(&member.member_name))
+                {
+                    keys.insert(key);
+                }
+            }
+        };
+    }
+    keep_hidden_members!(unused_enum_members, false);
+    keep_hidden_members!(unused_class_members, true);
+    keep_hidden_members!(unused_protected_class_members, true);
+    keep_hidden_members!(unused_namespace_members, false);
+    keep_hidden_members!(unused_store_members, false);
     keys
+}
+
+// A finding carries no class heritage. Conservatively keep a name that
+// may have been exempt under a scoped rule of the base config.
+fn class_exemptions(config: &ResolvedConfig) -> impl Fn(&str) -> bool {
+    use fallow_config::UsedClassMemberRule;
+    let patterns = config
+        .used_class_members
+        .iter()
+        .flat_map(|rule| match rule {
+            UsedClassMemberRule::Name(pattern) => std::slice::from_ref(pattern),
+            UsedClassMemberRule::Scoped(rule) => rule.members.as_slice(),
+        })
+        .map(|name| {
+            let matcher = if name.contains(['*', '?']) {
+                fallow_config::glob_validation::compile_user_specifier_glob(
+                    name,
+                    "usedClassMembers",
+                )
+                .ok()
+                .and_then(|glob| fallow_config::try_compile_matcher(&glob).ok())
+            } else {
+                None
+            };
+            (name, matcher)
+        })
+        .collect::<Vec<_>>();
+    move |name| {
+        patterns.iter().any(|(literal, matcher)| {
+            *literal == name || matcher.as_ref().is_some_and(|glob| glob.is_match(name))
+        })
+    }
 }
 
 fn relative<'a>(path: &'a Path, root: &Path) -> &'a Path {
@@ -94,6 +192,10 @@ fn hides_unused_export(config: &ResolvedConfig, relative: &Path, name: &str) -> 
     {
         return true;
     }
+    ignores_export(config, relative, name)
+}
+
+fn ignores_export(config: &ResolvedConfig, relative: &Path, name: &str) -> bool {
     let file = relative.to_string_lossy();
     config.compiled_ignore_exports.iter().any(|rule| {
         rule.matcher.is_match(file.as_ref())

@@ -406,3 +406,52 @@ fn an_explicit_config_change_reports_the_file_it_made_unreachable() {
     assert_eq!(result.files, owned(&[("scripts/extra.ts", true)]));
     assert_eq!(result.verdict, "warn");
 }
+
+#[test]
+fn config_only_changes_compare_types_and_members_under_the_old_rules() {
+    let tmp = fixture(ENTRY_INDEX);
+    let dir = tmp.path();
+    fs::write(
+        dir.join("src/lib.ts"),
+        "export const used = 1; export type Extra = string; export enum Color { Red, Blue }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src/index.ts"),
+        "import { used, Color } from './lib'; console.log(used, Color.Red);\n",
+    )
+    .unwrap();
+    let mut config = serde_json::json!({
+        "entry": ["src/index.ts", "src/lib.ts"],
+        "rules": {"unused-export": "off", "unused-type": "error", "unused-enum-member": "error"}
+    });
+    let config_file = dir.join(".fallowrc.json");
+    fs::write(&config_file, config.to_string()).unwrap();
+    commit_all(dir, "expose the library");
+    git(dir, &["branch", "-f", "main", "refs/heads/head"]);
+    config["entry"] = serde_json::json!(["src/index.ts"]);
+    fs::write(&config_file, config.to_string()).unwrap();
+    commit_all(dir, "remove the library entry");
+    for _ in 0..2 {
+        let output = run_fallow_raw_in_dir(
+            dir,
+            &["audit", "--base", "main", "--format", "json", "--quiet"],
+        );
+        let json = parse_analysis(&output);
+        assert_eq!(output.code, 1, "{json}");
+        for key in ["unused_types", "unused_enum_members"] {
+            assert_eq!(json["dead_code"][key][0]["introduced"], true, "{json}");
+        }
+    }
+
+    config["ignoreExports"] = serde_json::json!([{"file":"src/lib.ts","exports":["Extra"]}]);
+    config["rules"]["unused-enum-member"] = "off".into();
+    fs::write(&config_file, config.to_string()).unwrap();
+    commit_all(dir, "hide old findings");
+    git(dir, &["branch", "-f", "main", "refs/heads/head"]);
+    config.as_object_mut().unwrap().remove("ignoreExports");
+    config["rules"]["unused-enum-member"] = "error".into();
+    fs::write(&config_file, config.to_string()).unwrap();
+    commit_all(dir, "show old findings");
+    assert_eq!(audit(dir, &["--no-cache"]).verdict, "pass");
+}

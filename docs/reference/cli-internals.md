@@ -554,7 +554,9 @@ incomparable scopes. A valid empty diff passes.
     `duplication`. Audit also records the sorted file paths so that it can match
     moves between changed files.
 - Audit unused code outside the changed files: under `--gate new-only`, the
-  head and base dead-code passes keep every unused file and unused export.
+  head and base dead-code passes keep unused files, exports, types and members
+  for comparison. Types and members outside the diff require a comparison
+  under the base config before they can appear in the report.
   They pass `ChangeScopeOwner::CallerKeepingUnusedCode`
   (`crates/engine/src/change_scope.rs`), so the change scope keeps these
   findings and the run still counts as change-scoped for a baseline. The CLI
@@ -569,18 +571,20 @@ incomparable scopes. A valid empty diff passes.
   one more syntactic dead-code pass with the config of the base commit and
   stores its unused-code keys in `AuditKeySnapshot::own_config_unused_code`.
   `own_config_unused_code_keys` (`crates/engine/src/audit/audit_run/own_config.rs`)
-  also adds each unused file or unused export of the base pass with the head
+  also adds each unused file or declaration of the base pass with the head
   config that the base config ignores (`ignorePatterns`, `ignoreFindings`,
   `ignoreExports`, or an override that turns the rule off), and each unused
-  export in a file that the base config reports as an unused file. The base
+  declaration in a file the base already reports as unused. Members of an
+  unused export also stay inherited. For scoped `usedClassMembers` rules,
+  the finding lacks class ancestry, so a matching name stays inherited. The base
   config cannot prove that such code was in use. `config_path_under_root`
   canonicalizes the config path and the root, so a relative `-c` path or a
   path through a symlink still starts the pass.
   `forget_unused_code_used_under_own_config` then removes each head key that
   this set lacks from the base keys. The set is `None` when the base config
-  does not load or turns `unused-files` or `unused-exports` off, so a rule
-  that the change turns on does not gate old findings. The programmatic
-  backend gives the same verdict: its audit sections use the same change
+  does not load or the pass fails. A disabled rule protects its own findings
+  without blocking the comparison for other rules. The programmatic
+  backend uses the same change
   scope owner, and its base pass runs the same second pass with the base
   config (`crates/engine/src/programmatic/runtime/audit_own_config.rs`).
 - Audit test-file complexity: under every gate, unless the test-file gate is

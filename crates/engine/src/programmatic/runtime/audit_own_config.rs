@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_config::{PlannedAnalysis, ResolvedConfig, Severity};
+use fallow_config::{PlannedAnalysis, ResolvedConfig};
 use fallow_types::results::AnalysisResults;
 use rustc_hash::FxHashSet;
 
@@ -26,15 +26,14 @@ pub(super) struct BaseOwnConfigInput<'a> {
     pub(super) base_results: &'a AnalysisResults,
 }
 
-/// The keys of the unused files and unused exports of the base under the
+/// The keys of the unused files and declarations of the base under the
 /// config of the base commit (see
 /// [`crate::audit::audit_run::AuditKeySnapshot::own_config_unused_code`]).
 ///
 /// This second dead-code pass runs only when the change touched the config
 /// file of the head run, as in `fallow audit`. It returns `None` when the
 /// change did not touch it, when the base config does not load or the pass
-/// fails, and when the base config turns the `unused-files` or
-/// `unused-export` rule off. Then the base pass with the head config is the
+/// fails. Then the base pass with the head config is the
 /// only evidence. A finding of that pass in code that the base config ignores
 /// also counts as unused under the base config (see
 /// [`crate::audit::audit_run::own_config_unused_code_keys`]).
@@ -111,7 +110,7 @@ fn base_copy_run(input: &BaseOwnConfigInput<'_>) -> Option<crate::resolved_run::
     .ok()
 }
 
-/// The base config, when it loads and keeps both unused-code rules on.
+/// The base config, when it loads.
 fn base_config_reporting_unused_code(
     input: &BaseOwnConfigInput<'_>,
     base_config_path: Option<&Path>,
@@ -125,7 +124,5 @@ fn base_config_reporting_unused_code(
     let config = run::runnable(&run, PlannedAnalysis::DeadCode)
         .ok()?
         .config();
-    let rules = &config.rules;
-    (rules.unused_files != Severity::Off && rules.unused_exports != Severity::Off)
-        .then(|| config.clone())
+    Some(config.clone())
 }

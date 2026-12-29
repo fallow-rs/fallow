@@ -96,23 +96,30 @@ pub fn scope_unchanged_unused_code(
     base: Option<&AuditKeySnapshot>,
 ) {
     let changed = ChangedPaths::new(changed_files);
-    let keep = |path: &Path, key: &String| {
-        changed.contains(root, path) || base.is_some_and(|base| !base.reports_dead_code(key))
-    };
-    let file_keys = crate::audit::audit_keys::collection_keys(&results.unused_files, root);
-    let mut file_keys = file_keys.iter();
-    results.unused_files.retain(|finding| {
-        file_keys
-            .next()
-            .is_some_and(|key| keep(&finding.file.path, key))
-    });
-    let export_keys = crate::audit::audit_keys::collection_keys(&results.unused_exports, root);
-    let mut export_keys = export_keys.iter();
-    results.unused_exports.retain(|finding| {
-        export_keys
-            .next()
-            .is_some_and(|key| keep(&finding.export.path, key))
-    });
+    macro_rules! retain_unused {
+        ($field:ident,$item:ident,$comparison:expr) => {{
+            let comparison: Option<&AuditKeySnapshot> = $comparison;
+            let keys = crate::audit::audit_keys::collection_keys(&results.$field, root);
+            let mut keys = keys.iter();
+            results.$field.retain(|finding| {
+                let key = keys.next();
+                changed.contains(root, &finding.$item.path)
+                    || comparison.is_some_and(|snapshot| {
+                        key.is_some_and(|key| !snapshot.reports_dead_code(key))
+                    })
+            });
+        }};
+    }
+    retain_unused!(unused_files, file, base);
+    retain_unused!(unused_exports, export, base);
+    // Types and members outside the diff need evidence from the old config.
+    let config_base = base.filter(|snapshot| snapshot.own_config_unused_code.is_some());
+    retain_unused!(unused_types, export, config_base);
+    retain_unused!(unused_enum_members, member, config_base);
+    retain_unused!(unused_class_members, member, config_base);
+    retain_unused!(unused_protected_class_members, member, config_base);
+    retain_unused!(unused_namespace_members, member, config_base);
+    retain_unused!(unused_store_members, member, config_base);
 }
 
 /// Detect base..head renames for rename-aware attribution.
