@@ -192,7 +192,8 @@ struct CssTokenSets {
     theme_var_reads: rustc_hash::FxHashSet<String>,
     /// Located `@theme`-interior `var()` reads: `(name, path, line)` per read.
     theme_var_reads_located: Vec<(String, String, u32)>,
-    /// Located regular-CSS `var()` reads: `(name, path, line)` per read.
+    /// Located regular-CSS `var()` and `@container style(...)` reads:
+    /// `(name, path, line)` per read.
     css_var_reads_located: Vec<(String, String, u32)>,
     /// Located class-shaped tokens inside `@apply` bodies: `(token, path, line)`.
     apply_uses_located: Vec<(String, String, u32)>,
@@ -309,6 +310,7 @@ impl CssTokenSets {
         }
         self.referenced_custom_props
             .extend(analytics.referenced_custom_properties.iter().cloned());
+        self.record_container_style_reads(analytics, rel);
         for name in &analytics.registered_custom_properties {
             self.registered_custom_props.insert(name.clone());
             self.property_registrars
@@ -1096,19 +1098,9 @@ fn parse_css_file(
         .is_none_or(|changed| css_output_path_in_changed_scope(&rel, ctx.config, changed));
     let mut items = Vec::new();
     for item in css_report_scan_items(&source, &file.path, kind) {
-        let Some(mut analytics) = fallow_extract::css_metrics::compute_css_analytics(&item.source)
-        else {
+        let Some((analytics, stylesheet_tokens)) = parse_css_scan_item_analytics(&item) else {
             continue;
         };
-        let mut stylesheet_tokens = vec![fallow_extract::css::scan_stylesheet_tokens(&item.source)];
-        for layer in item.layers {
-            if let Some(layer_analytics) =
-                fallow_extract::css_metrics::compute_css_analytics(&layer)
-            {
-                merge_css_analytics(&mut analytics, layer_analytics);
-            }
-            stylesheet_tokens.push(fallow_extract::css::scan_stylesheet_tokens(&layer));
-        }
         let panda_layers =
             panda_layer_markers(&ctx.config.root, &file.path, &item.source, &analytics);
         items.push(ParsedCssItem {

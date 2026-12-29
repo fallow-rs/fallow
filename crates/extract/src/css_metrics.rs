@@ -29,7 +29,7 @@ use lightningcss::selector::{Component, Selector};
 use lightningcss::stylesheet::{ParserOptions, StyleSheet};
 use lightningcss::traits::{Parse, ToCss};
 use lightningcss::values::color::CssColor;
-use lightningcss::visitor::{VisitTypes, Visitor};
+use lightningcss::visitor::{Visit, VisitTypes, Visitor};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use fallow_types::extract::{
@@ -125,6 +125,23 @@ fn normalize_var_calls<'i>(
     }
 }
 
+/// Extract custom properties referenced by one `@container` prelude (both the
+/// queried style property names and any `var()` references in its values),
+/// attributing container style query reads to `line`.
+#[must_use]
+pub fn container_style_query_reads(prelude: &str, line: u32) -> (Vec<String>, Vec<(String, u32)>) {
+    let synthetic = format!("{prelude}{{}}");
+    let Some(analytics) = compute_css_analytics(&synthetic) else {
+        return (Vec::new(), Vec::new());
+    };
+    let located = analytics
+        .container_style_property_reads
+        .into_iter()
+        .map(|(name, _)| (name, line))
+        .collect();
+    (analytics.referenced_custom_properties, located)
+}
+
 fn css_analytics_unbounded(source: &str) -> Option<CssAnalytics> {
     let options = ParserOptions {
         error_recovery: true,
@@ -146,7 +163,14 @@ fn css_analytics_unbounded(source: &str) -> Option<CssAnalytics> {
 
     let mut analytics = acc.analytics;
     analytics.colors = sorted_vec(collector.colors);
+    collector
+        .referenced_custom_properties
+        .extend(acc.referenced_custom_properties);
     analytics.referenced_custom_properties = sorted_vec(collector.referenced_custom_properties);
+    let mut container_style_property_reads: Vec<(String, u32)> =
+        acc.container_style_property_reads.into_iter().collect();
+    container_style_property_reads.sort_unstable();
+    analytics.container_style_property_reads = container_style_property_reads;
     analytics.font_sizes = sorted_vec(acc.font_sizes);
     analytics.z_indexes = sorted_vec(acc.z_indexes);
     analytics.box_shadows = sorted_vec(acc.box_shadows);
@@ -178,6 +202,8 @@ struct Accumulator {
     border_radii: FxHashSet<String>,
     line_heights: FxHashSet<String>,
     defined_custom_properties: FxHashSet<String>,
+    referenced_custom_properties: FxHashSet<String>,
+    container_style_property_reads: FxHashSet<(String, u32)>,
     defined_keyframes: FxHashSet<String>,
     referenced_keyframes: FxHashSet<String>,
     keyframe_reference_lines: FxHashMap<String, u32>,
@@ -235,7 +261,34 @@ impl Visitor<'_> for ValueCollector {
     fn visit_variable(&mut self, var: &mut Variable<'_>) -> Result<(), Self::Error> {
         self.referenced_custom_properties
             .insert(var.name.ident.0.to_string());
+        if let Some(fallback) = &mut var.fallback {
+            let mut nested = FallbackVariableCollector {
+                referenced_custom_properties: &mut self.referenced_custom_properties,
+            };
+            let _ = fallback.visit(&mut nested);
+        }
         Ok(())
+    }
+}
+
+/// Visits only `var()` references inside a `Variable::fallback` token list so
+/// fallback chains (`var(--a, var(--b))`) are credited without counting
+/// fallback color literals (`var(--a, #fff)`) toward `unique_colors`.
+struct FallbackVariableCollector<'a> {
+    referenced_custom_properties: &'a mut FxHashSet<String>,
+}
+
+impl Visitor<'_> for FallbackVariableCollector<'_> {
+    type Error = std::convert::Infallible;
+
+    fn visit_types(&self) -> VisitTypes {
+        VisitTypes::VARIABLES
+    }
+
+    fn visit_variable(&mut self, var: &mut Variable<'_>) -> Result<(), Self::Error> {
+        self.referenced_custom_properties
+            .insert(var.name.ident.0.to_string());
+        var.visit_children(self)
     }
 }
 
@@ -346,7 +399,17 @@ fn walk_rules(rules: &[CssRule<'_>], depth: u8, acc: &mut Accumulator) {
             }
             CssRule::Media(rule) => walk_rules(&rule.rules.0, depth, acc),
             CssRule::Supports(rule) => walk_rules(&rule.rules.0, depth, acc),
-            CssRule::Container(rule) => walk_rules(&rule.rules.0, depth, acc),
+            CssRule::Container(rule) => {
+                if let Some(condition) = &rule.condition {
+                    crate::css_container_style::collect_container_condition_custom_properties(
+                        condition,
+                        rule.loc.line.saturating_add(1),
+                        &mut acc.referenced_custom_properties,
+                        &mut acc.container_style_property_reads,
+                    );
+                }
+                walk_rules(&rule.rules.0, depth, acc);
+            }
             CssRule::LayerBlock(rule) => {
                 // A named `@layer a { }` declares and populates `a` (qualified
                 // by any enclosing named layer blocks). Ancestor layers are
