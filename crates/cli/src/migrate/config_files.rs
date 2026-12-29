@@ -104,28 +104,22 @@ impl ConfigTool {
     }
 
     /// Keep the first readable file. Report each failed attempt before it.
-    pub(super) fn migrate_first_file(
+    pub(super) fn read_first_file(
         &self,
         root: &Path,
-        config: &mut JsonMap,
         warnings: &mut Vec<MigrationWarning>,
-        sources: &mut Vec<String>,
-    ) -> bool {
+    ) -> Option<(&'static str, Value)> {
         for &name in self.files {
             let path = root.join(name);
             if !detected_file_readable(root, &path, self.source, warnings) {
                 continue;
             }
             match self.read(Some(root), &path) {
-                Ok(value) => {
-                    (self.migrate)(root, &value, config, warnings);
-                    sources.push(name.to_owned());
-                    return true;
-                }
+                Ok(value) => return Some((name, value)),
                 Err(message) => warnings.push(skipped_file(self.source, name, message)),
             }
         }
-        false
+        None
     }
 }
 
@@ -170,16 +164,23 @@ fn load_stylelint_config(root: Option<&Path>, path: &Path) -> Result<Value, Stri
 
 /// Read only the exported object. Imports and comments can also contain braces.
 fn exported_object_text(source: &str) -> Option<&str> {
-    let exported = after_statement(
+    let (declarations, exported) = split_statement(
         source,
         &[&["export", "default"], &["module", ".", "exports", "="]],
     )?;
     let (first, rest) = token(exported)?;
     let value = match first {
         "{" | "defineConfig" | "(" => exported,
-        name if matches!(token(rest), None | Some((";", _))) => {
-            let declarations = &source[..source.len() - exported.len()];
-            after_statement(declarations, &[&["const", name, "="]])?
+        name if ends_statement(rest) => {
+            split_statement(
+                declarations,
+                &[
+                    &["const", name, "="],
+                    &["let", name, "="],
+                    &["var", name, "="],
+                ],
+            )?
+            .1
         }
         _ => return None,
     };
@@ -205,25 +206,37 @@ fn exported_object_text(source: &str) -> Option<&str> {
     if wrapped {
         tail = after_tokens(tail, &[")"])?;
     }
-    matches!(token(tail), None | Some((";", _))).then_some(literal)
+    ends_statement(tail).then_some(literal)
 }
 
-/// Find a top-level declaration or export outside strings and comments.
-fn after_statement<'a>(mut text: &'a str, prefixes: &[&[&str]]) -> Option<&'a str> {
+/// Reject later assignments and expressions that change the literal.
+fn ends_statement(text: &str) -> bool {
+    let Some(tail) = skip_trivia(text) else {
+        return false;
+    };
+    tail.is_empty() || tail.strip_prefix(';').and_then(skip_trivia) == Some("")
+}
+
+/// Split the script before and after a top-level declaration or export.
+fn split_statement<'a>(source: &'a str, prefixes: &[&[&str]]) -> Option<(&'a str, &'a str)> {
+    let mut text = source;
     let mut depth = 0_usize;
+    let mut previous = "";
     while let Some((part, rest)) = token(text) {
         if depth == 0
+            && previous != "."
             && let Some(value) = prefixes
                 .iter()
                 .find_map(|prefix| after_tokens(text, prefix))
         {
-            return Some(value);
+            return Some((&source[..source.len() - text.len()], value));
         }
         match part {
             "{" | "(" | "[" => depth += 1,
             "}" | ")" | "]" => depth = depth.checked_sub(1)?,
             _ => {}
         }
+        previous = part;
         text = rest;
     }
     None
@@ -240,18 +253,24 @@ fn after_tokens<'a>(mut text: &'a str, prefix: &[&str]) -> Option<&'a str> {
     Some(text)
 }
 
-/// Split a script at the next word, string or punctuation mark.
-fn token(mut text: &str) -> Option<(&str, &str)> {
+fn skip_trivia(mut text: &str) -> Option<&str> {
     loop {
         text = text.trim_start();
         if let Some(comment) = text.strip_prefix("//") {
-            text = comment.split_once(['\n', '\r'])?.1;
+            text = comment
+                .split_once(['\n', '\r'])
+                .map_or("", |(_, tail)| tail);
         } else if let Some(comment) = text.strip_prefix("/*") {
             text = comment.split_once("*/")?.1;
         } else {
-            break;
+            return Some(text);
         }
     }
+}
+
+/// Split a script at the next word, string or punctuation mark.
+fn token(text: &str) -> Option<(&str, &str)> {
+    let text = skip_trivia(text)?;
     let mut chars = text.chars();
     let first = chars.next()?;
     let word = |ch: char| ch.is_alphanumeric() || matches!(ch, '_' | '$');
@@ -268,7 +287,7 @@ fn token(mut text: &str) -> Option<(&str, &str)> {
         ch if word(ch) => {
             return Some(text.split_at(text.find(|ch| !word(ch)).unwrap_or(text.len())));
         }
-        '/' | '\x60' => return None,
+        '/' | '`' => return None,
         _ => {}
     }
     Some(text.split_at(text.len() - chars.as_str().len()))

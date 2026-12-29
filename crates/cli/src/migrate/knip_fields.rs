@@ -564,12 +564,14 @@ fn migrate_ignore_names(
     config: &mut JsonMap,
     warnings: &mut Vec<MigrationWarning>,
 ) -> bool {
-    let kind = if target_key == "ignoreUnresolvedImports" {
-        NameKind::Specifier
+    let (kind, deps) = if target_key == "ignoreUnresolvedImports" {
+        (
+            NameKind::Specifier,
+            collect_string_entries(ignore_deps_val, field, warnings),
+        )
     } else {
-        NameKind::Package
+        (NameKind::Package, string_or_array(ignore_deps_val))
     };
-    let deps = string_or_array(ignore_deps_val);
     let mut migrated = Vec::new();
     for dep in deps {
         // Knip applies an entry with the production marker only in production
@@ -610,7 +612,15 @@ fn migrate_ignore_names(
                 )),
             });
         }
-        migrated.push(name);
+        // Fallow strips a leading `./` from patterns. Keep the dot literal
+        // so a relative import pattern cannot also match a bare name.
+        if kind == NameKind::Specifier
+            && let Some(suffix) = name.strip_prefix("./")
+        {
+            migrated.push(format!("[.]/{suffix}"));
+        } else {
+            migrated.push(name);
+        }
     }
     let any = !migrated.is_empty();
     append_unique(config, target_key, migrated);

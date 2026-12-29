@@ -822,9 +822,9 @@ mod tests {
         assert_eq!(
             config["ignoreUnresolvedImports"],
             serde_json::json!([
-                "./local-settings",
-                "./app/[[]id[]]",
-                "./icon.svg[?]raw",
+                "[.]/local-settings",
+                "[.]/app/[[]id[]]",
+                "[.]/icon.svg[?]raw",
                 "#/*",
                 "virtual:*"
             ])
@@ -843,7 +843,7 @@ mod tests {
         migrate_knip(&knip, &mut config, &mut warnings);
         assert_eq!(
             config["ignoreUnresolvedImports"],
-            serde_json::json!(["/icons/", "./loader!", "*@scope/*"])
+            serde_json::json!(["/icons/", "[.]/loader!", "*@scope/*"])
         );
         assert_eq!(warning_fields(&warnings), ["ignoreUnresolved"]);
         assert!(warnings[0].message.contains("^dir/.+"));

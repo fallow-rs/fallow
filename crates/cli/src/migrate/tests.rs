@@ -1323,6 +1323,11 @@ fn a_js_stylelint_config_is_read_from_its_export() {
         "export default defineConfig(CONFIG);",
         "const config = CONFIG;\nexport default config;",
         "const config=CONFIG; module.exports=config;",
+        "let config=CONFIG; module.exports=config;",
+        "var config=CONFIG; export default config;",
+        "const config = CONFIG\nexport default config",
+        "const config = CONFIG; /* default */ export default config; // end",
+        "a.module.exports = {}; module.exports = CONFIG;",
         "// export default {}\nexport default CONFIG; // }",
     ] {
         std::fs::write(
@@ -1349,6 +1354,9 @@ fn a_js_stylelint_config_requires_an_exported_object() {
         "export default [{ rules: {} }];",
         "const text = 'module.exports = { rules: {} };';",
         "export default makeConfig({ rules: {} });",
+        "const config = {}; config.rules = {}; export default config;",
+        "module.exports = {}; module.exports = { rules: {} };",
+        "export default { rules: {} } / 3",
         "const other = { rules: {} }; export default missing;",
     ] {
         std::fs::write(&path, script).unwrap();
@@ -1429,4 +1437,73 @@ fn an_unreadable_format_names_the_conversion() {
     let path = temp.path().join(".stylelintrc.js");
     std::fs::write(&path, "module.exports = { rules: {} };").unwrap();
     migrate_from_file(&path).unwrap();
+}
+
+#[test]
+fn the_manifest_counts_only_valid_tool_configs_as_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("package.json");
+    std::fs::write(&path, r#"{"knip":false,"jscpd":{"minTokens":75}}"#).unwrap();
+    for result in [
+        migrate_auto_detect(dir.path()),
+        migrate_from_file(&path).unwrap(),
+    ] {
+        assert_eq!(result.sources.len(), 1);
+        assert!(result.sources[0].ends_with("package.json (jscpd key)"));
+        assert_eq!(result.config["duplication"]["minTokens"], 75);
+        assert_eq!(result.warnings.len(), 1);
+        assert_eq!(result.warnings[0].source, "knip");
+        assert!(result.warnings[0].field.contains("package.json"));
+    }
+    std::fs::write(&path, r#"{"knip":false}"#).unwrap();
+    assert!(migrate_auto_detect(dir.path()).sources.is_empty());
+}
+
+#[test]
+fn an_explicit_file_can_identify_knip_by_its_import_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("custom.json");
+    std::fs::write(&path, r#"{"ignoreUnresolved":["virtual:x"]}"#).unwrap();
+    let result = migrate_from_file(&path).unwrap();
+    assert_eq!(result.config["ignoreUnresolvedImports"][0], "virtual:x");
+}
+
+#[test]
+fn knip_uses_the_manifest_for_keys_missing_from_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("knip.json");
+    std::fs::write(&path, r#"{"entry":["a.ts"],"rules":{"types":"warn"}}"#).unwrap();
+    std::fs::write(root.join("package.json"), r#"{"knip":{"entry":["z.ts"],"ignoreDependencies":["left-pad"],"rules":{"exports":"off"}}}"#).unwrap();
+    let result = migrate_auto_detect(root);
+    assert_eq!(result.sources, ["knip.json", "package.json (knip key)"]);
+    assert_eq!(result.config["entry"][0], "a.ts");
+    assert_eq!(result.config["ignoreDependencies"][0], "left-pad");
+    assert_eq!(result.config["rules"]["unused-type"], "warn");
+    assert!(result.config["rules"].get("unused-export").is_none());
+    let explicit = migrate_from_file(&path).unwrap();
+    assert!(explicit.config.get("ignoreDependencies").is_none());
+}
+
+#[test]
+fn a_relative_import_pattern_stays_relative_after_config_normalization() {
+    let mut config = empty_config();
+    let mut warnings = Vec::new();
+    migrate_knip(
+        &serde_json::json!({"ignoreUnresolved": [r"^\./.*", "./x"]}),
+        &mut config,
+        &mut warnings,
+    );
+    let patterns = config["ignoreUnresolvedImports"].as_array().unwrap();
+    assert_eq!(patterns.len(), 2);
+    for pattern in patterns {
+        let pattern =
+            fallow_config::glob_validation::normalize_path_pattern(pattern.as_str().unwrap());
+        let glob = globset::Glob::new(pattern).unwrap().compile_matcher();
+        assert!(glob.is_match("./x"));
+        for other in ["x", "../x", "@/alias"] {
+            assert!(!glob.is_match(other), "{pattern} matched {other}");
+        }
+    }
+    assert!(warnings.is_empty());
 }

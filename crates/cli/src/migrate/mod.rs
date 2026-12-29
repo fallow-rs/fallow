@@ -365,38 +365,86 @@ fn report_warnings(warnings: &[MigrationWarning]) {
     }
 }
 
-/// Keep the first readable config for each tool. A separate file takes precedence.
+/// Keep the first readable file for each tool and any applicable manifest keys.
 fn migrate_auto_detect(root: &Path) -> MigrationResult {
-    let mut config = serde_json::Map::new();
     let mut warnings = Vec::new();
-    let mut sources = Vec::new();
-
-    let mut missing = Vec::new();
-    for tool in TOOLS {
-        if !tool.migrate_first_file(root, &mut config, &mut warnings, &mut sources) {
-            missing.push(tool);
+    let path = root.join("package.json");
+    let mut package = serde_json::Map::new();
+    if detected_file_readable(root, &path, "package.json", &mut warnings) {
+        match read_package_json(Some(root), &path) {
+            Ok(keys) => package = keys,
+            Err(message) => warnings.push(skipped_file("package.json", "package.json", message)),
         }
     }
+    migrate_tools(root, None, package, warnings)
+}
 
-    let path = root.join("package.json");
-    if !missing.is_empty()
-        && detected_file_readable(root, &path, "package.json", &mut warnings)
-        && let Err(message) = migrate_package_json(
-            root,
-            None,
-            missing,
-            &mut config,
-            &mut warnings,
-            &mut sources,
-        )
-    {
-        warnings.push(skipped_file("package.json", "package.json", message));
+/// An explicit manifest limits the migration to the keys in that file.
+fn migrate_tools(
+    root: &Path,
+    manifest: Option<&Path>,
+    mut package: serde_json::Map<String, serde_json::Value>,
+    mut warnings: Vec<MigrationWarning>,
+) -> MigrationResult {
+    let mut config = serde_json::Map::new();
+    let mut sources = Vec::new();
+    let mut embedded = Vec::new();
+    let path = manifest.unwrap_or_else(|| Path::new("package.json"));
+    for tool in TOOLS {
+        let file = match manifest {
+            Some(_) => None,
+            None => tool.read_first_file(root, &mut warnings),
+        };
+        let mut key = if file.is_none() || tool.source == "knip" {
+            package.remove(tool.source)
+        } else {
+            None
+        };
+        if key.as_ref().is_some_and(|value| !value.is_object()) {
+            warnings.push(skipped_file(
+                tool.source,
+                &path.display().to_string(),
+                format!("Expected a config object in the `{}` key.", tool.source),
+            ));
+            key = None;
+        }
+        let value = if let Some((name, mut value)) = file {
+            sources.push(name.to_owned());
+            if let Some(serde_json::Value::Object(defaults)) = key
+                && merge_knip_defaults(&mut value, defaults)
+            {
+                embedded.push(format!("{} (knip key)", path.display()));
+            }
+            value
+        } else if let Some(value) = key {
+            embedded.push(format!("{} ({} key)", path.display(), tool.source));
+            value
+        } else {
+            continue;
+        };
+        (tool.migrate)(root, &value, &mut config, &mut warnings);
     }
+    sources.extend(embedded);
     MigrationResult {
         config: serde_json::Value::Object(config),
         warnings,
         sources,
     }
+}
+
+/// Knip replaces each top-level key from the manifest with the value from the file.
+fn merge_knip_defaults(
+    file: &mut serde_json::Value,
+    defaults: serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let Some(settings) = file.as_object_mut() else {
+        return false;
+    };
+    let original_len = settings.len();
+    for (name, value) in defaults {
+        settings.entry(name).or_insert(value);
+    }
+    settings.len() != original_len
 }
 
 /// Read the file that the user specified.
@@ -425,20 +473,15 @@ fn migrate_from_file(root: &Path, path: &Path) -> Result<MigrationResult, String
         (tool.migrate)(root, &value, &mut config, &mut warnings);
         sources.push(path.display().to_string());
     } else if filename == "package.json" {
-        migrate_package_json(
-            root,
-            Some(path),
-            TOOLS,
-            &mut config,
-            &mut warnings,
-            &mut sources,
-        )?;
-        if sources.is_empty() {
+        let package = read_package_json(None, path)?;
+        let result = migrate_tools(root, Some(path), package, warnings);
+        if result.sources.is_empty() && result.warnings.is_empty() {
             return Err(format!(
                 "no knip, jscpd, or stylelint configuration found in {}",
                 path.display()
             ));
         }
+        return Ok(result);
     } else {
         migrate_unnamed_config_file(root, path, &mut config, &mut warnings, &mut sources)?;
     }
@@ -450,31 +493,13 @@ fn migrate_from_file(root: &Path, path: &Path) -> Result<MigrationResult, String
     })
 }
 
-/// Read the manifest once, before any tool writes settings from it.
-fn migrate_package_json<'a>(
-    root: &Path,
-    from: Option<&Path>,
-    tools: impl IntoIterator<Item = &'a config_files::ConfigTool>,
-    config: &mut serde_json::Map<String, serde_json::Value>,
-    warnings: &mut Vec<MigrationWarning>,
-    sources: &mut Vec<String>,
-) -> Result<(), String> {
-    let detected = root.join("package.json");
-    let (detected_root, path) = match from {
-        Some(path) => (None, path),
-        None => (Some(root), detected.as_path()),
-    };
-    let content = read_config_text(detected_root, path)?;
-    let name = source_path(detected_root, path).display();
-    let package: serde_json::Value =
-        serde_json::from_str(&content).map_err(|e| format!("failed to parse {name}: {e}"))?;
-    for tool in tools {
-        if let Some(value) = package.get(tool.source) {
-            (tool.migrate)(root, value, config, warnings);
-            sources.push(format!("{name} ({} key)", tool.source));
-        }
-    }
-    Ok(())
+fn read_package_json(
+    root: Option<&Path>,
+    path: &Path,
+) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    let content = read_config_text(root, path)?;
+    serde_json::from_str(&content)
+        .map_err(|e| format!("failed to parse {}: {e}", source_path(root, path).display()))
 }
 
 /// Migrate a config file whose name does not reveal its tool by sniffing
@@ -503,6 +528,7 @@ fn migrate_unnamed_config_file(
         || value.get("rules").is_some()
         || value.get("project").is_some()
         || value.get("ignoreDependencies").is_some()
+        || value.get("ignoreUnresolved").is_some()
         || value.get("ignoreExportsUsedInFile").is_some()
     {
         migrate_knip(&value, config, warnings);
