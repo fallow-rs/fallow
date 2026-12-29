@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use oxc_ast::ast::{Expression, ObjectExpression};
 use rustc_hash::FxHashSet;
 
+use super::config_modules::path_from_root;
 use super::{Plugin, PluginResult, UsedExportRule, config_parser};
 
 const ENABLERS: &[&str] = &["@docusaurus/core"];
@@ -135,6 +136,10 @@ impl Plugin for DocusaurusPlugin {
             ("src/theme/**/index.{ts,tsx,js,jsx}", DEFAULT_EXPORTS),
             (NESTED_THEME_COMPONENT, DEFAULT_EXPORTS),
         ]
+    }
+
+    fn config_base(&self) -> super::registry::ConfigBase {
+        super::registry::ConfigBase::WorkingDirectory
     }
 
     fn resolve_config(
@@ -766,7 +771,7 @@ fn normalize_module_dependency(kind: &str, module_name: &str) -> Option<String> 
 
 fn normalize_local_module_path(raw: &str, config_path: &Path, root: &Path) -> Option<String> {
     (raw.starts_with('.') || raw.starts_with('/'))
-        .then(|| config_parser::normalize_config_path(raw, config_path, root))
+        .then(|| path_from_root(raw, config_path, root))
         .flatten()
 }
 
@@ -775,7 +780,7 @@ fn normalize_project_path(
     config_path: &Path,
     root: &Path,
 ) -> Option<String> {
-    config_parser::normalize_config_path(raw, config_path, root)
+    path_from_root(raw, config_path, root)
 }
 
 fn resolve_site_asset_paths(

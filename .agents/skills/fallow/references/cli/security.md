@@ -6,6 +6,8 @@ Findings are not confirmed vulnerabilities. Use the structural trace to verify w
 
 The default report includes `weak-crypto`, `insecure-randomness`, `postmessage-wildcard-origin`, `client-server-leak`, and findings with `source_backed: true`. A module import path alone does not qualify. List codes or groups in `security.candidates` to include unverified matches. Use `--candidates` for all enabled rules. Neither setting turns a rule on.
 
+Read `matches_without_source_evidence` in JSON or `summary.matches_without_source_evidence` with `--summary`. This count shows how many matches fallow omitted for lack of source evidence. Use `--candidates` to include them. Older reports omit this field.
+
 If the v4 defaults would remove all findings that fail a gate, the command exits 2 with a migration hint. Add `--candidates` to keep the v3 gate or list the affected rules in `security.candidates`.
 
 The second rule family is a data-driven `tainted-sink` catalogue: syntactic dangerous-sink candidates across the catalogue categories listed below. Most rows require a non-literal argument; narrowly literal-aware rows flag deterministic unsafe literals such as wildcard `postMessage` origins, weak crypto algorithms, disabled TLS validation, and JWT algorithm findings. Fallow prefers false-negatives over false-positives.
@@ -119,6 +121,7 @@ fallow security --gate newly-reachable --changed-since origin/main --candidates
   },
   "findings": [],
   "summary": { "by_rule": {} },
+  "matches_without_source_evidence": 0,
   "unresolved_edge_files": 0,
   "unresolved_callee_sites": 0,
   "unresolved_callee_diagnostics": null
@@ -174,6 +177,7 @@ fallow security --gate newly-reachable --changed-since origin/main --candidates
       "runtime_unknown": 0,
       "not_collected": 0
     },
+    "matches_without_source_evidence": 0,
     "unresolved_edge_files": 0,
     "unresolved_callee_sites": 0,
     "attack_surface_entries": 0

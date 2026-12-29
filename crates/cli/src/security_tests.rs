@@ -23,6 +23,7 @@ fn output_with(findings: Vec<SecurityFinding>, unresolved_edge_files: usize) -> 
         workspace_diagnostics: Vec::new(),
         security_findings: findings,
         attack_surface: None,
+        matches_without_source_evidence: 0,
         unresolved_edge_files,
         unresolved_callee_sites: 0,
         unresolved_callee_diagnostics: None,
@@ -46,6 +47,7 @@ fn output_with_gate(verdict: SecurityGateVerdict, new_count: usize) -> SecurityO
         workspace_diagnostics: Vec::new(),
         security_findings: vec![],
         attack_surface: None,
+        matches_without_source_evidence: 0,
         unresolved_edge_files: 0,
         unresolved_callee_sites: 0,
         unresolved_callee_diagnostics: None,
@@ -575,6 +577,13 @@ fn human_render_empty_states_no_candidates() {
     assert!(out.contains("Security review: 0 items to check"));
     assert!(out.contains("No security details to show."));
     assert!(out.contains("Result: 0 security items to check."));
+
+    let mut omitted = output_with(vec![], 0);
+    omitted.matches_without_source_evidence = 1;
+    insta::assert_snapshot!(render_human(&omitted), @"
+    Security review: no candidates to list.
+    Fallow omitted 1 match without source evidence. Use --candidates to include it.
+    ");
 }
 
 #[test]
@@ -1337,6 +1346,16 @@ fn cli_and_typed_security_agree_on_workspace_and_path_scope() {
         let actual = engine::serialize_security_programmatic_json(embedded, None)
             .expect("engine report JSON");
         assert_eq!(actual, expected);
+
+        let all_flags = typed.flags;
+        typed.flags = engine::SecurityFlags::default();
+        let default_run = run_security(&typed).expect("default in-process report");
+        assert!(default_run.output.security_findings.is_empty());
+        assert_eq!(default_run.output.matches_without_source_evidence, count);
+        let report = engine::serialize_security_programmatic_json(default_run, None)
+            .expect("default report JSON");
+        assert_eq!(report["matches_without_source_evidence"], count);
+        typed.flags = all_flags;
     }
 }
 

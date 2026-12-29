@@ -77,14 +77,14 @@ struct UnusedName<'a> {
 }
 
 /// The `export * from` edges, in both directions.
-struct StarGraph<'a> {
+pub(super) struct StarGraph<'a> {
     graph: &'a ModuleGraph,
     ids: FxHashMap<&'a Path, FileId>,
     barrels: FxHashMap<FileId, Vec<FileId>>,
 }
 
 impl<'a> StarGraph<'a> {
-    fn new(graph: &'a ModuleGraph) -> Self {
+    pub(super) fn new(graph: &'a ModuleGraph) -> Self {
         let mut ids = FxHashMap::default();
         let mut barrels: FxHashMap<FileId, Vec<FileId>> = FxHashMap::default();
         for node in graph.modules() {
@@ -98,6 +98,31 @@ impl<'a> StarGraph<'a> {
             ids,
             barrels,
         }
+    }
+
+    pub(super) fn module_at(&self, path: &Path) -> Option<&'a ModuleNode> {
+        self.graph.module(*self.ids.get(path)?)
+    }
+
+    /// The modules that forward the export `name` of `module` through
+    /// `export *`, on one level. `export *` does not forward `default`.
+    pub(super) fn star_barrels(
+        &self,
+        module: FileId,
+        name: &str,
+        is_type: bool,
+    ) -> impl Iterator<Item = FileId> {
+        self.barrels
+            .get(&module)
+            .filter(|_| name != "default")
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(move |&barrel| {
+                self.graph
+                    .module(barrel)
+                    .is_some_and(|node| !hides(node, name, is_type))
+            })
     }
 
     fn unused_by_module<'r>(

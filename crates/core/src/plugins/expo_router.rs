@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+use super::registry::path_in_package;
 use super::{PathRule, Plugin, PluginResult, UsedExportRule, config_parser};
 
 const ROUTE_FILE_EXPORTS: &[&str] = &[
@@ -72,7 +73,7 @@ fn resolve_app_config(ast: &config_parser::ParsedConfigAst<'_, '_>, root: &Path)
     super::expo::add_system_ui_requirement(&mut result, ast);
 
     let route_root =
-        extract_route_root(ast, root).unwrap_or_else(|| default_route_root(root).to_string());
+        extract_route_root(ast, root).unwrap_or_else(|| default_route_root(ast.path, root));
     add_route_root_patterns(&mut result, &route_root);
 
     result
@@ -87,11 +88,13 @@ fn extract_route_root(ast: &config_parser::ParsedConfigAst<'_, '_>, root: &Path)
     config_parser::normalize_config_path(raw.trim(), config_path, root)
 }
 
-fn default_route_root(root: &Path) -> &'static str {
-    if root.join("src/app").is_dir() {
-        "src/app"
+/// The route directory of the app that owns `config_path`, relative to `root`.
+fn default_route_root(config_path: &Path, root: &Path) -> String {
+    let source_dir = path_in_package("src/app", config_path, root);
+    if root.join(&source_dir).is_dir() {
+        source_dir
     } else {
-        "app"
+        path_in_package("app", config_path, root)
     }
 }
 

@@ -63,6 +63,9 @@ pub use unconsumed_workspace_export::UnconsumedWorkspaceExport;
 #[path = "results_package_imports.rs"]
 mod package_imports;
 pub use package_imports::{MissingPackageTarget, UnusedPackageImport};
+#[path = "results_unresolved_import_fact.rs"]
+mod unresolved_import_fact;
+pub use unresolved_import_fact::{UnresolvedImportFact, UnresolvedRead};
 #[path = "results_low_signal_test.rs"]
 mod low_signal_test;
 #[path = "results_missing_unique_constraint.rs"]
@@ -612,6 +615,12 @@ pub struct AnalysisResults {
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub analysis_dependency_credits: Vec<(String, crate::trace::ToolingCredit)>,
+    /// The imports without a target, also the ones that the rule severity, a
+    /// suppression comment or the scope of the run hides. Internal: `fallow
+    /// fix` keeps the exports that they can name. Skipped in machine output.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub unresolved_import_facts: Vec<UnresolvedImportFact>,
     /// Summary of detected entry points, grouped by discovery source.
     /// Not included in finding counts -- this is informational metadata.
     /// Skipped during serialization: rendered separately in JSON output.
@@ -830,6 +839,7 @@ struct AnalysisResultsMetadataMergeParts {
     export_usages: Vec<ExportUsage>,
     signature_backed_types: Vec<crate::trace::SignatureBackedType>,
     analysis_dependency_credits: Vec<(String, crate::trace::ToolingCredit)>,
+    unresolved_import_facts: Vec<UnresolvedImportFact>,
     entry_point_summary: Option<EntryPointSummary>,
     render_fan_in: Option<RenderFanInMetric>,
     react_component_intel: Vec<ReactComponentIntel>,

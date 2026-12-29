@@ -4,10 +4,11 @@
 //! Parses webpack config to extract entry points, plugin dependencies, loader
 //! packages from module.rules, and external dependencies.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use oxc_ast::ast::{BindingPattern, Expression, ImportDeclarationSpecifier, Program, Statement};
 
+use super::config_modules::directory_from_root;
 use super::config_parser;
 use super::module_request::{is_local_module_specifier, resolve_local_module};
 use super::webpack_config_imports::{Link, config_imports};
@@ -90,6 +91,7 @@ define_plugin!(
         "html-webpack-plugin",
     ],
     script_config_binaries: &["webpack", "webpack-cli", "webpack-dev-server"],
+    config_base: super::registry::ConfigBase::WorkingDirectory,
     resolve_config(ast, root) {
         read_discovered_config(ast, root, root)
     },
@@ -186,8 +188,8 @@ impl Context {
             config_parser::DeclaredBase::Missing => Self::WorkingDirectory,
             config_parser::DeclaredBase::Unread => Self::Unknown,
             config_parser::DeclaredBase::Path(path) => {
-                config_parser::normalize_filesystem_alias_target(path, config.path, config.root)
-                    .map_or(Self::Unknown, |path| Self::Directory(PathBuf::from(path)))
+                directory_from_root(&path, config.path, config.root)
+                    .map_or(Self::Unknown, Self::Directory)
             }
         }
     }
@@ -543,9 +545,9 @@ pub(super) fn push_path_aliases(
         }
         let wildcard = super::alias_replacement::split_directory_wildcard(&find, &replacement_str);
         let target = wildcard.map_or(replacement_str.as_str(), |(_, directory)| directory);
-        let Some(normalized) =
-            config_parser::normalize_filesystem_alias_target(target, config_path, root)
-                .or_else(|| config_parser::parent_relative_config_path(target, config_path, root))
+        let Some(normalized) = directory_from_root(Path::new(target), config_path, root)
+            .map(|directory| config_parser::path_to_config_string(&directory))
+            .or_else(|| config_parser::parent_relative_config_path(target, config_path, root))
         else {
             continue;
         };
@@ -712,9 +714,20 @@ fn is_relative_request(entry: &str) -> bool {
         .any(|prefix| entry.starts_with(prefix))
 }
 
+/// `child` joined to `base`. A base above the package keeps the leading `../`
+/// segments that the join does not resolve.
 fn normalize_project_relative_join(base: &Path, child: &Path) -> String {
-    let normalized = config_parser::lexical_normalize(&base.join(child));
-    config_parser::path_to_config_string(&normalized)
+    let mut joined = PathBuf::new();
+    for component in base.join(child).components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir if joined.file_name().is_some() => {
+                joined.pop();
+            }
+            component => joined.push(component),
+        }
+    }
+    config_parser::path_to_config_string(&joined)
 }
 
 #[cfg(test)]

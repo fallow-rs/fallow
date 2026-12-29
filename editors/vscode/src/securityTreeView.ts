@@ -52,7 +52,8 @@ type SecurityItem =
   | SecurityGroupItem
   | SecurityFindingItem
   | SecurityHopItem
-  | SecurityBlindSpotItem;
+  | SecurityBlindSpotItem
+  | SecurityOmissionItem;
 
 class SecurityGroupItem extends vscode.TreeItem {
   readonly findings: ReadonlyArray<SecurityFindingItem>;
@@ -106,6 +107,18 @@ class SecurityBlindSpotItem extends vscode.TreeItem {
       "An empty result is not a clean bill of health.",
     ].join("\n");
     this.contextValue = "securityBlindSpot";
+    this.iconPath = new vscode.ThemeIcon("info");
+  }
+}
+
+class SecurityOmissionItem extends vscode.TreeItem {
+  constructor(count: number) {
+    super(
+      `Fallow omitted ${pluralize(count, "match", "matches")}`,
+      vscode.TreeItemCollapsibleState.None,
+    );
+    this.description = "No source evidence";
+    this.tooltip = "Run fallow security --candidates to include matches without source evidence.";
     this.iconPath = new vscode.ThemeIcon("info");
   }
 }
@@ -203,6 +216,11 @@ export class SecurityTreeProvider implements vscode.TreeDataProvider<SecurityIte
     const items: SecurityItem[] = [...groups.entries()].map(
       ([label, findings]) => new SecurityGroupItem(label, findings),
     );
+
+    const omitted = this.result.matches_without_source_evidence ?? 0;
+    if (omitted > 0) {
+      items.push(new SecurityOmissionItem(omitted));
+    }
 
     if (this.result.unresolved_edge_files > 0 || this.result.unresolved_callee_sites > 0) {
       items.push(new SecurityBlindSpotItem(this.result));

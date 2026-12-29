@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use super::config_parser::ParsedConfigAst;
+use super::registry::path_in_package;
 use super::{PathRule, Plugin, PluginResult, UsedExportRule, config_parser};
 use fallow_config::glob_validation::literal_dir_glob;
 use fallow_extract::JsText;
@@ -240,7 +241,7 @@ fn resolve_tsr_config(ast: &ParsedConfigAst<'_, '_>, root: &Path) -> PluginResul
         .string(&["routesDirectory"])
         .as_deref()
         .and_then(|raw| config_parser::normalize_config_path(raw, config_path, root))
-        .unwrap_or_else(|| "src/routes".to_string());
+        .unwrap_or_else(|| path_in_package("src/routes", config_path, root));
     let disable_types = ast.truthy_bool_or_object(&["disableTypes"]);
 
     let options = RouteOptions {
@@ -255,8 +256,16 @@ fn resolve_tsr_config(ast: &ParsedConfigAst<'_, '_>, root: &Path) -> PluginResul
             .as_deref()
             .and_then(|raw| config_parser::normalize_config_path(raw, config_path, root))
             .map(|path| apply_disable_types_extension(path, disable_types)),
-        default_generated_route_trees: None,
-        supporting_entry_patterns: None,
+        default_generated_route_trees: patterns_in_package(
+            DEFAULT_GENERATED_ROUTE_TREE_PATTERNS,
+            config_path,
+            root,
+        ),
+        supporting_entry_patterns: patterns_in_package(
+            SUPPORTING_ENTRY_PATTERNS,
+            config_path,
+            root,
+        ),
         virtual_route_config: resolve_virtual_route_config(ast, root, &route_dir),
     };
     resolve_route_options(vec![options], is_config_at_root(config_path, root))
@@ -280,8 +289,8 @@ struct RouteOptions {
     route_file_ignore_prefix: String,
     route_file_ignore_pattern: Option<String>,
     generated_route_tree: Option<String>,
-    default_generated_route_trees: Option<Vec<String>>,
-    supporting_entry_patterns: Option<Vec<String>>,
+    default_generated_route_trees: Vec<String>,
+    supporting_entry_patterns: Vec<String>,
     virtual_route_config: VirtualRouteConfig,
 }
 
@@ -321,17 +330,18 @@ fn apply_route_options(result: &mut PluginResult, options: RouteOptions) {
 
     if let Some(route_tree) = options.generated_route_tree {
         result.push_entry_pattern(route_tree);
-    } else if let Some(defaults) = options.default_generated_route_trees {
-        result.extend_entry_patterns(defaults);
     } else {
-        result.extend_entry_patterns(DEFAULT_GENERATED_ROUTE_TREE_PATTERNS.iter().copied());
+        result.extend_entry_patterns(options.default_generated_route_trees);
     }
+    result.extend_entry_patterns(options.supporting_entry_patterns);
+}
 
-    if let Some(supporting) = options.supporting_entry_patterns {
-        result.extend_entry_patterns(supporting);
-    } else {
-        result.extend_entry_patterns(SUPPORTING_ENTRY_PATTERNS.iter().copied());
-    }
+/// The default `patterns` for the package that owns `config_path`.
+fn patterns_in_package(patterns: &[&str], config_path: &Path, root: &Path) -> Vec<String> {
+    patterns
+        .iter()
+        .map(|pattern| path_in_package(pattern, config_path, root))
+        .collect()
 }
 
 fn is_tsr_config(path: &Path) -> bool {
@@ -386,7 +396,7 @@ fn resolve_bundler_route_options(
     let route_dir = extract_option_string(options, "routesDirectory")
         .as_deref()
         .and_then(|raw| config_parser::normalize_config_path(raw, config_path, root))
-        .unwrap_or_else(|| "src/routes".to_string());
+        .unwrap_or_else(|| path_in_package("src/routes", config_path, root));
     let disable_types = extract_option_bool(options, "disableTypes").unwrap_or(false);
 
     RouteOptions {
@@ -399,8 +409,16 @@ fn resolve_bundler_route_options(
             .as_deref()
             .and_then(|raw| config_parser::normalize_config_path(raw, config_path, root))
             .map(|path| apply_disable_types_extension(path, disable_types)),
-        default_generated_route_trees: None,
-        supporting_entry_patterns: None,
+        default_generated_route_trees: patterns_in_package(
+            DEFAULT_GENERATED_ROUTE_TREE_PATTERNS,
+            config_path,
+            root,
+        ),
+        supporting_entry_patterns: patterns_in_package(
+            SUPPORTING_ENTRY_PATTERNS,
+            config_path,
+            root,
+        ),
         virtual_route_config: resolve_bundler_virtual_route_config(
             program,
             options,
@@ -468,12 +486,12 @@ fn resolve_start_route_options(
         .and_then(|raw| resolve_file_within_root(raw, &src_dir_abs, root))
         .map(|rel| globset::escape(&apply_disable_types_extension(rel, disable_types)));
 
-    let default_generated_route_trees = Some(vec![
+    let default_generated_route_trees = vec![
         literal_dir_glob(&src_dir_rel, "routeTree.gen.ts"),
         literal_dir_glob(&src_dir_rel, "routeTree.gen.js"),
-    ]);
+    ];
 
-    let supporting_entry_patterns = Some(build_start_supporting_entries(
+    let supporting_entry_patterns = build_start_supporting_entries(
         &src_dir_abs,
         &src_dir_rel,
         root,
@@ -483,7 +501,7 @@ fn resolve_start_route_options(
             ("router", router_entry.as_deref()),
             ("start", start_entry.as_deref()),
         ],
-    ));
+    );
 
     let (
         route_file_prefix,

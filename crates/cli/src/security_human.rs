@@ -5,7 +5,7 @@
 //! reaches a line.
 
 use super::*;
-use fallow_output::display_text;
+use fallow_output::{display_text, security_omission_notice};
 
 /// A project path for a human line: `/` separators, and each control
 /// character as a visible escape.
@@ -57,7 +57,9 @@ pub(super) fn render_human_summary(output: &SecurityOutput) -> String {
         out.push('\n');
     }
     let count = output.security_findings.len();
-    if count == 0 {
+    if count == 0 && output.matches_without_source_evidence > 0 {
+        out.push_str("Security review: no candidates to list.\n");
+    } else if count == 0 {
         out.push_str("Security review: no items to check in the scanned code.\n");
     } else {
         let _ = writeln!(
@@ -68,6 +70,11 @@ pub(super) fn render_human_summary(output: &SecurityOutput) -> String {
         out.push_str(
             "Next: check whether the listed code can run with unsafe input, secrets, or settings, and whether anything blocks the risk.\n",
         );
+    }
+    if let Some(notice) =
+        security_omission_notice(output.matches_without_source_evidence, "--candidates")
+    {
+        let _ = writeln!(out, "{notice}");
     }
     if output.unresolved_edge_files > 0 {
         let n = output.unresolved_edge_files;
@@ -127,6 +134,14 @@ pub(super) fn render_human(output: &SecurityOutput) -> String {
     let mut out = String::new();
     push_human_gate(&mut out, output);
     let count = output.security_findings.len();
+    let notice = security_omission_notice(output.matches_without_source_evidence, "--candidates");
+    if count == 0
+        && let Some(message) = &notice
+    {
+        let _ = writeln!(out, "Security review: no candidates to list.\n{message}");
+        push_human_blind_spots(&mut out, output);
+        return out;
+    }
     out.push_str(&format!("Security review: {count} item{}", plural(count)));
     if count == 0 {
         out.push_str(" to check in the scanned code.\n");
@@ -138,6 +153,9 @@ pub(super) fn render_human(output: &SecurityOutput) -> String {
     }
     out.push('\n');
 
+    if let Some(message) = notice {
+        let _ = writeln!(out, "{message}\n");
+    }
     if output.security_findings.is_empty() {
         out.push_str("No security details to show.\n");
     } else {

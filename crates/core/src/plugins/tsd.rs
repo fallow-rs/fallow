@@ -20,6 +20,7 @@ define_plugin! {
     entry_patterns: ENTRY_PATTERNS,
     tooling_dependencies: TOOLING_DEPENDENCIES,
     package_json_config_key: "tsd",
+    config_base: super::registry::ConfigBase::WorkingDirectory,
     resolve_config(ast, _root) {
         let mut result = PluginResult::default();
 

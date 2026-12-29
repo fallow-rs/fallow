@@ -495,7 +495,7 @@ pub static TOOL_GUIDES: std::sync::LazyLock<Vec<ToolGuide>> = std::sync::LazyLoc
         ),
         guide(
             "security",
-            "Use files to list individual files. Directories do not match. Set summary to true for counts without individual findings. Use only_rules or skip_rules with codes or groups such as security-sinks and server-leaks. Set candidates to true to include unverified matches for enabled rules. Enable hardcoded-secret and secret-to-network individually in rules. Check the evidence before you report a vulnerability.",
+            "Use files to list individual files. Directories do not match. Set summary to true for counts without individual findings. Use only_rules or skip_rules with codes or groups such as security-sinks and server-leaks. Read matches_without_source_evidence for the number of matches that the evidence filter omitted. Set candidates to true to include those matches for enabled rules. Enable hardcoded-secret and secret-to-network individually in rules. Check the evidence before you report a vulnerability.",
             &[],
         ),
         guide("mutation", MUTATION_HINT, &[MUTATION_TASKS_SECTIONS]),

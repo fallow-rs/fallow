@@ -8,12 +8,10 @@ use fallow_io::canonical_cache::{canonicalize_dir, canonicalize_with_meta};
 
 use crate::results::{
     DependencyLocation, ImportSite, TestOnlyDependency, TypeOnlyDependency, UnlistedDependency,
-    UnresolvedImport, UnusedDependency,
+    UnusedDependency,
 };
-use crate::suppress::SuppressionContext;
 use crate::{discover::FileId, extract::ModuleInfo, graph::ModuleGraph, resolve::ResolvedModule};
 
-use super::gitignored_targets::GitignoredTargets;
 use super::package_json_utils::{DEPENDENCIES, dep_line, read_pkg_json_content, section_name};
 use super::predicates::{
     TestImporters, is_builtin_module, is_config_file, is_implicit_dependency, is_path_alias,
@@ -21,7 +19,7 @@ use super::predicates::{
 use super::public_packages::stays_in_repository;
 use super::{LineOffsetsMap, byte_offset_to_line_col, walked_workspaces};
 
-use crate::plugins::{CheckedAliasPrefix, CompiledPathRule, ProvidedDependencyRule};
+use crate::plugins::{CompiledPathRule, ProvidedDependencyRule};
 use crate::resolve::has_custom_scheme;
 
 #[path = "unused_deps_bundled.rs"]
@@ -38,6 +36,8 @@ pub mod platform;
 mod production_only;
 #[path = "unused_deps_required.rs"]
 mod required;
+#[path = "unused_deps_unresolved_facts.rs"]
+mod unresolved_facts;
 #[path = "unused_deps_unresolved_filters.rs"]
 mod unresolved_filters;
 #[path = "unused_deps_workspace_scope.rs"]
@@ -56,9 +56,7 @@ use peer_closure::{
 };
 pub use peer_closure::{peer_closure_seeds, peer_dependency_hosts};
 pub use production_only::{credit_production_ignores, find_type_only_dependencies};
-use unresolved_filters::{
-    UnresolvedImportFilters, unresolved_import_suppressed, unresolved_spec_is_silenced,
-};
+pub use unresolved_facts::{UnresolvedImportInput, UnresolvedImports, find_unresolved_imports};
 use workspace_scope::{collect_unlisted_dependencies, drop_workspace_ignored};
 
 /// Return `true` if a virtual-module `prefix` from the active plugin set covers
@@ -2266,124 +2264,6 @@ fn manifest_chain_declares(
         .filter_map(|ancestor| ws_dep_map.get(*ancestor))
         .any(|ancestor| declares(&ancestor.deps))
         || declares(root_deps)
-}
-
-/// Resolve the anchor `(line, col)` plus the specifier column for an edge.
-///
-/// The finding anchors on the source specifier (the string the user must
-/// edit) when the extractor recorded its span. A multi-line statement
-/// extracts one edge per binding line, so anchoring on the declaration span
-/// would point at an arbitrary binding instead of the specifier. When the
-/// specifier sits on the declaration line, the declaration column is kept so
-/// single-line reporting is unchanged.
-fn unresolved_import_location(
-    edge: &crate::resolve::ResolvedSourceEdge<'_>,
-    file_id: FileId,
-    line_offsets_by_file: &LineOffsetsMap<'_>,
-) -> (u32, u32, u32) {
-    let (line, col) = byte_offset_to_line_col(line_offsets_by_file, file_id, edge.span().start);
-
-    let source_span = edge.source_span();
-    if source_span.end > source_span.start {
-        let (specifier_line, specifier_col) =
-            byte_offset_to_line_col(line_offsets_by_file, file_id, source_span.start);
-        if specifier_line == line {
-            (line, col, specifier_col)
-        } else {
-            (specifier_line, specifier_col, specifier_col)
-        }
-    } else {
-        (line, col, col)
-    }
-}
-
-/// Check whether a suppression covers the statement that owns this edge.
-///
-/// The finding anchors on the specifier line, but a suppression comment
-/// above the statement targets the statement's first line, and pre-anchor
-/// suppressions may sit on any binding line in between. Probing every
-/// statement line keeps all three placements working and consumes the
-/// matched suppression so it is not reported stale.
-/// Find imports that could not be resolved.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "each analysis input stays a separate borrowed argument"
-)]
-pub fn find_unresolved_imports(
-    resolved_modules: &[ResolvedModule],
-    config: &ResolvedConfig,
-    suppressions: &SuppressionContext<'_>,
-    virtual_prefixes: &[&str],
-    generated_patterns: &[&str],
-    generated_type_prefixes: &[&str],
-    checked_alias_prefixes: &[CheckedAliasPrefix],
-    provided_dependencies: &[ProvidedDependencyRule],
-    line_offsets_by_file: &LineOffsetsMap<'_>,
-) -> Vec<UnresolvedImport> {
-    let compiled_provided_rules = compile_provided_dependency_rules(provided_dependencies);
-    let filters = UnresolvedImportFilters {
-        config,
-        virtual_prefixes,
-        generated_patterns,
-        generated_type_prefixes,
-        checked_alias_prefixes,
-        provided_rules: &compiled_provided_rules,
-    };
-    let mut gitignored = GitignoredTargets::new(&config.root);
-    let mut unresolved = Vec::new();
-
-    for module in resolved_modules {
-        // A multi-binding re-export statement yields one edge per binding, all
-        // with the same unresolvable specifier. Report each specifier once per
-        // module, anchored on the first edge in source order. The dedup key is
-        // claimed before the suppression check so one suppression on the
-        // anchored statement retires the whole specifier instead of moving the
-        // finding to the next binding or statement.
-        let mut reported_specs: FxHashSet<String> = FxHashSet::default();
-        for edge in module.all_resolved_source_edges() {
-            let crate::resolve::ResolveResult::Unresolvable(spec) = edge.target() else {
-                continue;
-            };
-            if reported_specs.contains(spec.as_str()) {
-                continue;
-            }
-            if unresolved_spec_is_silenced(spec, &module.path, edge.is_type_only(), &filters) {
-                continue;
-            }
-            if gitignored.ignores_missing_target(&module.path, spec) {
-                continue;
-            }
-            if module
-                .missing_export_targets
-                .iter()
-                .find(|target| target.specifier == *spec)
-                .is_some_and(|target| gitignored.ignores_missing_paths(&target.paths))
-            {
-                continue;
-            }
-            let (line, col, specifier_col) =
-                unresolved_import_location(&edge, module.file_id, line_offsets_by_file);
-            reported_specs.insert(spec.clone());
-            if unresolved_import_suppressed(
-                suppressions,
-                &edge,
-                module.file_id,
-                line,
-                line_offsets_by_file,
-            ) {
-                continue;
-            }
-            unresolved.push(UnresolvedImport {
-                path: module.path.clone(),
-                specifier: spec.clone(),
-                line,
-                col,
-                specifier_col,
-            });
-        }
-    }
-
-    unresolved
 }
 
 #[cfg(test)]

@@ -1173,11 +1173,9 @@ fn github_summary_audit_snapshot() {
 
 #[test]
 fn github_summary_security_snapshot() {
-    let rendered = render_summary(
-        EnvelopeKind::Security,
-        &security_envelope(),
-        &LinkContext::default(),
-    );
+    let mut envelope = security_envelope();
+    envelope["matches_without_source_evidence"] = json!(3);
+    let rendered = render_summary(EnvelopeKind::Security, &envelope, &LinkContext::default());
     insta::assert_snapshot!("github_summary_security", rendered);
 }
 

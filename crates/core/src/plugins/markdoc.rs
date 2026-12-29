@@ -28,6 +28,7 @@ define_plugin! {
     enablers: ENABLERS,
     config_patterns: CONFIG_PATTERNS,
     always_used: CONFIG_PATTERNS,
+    config_base: super::registry::ConfigBase::WorkingDirectory,
     resolve_config(ast, root) {
         let mut result = PluginResult::default();
         // Astro loads the config only from its root, which is the package root.

@@ -7,6 +7,8 @@ expression: rendered
 > [!WARNING]
 > **2 security candidates matched**
 
+Fallow omitted 3 matches without source evidence. Use `--candidates` to include them.
+
 Security gate: `new`, verdict: `fail`, matching candidates: **2**.
 
 | Location | Kind | Severity | Sink |

@@ -43,6 +43,10 @@ impl Plugin for LunariaPlugin {
         SCRIPT_CONFIG_BINARIES
     }
 
+    fn config_base(&self) -> super::registry::ConfigBase {
+        super::registry::ConfigBase::WorkingDirectory
+    }
+
     fn resolve_config(
         &self,
         ast: &config_parser::ParsedConfigAst<'_, '_>,

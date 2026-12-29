@@ -54,6 +54,7 @@ define_plugin!(
         "@angular/platform-browser",
         "@angular/platform-browser-dynamic",
     ],
+    config_base: super::registry::ConfigBase::WorkingDirectory,
     resolve_config(ast, _root) {
         let config_path = ast.path;
 

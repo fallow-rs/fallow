@@ -33,6 +33,7 @@ mod nested_aliases;
 mod plugin_diagnostics;
 mod tooling_evidence;
 mod virtual_module;
+mod working_dir;
 
 pub(crate) use config_scope::{credit_config_package, scope_tsconfig_import_helpers};
 use inline_config::{InlineConfigInput, process_package_json_inline_configs};
@@ -45,6 +46,8 @@ use plugin_diagnostics::{
 pub(crate) use tooling_evidence::find_config_file;
 pub(crate) use virtual_module::module_specifiers;
 pub use virtual_module::{VirtualModuleMatch, VirtualModuleProviderRule};
+pub use working_dir::ConfigBase;
+pub(super) use working_dir::{nested_package_dir, path_in_package};
 
 /// Names of every built-in framework plugin, in registry order.
 ///
@@ -810,26 +813,8 @@ impl AggregatedPluginResult {
                 checked.scope = ws_prefix.to_string();
             }
             self.prefix_workspace_path_aliases(ws_prefix);
-            self.wildcard_aliases.retain_mut(|rule| {
-                if rule.target_prefix.starts_with("../") {
-                    let resolved =
-                        super::resolve_parent_relative_pattern(&rule.target_prefix, ws_prefix);
-                    if resolved.starts_with("../") {
-                        return false;
-                    }
-                    rule.target_prefix = resolved;
-                } else if rule.target_prefix.is_empty() {
-                    rule.target_prefix = format!("{ws_prefix}/");
-                } else {
-                    rule.target_prefix = format!("{ws_prefix}/{}", rule.target_prefix);
-                }
-                rule.scope = if rule.scope.is_empty() {
-                    ws_prefix.to_string()
-                } else {
-                    format!("{ws_prefix}/{}", rule.scope)
-                };
-                true
-            });
+            self.wildcard_aliases
+                .retain_mut(|rule| merge::prefix_wildcard_alias(rule, ws_prefix));
         }
     }
 
@@ -1122,7 +1107,7 @@ impl PluginRegistry {
                         config_search_roots,
                         production_mode,
                         candidate_index,
-                        root,
+                        (root, pkg),
                     )
                 })
             },
@@ -1447,7 +1432,7 @@ fn resolve_workspace_plugin_configs(
         matched,
         &fallback,
         input.candidate_index,
-        (input.root, input.project_root),
+        (input.root, input.project_root, input.pkg),
         result,
         regex_errors,
     );
@@ -1675,7 +1660,7 @@ fn prepare_root_config_files<'a>(
     config_search_roots: &[&Path],
     production_mode: bool,
     candidate_index: Option<&ConfigCandidateIndex>,
-    root: &Path,
+    (root, pkg): (&Path, &PackageJson),
 ) -> Option<PreparedRootConfigs<'a>> {
     if config_matchers.is_empty() {
         return None;
@@ -1700,7 +1685,11 @@ fn prepare_root_config_files<'a>(
             .iter()
             .map(|(path, plugin)| (path.as_path(), *plugin)),
     );
-    let results = resolve_files(&all_files, root, root, ConfigMode::Discovered(discovered));
+    let mode = ConfigMode::Discovered {
+        first_fallback: discovered,
+        pkg,
+    };
+    let results = resolve_files(&all_files, root, root, mode);
     Some((matched, fallback, results))
 }
 
@@ -1708,7 +1697,7 @@ fn resolve_configs<'a>(
     matched: Vec<(&'a Path, &'a dyn Plugin)>,
     fallback: &'a [(PathBuf, &'a dyn Plugin)],
     candidate_index: Option<&ConfigCandidateIndex>,
-    (root, project_root): (&Path, &Path),
+    (root, project_root, pkg): (&Path, &Path, &PackageJson),
     result: &mut AggregatedPluginResult,
     regex_errors: &mut Vec<PluginRegexValidationError>,
 ) {
@@ -1724,7 +1713,10 @@ fn resolve_configs<'a>(
         &all_files,
         root,
         project_root,
-        ConfigMode::Discovered(discovered),
+        ConfigMode::Discovered {
+            first_fallback: discovered,
+            pkg,
+        },
     );
     merge_resolved_configs(
         ResolvedConfigBatch {
