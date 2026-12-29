@@ -1678,6 +1678,133 @@ fn component_contract_distinguishes_property_write_from_read() {
 }
 
 #[test]
+fn component_contract_dotted_tags_escape_their_roots_without_unknown_calls() {
+    use fallow_types::extract::ComponentReference;
+    let info = parse_tsx(
+        "import React from 'react'; import { Dialog } from 'ui'; const Theme = React.createContext(''); const view = <Theme.Provider><React.Fragment/><Dialog.Parts.Root/></Theme.Provider>;",
+    );
+    let facts = info.component_contracts.as_deref().expect("contracts");
+    assert!(facts.invocations.is_empty());
+    assert!(facts.incomplete_frameworks.is_empty());
+    assert!(facts.escapes.iter().any(|target| matches!(
+        target, ComponentReference::Local { name, .. } if name == "Theme"
+    )));
+    for root in ["React", "Dialog"] {
+        assert!(facts.escapes.iter().any(|target| matches!(
+            target, ComponentReference::Import { local, .. } if local == root
+        )));
+    }
+}
+
+#[test]
+fn component_contract_escapes_expression_and_namespace_components() {
+    use fallow_types::extract::ComponentReference;
+    let source = "const Parts = { Tree: function Tree({ label, n }: { label?: string; n: number }) { return <div>{label}{n > 0 && <Tree n={n - 1} />}</div>; } };\n\
+        const Host: Record<string, unknown> = {};\n\
+        Host.Leaf = function Leaf({ label }: { label?: string }) { return <span>{label}</span>; };\n\
+        namespace UI {\n\
+          export const Badge = ({ label }: { label?: string }) => <p>{label}</p>;\n\
+          export function Tag({ label }: { label?: string }) { return <p>{label}</p>; }\n\
+        }\n\
+        const Outer = function Outer({ label }: { label?: string }) { return <span>{label}</span>; };\n\
+        export default function DefaultCard({ label }: { label?: string }) { return <span>{label}</span>; }";
+    let info = parse_tsx(source);
+    let facts = info.component_contracts.as_deref().expect("contracts");
+    for escaped in ["Tree", "Leaf", "Badge", "Tag"] {
+        let decl = facts
+            .declarations
+            .iter()
+            .find(|prop| prop.component == escaped)
+            .unwrap_or_else(|| panic!("declaration for {escaped}"));
+        assert!(
+            facts.escapes.contains(&ComponentReference::Local {
+                name: escaped.to_string(),
+                span_start: decl.component_span,
+            }),
+            "{escaped} should be escaped: {:?}",
+            facts.escapes
+        );
+    }
+    let outer_spans: Vec<u32> = facts
+        .declarations
+        .iter()
+        .filter(|prop| prop.component == "Outer")
+        .map(|prop| prop.component_span)
+        .collect();
+    assert_eq!(outer_spans.len(), 2, "outer binding and inner expression");
+    let binding_span = *outer_spans.iter().min().unwrap();
+    let inner_span = *outer_spans.iter().max().unwrap();
+    assert!(
+        !facts.escapes.contains(&ComponentReference::Local {
+            name: "Outer".to_string(),
+            span_start: binding_span,
+        }),
+        "outer variable binding must stay unescaped"
+    );
+    assert!(
+        facts.escapes.contains(&ComponentReference::Local {
+            name: "Outer".to_string(),
+            span_start: inner_span,
+        }),
+        "inner named function expression must be escaped"
+    );
+    let default_card = facts
+        .declarations
+        .iter()
+        .find(|prop| prop.component == "DefaultCard")
+        .expect("DefaultCard declaration");
+    assert!(
+        !facts.escapes.contains(&ComponentReference::Local {
+            name: "DefaultCard".to_string(),
+            span_start: default_card.component_span,
+        }),
+        "default function declaration must stay unescaped"
+    );
+}
+
+#[test]
+fn component_contract_escapes_namespace_aliases_and_import_equals() {
+    use fallow_types::extract::ComponentReference;
+    let source = "import { Imported } from './Imported';\n\
+        import * as Parts from './Parts';\n\
+        const LocalBadge = ({ label }: { label?: string }) => <p>{label}</p>;\n\
+        const LocalTag = ({ label }: { label?: string }) => <p>{label}</p>;\n\
+        namespace UI {\n\
+          export const Label = LocalBadge;\n\
+          export const Remote = Imported;\n\
+          export const P = Parts;\n\
+          export import T = LocalTag;\n\
+        }";
+    let info = parse_tsx(source);
+    let facts = info.component_contracts.as_deref().expect("contracts");
+    for local in ["LocalBadge", "LocalTag"] {
+        let decl = facts
+            .declarations
+            .iter()
+            .find(|prop| prop.component == local)
+            .unwrap_or_else(|| panic!("declaration for {local}"));
+        assert!(
+            facts.escapes.contains(&ComponentReference::Local {
+                name: local.to_string(),
+                span_start: decl.component_span,
+            }),
+            "{local} aliased inside namespace should be escaped: {:?}",
+            facts.escapes
+        );
+    }
+    for imported in ["Imported", "Parts"] {
+        assert!(
+            facts.escapes.iter().any(|target| matches!(
+                target,
+                ComponentReference::Import { local, .. } if local == imported
+            )),
+            "{imported} aliased inside namespace should be escaped: {:?}",
+            facts.escapes
+        );
+    }
+}
+
+#[test]
 fn component_contract_namespace_members_and_export_aliases() {
     use fallow_types::extract::ComponentReference;
     let info = parse_tsx(
