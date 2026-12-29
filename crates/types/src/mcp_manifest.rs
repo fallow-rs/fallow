@@ -894,6 +894,15 @@ pub const CAPABILITY_PARITY: &[CapabilityParityRow] = &[
         ),
     },
     CapabilityParityRow {
+        capability: "syntactic symbol chain",
+        api_runner: Some("run_trace_symbol_chain"),
+        napi_export: None,
+        mcp_tool: Some("trace"),
+        omission_note: Some(
+            "The CLI, Rust API and MCP expose symbol chains. The Node addon has no trace export.",
+        ),
+    },
+    CapabilityParityRow {
         capability: "exact TypeScript symbol trace",
         api_runner: Some("run_type_aware_symbol_trace"),
         napi_export: None,
