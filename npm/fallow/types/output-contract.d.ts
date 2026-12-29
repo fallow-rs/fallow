@@ -4568,9 +4568,10 @@ skipped_shared_declarations: number
  */
 skipped_test_importers: number
 /**
- * Export removals withheld because a file imports the export without a
- * read of the binding, and the run cannot remove that import binding:
- * the kept import would name a declaration that is no longer exported.
+ * Export removals withheld because an import that stays needs the
+ * export: a binding without a read that the run cannot remove, an import
+ * in an unreachable file, or an unresolved import that can name the
+ * export. The import would name a declaration that is no longer exported.
  * Each withheld export is a `remove_export` entry with
  * `skip_reason: "kept_import"`, so this counts exports, not files.
  * Intentional and exit-code-neutral.

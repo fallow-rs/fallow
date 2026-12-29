@@ -127,12 +127,7 @@ fn export_skip(request: &PlanRequest<'_>, path: &Path, source: &str) -> Option<S
     if is_off_graph_consumer_path(relative) {
         return Some(SkipReason::LowConfidenceOffGraph);
     }
-    if request
-        .results
-        .unresolved_imports
-        .iter()
-        .any(|f| f.import.path == path)
-    {
+    if super::unresolved_import_files(request.results).contains(path) {
         return Some(SkipReason::LowConfidenceUnresolvedImports);
     }
     if request

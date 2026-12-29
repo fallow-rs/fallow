@@ -535,6 +535,7 @@ fn visit_families<V: FamilyVisitor>(results: &mut AnalysisResults, visitor: &mut
         export_usages: _,
         signature_backed_types: _,
         analysis_dependency_credits: _,
+        unresolved_import_facts: _,
         entry_point_summary: _,
         render_fan_in: _,
         react_component_intel: _,

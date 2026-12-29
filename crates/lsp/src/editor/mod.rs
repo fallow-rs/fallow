@@ -749,6 +749,9 @@ impl EditorAnalysisOutput {
         self.graph_facts
             .imports
             .extend(output.dead_code.graph_facts.imports);
+        self.graph_facts
+            .hidden_readers
+            .extend(output.dead_code.graph_facts.hidden_readers);
     }
 
     /// Merge another dead-code results set into this one.

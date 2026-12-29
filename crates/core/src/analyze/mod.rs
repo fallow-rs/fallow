@@ -164,9 +164,9 @@ use unused_component_prop::{
     ReactPropScanInput, find_unused_component_props, find_unused_react_props,
 };
 use unused_deps::{
-    UnlistedDependencyInput, find_dev_dependencies_in_production, find_test_only_dependencies,
-    find_type_only_dependencies, find_unlisted_dependencies, find_unresolved_imports,
-    find_unused_dependencies_with_peers,
+    UnlistedDependencyInput, UnresolvedImportInput, UnresolvedImports,
+    find_dev_dependencies_in_production, find_test_only_dependencies, find_type_only_dependencies,
+    find_unlisted_dependencies, find_unresolved_imports, find_unused_dependencies_with_peers,
 };
 use unused_exports::{
     UnusedExportInput, collect_export_usages, find_private_type_leaks,
@@ -1351,7 +1351,7 @@ struct ParallelDeadCodeDetectorResults {
     member_results: AnalysisResults,
     dependency_results: AnalysisResults,
     incomplete_peer_manifests: FxHashSet<std::path::PathBuf>,
-    unresolved_imports: Vec<UnresolvedImportFinding>,
+    unresolved_imports: UnresolvedImports,
     duplicate_exports: Vec<DuplicateExportFinding>,
     duplicate_export_aliases: Vec<DuplicateExportAliasFinding>,
     boundary_violations: Vec<BoundaryViolationFinding>,
@@ -1387,7 +1387,13 @@ impl ParallelDeadCodeDetectorResults {
             type_only_dependencies: self.dependency_results.type_only_dependencies,
             test_only_dependencies: self.dependency_results.test_only_dependencies,
             dev_dependencies_in_production: self.dependency_results.dev_dependencies_in_production,
-            unresolved_imports: self.unresolved_imports,
+            unresolved_imports: self
+                .unresolved_imports
+                .findings
+                .into_iter()
+                .map(UnresolvedImportFinding::with_actions)
+                .collect(),
+            unresolved_import_facts: self.unresolved_imports.facts,
             duplicate_exports: self.duplicate_exports,
             duplicate_export_aliases: self.duplicate_export_aliases,
             boundary_violations: self.boundary_violations,

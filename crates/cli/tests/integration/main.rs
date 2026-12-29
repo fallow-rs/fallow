@@ -171,6 +171,7 @@ mod fix_changed_config_tests;
 mod fix_class_member_boundary_tests;
 mod fix_export_list_import_tests;
 mod fix_generated_file_tests;
+mod fix_hidden_reader_tests;
 mod fix_incomplete_analysis_hint_tests;
 mod fix_journal_tests;
 mod fix_multiline_reexport_tests;
