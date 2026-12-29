@@ -404,8 +404,16 @@ fn a_key_that_a_call_can_change_selects_no_value() {
         "const { q } = { q: p }; return { entry: p.dev ? './a' : './b', mode: ops.release(q) };",
         "return { entry: './b', mode: ops.release(p), ...(p ?? {}) };",
         "return { entry: './b', mode: ops.release(p), ...(p.dev ? p : {}) };",
+        "const q = p?.in; return { entry: q.dev ? './a' : './b', mode: ops.release(q) };",
+        "const q = p['in']; return { entry: q.dev ? './a' : './b', mode: ops.release(q) };",
+        "const q = p.out.in; return { entry: q.dev ? './a' : './b', mode: ops.release(q) };",
+        "return { entry: p.in.dev ? './a' : './b', mode: ops.release({ ...p }) };",
+        "return { entry: ops.resolve(p.entry), mode: ops.release(p) };",
     ] {
-        let found = calls(body, "{ dev: true, entry: './a' }");
+        let found = calls(
+            body,
+            "{ dev: true, entry: './a', in: { dev: true }, out: { in: { dev: true } } }",
+        );
         assert!(!found.contains(&Some("./a".to_string())), "{body}");
     }
     // The local has a literal, also when the call has no config argument.
@@ -416,6 +424,7 @@ fn a_key_that_a_call_can_change_selects_no_value() {
     for body in [
         "return { entry: p.entry, plugins: [new Html(p.name), new Env({ NAME: p.name })] };",
         "const env = { NAME: p.name }; return { entry: p.entry, plugins: [new Env(env)] };",
+        "const mode = process.env.MODE; return { entry: p.entry, mode, plugins: [new Env(mode)] };",
     ] {
         let found = calls(body, "{ name: 'x', entry: './a' }");
         assert_eq!(found, [Some("./a".to_string())], "{body}");

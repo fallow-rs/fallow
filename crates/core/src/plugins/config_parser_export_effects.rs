@@ -112,20 +112,20 @@ impl Effects {
         !calls.names.is_disjoint(names)
     }
 
-    /// How `function` uses its own `names` in the calls that can change an
-    /// object, and the names that it uses outside these calls.
+    /// How `function` uses names in the calls that can change an object. `names`
+    /// are the names that it binds.
     pub(super) fn own_uses(
         &self,
         program: &Program<'_>,
         declarations: &Declarations,
         function: &Expression<'_>,
         names: &FxHashSet<String>,
-    ) -> (NameUses, FxHashSet<String>) {
+    ) -> NameUses {
         let mut calls = UnknownCalls::new(|call: &CallExpression<'_>| {
             self.is_reading(program, declarations, call, |name| names.contains(name))
         });
         calls.visit_expression(function);
-        (calls.uses, calls.outside)
+        calls.uses
     }
 }
 
@@ -178,8 +178,6 @@ struct UnknownCalls<F> {
     has_call: bool,
     names: FxHashSet<String>,
     uses: NameUses,
-    /// The names outside each such call.
-    outside: FxHashSet<String>,
 }
 
 impl<F> UnknownCalls<F> {
@@ -190,7 +188,6 @@ impl<F> UnknownCalls<F> {
             has_call: false,
             names: FxHashSet::default(),
             uses: NameUses::default(),
-            outside: FxHashSet::default(),
         }
     }
 }
@@ -228,26 +225,24 @@ impl<'a, F: Fn(&CallExpression<'a>) -> bool> Visit<'a> for UnknownCalls<F> {
     }
 
     fn visit_identifier_reference(&mut self, id: &IdentifierReference<'a>) {
-        let names = if self.depth > 0 {
-            &mut self.names
-        } else {
-            &mut self.outside
-        };
-        names.insert(id.name.to_string());
+        if self.depth > 0 {
+            self.names.insert(id.name.to_string());
+        }
     }
 }
 
-/// How a value uses its names: the names that it uses as a whole value, and
-/// the keys that it reads. A spread copies the keys, so it is no such use.
+/// How a value uses its names: the names that it uses as a whole value, the
+/// names that it only spreads, and the keys that it reads.
 #[derive(Default)]
 pub(super) struct NameUses {
     pub(super) whole: FxHashSet<String>,
+    pub(super) spread: FxHashSet<String>,
     pub(super) keys: FxHashSet<(String, String)>,
 }
 
 impl<'a> Visit<'a> for NameUses {
     fn visit_static_member_expression(&mut self, member: &StaticMemberExpression<'a>) {
-        if let Expression::Identifier(id) = &member.object {
+        if let Expression::Identifier(id) = member.object.get_inner_expression() {
             let key = member.property.name.to_string();
             self.keys.insert((id.name.to_string(), key));
         } else {
@@ -256,7 +251,9 @@ impl<'a> Visit<'a> for NameUses {
     }
 
     fn visit_spread_element(&mut self, spread: &SpreadElement<'a>) {
-        if !matches!(&spread.argument, Expression::Identifier(_)) {
+        if let Expression::Identifier(id) = spread.argument.get_inner_expression() {
+            self.spread.insert(id.name.to_string());
+        } else {
             walk::walk_spread_element(self, spread);
         }
     }

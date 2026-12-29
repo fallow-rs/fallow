@@ -6,14 +6,14 @@ use std::rc::Rc;
 use oxc_allocator::{Allocator, CloneIn, TakeIn};
 use oxc_ast::ast::*;
 use oxc_ast::builder::AstBuilder;
-use oxc_ast_visit::{Visit, VisitMut, walk_mut};
+use oxc_ast_visit::{Visit, VisitMut, walk, walk_mut};
 use oxc_span::GetSpan;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::super::const_inline::CopySize;
 use super::super::visitors::is_object_assign_call;
 use super::effects::{Effects, NameUses};
-use super::facts::{BoundNames, Declarations, referenced_names};
+use super::facts::{BoundNames, Declarations, ReferencedNames, referenced_names};
 use super::{MAX_NAME_HOPS, charge, function_statements, splice_literal_spreads};
 
 /// The most objects and properties that one call reads to find the values of its
@@ -577,18 +577,22 @@ impl Condition {
     }
 }
 
-/// The literal objects that a function names: its parameters and its locals. A
-/// copy of a literal in the place of a name has the first value, so it is wrong
-/// after a call that changes the object.
+/// The names of a function that can hold a literal object of the function or of
+/// its call. A copy of a literal in the place of a name has the first value, so
+/// it is wrong after a call that changes the object.
 pub(super) struct OwnObjects<'r, 'e, 'a> {
     keys: &'r KeyReader<'e, 'a>,
-    /// The value of each parameter, and the initial value of each local.
+    /// The known values of the parameters and the locals.
     values: FxHashMap<String, &'e Expression<'a>>,
+    /// The names that can hold such an object.
+    holders: FxHashSet<String>,
+    /// Pairs of names that can hold the same object, or a part of it.
+    links: Vec<(String, String)>,
 }
 
 impl<'r, 'e, 'a> OwnObjects<'r, 'e, 'a> {
-    /// Whether `function` passes an object of its own to a call that can change
-    /// it, and also uses the object outside the call, maybe by another name.
+    /// Whether a call in `function` can change an object that the function also
+    /// uses in another place. One use of each name of the object is safe.
     pub(super) fn can_change(
         binder: &'r ArgumentBinder<'e, 'a>,
         effects: &Effects,
@@ -597,147 +601,217 @@ impl<'r, 'e, 'a> OwnObjects<'r, 'e, 'a> {
         let keys = &binder.keys;
         let mut names = BoundNames::default();
         names.visit_expression(function);
-        let (passed, outside) =
-            effects.own_uses(keys.program, &keys.declarations, function, &names.0);
-        if passed.whole.is_disjoint(&names.0)
-            && !passed.keys.iter().any(|(name, _)| names.0.contains(name))
-        {
-            return false;
-        }
+        let passed = effects.own_uses(keys.program, &keys.declarations, function, &names.0);
         let mut objects = Self {
             keys,
-            values: binder.values.clone(),
+            values: FxHashMap::default(),
+            holders: FxHashSet::default(),
+            links: Vec::new(),
         };
-        // Two names of one object change together.
-        let mut links = Vec::new();
+        // An argument cannot read a name of the function.
+        let holders = binder
+            .values
+            .iter()
+            .filter(|(_, value)| objects.can_hold(value))
+            .map(|(name, _)| name.clone())
+            .collect();
+        objects.holders = holders;
+        objects.values.clone_from(&binder.values);
         for statement in function_statements(function).into_iter().flatten() {
             if let Statement::VariableDeclaration(declaration) = statement {
                 for declarator in &declaration.declarations {
-                    objects.add_local(declarator, &mut links);
+                    objects.add_local(declarator);
                 }
             }
         }
-        let mut same: FxHashMap<&str, Vec<String>> = FxHashMap::default();
-        for (name, other) in &links {
-            same.entry(name).or_default().push(other.clone());
-            same.entry(other).or_default().push(name.clone());
+        InnerNames(&mut objects).visit_expression(function);
+
+        let mut open = objects.used_by(&passed);
+        if open.is_empty() {
+            return false;
         }
-        let mut open: Vec<String> = objects.used_by(&passed).collect();
+        let mut same: FxHashMap<&str, Vec<&str>> = FxHashMap::default();
+        for (name, other) in &objects.links {
+            same.entry(name).or_default().push(other);
+            same.entry(other).or_default().push(name);
+        }
+        let mut references = ReferencedNames::default();
+        references.visit_expression(function);
         let mut seen = FxHashSet::default();
         while let Some(name) = open.pop() {
-            if outside.contains(&name) {
+            if references.0.get(&name).is_some_and(|count| *count > 1) {
                 return true;
             }
             if seen.insert(name.clone()) {
-                open.extend(same.get(name.as_str()).into_iter().flatten().cloned());
+                let others = same.get(name.as_str()).into_iter().flatten();
+                open.extend(others.map(|other| (*other).to_owned()));
             }
         }
         false
     }
 
-    /// Add the names of a local, with a link to each name that can hold the same
-    /// object.
-    fn add_local(
-        &mut self,
-        declarator: &'e VariableDeclarator<'a>,
-        links: &mut Vec<(String, String)>,
-    ) {
+    /// Add the names that a local declaration binds.
+    fn add_local(&mut self, declarator: &'e VariableDeclarator<'a>) {
         let Some(init) = &declarator.init else {
             return;
         };
-        match &declarator.id {
-            BindingPattern::BindingIdentifier(id) => {
-                if self.has_literal(init, MAX_NAME_HOPS) {
-                    let mut uses = NameUses::default();
-                    uses.visit_expression(init);
-                    links.extend(
-                        self.used_by(&uses)
-                            .map(|other| (id.name.to_string(), other)),
-                    );
+        let value = match init.get_inner_expression() {
+            Expression::Identifier(id) => self.values.get(id.name.as_str()).copied(),
+            _ => Some(init),
+        };
+        let mut others = NameUses::default();
+        others.visit_expression(init);
+        match (&declarator.id, value) {
+            (BindingPattern::BindingIdentifier(id), value) => {
+                if self.can_hold(init) {
+                    self.add_holder(&id.name, &others);
                 }
-                self.values.insert(id.name.to_string(), init);
+                if let Some(value) = value {
+                    self.values.insert(id.name.to_string(), value);
+                }
             }
-            BindingPattern::ObjectPattern(pattern) => {
-                let (object, root) = match init.get_inner_expression() {
-                    Expression::Identifier(id) => match self.values.get(id.name.as_str()) {
-                        Some(value) => (*value, Some(id.name.as_str())),
-                        None => return,
-                    },
-                    _ => (init, None),
-                };
+            (BindingPattern::ObjectPattern(pattern), Some(object)) if pattern.rest.is_none() => {
+                let can_hold = self.can_hold(init);
                 for property in &pattern.properties {
-                    let local = match &property.value {
-                        BindingPattern::AssignmentPattern(value) => &value.left,
-                        value => value,
+                    let value = static_property_name(&property.key)
+                        .map_or(KeyValue::Unknown, |key| {
+                            self.keys.value(object, &key, MAX_NAME_HOPS)
+                        });
+                    let mut names = BoundNames::default();
+                    names.visit_binding_pattern(&property.value);
+                    let is_plain = match value {
+                        KeyValue::Value(value) => !self.can_hold(value),
+                        KeyValue::Absent => true,
+                        KeyValue::Unknown => false,
                     };
-                    if let BindingPattern::BindingIdentifier(id) = local
-                        && let Some(key) = static_property_name(&property.key)
-                        && let KeyValue::Value(value) = self.keys.value(object, &key, MAX_NAME_HOPS)
-                    {
-                        if let Some(root) = root
-                            && self.has_literal(value, MAX_NAME_HOPS)
-                        {
-                            links.push((id.name.to_string(), root.to_owned()));
+                    for name in names.0 {
+                        if can_hold && !is_plain {
+                            self.add_holder(&name, &others);
                         }
-                        self.values.insert(id.name.to_string(), value);
+                        if let KeyValue::Value(value) = value
+                            && matches!(&property.value, BindingPattern::BindingIdentifier(_))
+                        {
+                            self.values.insert(name, value);
+                        }
                     }
                 }
             }
-            _ => {}
+            (pattern, _) => {
+                if self.can_hold(init) {
+                    let mut names = BoundNames::default();
+                    names.visit_binding_pattern(pattern);
+                    for name in names.0 {
+                        self.add_holder(&name, &others);
+                    }
+                }
+            }
         }
     }
 
-    /// The names with a literal object that `uses` can reach.
-    fn used_by(&self, uses: &NameUses) -> impl Iterator<Item = String> {
-        let whole = uses.whole.iter().filter(|name| {
-            self.values
+    fn add_holder(&mut self, name: &str, others: &NameUses) {
+        let others = self.used_by(others);
+        self.links
+            .extend(others.into_iter().map(|other| (name.to_owned(), other)));
+        self.holders.insert(name.to_owned());
+    }
+
+    /// The names whose object `uses` can reach. A plain value, such as the string
+    /// of `o.name`, gives no access to the object.
+    fn used_by(&self, uses: &NameUses) -> Vec<String> {
+        let whole = uses.whole.iter();
+        let spread = uses.spread.iter().filter(|name| {
+            let object = self
+                .values
                 .get(*name)
-                .is_some_and(|value| self.has_literal(value, MAX_NAME_HOPS))
+                .map(|value| value.get_inner_expression());
+            !matches!(object, Some(Expression::ObjectExpression(object))
+            if object.properties.iter().all(|property| {
+                matches!(property, ObjectPropertyKind::ObjectProperty(property)
+                    if !self.can_hold(&property.value))
+            }))
         });
         let nested = uses.keys.iter().filter_map(|(name, key)| {
-            let value = self.values.get(name)?;
-            self.key_has_literal(value, key, MAX_NAME_HOPS)
-                .then_some(name)
+            let value = self.values.get(name).map_or(KeyValue::Unknown, |value| {
+                self.keys.value(value, key, MAX_NAME_HOPS)
+            });
+            match value {
+                KeyValue::Value(value) if !self.can_hold(value) => None,
+                KeyValue::Absent => None,
+                _ => Some(name),
+            }
         });
-        whole.chain(nested).cloned()
+        whole
+            .chain(spread)
+            .chain(nested)
+            .filter(|name| self.holders.contains(*name))
+            .cloned()
+            .collect()
     }
 
-    /// Whether `value` can give an object that a literal of the function or of
-    /// the call makes.
-    fn has_literal(&self, value: &'e Expression<'a>, hops: u8) -> bool {
-        let Some(hops) = hops.checked_sub(1) else {
-            return true;
-        };
-        let own = |name: &Expression<'a>| match name.get_inner_expression() {
-            Expression::Identifier(id) => self.values.get(id.name.as_str()).copied(),
-            _ => None,
-        };
-        let inner = value.get_inner_expression();
-        match inner {
+    /// Whether `value` can give a literal object, or an object of a holder.
+    fn can_hold(&self, value: &Expression<'a>) -> bool {
+        let value = value.get_inner_expression();
+        match value {
             Expression::ObjectExpression(_) | Expression::ArrayExpression(_) => true,
             Expression::ConditionalExpression(choice) => {
-                self.has_literal(&choice.consequent, hops)
-                    || self.has_literal(&choice.alternate, hops)
+                self.can_hold(&choice.consequent) || self.can_hold(&choice.alternate)
             }
             Expression::LogicalExpression(choice) => {
-                self.has_literal(&choice.left, hops) || self.has_literal(&choice.right, hops)
+                self.can_hold(&choice.left) || self.can_hold(&choice.right)
             }
-            Expression::Identifier(_) => {
-                own(inner).is_some_and(|value| self.has_literal(value, hops))
+            Expression::TemplateLiteral(_)
+            | Expression::BinaryExpression(_)
+            | Expression::UnaryExpression(_) => false,
+            Expression::CallExpression(call)
+                if self.keys.declarations.gives_string(&call.callee) =>
+            {
+                false
             }
-            Expression::StaticMemberExpression(member) => own(&member.object)
-                .is_some_and(|object| self.key_has_literal(object, &member.property.name, hops)),
-            Expression::CallExpression(_) => is_object_assign_call(inner),
-            _ => false,
+            _ if is_object_assign_call(value) => true,
+            _ if self.holders.is_empty() => false,
+            _ => {
+                let mut uses = NameUses::default();
+                uses.visit_expression(value);
+                !self.used_by(&uses).is_empty()
+            }
         }
     }
+}
 
-    fn key_has_literal(&self, object: &'e Expression<'a>, key: &str, hops: u8) -> bool {
-        self.has_literal(object, hops)
-            && match self.keys.value(object, key, MAX_NAME_HOPS) {
-                KeyValue::Value(value) => self.has_literal(value, hops),
-                KeyValue::Absent => false,
-                KeyValue::Unknown => true,
+/// Adds the names that an inner block or an assignment gives an object.
+struct InnerNames<'o, 'r, 'e, 'a>(&'o mut OwnObjects<'r, 'e, 'a>);
+
+impl<'a> InnerNames<'_, '_, '_, 'a> {
+    fn add(&mut self, names: FxHashSet<String>, value: &Expression<'a>) {
+        if self.0.can_hold(value) {
+            let mut others = NameUses::default();
+            others.visit_expression(value);
+            for name in names {
+                self.0.add_holder(&name, &others);
             }
+        }
+    }
+}
+
+impl<'a> Visit<'a> for InnerNames<'_, '_, '_, 'a> {
+    fn visit_variable_declarator(&mut self, declarator: &VariableDeclarator<'a>) {
+        let mut names = BoundNames::default();
+        names.visit_binding_pattern(&declarator.id);
+        // The locals of the function itself have their exact values.
+        names.0.retain(|name| !self.0.values.contains_key(name));
+        if let Some(init) = &declarator.init
+            && matches!(declarator.id, BindingPattern::BindingIdentifier(_))
+        {
+            self.add(names.0, init);
+        }
+        walk::walk_variable_declarator(self, declarator);
+    }
+
+    fn visit_assignment_expression(&mut self, assignment: &AssignmentExpression<'a>) {
+        if let AssignmentTarget::AssignmentTargetIdentifier(id) = &assignment.left {
+            let names = std::iter::once(id.name.to_string()).collect();
+            self.add(names, &assignment.right);
+        }
+        walk::walk_assignment_expression(self, assignment);
     }
 }
