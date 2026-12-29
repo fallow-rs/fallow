@@ -294,7 +294,7 @@ fn security_categories_schema() -> serde_json::Value {
         })
         .collect();
     serde_json::json!({
-        "note": "Security rule metadata. Set levels in rules. security.candidates accepts codes and groups for matches without source evidence.",
+        "note": "Set levels in rules. By default, client-server-leak requires a sensitive name. List codes or groups in security.candidates to include matches without source evidence.",
         "categories": categories,
     })
 }

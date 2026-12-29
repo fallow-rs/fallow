@@ -108,9 +108,26 @@ pub(super) fn is_test_file(root: &Path, relative: &str) -> bool {
     fallow_engine::test_paths::is_test_code_path_str(root, relative)
 }
 
-/// Whether v4 reports this security rule by default without a source trace.
-pub(super) fn reports_without_source(code: &str) -> bool {
-    fallow_security::DEFAULT_SECURITY_CATEGORIES.contains(&code)
+/// Require the original read names before the verifier attributes a missing leak to the default filter.
+pub(super) fn omitted_by_default(code: &str, row: &Value) -> bool {
+    if row["source_backed"] == true || fallow_security::DEFAULT_SECURITY_CATEGORIES.contains(&code)
+    {
+        return false;
+    }
+    if code != "client-server-leak" {
+        return true;
+    }
+    let Some(source) = row["trace"].as_array().and_then(|trace| trace.last()) else {
+        return false;
+    };
+    source["secret_reads"].as_array().is_some_and(|reads| {
+        !reads.is_empty()
+            && reads.iter().all(|read| {
+                read["name"]
+                    .as_str()
+                    .is_some_and(|name| !fallow_security::is_sensitive_name(name))
+            })
+    })
 }
 
 pub(super) fn is_v4_suppression_code(code: &str) -> bool {

@@ -7,7 +7,6 @@ use fallow_types::rules::{Rule, RuleSet, RuleSurface};
 /// Categories that meet the precision floor without a source trace.
 /// The ledger test checks this list against reviewed security findings.
 pub const DEFAULT_SECURITY_CATEGORIES: &[&str] = &[
-    "client-server-leak",
     "insecure-randomness",
     "postmessage-wildcard-origin",
     "weak-crypto",
@@ -20,6 +19,12 @@ pub fn report_security_finding(finding: &SecurityFinding, candidates: RuleSet, a
         all || finding.source_backed
             || DEFAULT_SECURITY_CATEGORIES.contains(&id)
             || Rule::from_code(id).is_some_and(|rule| candidates.contains(rule))
+            || (id == "client-server-leak"
+                && finding
+                    .trace
+                    .iter()
+                    .flat_map(|hop| &hop.secret_reads)
+                    .any(|read| crate::is_sensitive_name(&read.name)))
     })
 }
 

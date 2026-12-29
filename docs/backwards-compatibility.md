@@ -2431,8 +2431,13 @@ enabled security rules. The default migration adopts the v4 evidence filter.
 `--preserve-v3-defaults` retains the v3 detection scope and creates
 `.fallowrc.json` if needed.
 
-Of the two `server-leaks` rules, v4 reports only `client-server-leak` by
-default. The [pinned corpus](rule-precision.md#default-security-categories)
+For `client-server-leak`, the default report requires a sensitive name such as
+`DATABASE_URL` in the trace. Fallow counts each trace with only ordinary names
+such as `PORT` once in `matches_without_source_evidence`.
+Use `--only-rules client-server-leak` to see all matches for this rule.
+Fallow excludes public names such as `NODE_ENV` in both modes.
+
+The [pinned corpus](rule-precision.md#default-security-categories)
 had no `server-only-import` findings to measure. To include this rule,
 set `"security": { "candidates": ["server-only-import"] }` or run
 `fallow security --candidates` for all enabled rules. An explicit `off`
