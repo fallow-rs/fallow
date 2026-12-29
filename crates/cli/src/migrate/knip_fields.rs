@@ -3,8 +3,9 @@ use serde_json::{Map, Value};
 use super::knip_regex::{knip_regex_source, regex_to_exact_glob};
 use super::knip_scoped::{KnipScope, PRODUCTION_MARKER, append_unique, plugin_section_warning};
 use super::knip_tables::{
-    KNIP_MIGRATED_FIELDS, KNIP_NAMESPACE_ISSUE_TYPES, KNIP_PLUGIN_KEYS, KNIP_RULE_MAP,
-    KNIP_UNMAPPABLE_FIELDS, KNIP_UNMAPPABLE_ISSUE_TYPES, KNIP_UNSUPPORTED_PLUGIN_KEYS,
+    KNIP_ADD_ON_ISSUE_TYPES, KNIP_MIGRATED_FIELDS, KNIP_NAMESPACE_ISSUE_TYPES, KNIP_PLUGIN_KEYS,
+    KNIP_RULE_MAP, KNIP_UNMAPPABLE_FIELDS, KNIP_UNMAPPABLE_ISSUE_TYPES,
+    KNIP_UNSUPPORTED_PLUGIN_KEYS,
 };
 use super::{MigrationWarning, string_or_array};
 
@@ -471,7 +472,7 @@ pub(super) fn migrate_exclude(
     }
 }
 
-/// Migrate knip `include` — set non-included issue types to `"off"` in fallow rules.
+/// Turn off omitted issue types unless the list only adds to the defaults.
 pub(super) fn migrate_include(
     included: &[String],
     config: &mut JsonMap,
@@ -484,9 +485,13 @@ pub(super) fn migrate_include(
         return;
     };
 
+    let adds_to_defaults = included
+        .iter()
+        .all(|name| KNIP_ADD_ON_ISSUE_TYPES.contains(&name.as_str()));
     let dev_dependencies_included = covers_dev_dependencies(included);
     for (knip_name, fallow_name) in KNIP_RULE_MAP {
-        let is_included = included.iter().any(|i| i == knip_name)
+        let is_included = adds_to_defaults
+            || included.iter().any(|i| i == knip_name)
             || (dev_dependencies_included && *fallow_name == DEV_DEPENDENCIES_RULE);
         if !is_included {
             rules_obj
@@ -494,16 +499,18 @@ pub(super) fn migrate_include(
                 .or_insert_with(|| Value::String("off".to_string()));
         }
     }
+
+    let has_peer = |base: &str| {
+        KNIP_RULE_MAP
+            .iter()
+            .filter(|(name, _)| *name == base)
+            .all(|(_, rule)| rules_obj.get(*rule).and_then(Value::as_str) != Some("off"))
+    };
     for name in included {
         if KNIP_RULE_MAP.iter().any(|(k, _)| k == name) {
             continue;
         }
-        if !migrate_namespace_issue_type(
-            "include",
-            name,
-            |base| included.iter().any(|other| other == base),
-            warnings,
-        ) {
+        if !migrate_namespace_issue_type("include", name, has_peer, warnings) {
             warn_unmapped_rule_key("include", name, warnings);
         }
     }

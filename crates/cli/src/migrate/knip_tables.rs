@@ -118,6 +118,9 @@ pub(super) const KNIP_UNMAPPABLE_ISSUE_TYPES: &[&str] = &["optionalPeerDependenc
 pub(super) const KNIP_NAMESPACE_ISSUE_TYPES: &[(&str, &str)] =
     &[("nsExports", "exports"), ("nsTypes", "types")];
 
+/// Knip adds these issue types to the defaults when `include` names no other type.
+pub(super) const KNIP_ADD_ON_ISSUE_TYPES: &[&str] = &["nsExports", "nsTypes", "classMembers"];
+
 /// Knip plugin config keys that a built-in fallow plugin covers. Fallow
 /// detects these frameworks and tools from the project itself, so the knip
 /// section has no fallow counterpart and can be dropped.
