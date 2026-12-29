@@ -87,6 +87,7 @@ pub(super) fn base_own_config_unused_code(
         &dead_code.output.results,
         &own_config,
         input.base_results,
+        &input.head_run.config().used_class_members,
         &dead_code.root,
     ))
 }

@@ -80,7 +80,7 @@ impl ChangedPaths {
     }
 }
 
-/// Keep an unused file or unused export outside `changed_files` only when the
+/// Keep an unused declaration or file outside `changed_files` only when the
 /// base does not report it.
 ///
 /// The surface keeps these findings outside the changed files, because a
@@ -99,8 +99,9 @@ pub fn scope_unchanged_unused_code(
     macro_rules! retain_unused {
         ($field:ident,$item:ident,$comparison:expr) => {{
             let comparison: Option<&AuditKeySnapshot> = $comparison;
-            let keys = crate::audit::audit_keys::collection_keys(&results.$field, root);
-            let mut keys = keys.iter();
+            let keys = comparison
+                .map(|_| crate::audit::audit_keys::collection_keys(&results.$field, root));
+            let mut keys = keys.iter().flatten();
             results.$field.retain(|finding| {
                 let key = keys.next();
                 changed.contains(root, &finding.$item.path)

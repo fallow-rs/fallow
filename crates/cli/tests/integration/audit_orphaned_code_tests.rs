@@ -455,3 +455,44 @@ fn config_only_changes_compare_types_and_members_under_the_old_rules() {
     commit_all(dir, "show old findings");
     assert_eq!(audit(dir, &["--no-cache"]).verdict, "pass");
 }
+
+#[test]
+fn unchanged_scoped_member_exemption_does_not_hide_an_unrelated_class() {
+    let tmp = fixture(ENTRY_INDEX);
+    let dir = tmp.path();
+    fs::write(
+        dir.join("src/lib.ts"),
+        "export class Worker { run() {} oldHook() {} }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src/index.ts"),
+        "import { Worker } from './lib'; new Worker();\n",
+    )
+    .unwrap();
+    let mut config = serde_json::json!({
+        "entry": ["src/index.ts", "src/lib.ts"],
+        "usedClassMembers": [{"extends":"Framework", "members":["run"]}, "old*"],
+        "rules": {"unused-class-member":"error"}
+    });
+    let path = dir.join(".fallowrc.json");
+    fs::write(&path, config.to_string()).unwrap();
+    commit_all(dir, "public class");
+    git(dir, &["branch", "-f", "main", "refs/heads/head"]);
+    config["entry"] = serde_json::json!(["src/index.ts"]);
+    config["usedClassMembers"].as_array_mut().unwrap().pop();
+    fs::write(path, config.to_string()).unwrap();
+    commit_all(dir, "remove the library entry and the old hook exemption");
+    let output = run_fallow_raw_in_dir(
+        dir,
+        &["audit", "--base", "main", "--format", "json", "--quiet"],
+    );
+    let json = parse_analysis(&output);
+    let members = json["dead_code"]["unused_class_members"]
+        .as_array()
+        .unwrap();
+    assert_eq!(members.len(), 1, "{json}");
+    assert_eq!(members[0]["member_name"], "run", "{json}");
+    assert_eq!(members[0]["introduced"], true, "{json}");
+    assert_eq!(output.code, 1, "{json}");
+}

@@ -54,6 +54,7 @@ pub fn own_config_unused_code_keys(
     own: &AnalysisResults,
     own_config: &ResolvedConfig,
     candidates: &AnalysisResults,
+    head_members: &[fallow_config::UsedClassMemberRule],
     root: &Path,
 ) -> FxHashSet<String> {
     if !own_config.ignore_workspaces.is_empty()
@@ -106,7 +107,10 @@ pub fn own_config_unused_code_keys(
             )
         })
         .collect();
-    let exempt = class_exemptions(own_config);
+    let exempt = crate::core_backend::removed_member_exemptions(
+        &own_config.used_class_members,
+        head_members,
+    );
     macro_rules! keep_hidden_members {
         ($field:ident, $class:expr) => {
             for (finding, key) in candidates
@@ -134,38 +138,6 @@ pub fn own_config_unused_code_keys(
     keep_hidden_members!(unused_namespace_members, false);
     keep_hidden_members!(unused_store_members, false);
     keys
-}
-
-// A finding carries no class heritage. Conservatively keep a name that
-// may have been exempt under a scoped rule of the base config.
-fn class_exemptions(config: &ResolvedConfig) -> impl Fn(&str) -> bool {
-    use fallow_config::UsedClassMemberRule;
-    let patterns = config
-        .used_class_members
-        .iter()
-        .flat_map(|rule| match rule {
-            UsedClassMemberRule::Name(pattern) => std::slice::from_ref(pattern),
-            UsedClassMemberRule::Scoped(rule) => rule.members.as_slice(),
-        })
-        .map(|name| {
-            let matcher = if name.contains(['*', '?']) {
-                fallow_config::glob_validation::compile_user_specifier_glob(
-                    name,
-                    "usedClassMembers",
-                )
-                .ok()
-                .and_then(|glob| fallow_config::try_compile_matcher(&glob).ok())
-            } else {
-                None
-            };
-            (name, matcher)
-        })
-        .collect::<Vec<_>>();
-    move |name| {
-        patterns.iter().any(|(literal, matcher)| {
-            *literal == name || matcher.as_ref().is_some_and(|glob| glob.is_match(name))
-        })
-    }
 }
 
 fn relative<'a>(path: &'a Path, root: &Path) -> &'a Path {
@@ -251,6 +223,7 @@ mod tests {
             &AnalysisResults::default(),
             &own_config,
             &candidates,
+            &[],
             root,
         );
         assert_eq!(

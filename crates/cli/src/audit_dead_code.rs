@@ -414,6 +414,7 @@ pub(super) fn base_own_config_unused_code(
             &check.results,
             &check.config,
             &base_check.results,
+            &base_check.config.used_class_members,
             &check.config.root,
         ),
     )

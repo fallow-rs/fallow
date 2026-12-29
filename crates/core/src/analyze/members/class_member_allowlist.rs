@@ -167,3 +167,24 @@ fn compile_member_pattern(member: &str) -> Option<PathMatcher> {
         .ok()
         .and_then(|glob| fallow_config::try_compile_matcher(&glob).ok())
 }
+
+/// Match member names that a removed exemption might have hidden in the base.
+/// A finding lacks class ancestry. Only a rule absent from the head config
+/// can explain a missing finding on the same base sources.
+pub fn removed_member_exemptions<'a>(
+    base: &'a [UsedClassMemberRule],
+    head: &[UsedClassMemberRule],
+) -> impl Fn(&str) -> bool + use<'a> {
+    let mut removed = ClassMemberAllowlist::default();
+    for rule in base.iter().filter(|rule| !head.contains(rule)) {
+        match rule {
+            UsedClassMemberRule::Name(name) => removed.insert_global(name),
+            UsedClassMemberRule::Scoped(rule) => {
+                for member in &rule.members {
+                    removed.insert_global(member);
+                }
+            }
+        }
+    }
+    move |name| removed.matches(name, None, &[], None)
+}

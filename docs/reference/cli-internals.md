@@ -575,8 +575,9 @@ incomparable scopes. A valid empty diff passes.
   config that the base config ignores (`ignorePatterns`, `ignoreFindings`,
   `ignoreExports`, or an override that turns the rule off), and each unused
   declaration in a file the base already reports as unused. Members of an
-  unused export also stay inherited. For scoped `usedClassMembers` rules,
-  the finding lacks class ancestry, so a matching name stays inherited. The base
+  unused export also stay inherited. Only removed `usedClassMembers` rules
+  can explain a missing finding on the same base sources. A removed scoped
+  rule keeps a matching name inherited because findings lack class ancestry. The base
   config cannot prove that such code was in use. `config_path_under_root`
   canonicalizes the config path and the root, so a relative `-c` path or a
   path through a symlink still starts the pass.
