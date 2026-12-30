@@ -1672,6 +1672,35 @@ mod tests {
     }
 
     #[test]
+    fn destructuring_declaration_tag_ternary_default_binds_the_declared_name() {
+        for template in [
+            "{const { Del = flag ? null : service } = load()}<p>{Del}{service.run()}</p>",
+            "{const { prop: Del = flag ? null : service } = load()}<p>{Del}{service.run()}</p>",
+            "{const { nested: { Del = flag ? null : service } = fallback } = load()}<p>{Del}{service.run()}</p>",
+        ] {
+            let usage = collect_template_usage_with_bound_targets(
+                template,
+                &imported(&["Del", "flag", "load", "fallback"]),
+                &bound_targets(&[("service", "Service")]),
+                &FxHashMap::default(),
+            );
+            assert!(
+                usage
+                    .member_accesses
+                    .iter()
+                    .any(|access| access.object == "Service" && access.member == "run"),
+                "{template}: {:?}",
+                usage.member_accesses
+            );
+            assert!(
+                !usage.used_bindings.contains("Del"),
+                "{template}: {:?}",
+                usage.used_bindings
+            );
+        }
+    }
+
+    #[test]
     fn expression_starting_with_const_prefix_is_not_a_declaration_tag() {
         let usage = collect_template_usage("<p>{constant}</p>", &imported(&["constant"]));
 
