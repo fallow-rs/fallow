@@ -1356,9 +1356,11 @@ exported variable, an element of an exported list, or an argument of
 
 The rewrite runs in two stages. The first stage runs for each parse, also for
 the readers that accept only literal values. Those readers follow no names, so
-the result is an object with all its keys, or the call stays. When an exported
-name still holds such a call, the export syntax stays too. The second stage
-runs before the constant inline pass and can give spreads and functions.
+the result is an object with all its keys, or the call stays. The export
+syntax also stays when the exported value still holds such a call, or when the
+value needs too many steps to follow. A call to an imported or global function,
+such as `defineConfig`, does not have this effect. The second stage runs before
+the constant inline pass and can give spreads and functions.
 
 A call stays when the file does not show its value. The readers then read it
 like a call to a function of another file. Examples:

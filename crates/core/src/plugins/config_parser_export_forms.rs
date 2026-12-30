@@ -50,6 +50,9 @@ const MAX_NAME_HOPS: u8 = 4;
 /// The maximum number of calls that one program resolves.
 const MAX_CALLS: usize = 64;
 
+/// The maximum number of values that the check of one export reads.
+const MAX_CHECK_STEPS: u16 = 1024;
+
 /// The maximum number of names in the arguments of one call.
 const MAX_ARGUMENT_NAMES: usize = 64;
 
@@ -108,47 +111,96 @@ pub(super) fn expand<'a>(
     (expanded, is_changed)
 }
 
-/// Whether an export has the value of an `Object.assign` call, or of a call to
-/// a function of the file, that the rewrite did not resolve. The readers look
-/// through `await` and the arguments of each other call.
+/// Whether a reader can take an argument for the whole exported config. The
+/// readers look through each call, so a call must come from another file or be a
+/// global such as `defineNuxtConfig`. A local call or `Object.assign` that the
+/// rewrite did not resolve can replace the keys of its argument.
 fn exports_kept_call(program: &Program<'_>) -> bool {
-    let declarations = Declarations::new(program);
-    program
+    let check = ExportCheck {
+        program,
+        declarations: Declarations::new(program),
+        steps: Cell::new(MAX_CHECK_STEPS),
+    };
+    !program
         .body
         .iter()
         .filter_map(exported_value)
-        .any(|value| is_kept_call(program, &declarations, value, MAX_NAME_HOPS))
+        .all(|value| check.is_readable(value))
 }
 
-fn is_kept_call(
-    program: &Program<'_>,
-    declarations: &Declarations,
-    value: &Expression<'_>,
-    hops: u8,
-) -> bool {
-    let Some(hops) = hops.checked_sub(1) else {
-        return false;
-    };
-    let is_kept = |value| is_kept_call(program, declarations, value, hops);
-    match value.get_inner_expression() {
-        Expression::Identifier(id) => declarations.init(program, &id.name).is_some_and(is_kept),
-        Expression::ArrayExpression(array) => array
-            .elements
-            .iter()
-            .filter_map(ArrayExpressionElement::as_expression)
-            .any(is_kept),
-        Expression::AwaitExpression(awaited) => is_kept(&awaited.argument),
-        Expression::CallExpression(call) => {
-            is_object_assign_call(value.get_inner_expression())
-                || matches!(&call.callee, Expression::Identifier(id)
-                    if declarations.is_function(program, &id.name))
-                || call
-                    .arguments
-                    .iter()
-                    .filter_map(Argument::as_expression)
-                    .any(is_kept)
+struct ExportCheck<'e, 'a> {
+    program: &'e Program<'a>,
+    declarations: Declarations,
+    steps: Cell<u16>,
+}
+
+impl ExportCheck<'_, '_> {
+    /// A value that needs too many steps is not readable. The limit also stops a
+    /// cycle of names.
+    fn takes_step(&self) -> bool {
+        let left = self.steps.get();
+        self.steps.set(left.saturating_sub(1));
+        left > 0
+    }
+
+    fn is_readable(&self, value: &Expression<'_>) -> bool {
+        if !self.takes_step() {
+            return false;
         }
-        _ => false,
+        match value.get_inner_expression() {
+            Expression::Identifier(id) => self
+                .declarations
+                .init(self.program, &id.name)
+                .is_none_or(|init| self.is_readable(init)),
+            Expression::ArrayExpression(array) => array
+                .elements
+                .iter()
+                .filter_map(ArrayExpressionElement::as_expression)
+                .all(|element| self.is_readable(element)),
+            Expression::AwaitExpression(awaited) => self.is_readable(&awaited.argument),
+            Expression::ConditionalExpression(conditional) => {
+                self.is_readable(&conditional.consequent)
+                    && self.is_readable(&conditional.alternate)
+            }
+            Expression::LogicalExpression(logical) => {
+                self.is_readable(&logical.left) && self.is_readable(&logical.right)
+            }
+            inner @ Expression::CallExpression(call) => {
+                !is_object_assign_call(inner)
+                    && self.is_external(&call.callee)
+                    && call
+                        .arguments
+                        .iter()
+                        .filter_map(Argument::as_expression)
+                        .all(|argument| self.is_readable(argument))
+            }
+            _ => true,
+        }
+    }
+
+    /// Whether a function comes from another file or is a global, also as the
+    /// result of such a function, as in `withAnalyzer({ enabled })`.
+    fn is_external(&self, callee: &Expression<'_>) -> bool {
+        if !self.takes_step() {
+            return false;
+        }
+        match callee.get_inner_expression() {
+            Expression::Identifier(id) => {
+                let name = id.name.as_str();
+                if self.declarations.variables.contains_key(name) {
+                    self.declarations
+                        .init(self.program, name)
+                        .is_some_and(|init| self.is_external(init))
+                } else {
+                    !self.declarations.functions.contains(name)
+                }
+            }
+            Expression::StaticMemberExpression(member) => self.is_external(&member.object),
+            Expression::CallExpression(call) => self.is_external(&call.callee),
+            Expression::AwaitExpression(awaited) => self.is_external(&awaited.argument),
+            Expression::ImportExpression(_) => true,
+            _ => false,
+        }
     }
 }
 

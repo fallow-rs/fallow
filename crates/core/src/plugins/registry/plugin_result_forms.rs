@@ -55,10 +55,11 @@ impl PluginResult {
         });
         let is_decided = |prefix: &str| {
             // `@app$` matches only the import `@app`.
-            let prefix = prefix.strip_suffix('$').unwrap_or(prefix);
+            let name = prefix.strip_suffix('$').unwrap_or(prefix);
             decided.contains(prefix)
-                || prefix.match_indices('/').any(|(end, _)| {
-                    decided.contains(&prefix[..end]) || decided.contains(&prefix[..=end])
+                || decided.contains(name)
+                || name.match_indices('/').any(|(end, _)| {
+                    decided.contains(&name[..end]) || decided.contains(&name[..=end])
                 })
         };
         let checked = checked
