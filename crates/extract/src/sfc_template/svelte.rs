@@ -37,6 +37,7 @@ static SVELTE_CATCH_RE: LazyLock<regex::Regex> =
     LazyLock::new(|| crate::static_regex(r"(?is)^:catch(?:\s+(?P<binding>.+))?$"));
 
 const SVELTE_DECLARATION_KEYWORD: &str = "const";
+const SVELTE_DECLARATION_KEYWORDS: [&str; 2] = [SVELTE_DECLARATION_KEYWORD, "let"];
 
 static SVELTE_SNIPPET_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
     crate::static_regex(r"(?is)^#snippet\s+[A-Za-z_$][\w$]*\s*\((?P<params>.*)\)\s*$")
@@ -412,8 +413,8 @@ fn apply_svelte_expression_directive(input: &mut SvelteExpressionDirectiveInput<
         return true;
     }
 
-    // `{@const x = ...}` and the declaration tag `{const x = ...}` both declare
-    // a template local from an expression.
+    // `{@const x = ...}` and Svelte declaration tags (`{const x = ...}`,
+    // `{let x = ...}`) declare template locals.
     if let Some(stmt) = input
         .tag
         .strip_prefix("@const")
@@ -442,12 +443,14 @@ fn apply_svelte_expression_directive(input: &mut SvelteExpressionDirectiveInput<
     input.tag.starts_with(":else")
 }
 
-/// The full statement of a Svelte declaration tag (`{const x = ...}`). The
-/// keyword must be followed by whitespace, so an expression tag such as
-/// `{constant}` stays an expression.
+/// The full statement of a Svelte declaration tag (`{const x = ...}` or
+/// `{let x = ...}`). The keyword must be followed by whitespace, so an
+/// expression tag such as `{constant}` or `{letter}` stays an expression.
 fn declaration_tag_statement(tag: &str) -> Option<&str> {
-    let rest = tag.strip_prefix(SVELTE_DECLARATION_KEYWORD)?;
-    rest.starts_with(char::is_whitespace).then_some(rest)
+    SVELTE_DECLARATION_KEYWORDS.into_iter().find_map(|keyword| {
+        let rest = tag.strip_prefix(keyword)?;
+        rest.starts_with(char::is_whitespace).then_some(rest)
+    })
 }
 
 /// Merge a directive's expression operand into template usage.
@@ -657,10 +660,17 @@ fn apply_const_tag(
         Some(b'[') => Some(scan_bracket_section(stmt, 0)),
         _ => None,
     };
-    // Without the keyword, an object pattern parses as a block and an array
-    // pattern fails to parse, so neither credits the initializer's reads.
-    let declaration = if destructuring.is_some() {
-        std::borrow::Cow::Owned(format!("{SVELTE_DECLARATION_KEYWORD} {stmt}"))
+    let needs_keyword = destructuring.is_some() || !stmt.contains('=');
+    // Without a declaration keyword, an object pattern parses as a block, an
+    // array pattern fails to parse, and an uninitialized `{let x}` parses as a
+    // read of `x`.
+    let declaration = if needs_keyword {
+        let keyword = if stmt.contains('=') {
+            SVELTE_DECLARATION_KEYWORD
+        } else {
+            "let"
+        };
+        std::borrow::Cow::Owned(format!("{keyword} {stmt}"))
     } else {
         std::borrow::Cow::Borrowed(stmt)
     };
@@ -674,7 +684,7 @@ fn apply_const_tag(
     let lhs = match destructuring {
         // Default values inside the pattern contain their own '=' signs.
         Some(pattern) => pattern.map(|(_, end)| &stmt[..end]),
-        None => stmt.split_once('=').map(|(lhs, _)| lhs.trim()),
+        None => Some(stmt),
     };
     if let Some(lhs) = lhs {
         scopes.extend_innermost(extract_pattern_binding_names(lhs));
@@ -1705,10 +1715,58 @@ mod tests {
     }
 
     #[test]
+    fn let_declaration_tag_credits_expression_and_binds_locals() {
+        for template in [
+            "{#if p}{let q = letX(p)}<b>{q}</b>{/if}",
+            "{#if p}{let q = $state(letX(p))}<b>{q}</b>{/if}",
+            "{#if p}{let { q = fallback } = letX(p)}<b>{q}</b>{/if}",
+            "{#if p}{let [q] = letX(p)}<b>{q}</b>{/if}",
+        ] {
+            let usage = collect_template_usage(
+                template,
+                &imported(&["letX", "p", "q", "fallback", "unusedHelper"]),
+            );
+            assert!(
+                usage.used_bindings.contains("letX"),
+                "{template}: {:?}",
+                usage.used_bindings
+            );
+            assert!(
+                usage.used_bindings.contains("p"),
+                "{template}: {:?}",
+                usage.used_bindings
+            );
+            assert!(
+                !usage.used_bindings.contains("unusedHelper"),
+                "{template}: {:?}",
+                usage.used_bindings
+            );
+        }
+
+        let shadowed = collect_template_usage(
+            "{#if true}{let { Del = defaultValue } = load()}<p>{Del}</p>{/if}",
+            &imported(&["Del", "defaultValue", "load"]),
+        );
+        assert!(shadowed.used_bindings.contains("load"));
+        assert!(shadowed.used_bindings.contains("defaultValue"));
+        assert!(!shadowed.used_bindings.contains("Del"));
+
+        let uninitialized = collect_template_usage(
+            "{#if true}{let count}<input bind:value={count} />{/if}",
+            &imported(&["count"]),
+        );
+        assert!(!uninitialized.used_bindings.contains("count"));
+    }
+
+    #[test]
     fn expression_starting_with_const_prefix_is_not_a_declaration_tag() {
-        let usage = collect_template_usage("<p>{constant}</p>", &imported(&["constant"]));
+        let usage = collect_template_usage(
+            "<p>{constant}{letter}</p>",
+            &imported(&["constant", "letter"]),
+        );
 
         assert!(usage.used_bindings.contains("constant"));
+        assert!(usage.used_bindings.contains("letter"));
     }
 
     #[test]
