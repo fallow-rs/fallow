@@ -185,6 +185,7 @@ jobs:
               - 'crates/core/src/plugins/mod.rs'
               - 'crates/core/src/plugins/tests.rs'
               - 'crates/core/tests/integration_test.rs'
+              - 'crates/core/tests/integration_test/config_working_directory.rs'
               - 'crates/core/tests/integration_test/symlink_root_containment.rs'
               - 'crates/core/tests/integration_test/issue_3324_nested_package.rs'
               - 'crates/core/src/discover/entry_points.rs'
@@ -195,6 +196,7 @@ jobs:
               - 'crates/core/src/plugins/commit_and_tag_version.rs'
               - 'crates/core/src/plugins/jest.rs'
               - 'crates/core/src/plugins/mise.rs'
+              - 'crates/core/src/plugins/module_federation.rs'
               - 'crates/core/src/plugins/osls.rs'
               - 'crates/core/src/plugins/path_rule_index.rs'
               - 'crates/core/src/plugins/playwright/tests.rs'
@@ -259,6 +261,7 @@ jobs:
               - 'crates/process/tests/**'
               - 'crates/cli/tests/drift/**'
               - 'crates/cli/tests/integration/audit_tests.rs'
+              - 'crates/cli/tests/integration/audit_workspace_moves.rs'
               - 'crates/cli/tests/integration/audit_orphaned_code_tests.rs'
               - 'crates/cli/tests/integration/exit_code_tests.rs'
               - 'crates/cli/tests/integration/global_option_support_tests.rs'
@@ -308,6 +311,7 @@ jobs:
               - 'crates/similar/src/similar_code/cache.rs'
               - 'crates/similar/src/similar_code/transport.rs'
               - 'crates/type-aware/src/type_aware/client/mod.rs'
+              - 'tools/type-aware-sidecar/src/**'
               - 'crates/engine/tests/integration/common.rs'
               - 'crates/type-aware/tests/integration/common.rs'
               - 'crates/graph/src/missed_probes.rs'
@@ -1016,9 +1020,13 @@ jobs:
       # of the resolver file system.
       # The code config worker tests compare short and verbatim root paths. They
       # pass without a check when no JavaScript runtime is installed.
+      # One audit test runs the type-aware sidecar, which reads paths from the
+      # compiler.
       # The process liveness tests also run here: only Windows keeps an ended
       # process while a handle to it is open.
       # The CLI command tree must also fit on a 1 MiB thread on Windows.
+      - name: Install type-aware sidecar dependencies
+        run: npm ci --prefix tools/type-aware-sidecar --no-audit --no-fund --ignore-scripts
       - name: Test Windows path and subprocess handling
         shell: bash
         run: >-
@@ -1030,11 +1038,14 @@ jobs:
           -E '(package(fallow-engine) & (test(changed_files::tests) | test(churn::tests) | test(repo_refs::tests) | test(write_guard::tests)))
           | (package(fallow-engine) & test(base_worktree_registration::tests))
           | (package(fallow-engine) & test(an_exited_owner_with_an_open_handle_is_dead))
+          | (package(fallow-engine) & test(programmatic::runtime::fix::commit::))
+          | (binary_id(fallow-cli::integration) & test(workspace_audit_type_aware_complete_ignores_outside_workspace_without_tsconfig))
           | (package(fallow-cli) & kind(lib) & test(the_command_tree_builds_on_a_1_mib_stack))
           | (binary_id(fallow-cli::integration) & test(/^exit_code_tests::.*null_device/))
           | (binary_id(fallow-cli::integration) & (test(regression_flag_scope_tests::file_only_commands_recover_their_own_baseline) | test(regression_flag_scope_tests::schema_two_recovery_from_another_directory)))
           | (package(fallow-core) & test(symlink))
           | (package(fallow-core) & kind(lib))
+          | (binary_id(fallow-core::integration_test) & test(/^config_working_directory::/))
           | (package(fallow-extract) & test(cache::model::))
           | (package(fallow-lsp) & test(windows_initialization_publishes_uri_safe_diagnostics))
           | (package(fallow-mcp) & test(completed_success_cleans_descendant_process_tree))

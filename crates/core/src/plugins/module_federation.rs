@@ -485,7 +485,9 @@ fn apply(
 
 fn push_exposed_entry_patterns(result: &mut PluginResult, target: &str, base: &Path, root: &Path) {
     let trimmed = target.trim();
-    if trimmed.is_empty() || trimmed.contains(':') {
+    // A colon marks a specifier with a scheme, except in the drive of an
+    // absolute Windows path.
+    if trimmed.is_empty() || (trimmed.contains(':') && !Path::new(trimmed).is_absolute()) {
         return;
     }
     let Some(normalized) = super::config_modules::path_from_root(trimmed, base, root) else {

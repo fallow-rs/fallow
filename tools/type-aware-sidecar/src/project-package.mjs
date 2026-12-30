@@ -20,7 +20,9 @@ const packageAt = (directory) => {
 /** The nearest package.json at or above the project config, inside `root`. */
 export const projectPackage = (root, project) => {
   const normalizedRoot = path.resolve(root);
-  let current = path.dirname(projectConfigFileName(project));
+  // The compiler gives the config path with `/` on Windows, while
+  // `normalizedRoot` has the separators of the platform.
+  let current = path.dirname(path.normalize(projectConfigFileName(project)));
   while (pathWithin(normalizedRoot, current)) {
     const found = packageAt(current);
     if (found) return found;
