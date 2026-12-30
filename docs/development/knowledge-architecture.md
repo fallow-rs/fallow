@@ -30,8 +30,8 @@ The machine-readable version of this contract is
 4. Generated host adapters expose that workflow without copying its authored
    content by hand.
 5. Tests and CI reject missing routes, unclassified root or maintainer
-   documents, stale implementation paths, machine-local references, adapter
-   drift, and discoverability regressions.
+   documents, stale implementation paths, machine-local references, and adapter
+   drift.
 
 Auto-loaded routers and rules must contain only high-value constraints and
 routing. Stable explanations belong here so they are read on demand and shared
@@ -183,7 +183,7 @@ Before adding a document:
 2. Add the document to its local router and ownership manifest.
 3. Link it from the smallest relevant task route.
 4. Add or update an executable drift check when another surface consumes it.
-5. Run the knowledge architecture and Trigger Tree gates.
+5. Run the knowledge architecture gate.
 
 Do not create a second authored copy to make another agent host convenient.
 Generate a thin adapter or link the shared durable reference instead.
