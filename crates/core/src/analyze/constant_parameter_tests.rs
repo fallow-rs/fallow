@@ -1683,6 +1683,314 @@ fn return_keys_follow_the_receiver_and_skip_unknown_methods() {
 }
 
 #[test]
+fn return_keys_follow_an_object_spread() {
+    let keys = return_keys(&[
+        (
+            "src/tax.ts",
+            r"
+            export const imported = () => ({ a: 1, b: 2, c: 3 });
+            export const wrap = () => ({ net: 1, ...imported() });
+            export const outer = async () => ({ ...wrap(), b: 0 });
+            ",
+        ),
+        (
+            "src/main.ts",
+            r"
+        import { outer } from './tax';
+        (await outer()).a; (await outer()).b;
+        const basic = () => ({ a: 1, b: 2 });
+        const price = { net: 100, ...basic() };
+        console.log(price.net + price.a);
+        const later = () => ({ a: 1, b: 2 });
+        const overwritten = { ...later(), a: 0 };
+        console.log(overwritten.a, overwritten.b);
+        const earlier = () => ({ a: 1, b: 2 });
+        const shadowed = { a: 0, ...earlier() };
+        console.log(shadowed.a);
+        const left = () => ({ a: 1, b: 2 });
+        const right = () => ({ c: 1, d: 2 });
+        const both = { ...left(), ...right(), ...unknown };
+        console.log(both.a, both.c);
+        const bound = async () => ({ a: 1, b: 2, c: 3 });
+        const result = await bound();
+        const { a, c = 1 } = { ...result, c: result.c };
+        const chain = () => ({ a: 1, b: 2 });
+        const first = { ...chain() } as const;
+        const second = { ...first };
+        console.log(second.a);
+        const direct = () => ({ a: 1, b: 2, show() { return this.toString(); } });
+        const plain: Pair = direct(); plain.a; plain.toString(); type D = ReturnType<typeof direct>;
+        const { data } = unknown; const hook = () => ({ data, b: 2 });
+        const hooked = { ...hook() }; hooked.data;
+        const own = () => ({ a: 1, b: 2, c: 3, show() { return this.a; } });
+        const view = { ...own(), label() { return this.b; } };
+        view.label(); view.show();
+            ",
+        ),
+    ]);
+    let expected = [
+        ("basic", "b"),
+        ("bound", "b"),
+        ("chain", "b"),
+        ("direct", "b"),
+        ("direct", "show"),
+        ("earlier", "b"),
+        ("hook", "b"),
+        ("imported", "b"),
+        ("imported", "c"),
+        ("later", "a"),
+        ("left", "b"),
+        ("own", "c"),
+        ("right", "d"),
+    ]
+    .map(|(function, key)| (function.to_string(), key.to_string()));
+    assert_eq!(keys, expected);
+}
+
+/// The guards for a copied result do not change the reads of a direct call.
+#[test]
+fn guards_for_a_spread_do_not_apply_to_a_direct_call() {
+    let keys = return_keys(&[(
+        "src/main.ts",
+        r"
+        export const used = 1; declare const go: () => void;
+        const chain = () => ({ a: 1, go }); (chain()?.go)();
+        const cast = () => ({ a: 1, b: 2 }); (<any>cast()).a;
+        const empty = () => ({ a: 1, b: 2 }); empty().a; const result = empty(); const {} = result;
+        const maybe = () => ({ a: 1, go: used ? () => 0 : null }); maybe().go?.();
+        ",
+    )]);
+    assert_eq!(keys, [("chain".into(), "a".into())]);
+}
+
+/// Each use lets code that the rule cannot follow read each key.
+#[test]
+fn an_object_spread_with_an_unknown_use_blocks_all_keys() {
+    let mut code = String::from(
+        "export const used = 1; const control = () => ({ a: 1, b: 2 }); const c = { ...control() }; c.a;\n",
+    );
+    for (index, body) in [
+        "const p = { ...F() }; p.a; consume(p);",
+        "const p = { ...F() }; p.a; const e = <Card {...p} />;",
+        "const e = <Card {...F()} />;",
+        "const p = { ...F(), [key]: 1 }; p.a;",
+        "const p = { ...F() }; const { a, ...rest } = p;",
+        "const p = { ...F() }; p.a; p[key];",
+        "const p = { ...F() }; p.a; p.b = 1;",
+        "const p = { ...F() }; p.a; Object.keys(p);",
+        "const p = { ...F() }; p.a; for (const k in p) k;",
+        "const p = { ...F() }; p.a; 'b' in p;",
+        "const p = { ...F() }; p.a; p.hasOwnProperty('b');",
+        "const p = { ...F() }; p.a; `${p}`;",
+        "let p = { ...F() }; p.a;",
+        "const p = { ...F() };",
+        "const p = { x: { ...F() } }; p.x.a;",
+        "const p: Pair = { ...F() }; p.a;",
+        "const p = { ...F() } satisfies Pair; p.a;",
+        "const p = { ...(F() as Pair) }; p.a;",
+        "const r: Pair = F(); const p = { ...r }; p.a;",
+        "const p = { ...F() }; p.a; type P = typeof p;",
+        "const p = { ...F(), __proto__: base }; p.a;",
+        "const p = { ...F(), then(done) { done(this.b); } }; p.a;",
+        "const p = { ...F(), ...other }; p.a; await p;",
+        "const p = { ...F(), ...other }; p.a; p.show();",
+        "const p = { ...F(), show: imported }; p.a; p.show();",
+        "const p = { ...F(), get show() { return imported; } }; p.a; p.show();",
+        "const p = { ...F(), show() { return dump(this); } }; p.a;",
+        "const p = { ...F(), show() { return super.toString(); } }; p.a;",
+        "const w = () => ({ ...F() }); w().a;",
+        "const p = { ...F(), show() {}, ...other }; p.a; p.show();",
+        "const { show } = other; const p = { ...F(), show }; p.a; p.show();",
+        "const { show } = { show() { return this.b; } }; const p = { ...F(), show }; p.a; p.show();",
+        "const p = { ...F() }; p.a; (p?.valueOf)();",
+        "const p = { ...F() }; (p satisfies Pair).a;",
+        "const r = F() satisfies Pair; const p = { ...r }; p.a;",
+        "const { a }: Pair = { ...F() };",
+        "const p = { ...(F satisfies Maker)() }; p.a;",
+        "const p = { ...F(), show(this: Pair) {} }; p.a; p.show();",
+        "const show: Show = () => {}; const p = { ...F(), show }; p.a; p.show();",
+        "const p = { ...F(), show: (() => {}) as Show }; p.a; p.show();",
+        "const p = { ...F(), show() {} }; p.a; (p.show as Show)();",
+        "const p = { ...F(), show: null as Show | null }; p.a; p.show?.();",
+        "const p = { ...F() }; p['a' as 'a' | 'b'];",
+        "const p = { ...F(), show() {} }; p.a; @p.show class C {}",
+        "const p = { ...F(), show() { class C { m(@d(this.b) ...x) {} } } }; p.a; p.show();",
+        "const p = { ...F(), show() { class C extends Base<typeof this.b> {} } }; p.a; p.show();",
+        "const p = { ...F(), show() {}, run() { (this.show as Show)(); } }; p.a; p.run();",
+        "const w = () => ({ ...F(), show() {} }); w().a; (w().show satisfies Show)();",
+        "declare function show(): void; const p = { ...F(), show }; p.a; p.show();",
+        "function say() {} const show = say as Show; const p = { ...F(), show }; p.a; p.show();",
+        "const p = { ...(F satisfies Maker)<number>() }; p.a;",
+        "const p = { ...({ F } satisfies Makers).F() }; p.a;",
+        "const p = { ...F(), show() { return (this satisfies Pair).a; } }; p.show();",
+    ]
+    .iter()
+    .enumerate()
+    {
+        writeln!(
+            code,
+            "const f{index} = () => ({{ a: 1, b: 2 }}); f{index}().a; {{ {} }}",
+            body.replace('F', &format!("f{index}"))
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        return_keys(&[
+            (
+                "src/main.ts",
+                "import * as uses from './uses'; publish(uses);"
+            ),
+            ("src/uses.tsx", &code),
+        ]),
+        [("control".into(), "b".into())]
+    );
+}
+
+/// A method, a type or another caller can read a key of the copied result.
+#[test]
+fn an_unsafe_function_around_an_object_spread_blocks_all_keys() {
+    let code = r"
+        const control = () => ({ a: 1, b: 2 }); const c = { ...control() }; c.a;
+        const getter = () => ({ a: 1, get b() { return log(); } });
+        const got = { ...getter() }; got.a;
+        const inherits = () => ({ a: 1, b: 2, show() { return this.valueOf().b; } });
+        const inherited = { ...inherits() }; inherited.a; inherited.show();
+        const accessor = () => ({ a: 1, b: 2, get show() { return imported; } });
+        const accessed = { ...accessor() }; accessed.a; accessed.show();
+        const receiver = () => ({ a: 1, b: 2, show(this: Pair) {} });
+        const received = { ...receiver() }; received.a; received.show();
+        const annotated = () => ({ a: 1, b: 2 });
+        const annotatedWrap = () => ({ ...annotated() }); const pair: Pair = annotatedWrap(); pair.a;
+        const queried = () => ({ a: 1, b: 2 }); queried().a;
+        const queriedWrap = () => ({ ...queried() }); queriedWrap().a;
+        type Wrapped = ReturnType<typeof queriedWrap>;
+        const { unpacked } = { unpacked() { return this.b; } };
+        const holds = () => ({ a: 1, b: 2, unpacked }); const held = { ...holds() }; held.a; held.unpacked();
+        export function shown() {} function shownLater() {} export { shownLater as later };
+        const adds = () => ({ a: 1, b: 2 }); const added = { ...adds(), shown }; added.a; added.shown();
+        const owns = () => ({ a: 1, b: 2, shownLater }); const owned = { ...owns() }; owned.a; owned.shownLater();
+        const lateHelper = () => ({ a: 1, b: 2, show() { return this.help(); } });
+        const helped = { ...lateHelper(), help: imported }; helped.a; helped.show();
+        const typed = () => ({ a: 1, b: 2 });
+        const typedWrap = (): Pair => ({ ...typed() }); typedWrap().a;
+        const branch = () => ({ a: 1, b: 2 });
+        const branchWrap = () => { if (key) return null; return { ...branch() }; }; branchWrap().a;
+        const late = () => ({ a: 1, b: 2 });
+        const lateWrap = async () => ({ ...late() }); lateWrap().a;
+        const leaked = () => ({ a: 1, b: 2 });
+        const leakWrap = () => ({ ...leaked() }); leakWrap().a; consume(leakWrap());
+        const callback = () => ({ a: 1, b: 2 });
+        const callbackWrap = () => ({ ...callback() }); callbackWrap().a; consume(callbackWrap);
+        const uncalled = () => ({ a: 1, b: 2 }); uncalled().a;
+        const uncalledWrap = () => ({ ...uncalled() });
+        const recursive = () => ({ a: 1, b: 2 });
+        const recursiveWrap = () => ({ ...recursive(), ...recursiveWrap() }); recursiveWrap().a;
+        const mutual = () => ({ a: 1, b: 2 }); mutual().a;
+        const ping = () => ({ ...mutual(), ...pong() });
+        const pong = () => ({ ...ping() }); pong().a;
+        export const exportedWrap = () => ({ ...shared() }); exportedWrap().a;
+        const shared = () => ({ a: 1, b: 2 }); shared().a;
+        ";
+    assert_eq!(
+        return_keys(&[
+            (
+                "src/main.ts",
+                "import * as uses from './uses'; publish(uses);"
+            ),
+            ("src/uses.tsx", code),
+        ]),
+        [("control".into(), "b".into())]
+    );
+}
+
+/// A `typeof` type and a type assertion can require a key that no code reads.
+#[test]
+fn a_type_of_a_spread_result_blocks_all_keys() {
+    assert_eq!(
+        return_keys(&[
+            (
+                "src/main.ts",
+                r"
+                const control = () => ({ a: 1, b: 2 }); const c = { ...control() }; c.a;
+                import { renamed } from './barrel'; import type * as ns from './barrel';
+                ({ ...renamed() }).a; type A = ReturnType<typeof renamed>['b'];
+                import { inNamespace } from './typed';
+                ({ ...inNamespace() }).a; type B = ReturnType<typeof ns.inNamespace>;
+                import { inline, nested, indexed } from './typed'; import type { api } from './nest';
+                ({ ...inline() }).a; type C = ReturnType<typeof import('./typed').inline>['b'];
+                ({ ...nested() }).a; type D = ReturnType<typeof api.alias>['b'];
+                import type * as other from './other'; import type {} from './types';
+                ({ ...indexed() }).a; type E = ReturnType<(typeof other)['g']>['b'];
+                const cast = () => ({ a: 1, b: 2 });
+                const casted = { ...cast() }; casted.a; (<any>casted.valueOf)().b;
+                import { barrel, space } from './typed';
+                ({ ...barrel() }).a; ({ ...space() }).a;
+                import { augmented } from './typed'; ({ ...augmented() }).a;
+                import { inModule as renamedImport } from './typed'; ({ ...renamedImport() }).a;
+                import { overloaded } from './typed'; ({ ...overloaded() }).a;
+                declare module './typed' {
+                    type H = ReturnType<typeof inModule>['b'];
+                    function overloaded(x: number): { b: number };
+                    function overloaded(): { a: number };
+                }
+                import { shortName, api as merged } from './renames';
+                ({ ...shortName() }).a; ({ ...merged.inApi() }).a;
+                declare module './renames' {
+                    function shortName(x: number): { b: number };
+                    function shortName(): { a: number };
+                    type I = ReturnType<typeof api.inApi>['b'];
+                }
+                import * as space2 from './typed'; ({ ...space2.aliased() }).a;
+                import alias = space2.aliased; alias().b;
+                declare global { type G = ReturnType<(typeof import('./typed'))['augmented']>['b']; }
+                import type { exportedCopy, exportedMaker } from './exports'; import './exports';
+                "
+            ),
+            (
+                "src/barrel.ts",
+                "export { queried as renamed, inNamespace, nested as alias } from './typed';"
+            ),
+            ("src/nest.ts", "export * as api from './barrel';"),
+            (
+                "src/renames.ts",
+                "export { longName as shortName } from './typed'; export * as api from './api';"
+            ),
+            ("src/api.ts", "export const inApi = () => ({ a: 1, b: 2 });"),
+            (
+                "src/types.ts",
+                "export type { barrel as renamedType } from './typed';
+                 export type * as spaceType from './space';"
+            ),
+            ("src/space.ts", "export { space } from './typed';"),
+            (
+                "src/exports.ts",
+                "const make = () => ({ a: 1, b: 2 });
+                 const exportedCopy = { ...make() }; exportedCopy.a; export type { exportedCopy };
+                 const exportedMaker = () => ({ a: 1, b: 2 });
+                 const made = { ...exportedMaker() }; made.a; export { type exportedMaker };"
+            ),
+            ("src/other.ts", "export { indexed as g } from './typed';"),
+            (
+                "src/typed.ts",
+                "export const queried = () => ({ a: 1, b: 2 });
+                 export const inNamespace = () => ({ a: 1, b: 2 });
+                 export const inline = () => ({ a: 1, b: 2 });
+                 export const nested = () => ({ a: 1, b: 2 });
+                 export const indexed = () => ({ a: 1, b: 2 });
+                 export const barrel = () => ({ a: 1, b: 2 });
+                 export const space = () => ({ a: 1, b: 2 });
+                 export const augmented = () => ({ a: 1, b: 2 });
+                 export const inModule = () => ({ a: 1, b: 2 });
+                 export const aliased = () => ({ a: 1, b: 2 });
+                 export function overloaded(x?: number) { return { a: 1, b: 2 }; }
+                 export function longName(x?: number) { return { a: 1, b: 2 }; }"
+            ),
+        ]),
+        [("control".into(), "b".into())]
+    );
+}
+
+#[test]
 fn distinct_defined_literals_report_unused_default() {
     let project = analyze(&[
         (

@@ -31,6 +31,7 @@ use oxc_syntax::operator::UnaryOperator;
 use oxc_syntax::symbol::SymbolFlags;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::function_contracts::return_keys::Copies;
 use crate::js_text::JsText;
 use crate::namespace_member_uses::{destructured_keys, member_chain, unwrap_upward};
 
@@ -52,6 +53,8 @@ pub struct ReadContext<'c> {
     pub template_reads_root: bool,
     /// The functions whose `return` of a loaded value makes them a loader.
     pub loader_candidates: &'c LoaderCandidates,
+    /// The object literals that can copy the result of a call.
+    pub copies: &'c Copies,
 }
 
 /// Read the uses of each load whose `import()` or call span is in `loads`.
@@ -101,7 +104,7 @@ pub fn read_call_result(
     CallResultReads {
         value: read(false),
         promise: read(true),
-        return_keys: crate::function_contracts::return_keys::reads(semantic, call),
+        return_keys: crate::function_contracts::return_keys::reads(semantic, call, context.copies),
     }
 }
 

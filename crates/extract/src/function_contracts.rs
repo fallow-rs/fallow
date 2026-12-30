@@ -68,6 +68,7 @@ pub fn collect(
         declarations,
         bindings,
         scopes,
+        returned_objects,
         ..
     } = collect_contracts(semantic, program);
     let loader_candidates: LoaderCandidates = scopes
@@ -80,9 +81,12 @@ pub fn collect(
             Some((scope.span, (u32::try_from(index).ok()?, contract.is_async)))
         })
         .collect();
+    let type_exports = return_keys::type_exports(semantic, program);
+    let type_queries = return_keys::type_queries(semantic, &type_exports, &bindings, imports);
     let context = ReadContext {
         template_reads_root: opaque.template_reads_root,
         loader_candidates: &loader_candidates,
+        copies: &return_keys::Copies::new(returned_objects, type_exports),
     };
     let opaque_loads = crate::opaque_loads::collect(semantic, opaque.loads, context);
     let (values, literal_consts) = values::value_scope(semantic, program, imports);
@@ -106,6 +110,8 @@ pub fn collect(
         direct_eval: calls_direct_eval(semantic),
         opaque_loads,
         literal_consts,
+        type_queries,
+        augmentation_names: return_keys::augmentation_names(program),
     }
 }
 
@@ -189,6 +195,9 @@ struct ModuleContracts {
     scopes: Vec<SelfCallScope>,
     /// The parameter conditions of each contract.
     conditions: Vec<ParameterCondition>,
+    /// The object literal that is the only result of a function, with the
+    /// index of its contract.
+    returned_objects: FxHashMap<NodeId, u32>,
 }
 
 fn collect_contracts(semantic: &Semantic<'_>, program: &Program<'_>) -> ModuleContracts {
@@ -197,6 +206,8 @@ fn collect_contracts(semantic: &Semantic<'_>, program: &Program<'_>) -> ModuleCo
     let mut conditions = Vec::new();
     let mut seen: FxHashSet<SymbolId> = FxHashSet::default();
     let mut bindings = Vec::new();
+    let mut returned_objects = FxHashMap::default();
+    let declared = return_keys::Declarations::default();
     for candidate in module_functions(program) {
         let Some(symbol) = candidate.symbol else {
             continue;
@@ -216,7 +227,9 @@ fn collect_contracts(semantic: &Semantic<'_>, program: &Program<'_>) -> ModuleCo
         {
             bindings.push((inner, index));
         }
-        let (contract, scope, tests) = build_contract(semantic, &candidate, symbol);
+        let (contract, scope, tests, returned) =
+            build_contract(semantic, &candidate, symbol, &declared);
+        returned_objects.extend(returned.map(|object| (object, index)));
         conditions.extend(tests.into_iter().map(|test| ParameterCondition {
             function: contract.binding_name.clone(),
             parameter_index: test.parameter_index,
@@ -231,6 +244,7 @@ fn collect_contracts(semantic: &Semantic<'_>, program: &Program<'_>) -> ModuleCo
         bindings,
         scopes,
         conditions,
+        returned_objects,
     }
 }
 
@@ -429,7 +443,13 @@ fn build_contract(
     semantic: &Semantic<'_>,
     candidate: &Candidate<'_, '_>,
     symbol: SymbolId,
-) -> (FunctionContract, SelfCallScope, Vec<ConditionTest>) {
+    declared: &return_keys::Declarations,
+) -> (
+    FunctionContract,
+    SelfCallScope,
+    Vec<ConditionTest>,
+    Option<NodeId>,
+) {
     let scoping = semantic.scoping();
     let params = candidate.shape.params();
     let (mut facts, param_symbols) = param_facts(scoping, params);
@@ -504,12 +524,15 @@ fn build_contract(
             })
             .collect(),
     };
+    let returned = scan.returned.untyped_object(semantic, candidate, symbol);
     let contract = FunctionContract {
         binding_name: candidate.name.into(),
         span_start: candidate.span_start,
         params: facts,
         returns_value: !matches!(scan.returned, return_keys::Returned::None),
-        return_keys: scan.returned.keys(semantic, candidate, symbol),
+        return_keys: returned.map_or_else(Vec::new, |object| {
+            return_keys::keys(semantic, object, declared)
+        }),
         is_async: candidate.shape.is_async(),
         incomplete,
     };
@@ -523,7 +546,7 @@ fn build_contract(
             usize::try_from(test.parameter_index).is_ok_and(|index| index < parameter_count)
         })
         .collect();
-    (contract, scope, tests)
+    (contract, scope, tests, returned)
 }
 
 /// One fact for each formal parameter, and the symbol of each identifier
@@ -1136,6 +1159,8 @@ fn group_calls(mut flat: Vec<FlatCall>) -> Vec<FunctionCalls> {
         if let Some(reads) = &mut group.results.return_keys {
             reads.names.sort_unstable();
             reads.names.dedup();
+            reads.forwards.sort_unstable();
+            reads.forwards.dedup();
         }
     }
     groups

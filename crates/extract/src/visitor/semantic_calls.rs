@@ -199,23 +199,29 @@ impl ModuleInfoExtractor {
         let import_base = u32::try_from(info.imports.len()).unwrap_or(u32::MAX);
         let facts = info.function_contracts.get_or_insert_with(Box::default);
         let local_base = u32::try_from(facts.declarations.len()).unwrap_or(u32::MAX);
+        let shift = |target| match target {
+            CallTarget::Import(index) => CallTarget::Import(index.saturating_add(import_base)),
+            CallTarget::Local(index) => CallTarget::Local(index.saturating_add(local_base)),
+        };
         facts.declarations.extend(incoming.declarations);
         facts
             .calls
             .extend(incoming.calls.into_iter().map(|mut calls| {
-                calls.target = match calls.target {
-                    CallTarget::Import(index) => {
-                        CallTarget::Import(index.saturating_add(import_base))
-                    }
-                    CallTarget::Local(index) => CallTarget::Local(index.saturating_add(local_base)),
-                };
+                calls.target = shift(calls.target);
                 for site in &mut calls.sites {
                     merge_binding_args(&mut site.args, import_base);
                 }
-                calls.results.shift_loaders(local_base);
+                calls.results.shift_contracts(local_base);
                 calls
             }));
         facts.literal_consts.extend(incoming.literal_consts);
+        facts.augmentation_names.extend(incoming.augmentation_names);
+        facts
+            .type_queries
+            .extend(incoming.type_queries.into_iter().map(|mut query| {
+                query.target = shift(query.target);
+                query
+            }));
         facts
             .escapes
             .extend(incoming.escapes.into_iter().map(|mut escape| {
