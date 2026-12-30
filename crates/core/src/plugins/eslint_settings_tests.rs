@@ -377,3 +377,72 @@ fn flat_config_variable_cycle_fanout_and_large_array_stay_bounded() {
         vec!["eslint-import-resolver-first".to_string()]
     );
 }
+
+#[test]
+fn import_typescript_presets_credit_typescript_resolver() {
+    for (file, source) in [
+        (
+            "eslint.config.mjs",
+            r"
+                import { importX } from 'eslint-plugin-import-x';
+                export default [importX.flatConfigs.typescript];
+            ",
+        ),
+        (
+            "eslint.config.mjs",
+            r"
+                import importPlugin from 'eslint-plugin-import';
+                export default [importPlugin.flatConfigs.typescript];
+            ",
+        ),
+        (
+            "eslint.config.mjs",
+            r"
+                import { flatConfigs } from 'eslint-plugin-import-x';
+                export default [flatConfigs.typescript];
+            ",
+        ),
+        (
+            "eslint.config.cjs",
+            r"
+                const { importX } = require('eslint-plugin-import-x');
+                module.exports = [importX.flatConfigs.typescript];
+            ",
+        ),
+        (
+            ".eslintrc.json",
+            r#"{"extends": ["plugin:import-x/typescript"]}"#,
+        ),
+        (
+            ".eslintrc.json",
+            r#"{"extends": ["plugin:import/typescript"]}"#,
+        ),
+    ] {
+        let deps = deps_for(file, source);
+        assert!(
+            deps.contains(&"eslint-import-resolver-typescript".to_string()),
+            "{file}: expected eslint-import-resolver-typescript, got {deps:?}"
+        );
+    }
+
+    // Positive control: other presets of the same plugin do not load the TypeScript resolver.
+    for (file, source) in [
+        (
+            "eslint.config.mjs",
+            r"
+                import { importX } from 'eslint-plugin-import-x';
+                export default [importX.flatConfigs.recommended];
+            ",
+        ),
+        (
+            ".eslintrc.json",
+            r#"{"extends": ["plugin:import-x/recommended"]}"#,
+        ),
+    ] {
+        let deps = deps_for(file, source);
+        assert!(
+            !deps.contains(&"eslint-import-resolver-typescript".to_string()),
+            "{file}: recommended preset must not credit typescript resolver, got {deps:?}"
+        );
+    }
+}
