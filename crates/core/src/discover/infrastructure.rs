@@ -122,13 +122,15 @@ fn collect_infrastructure_file_refs(root: &Path, context: CommandRefContext<'_>)
 }
 
 fn infrastructure_search_dirs(root: &Path) -> Vec<PathBuf> {
+    // The root needs no probe. A probe reads the listing of the parent folder,
+    // and a shared listing of the temp folder can predate a test project in it.
     std::iter::once(root.to_path_buf())
         .chain(
             ["config", "docker", "deploy", ".docker"]
                 .iter()
-                .map(|d| root.join(d)),
+                .map(|d| root.join(d))
+                .filter(|d| super::project_read::is_probed_dir(d)),
         )
-        .filter(|d| super::project_read::is_probed_dir(d))
         .collect()
 }
 
