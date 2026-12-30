@@ -35,10 +35,10 @@ thread_local! {
 
 /// Read a config, and a second time in its original form when the parser
 /// rewrote the exports of a file that `read` used. `join` adds the values of the
-/// second result to the first one.
+/// second result to the first one. A call inside `read` keeps the form of the
+/// outer call, so one result never has values of different forms.
 pub fn read_forms<R>(mut read: impl FnMut() -> R, join: impl FnOnce(&mut R, R)) -> R {
-    let outer = FORM.get();
-    if outer == Form::Original {
+    if FORM.get() != Form::Single {
         return read();
     }
     let outer_has_two = HAS_TWO_FORMS.replace(false);
@@ -53,7 +53,7 @@ pub fn read_forms<R>(mut read: impl FnMut() -> R, join: impl FnOnce(&mut R, R)) 
         const_inline::clear_program_caches();
         join(&mut result, original);
     }
-    FORM.set(outer);
+    FORM.set(Form::Single);
     HAS_TWO_FORMS.set(outer_has_two || has_two);
     result
 }
@@ -119,6 +119,17 @@ impl<'a> ParsedConfigAst<'_, 'a> {
         } else {
             original
         })
+    }
+
+    /// Whether the readers get a rewritten config that [`Self::literal`] does not
+    /// show.
+    pub(crate) fn literal_misses_rewrite(&self) -> bool {
+        FORM.get() == Form::Rewritten
+            && self.original.get().is_none()
+            && self
+                .expanded
+                .get()
+                .is_some_and(|(_, is_changed)| *is_changed)
     }
 
     pub(super) fn program(&self) -> Option<&Program<'a>> {

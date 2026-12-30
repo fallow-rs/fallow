@@ -277,7 +277,10 @@ impl DocusaurusPlugin {
         if matches!(
             ast.string(&["markdown", "format"]).as_deref(),
             Some("md" | "detect")
-        ) {
+        ) || ast.literal_misses_rewrite()
+        {
+            // `resolve_config` reads the literal config, so without a rewritten
+            // one the page directories belong to the original format.
             return Vec::new();
         }
         let result = self.resolve_config(ast, root);

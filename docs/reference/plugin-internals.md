@@ -1401,8 +1401,11 @@ reader two times, also for the configs that the reader opens itself.
 
 A change of the export syntax also gives two forms. A reader outside
 `resolve_config` must call `read_forms` with its own join to get the rewritten
-form, as the script command readers and the Nuxt layer reader do. Without
-`read_forms`, it gets the original form.
+form, as the script command readers and the Nuxt layer walks do. Without
+`read_forms`, it gets the original form. A `read_forms` inside another one keeps
+the form of the outer one, so a result never has values of both forms before the
+join. Values that belong together, such as the Markdown format and the page
+directories of Docusaurus, must come from one read.
 
 The rewrite can thus only add credit for a file or a package. To support a new
 form, extend the rewrite.
