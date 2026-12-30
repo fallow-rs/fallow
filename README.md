@@ -90,9 +90,19 @@ fallow runs in four places with the same config and the same findings:
 | Find changes your tests miss | `fallow mutation` | Mutates source code and runs your test suite to expose untested behavior (opt-in) |
 | Audit risk, flags, and structure | `fallow security`, `fallow flags`, `fallow viz` | Ranks reachable security candidates (opt-in), lists feature flags, and opens an interactive HTML project map |
 
-Add `--type-aware` when you need exact TypeScript symbol identity across aliases, re-exports, and packages ([how type-aware analysis works](docs/type-aware-analysis.md)). A Homebrew, `cargo install`, or release-archive binary installs the type-aware companion with `fallow setup type-aware setup`. You can also merge production [runtime coverage](https://fallow.tools/docs/analysis/runtime-coverage/) into health and audit reports.
+Add `--type-aware` when you need exact TypeScript symbol identity across aliases, re-exports, and packages ([how type-aware analysis works](docs/type-aware-analysis.md)). Default static analysis needs no `tsc` pass and no Node.js runtime; the optional `--type-aware` companion (`fallow-type-aware`) uses TypeScript 7 and needs Node.js 20 or later. A Homebrew, `cargo install`, or release-archive binary installs the type-aware companion with `fallow setup type-aware setup`. You can also merge production [runtime coverage](https://fallow.tools/docs/analysis/runtime-coverage/) into health and audit reports.
 
 Run `fallow schema` for the machine-readable list of commands, flags, output formats, and exit codes, or browse the [CLI reference](https://fallow.tools/docs/cli/global-flags/).
+
+## How fallow compares
+
+| Tool | Scope | How it fits with fallow |
+|---|---|---|
+| **Knip** | Dead code and unused dependencies in Node.js | Fallow covers dead code plus duplication, architecture boundaries, complexity, styling drift, and changed-file PR gates (`fallow audit`) in one Rust binary. Use `npx fallow migrate` to convert `knip.json` ([migration guide](https://fallow.tools/docs/migration/from-knip/)). |
+| **Biome and Oxlint** | Single-file linting and formatting | Complementary. Keep Biome or Oxlint (plus `tsc --noEmit`) for file-level rules and types; add fallow for whole-project reachability, duplication, cycles, and boundaries ([fallow and linters](https://fallow.tools/docs/explanations/fallow-vs-linters/)). |
+| **jscpd** | Copy-paste duplication detection | Fallow detects exact, structural, and loose duplication (`fallow duplication`) in the same module-graph pass as dead code and health checks ([migration guide](https://fallow.tools/docs/migration/from-jscpd/)). |
+| **dependency-cruiser and Sheriff** | Import graphs and module boundaries | Fallow enforces import cycles, custom boundaries, and architecture presets (`fallow architecture`) and checks rules before edits with `fallow guard` ([migration guide](https://fallow.tools/docs/migration/from-dependency-cruiser/)). |
+| **SonarQube and SonarCloud** | Hosted multi-language quality gates | Fallow runs locally and in CI with no server or account. `fallow audit` gates pull requests on newly introduced findings only (`--gate new-only`). |
 
 ## Why it works in real repos
 
@@ -266,7 +276,7 @@ Static analysis shows what is reachable in code, not what runs in production. [F
 - Confirm dead code has zero production calls over 7, 30, or 90 days before you delete it.
 - Feed production call counts and CPU hotspots to coding agents over hosted MCP, and verify speedups after deploy ([CPU feedback loop](https://fallow.tools/docs/cloud/agent-perf-loop/)).
 
-The static CLI stays free and open source under the MIT license. See [fallow.cloud](https://fallow.cloud) for production runtime coverage.
+The static CLI stays free and open source under the MIT license, with no account required. Fallow Cloud includes Solo Free ($0 per month for 1 seat and 1 project), a free plan for public open-source GitHub repositories (up to 10 seats), Team ($20 per seat per month after a 30-day trial starting on the first production payload), and custom Factory and Enterprise plans. See [fallow.cloud/pricing](https://fallow.cloud/pricing) for current plan limits.
 
 ## Migrate existing config
 

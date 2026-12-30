@@ -10,6 +10,7 @@ documentation = "https://fallow.tools/docs/cli/"
 keywords.workspace = true
 categories.workspace = true
 description = "Render Fallow project maps as HTML, DOT or Mermaid"
+readme = "../../README.md"
 
 [[bin]]
 name = "fallow-viz"
