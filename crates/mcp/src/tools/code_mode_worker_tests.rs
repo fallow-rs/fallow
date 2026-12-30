@@ -2,8 +2,7 @@
 use super::tests::run;
 use super::tests::{host_with_spent_budget, server_binary};
 use super::*;
-// The longest limit, for snippets that must not time out on a slow machine.
-use crate::tools::code_mode::MAX_TIMEOUT_MS;
+use crate::tools::code_mode::{DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS};
 
 #[cfg(unix)]
 #[test]
@@ -442,7 +441,8 @@ async fn code_mode_concurrency_cap_bounds_parallel_calls() {
 }
 
 /// The snippet process gets only the time that the wait for the permit left.
-/// Its envelope reports that limit, so a slow machine can only lower the value.
+/// Its envelope reports that limit. A slow machine lowers the value, but only a
+/// stall of more than 24 seconds takes it to the default limit.
 #[tokio::test]
 async fn code_mode_wait_and_execution_share_one_deadline() {
     const HOLD: Duration = Duration::from_millis(500);
@@ -486,5 +486,10 @@ async fn code_mode_wait_and_execution_share_one_deadline() {
     assert!(
         snippet_limit <= MAX_TIMEOUT_MS - hold_ms,
         "the wait must reduce the time of the snippet, got {snippet_limit} ms"
+    );
+    // Without a limit from the server, the snippet process uses the default.
+    assert!(
+        snippet_limit > DEFAULT_TIMEOUT_MS,
+        "the snippet process must get the limit of the call, got {snippet_limit} ms"
     );
 }
