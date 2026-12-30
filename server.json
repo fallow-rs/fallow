@@ -7,14 +7,14 @@
     "url": "https://github.com/fallow-rs/fallow",
     "source": "github"
   },
-  "version": "4.1.0",
+  "version": "4.2.0",
   "websiteUrl": "https://fallow.tools/docs/integrations/mcp/",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "fallow",
-      "version": "4.1.0",
+      "version": "4.2.0",
       "transport": {
         "type": "stdio"
       },

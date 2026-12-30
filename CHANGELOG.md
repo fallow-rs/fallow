@@ -7,6 +7,720 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.2.0] - 2026-12-30
+
+### Added
+
+- **`fallow fix` writes a backup journal before applying edits and can restore from it.** Before changing files, `fallow fix` writes exact backup copies and a manifest under the project cache directory and holds a per-project lock. Clean completion removes the journal. Partial failures keep it and block new apply runs with exit code 2 until you run `fallow fix --restore-journal` or `fallow fix --discard-journal`. Restore leaves externally modified files untouched and reports them.
+
+- **The GitHub Action requests scoped broker tokens per comment surface.** The Action sends `stickyComment` to the token broker and falls back to `github-token` individually on any surface whose write permission the broker does not grant.
+
+- **`fallow health --performance` reports the coverage load time.** The timing
+  table has a `coverage` row, and the JSON timings have a `coverage_ms` field.
+  The `(other)` row held this time before.
+
+- **`fallow dead-code --format json` says whether the analysis saw everything.**
+  The new root object `analysis_coverage` has `complete` and `blind_spots`.
+  Each blind spot gives a `kind`, a `count` and a JSON Pointer to the detail,
+  for example the source files that Fallow did not read. Findings, gates and
+  exit codes do not change.
+
+- **Fallow loads bundled JSON plugins.** Fallow recognizes JavaScript and CoffeeScript Gruntfiles and credits `grunt` when the project uses it.
+  An external plugin with the same name replaces the bundled definition. Fallow reports the replacement once.
+
+- **Built-in plugins can declare Markdown pages as source files.** Fallow reads
+  Vue script blocks or MDX statements only on pages that a plugin selects.
+
+- **Dead-code findings say when their confidence is low.** An unused-file,
+  unused-export or unused-type finding in a place where fallow is less sure now
+  has `confidence: "low"` and a `confidence_reasons` list in its JSON `details`.
+  `generated_file` means that the path or the header marks generated code.
+  `off_graph_consumer_dir` means that the file is in a directory that tools
+  often read without an import, such as `fixtures`, `e2e` or `examples`. Each
+  finding stays in the report at the same position, and the severity and the
+  exit code do not change. A finding without a reason has no new field.
+  The extraction cache has a new version, because it now stores the header
+  result. The first run after the upgrade parses each file again.
+
+- **`fallow mutation --compare` can fail a run that loses killed mutants.** Add
+  `--fail-on-regression` to compare with a saved report as a gate. The run
+  exits 1 when a mutant that the saved report detects now survives or has no
+  coverage, for example after a pull request removes its only killing test. The
+  gate gives no verdict and exits 2 when the two runs are not comparable: a
+  production file changed, a mutant is missing or has no test result, a killing
+  test is flaky, or a run is not complete. The error and `compare.gate` give
+  each reason. A pass does not prove that a removed test is safe to delete.
+  (Closes [#7818](https://github.com/fallow-rs/fallow/issues/7818))
+
+- **`fallow audit` reports a migration that drops a column which the running
+  version still selects.** The new rule `dropped-mapped-column` compares each
+  SQL migration that the change adds with the Prisma or Drizzle schema at the
+  merge base. It reports a dropped or renamed column or table that the base
+  schema still maps. Prisma and Drizzle select every mapped column by default,
+  so the previous version fails during a rolling deploy or after a rollback.
+  The rule defaults to `warn`. Set `rules.dropped-mapped-column` to `off` when
+  the project stops the app before it migrates. In a `.sql` file, use
+  `-- fallow-ignore-next-line dropped-mapped-column` for one finding.
+  Changes without a new migration file do no extra work.
+  The extraction and duplication caches have a new version, because the rule
+  table has a new entry. The first run after the upgrade parses each file again.
+  (Closes [#7815](https://github.com/fallow-rs/fallow/issues/7815))
+
+- **The rule `write-outside-transaction` finds database writes that a rollback
+  does not undo.** The rule reports a Prisma or Drizzle write in a transaction
+  callback that uses the client which opened the transaction, for example
+  `prisma.payment.create(...)` in `prisma.$transaction(async (tx) => { ... })`.
+  The finding names the call to use instead. The rule is `warn` by default, so
+  `--ci` and `--fail-on-findings` can fail on new findings after an upgrade.
+  Set `"write-outside-transaction": "off"` when the project carries the
+  transaction through `AsyncLocalStorage`. The extraction cache has a new
+  version, so the first run after the upgrade parses each file again. (Closes
+  [#7816](https://github.com/fallow-rs/fallow/issues/7816))
+
+- **Fallow reports a uniqueness check that the database does not enforce.** The
+  new rule `missing-unique-constraint` reports a Prisma or Drizzle create that
+  runs only when a read finds no row, while no unique constraint covers the
+  checked fields. Two requests at the same time can both find no row and both
+  create it. The finding names the model, the fields and the constraint to add.
+  The rule defaults to `warn`, so a run with `--ci` or `--fail-on-findings`
+  can now fail on such a finding. Set `rules.missing-unique-constraint` to
+  `off`, or suppress one line with
+  `// fallow-ignore-next-line missing-unique-constraint`.
+  Projects without such a create do no schema work.
+  The extraction and duplication caches have a new version. The first run after
+  the upgrade parses each file again.
+  (Closes [#7817](https://github.com/fallow-rs/fallow/issues/7817))
+- **`fallow audit --fail-on-weakening` detects a removed unique constraint.** The
+  new kind `unique-constraint-removed` reports a Prisma or Drizzle model that
+  loses a unique constraint while the model still has its fields. It also
+  reports a unique index that a new SQL migration drops. The review brief shows
+  the same signal, and its `schema_version` is now 2.
+  `audit.failOnWeakening: true` and a bare `--fail-on-weakening` now also arm
+  this kind. To leave it out, list the other kinds.
+
+- **`fallow coverage upload-inventory` now uploads per-file CODEOWNERS owner counts.** When a project defines a CODEOWNERS file (configured via `codeowners` or auto-discovered from `CODEOWNERS`, `.github/CODEOWNERS`, `.gitlab/CODEOWNERS`, or `docs/CODEOWNERS`), the upload includes an optional `ownershipByPath` map with `{ "ownerCount": N }` for each owned inventory file. Unowned files, ownerless rules, and GitLab negation matches are omitted, and no owner names or email addresses are sent.
+
+- **`fallow dead-code --production --performance` reports the test-side import scan as its own stage.**
+  The human table shows a `test-side scan` row, and the JSON timings include `test_side_scan_ms` plus a `test_side_scan` span under `pipeline`.
+  The `(other)` row previously hid this time.
+
+- **`fallow project info --workflow-paths` finds gaps in GitHub Actions path
+  filters.** An event with a `paths` filter does not start its workflow for a
+  change of only unselected files. The new section lists the files that the
+  selected code imports at runtime and that the filter misses, with an
+  importer of each file. It reports a filter only when the filter selects most
+  of the imported files. A filter that selects only one folder is narrow on
+  purpose, and the JSON output lists it in `skipped`. To accept a filter, put
+  `# fallow-ignore-next-line workflow-path-gap` on the line before its `paths`
+  key. The check is advisory and does not change an exit code
+  ([#7871](https://github.com/fallow-rs/fallow/issues/7871)).
+
+- **`fallow dead-code` can report keys that no caller reads on a returned object.** Set `rules.unused-return-key` to `warn` or `error` to enable this check.
+  Fallow must see all callers and a read of another key.
+  Check the value for side effects before you remove a key.
+  The first run rebuilds the parse cache to record the keys and their reads.
+  Fallow also rebuilds the duplication cache because the rule changes the indexes of stored suppressions.
+  (Closes [#7771](https://github.com/fallow-rs/fallow/issues/7771))
+  Thanks [@abrahamguo](https://github.com/abrahamguo) for the report.
+
+- **The GitHub Action supports sticky PR comments for `command: security`.**
+  Set `comment: true` on a pull request step that runs `command: security` to
+  post the sanitized security report as a sticky PR comment. The comment shows
+  the candidate count, location, kind, severity, sink, gate result, and
+  verification warning without source snippets or secret values. It defaults
+  to the `fallow-security` marker id so it does not overwrite an `audit` or
+  `dead-code` comment on the same pull request, honors `comment-id`, updates
+  an existing comment when candidates clear, and skips creating a new comment
+  on a clean run. Workflows that already set both `command: security` and
+  `comment: true` now post this sticky comment instead of skipping it.
+  (Closes [#7887](https://github.com/fallow-rs/fallow/issues/7887))
+  Thanks [@hckhanh](https://github.com/hckhanh) for the report.
+
+- **Review CSS custom properties with no observed references.** `fallow health --css` previews names and locations. JSON groups declarations across themes. The inventory and unreferenced count also recognize `if(style())` queries, `@supports`, `@apply`, and Sass, Less, or PostCSS style blocks without changing `@property` registration checks or the grade. Partial scans keep the local summary count and omit named rows. (Closes [#7915](https://github.com/fallow-rs/fallow/issues/7915))
+  Thanks [@kghamilton89](https://github.com/kghamilton89) for the patch in [#7983](https://github.com/fallow-rs/fallow/pull/7983), and [@Smrtnyk](https://github.com/Smrtnyk) for the report.
+
+### Changed
+
+- **Code configs inherit only the system variables that the worker needs.**
+  `ctx.env.get` and `process.env` no longer expose custom variables from the parent process.
+  Yarn Plug'n'Play imports that depend on `NODE_OPTIONS` can fail.
+  Use relative imports or install dependencies in `node_modules`.
+  See [the worker environment](https://github.com/fallow-rs/fallow/blob/main/SECURITY.md#javascript-and-typescript-code-configs) for the list.
+
+- **The Claude Code gate also covers the `Monitor` tool.** The installed handler
+  now has the matcher `Bash|Monitor`. Claude Code versions before 2.1.314 do not
+  run a `Bash` hook for a `Monitor` command. Run
+  `fallow setup hooks install --target agent` again to get the new matcher. Your
+  own handlers keep their matcher, and a wider matcher on the fallow group stays.
+
+- **`low-signal-test` is on by default for three categories.** The default severity of `low-signal-test` changes from `off` to `warn`. A project that does not set the rule gets findings for tests with an empty body (`empty-test-body`), assertions with no effect (`discarded-test-result`) and repeated `.each` rows (`duplicate-table-case`). A project that sets the rule, or selects it with `--only-rules low-signal-test`, keeps all its categories. A `warn` finding does not fail a default run, but it can fail a run with `--fail-on-findings` or `--ci`. It also fails `--fail-on-regression` against a baseline from an older version, so save that baseline again after the upgrade. To turn the rule off, set `"low-signal-test": "off"` in `rules`. The parse cache version changes, so the first run after the upgrade parses each file again. (Closes [#7814](https://github.com/fallow-rs/fallow/issues/7814))
+
+- **Fallow now parses with Oxc `0.164` and converts coverage with `oxc_coverage_*` `0.25.0`.**
+  The minimum Rust version of the Fallow crates moves from `1.97` to `1.98`.
+  The extraction, graph, and duplication cache versions bump so cached entries rebuild under the new parser.
+  V8 coverage conversion now respects range ignore pragmas and enclosing ignore pragmas on private class methods, matching upstream `oxc_coverage_instrument`.
+
+- **`fallow trace FILE:SYMBOL` shows up to 50 resolved callee hops by default.**
+  Fallow lists direct imports first and reports the number of omitted hops in `callees_omitted`.
+  Use `--limit 0` for the full list. The MCP `trace` tool accepts `kind: "symbol-chain"` with `callers`, `callees`, `depth` and `limit`.
+  (Closes [#7744](https://github.com/fallow-rs/fallow/issues/7744))
+
+- **Human and Markdown reports group dead code by generated file.**
+  Each row shows the path and the count for each rule. Handwritten code
+  appears first. Use `--file` or `--finding-id` to see individual locations.
+  JSON, totals, and exit codes stay the same. Fallow rebuilds the parse
+  cache once to store `DO NOT EDIT` directives for reports.
+
+- **`fallow mutation` leaves out more mutants that no test can kill.** For `name.length > 0`, the mutant `name.length != 0` gives the same result, because a length is never negative.
+  Fallow already left out this mutant for a known array. It now also does this for strings, for the `size` of a `Map` or a `Set`, and for results such as `Object.keys(value)`, `items.filter(...)` and `name.trim()`.
+  `fallow mutation --plan --skipped` lists these mutants with the reason `proven-comparison`. The ids of the other mutants do not change.
+  (Closes [#8027](https://github.com/fallow-rs/fallow/issues/8027))
+
+### Fixed
+
+- **Persisted graph caches now invalidate when extraction semantics change.** The graph cache key includes `CACHE_VERSION` from extraction, so parser and extraction fixes do not stay hidden behind a warm graph cache.
+
+- **Combined MCP and Node calls run type-aware coupling for health and enforce the completeness policy.**
+  Combined programmatic runs that include health now query the semantic
+  companion for type coupling when type-aware analysis is enabled. They record
+  `_meta.health.type_aware`. Under `require: "complete"`, they publish
+  `gate_outcomes.type-aware-require` and exit 1 or 2 on incomplete or failed
+  evidence (`report_only` keeps gate failures advisory). The CLI combined
+  report also reads the resolved health policy for `type-aware-require`.
+
+- **Mutated config objects keep their unchanged entries, loaders, and plugins.**
+  When a script config mutates one property before returning or exporting the
+  object, Fallow now resolves the unchanged keys and applied edits. This stops
+  `fallow fix` from removing active loaders and plugins declared in mutated
+  configs.
+
+- **Read class getters and non-enumerable properties in Node API options.**
+  `@fallow-cli/fallow-node` now reads own and inherited getters and
+  non-function properties from class instances and plain objects. It ignores
+  methods and setter-only properties. Unreadable objects such as `Date`,
+  `Promise`, or empty class instances now reject with `FALLOW_INVALID_INPUT`
+  instead of analyzing the current directory.
+
+- **`fallow trace --callers` follows named and wildcard re-exports.** Callers that import through a barrel now appear at the next depth ([#7743](https://github.com/fallow-rs/fallow/issues/7743)).
+  Thanks [@kghamilton89](https://github.com/kghamilton89) for the patch in [#7773](https://github.com/fallow-rs/fallow/pull/7773).
+
+- **The GitHub Action uses the repository root for SARIF paths.** When
+  `actions/checkout` uses `path`, the Action omits the checkout folder from
+  each path. It keeps the package folder for a nested `root`.
+
+- **A saved `fallow viz` link with `lens=dupes` opens the Duplication lens again.** Version 4.0 stopped accepting `dupes` as an old name for the `duplication` lens, so such a link opened the Overview lens. The map now accepts the old name, and new links keep `lens=duplication`. After you upgrade, run `fallow viz` again to replace older map files.
+
+- **`fallow report --from` computes clone IDs when saved IDs are missing or invalid.** It preserves valid v4 IDs even when the report omits source fragments.
+
+- **Bare `fallow` keeps the clone siblings of a health target when
+  `code-duplication` is `off`.** With the rule or an override set to `off`,
+  the report left out `evidence.clone_siblings` of the refactoring targets.
+  `fallow health --targets` showed them. Both commands now show them. The
+  rule still removes the clone findings from the duplication section.
+
+- **SARIF alerts keep their 3.x identity when a path has a character that a URI escapes.**
+  Examples are a space, `#`, `%`, `?`, `;` and each non-ASCII character.
+  Versions 4.0.0 through 4.1.0 hashed the escaped URI of such a path. GitHub
+  code scanning then closed the alert, lost its dismissal and opened a new
+  alert. `tools.fallow.fingerprint/v1` and `primaryLocationLineHash/v1` now
+  have the same values as in fallow 3.x. When you upgrade from a version in the
+  range 4.0.0 through 4.1.0, GitHub closes and opens the alerts of such paths
+  one more time. All other paths keep their fingerprints, and
+  `artifactLocation.uri` stays escaped.
+
+- **`fallow duplication --near --format markdown` lists near matches.**
+  The report shows the similarity and file locations even when Fallow finds no exact clones.
+  Near matches do not affect the duplication percentage or the exit code.
+
+- **`fallow duplication` reports two consecutive equal blocks when a similar block follows.**
+  For example, an array can contain two identical objects and a third object with the same first key.
+  Fallow now reports the two complete objects as one clone group.
+
+- **Svelte `<script>` and `<style>` text inside `{@html ...}` no longer opens component blocks.** The SFC block scan skips `<script>` and `<style>` openings inside closed `{@html ...}` tags when the body parses as one expression without diagnostics. Components that render JSON-LD scripts or inline styles through `{@html ...}` keep their real scripts, styles, and template expression references visible. The extraction, duplication, and graph cache versions increase, so the next run rebuilds those caches.
+
+- **Fallow compares with the previous baseline before it saves a replacement.** A missing comparison file gives exit code 2. A failed or skipped regression check keeps the saved counts, even with `--report-only`. For dead code, architecture and duplication, Fallow saves the complete set of findings after the comparison.
+- **The regression gate excludes the saved counts of unrelated rules.** Different count settings give exit code 2. With `--only-rules` or `--skip-rules`, ambiguous counts in older files can also give exit code 2. Save new counts with `--save-regression-baseline` and the same options.
+- **The GitHub Action and GitLab template use every line of the extra arguments.** A gate on a later line can now fail a job. A line that starts with `#` supplies arguments and can cause exit code 2.
+
+- **`fallow fix` rolls back written files when a rename fails mid-batch.** When validation or a rename fails, `fallow fix` stops at once. It restores earlier files whose bytes still match the written result, and it deletes files created in the same batch. If any restore fails or a written file changed externally, `fallow fix` keeps the fix journal for recovery.
+- **`fallow fix` refuses batches with source symlinks or duplicate canonical targets.** When a fix batch contains a non-config symbolic link or two entries for one canonical file, `fallow fix` refuses the batch with exit code 2. Symlinked configuration files still write through to their target.
+
+- **`fallow fix` reads only directory names for the off-graph rule.** A file
+  such as `bin/e2e` has the name of an off-graph directory, but it is not in
+  one. `fallow fix` no longer withholds its export removals for that reason.
+
+- **The commit gate audits the staged content for a plain `git commit`.** Git commits the index, but the gate always read the work tree. A corrected file without `git add` thus let the old staged content pass. When the index differs from the work tree, the gate now runs `fallow audit --staged`, and the block message tells you to run `git add`. `git commit -a`, a pathspec and a `git add` in the same command keep the audit of the work tree. `--staged` needs fallow 3.43.0 or later. With an older version, the gate prints a notice and audits the work tree.
+- **The commit gate reads a redirection directly after `commit` or `push`.** `git push>/dev/null 2>&1` and `git commit>log` now run the audit.
+- **The commit gate finds a git commit or push after `$((1<<4))` or a here-document.** The scan read the shift operator as the start of a here-document and skipped the lines after it. A here-document in `$(...)` or with a quoted end word had the same effect.
+- **The commit gate names a hook input without a command.** When the input can hold a git commit or push but has no command in the expected field, the gate prints a notice, and strict mode blocks it. Without jq as the reader, a command that is a list of words gets the same result. With jq, the gate reads the list as one command.
+- **The skill page shows the hook handler that the installer writes.** It also lists the limits of the gate. If you copied the handler by hand, run `fallow setup hooks install --target agent` again.
+- **An installed gate gets these fixes after a new install.** Run `fallow setup agent install`. A gate script of v4.1.0 that you did not change needs no `--force`.
+
+- **Fallow recognizes member reads after an `instanceof` test.** It checks successive guards, conditional expressions, short circuits, `while` loops, and early exits. It also recognizes a path such as `event.detail` and a class such as `errors.Missing`.
+- **Two functions can use the same local name for different classes or stores.** Fallow checks each Pinia store, Svelte context, typed parameter, or `useMemo` result in its own scope.
+- Fallow refreshes the extraction cache so that a warm scan uses the same member reads as a cold scan.
+
+- **On Unix, Fallow uses a private temporary directory if the group or other users can write to the worker cache.**
+  Fallow keeps the default permissions on the project cache directory.
+
+- **Code configs can read files in folders such as `..cfg`.**
+  `ctx.fs` still rejects paths and links that lead outside the project root.
+
+- **`fallow audit` marks `low-signal-test` findings correctly after a change to
+  a `@ts-expect-error` comment.** The audit reused the head results for the
+  base, so it reported new findings as inherited. The audit also uses the base
+  worktree when the base text of a changed file is not valid UTF-8.
+
+- **`low-signal-test` reports fewer tests that are not weak.** The rule no
+  longer reports these tests:
+  - a Chai `should` assertion inside `expect()`, such as
+    `expect(value.should.be.eql(1))`;
+  - a test in a Playwright suite or file that a bare `test.skip()` or
+    `test.fixme()` skips;
+  - a call without a title of a `test` function that the file declares;
+  - an empty test that is the only content of an `if` or `else` branch, such as
+    `if (isDev) { it("is skipped", () => {}); return }`;
+  - an async `expect` assertion without `await` (`resolves`, `rejects`, `poll`
+    or `element`) in the body of a Vitest test. Vitest 4 awaits it or fails the
+    test, and Vitest 5 fails the test. The file must import a value from
+    `vitest`, and no other module can give it its `expect`.
+
+- **`fallow dead-code --explain` describes every section.** The flag printed no
+  description for 19 rules, for example `unused-component-prop` and
+  `low-signal-test`.
+
+- **The agent gate finds more git writes.** It now audits these commands:
+  - a quoted command that git runs, for example
+    `git submodule foreach 'git push'` or `git rebase --exec='git commit --amend'`;
+  - a quoted here-document that a program of the same command runs, for example
+    `python3 - <<'EOF' && echo done`, `ssh host <<'EOF'`, or a script that the
+    command writes and then starts;
+  - a write in a `case` pattern with parentheses, and the output of a group or a
+    loop that a shell reads;
+  - `git subtree push`.
+- **The agent gate audits the tree that a quoted, wrapped or nested command
+  names.** `git -C ../other -c user.name="A B" commit`,
+  `env -C ../other git commit` and `bash -c 'git -C ../other commit'` now audit
+  `../other` too.
+- **The agent gate no longer audits a command because of a `[ ... ]` test.** A
+  command such as `[ "$x" = 1 ] && echo "commit"` started an audit.
+- **A file with the name of the gate script no longer changes the audit root.**
+  The gate now accepts only a `fallow-gate.sh` with the marker line of a
+  generated script.
+- **`fallow setup hooks uninstall` no longer leaves a handler without its
+  script.** It removes the fallow handler from each matcher group. When the
+  settings file is not valid JSON and can hold the handler, the command stops
+  and keeps the script.
+- **Install and uninstall keep a handler that only names the gate script as an
+  argument**, for example `/usr/bin/wc -l ./.claude/hooks/fallow-gate.sh`.
+
+- **`--only-rules` no longer says that a rule is off when an override runs it.** Some rules of `fallow dead-code` and `fallow duplication` also run when `rules` sets them to `off` and an entry in `overrides` turns them on, for example `low-signal-test`, `constant-parameter` and `test-only-export`. A run with `--only-rules` for such a rule reported findings together with the note `requested-rule-off`. The note now appears only when no analyzed file has the rule on, or when production mode skips the check. The CLI, MCP and Node have the fix.
+
+- **`fallow coverage upload-inventory` now names functions behind TypeScript type wrappers.**
+  A function wrapped in `as`, `satisfies`, `!`, `<T>`, or a type instantiation now takes its binding, property, or assignment name instead of `(anonymous_N)`.
+  This aligns TypeScript wrapper naming with `oxc-coverage-instrument` `0.24.0` and later so beacon runtime data joins the CLI function inventory.
+
+- **MCP `feedback` confirms submissions through form elicitation.** When a
+  client declares form elicitation, `feedback` with `submit: true` shows the
+  repository, issue title, and full body in a confirmation form before calling
+  `gh issue create`. When a client does not support form elicitation, the
+  server starts no `gh` process and returns `submitted: false` with the
+  prefilled `new_issue_url`.
+- **Direct MCP tools and `code_execute` share concurrency limits.** Direct
+  typed calls now check the abandoned-call queue limit (`FALLOW_MCP_QUEUE_FULL`
+  with retry guidance), and direct typed calls and `code_execute` share one
+  active concurrency semaphore of 4 slots.
+- **MCP `allow_remote_extends` requires server environment opt-in.** Direct
+  tool calls and Code Mode host calls that pass `allow_remote_extends: true`
+  fail with `FALLOW_MCP_REMOTE_EXTENDS_DISABLED` before any network request
+  unless the server environment sets `FALLOW_MCP_ALLOW_REMOTE_EXTENDS=1` (or
+  `true`).
+
+- **CODEOWNERS parsing now strips inline `#` comments, deduplicates owners, and honors ownerless rules.** Inline `#` comments after owners are no longer counted as owners, duplicate owners on a rule or section header are counted once (ASCII case-insensitive), and an ownerless pattern (such as `/apps/github`) clears ownership inherited from earlier rules.
+
+- **`fallow dead-code` resolves CSS imports when a package lists `types` first.**
+  CSS imports prefer the `style` export and ignore type declarations.
+  (Closes [#7852](https://github.com/fallow-rs/fallow/issues/7852))
+  Thanks [@iagorockel](https://github.com/iagorockel) for the report.
+
+- **`css-dead-surface` recognizes Panda CSS `@layer` declarations.** Fallow reads the active PostCSS plugin and layer names from the Panda config so required Panda layers are no longer reported as unused.
+  (Closes [#7849](https://github.com/fallow-rs/fallow/issues/7849))
+  Thanks [@hckhanh](https://github.com/hckhanh) for the report.
+
+- **`fallow mutation` preserves TanStack Start `createServerFn` chains.** Builder chains and legacy TanStack Start imports stay intact during baseline and mutant runs.
+  (Closes [#7842](https://github.com/fallow-rs/fallow/issues/7842))
+  Thanks [@shushlyakov](https://github.com/shushlyakov) for the report.
+
+- **`fallow fix` rejects stale edits, reports failed rechecks, and keeps bundled or excluded-file imports.** `fallow fix` verifies source files before writing, retains completed edit records with exit code 2 if post-fix rechecks fail, keeps packages listed in `bundledDependencies` or `bundleDependencies`, and keeps exports and members imported by excluded files.
+
+- **`fallow mutation` now preserves TanStack Start server-function builder chains imported or re-exported from other project modules.** Cross-file resolution follows project imports, re-export barrels, star re-exports, namespace imports, default exports, and chained builders while keeping schema mutations and unrelated factory calls mutable.
+  (Closes [#7854](https://github.com/fallow-rs/fallow/issues/7854))
+
+- **Concurrent security gates reuse the base cache of each project.**
+  A preset edit in another project no longer causes a new base run.
+  Fallow still checks the presets that each project uses.
+  (Closes [#7869](https://github.com/fallow-rs/fallow/issues/7869))
+
+- **An alias for a package name in a nested config no longer replaces the real package in a sibling package.** For example, `apps/dash/vite.config.ts` maps `auth-kit` to a local shim and `apps/play/package.json` declares `auth-kit`. Fallow no longer links the imports in `apps/play` to the shim. A shared source file still uses the alias when its nearest `package.json` does not declare the package. (Closes [#7875](https://github.com/fallow-rs/fallow/issues/7875))
+
+- **`circular-dependency` no longer reports a cycle that closes only through a
+  type-only namespace import or a re-export of types.** TypeScript removes
+  `import * as t from './a'` when the file uses `t` only in type positions. It
+  also removes `export { Foo } from './a'` when `Foo` is only a type. Such a
+  cycle does not exist at runtime. Fallow keeps the import when the compiler
+  options keep it, for example with `verbatimModuleSyntax`. The
+  `graph.cycles` query now reads these compiler options too. With
+  `emitDecoratorMetadata`, the type of a decorated setter parameter now keeps
+  its import
+  ([#7877](https://github.com/fallow-rs/fallow/issues/7877)).
+
+- **The `parse-error` gate covers duplication.** A clone in a file that does not
+  parse is not in the report, and the run passed even with
+  `--fail-on-parse-error`. `fallow duplication` now accepts the flag and reads
+  `failOnParseError`. `fallow audit` and the bare run now also count the files
+  that their duplication analysis could not parse, also with
+  `--only-analyses duplication`. A failed gate exits 1 and lists the files in
+  `gate_outcomes["parse-error"]`. The gate stays off by default. A project that
+  sets `failOnParseError: true` can get exit 1 from a duplication run that
+  passed before.
+  (Closes [#7876](https://github.com/fallow-rs/fallow/issues/7876))
+  Thanks [@cr101](https://github.com/cr101) for the report.
+
+- **`fallow fix` no longer hides unused exports in files with a duplicate export.** When two files exported the same name and both exports stayed, `fallow fix` added an `ignoreExports` rule with `"exports": ["*"]` for each file. That rule hid every unused export in those files, so `fallow dead-code` could exit 0 while unused exports remained. The rule now lists only the duplicate names, for example `"exports": ["load"]`. The `add-to-config` action of a `duplicate-export` finding suggests the same rule. An export with the literal name `*` gets no rule and no such action, because `ignoreExports` reads `*` as a wildcard. When a file already has a rule, `fallow fix` adds the missing names to that rule. Before, it printed a note and changed nothing. An `"exports": ["*"]` rule from an earlier run stays in your config. Replace `"*"` with the duplicate names to see the hidden findings.
+
+- **`fallow fix --production` keeps dependencies that only tests or stories import.** Production mode does not analyze test files, so a package that only a test imports is reported unused. `fix --production` removed it from `package.json`, and the test then failed. The fix now keeps the package and lists it with `skip_reason: "test_importers"`. Unused packages without such an import are still removed.
+- **`fallow fix --production` decides on each enum member.** An import of an enum in a test kept every unused member of that enum. The fix now keeps only the members that a reachable test or story reads, with `skip_reason: "test_importers"`, and removes the others. A read of the whole enum, such as `Object.values(Kind)`, keeps each member. The JSON findings of both kinds list the files in `test_importers`.
+- **A read of an enum through nested namespaces counts.** With `export * as inner from './kind'` in `barrel.ts` and `import * as all from './barrel'`, the reads `all.inner.Kind.Open` and `Object.values(all.inner.Kind)` did not count, so `unused-enum-members` reported members in use and `fix` removed them.
+
+- **`fallow project info --affected-tests` now lists tests without a file name marker.**
+  Fallow recognizes test calls in files that Vitest, Jest, Mocha or AVA select.
+  A change to a module that only these tests import no longer forces a full run.
+
+- **`fallow fix` keeps an export that a kept re-export reads through
+  `export *`.** With `export { helper } from './barrel'` and
+  `export * from './lib'` in the barrel, `fix` removed the `export` of `helper`
+  in `lib` while it kept the re-export, so the fixed code did not load. The
+  export now stays, with `skip_reason: "kept_re_export"`. This also covers
+  several star levels, and renamed and type-only re-exports.
+  Thanks [@GGGODLIN](https://github.com/GGGODLIN) for the patch in [#7880](https://github.com/fallow-rs/fallow/pull/7880).
+
+- **`// fallow-ignore-next-line duplicate-export` now hides a duplicate export.** The finding suggested this comment, but only `// fallow-ignore-file duplicate-export` worked, and Fallow then reported the line comment as a stale suppression. A comment above one location now removes that location. The finding stays when two or more other locations are still duplicates of each other, and a comment that removes no location is still reported as stale. `// fallow-ignore-next-line` without a rule name also does this, because it hides any finding on the next line.
+  Thanks [@GGGODLIN](https://github.com/GGGODLIN) for the patch in [#7883](https://github.com/fallow-rs/fallow/pull/7883).
+
+- **Fallow recognizes package exports under nested output directories.** It maps targets such as `dist/esm/hono.js` to `src/hono.ts` when `src/esm/hono.ts` is absent.
+- **Fallow checks wildcard exports of Svelte libraries under `src/lib`.** Files outside the library stay eligible for unused file reports.
+- **Fallow recognizes default values in Svelte blocks.** It counts references in destructured `each` and `await` defaults and keeps the declared names local.
+
+- **The MCP output limit evaluation now exercises recovery.** The full report exceeds the fixture's limit, and the retry returns both unused export names.
+  (Closes [#7788](https://github.com/fallow-rs/fallow/issues/7788))
+  Thanks [@kghamilton89](https://github.com/kghamilton89) for the patch in [#7809](https://github.com/fallow-rs/fallow/pull/7809).
+
+- **Fallow recognises module tests that Jest 30 runs by default.**
+  Tests in `.mjs`, `.cjs`, `.mts` and `.cts` files no longer appear as unused
+  when Jest 30 selects them by name or under `__tests__`.
+  Thanks [@kghamilton89](https://github.com/kghamilton89) for the patch in [#7732](https://github.com/fallow-rs/fallow/pull/7732).
+
+- **`fallow dead-code` no longer reports Starlight route middleware or `ec.config.mjs` as unused files.** The Astro plugin now reads the `routeMiddleware` option of the Starlight integration, as a string or an array. A path, with or without an extension, is a used file, and its `onRequest` export is used. A package specifier is a used dependency. Because such a file is now used, fallow reports its other exports on their own: an export that nothing imports is an `unused-export`, as in `src/middleware`. In a package that depends on `@astrojs/starlight` or `astro-expressive-code`, `ec.config.mjs` and its default export are used.
+  Thanks [@GGGODLIN](https://github.com/GGGODLIN) for the patch in [#7882](https://github.com/fallow-rs/fallow/pull/7882).
+
+- **The GitHub Action ignores inherited Git variables when it finds the
+  checkout root for SARIF paths.** `GIT_DIR` and `GIT_WORK_TREE` of an
+  enclosing repository no longer add the checkout folder to each path.
+
+- **Vue `absent-component-prop` no longer abstains on plain template text or unrelated bindings.** Fallow now scopes Vue template shadowing checks to `v-for` and `v-slot` bindings that declare the imported component name.
+  (Closes [#7896](https://github.com/fallow-rs/fallow/issues/7896))
+  Thanks [@Smrtnyk](https://github.com/Smrtnyk) for the report.
+- **Vue built-in tags and unrelated unresolved tags no longer hide `absent-component-prop` across the project.** Fallow now ignores unimported Vue built-in components such as `<Transition>` and constrains unresolved Vue tags to matching component names.
+  (Closes [#7902](https://github.com/fallow-rs/fallow/issues/7902))
+  Thanks [@Smrtnyk](https://github.com/Smrtnyk) for the report.
+- **Native-only `<component is>` selectors in Vue no longer hide unrelated `absent-component-prop` findings.** Fallow now recognizes static and conditional `<component is>` values that resolve only to standard HTML or SVG tags.
+  (Closes [#7903](https://github.com/fallow-rs/fallow/issues/7903))
+  Thanks [@Smrtnyk](https://github.com/Smrtnyk) for the report.
+- **Vue `absent-component-prop` now tracks bare template reads and static member reads accurately for local props interfaces.** Fallow credits only the read prop key instead of skipping bare reads or crediting unread sibling keys.
+  (Closes [#7904](https://github.com/fallow-rs/fallow/issues/7904))
+  Thanks [@Smrtnyk](https://github.com/Smrtnyk) for the report.
+- **Static `props.<key>` reads in Vue templates no longer suppress `absent-component-prop` and `unused-component-prop`.** Fallow now triggers whole-object abstention only when the template uses the props object as a whole value, such as `JSON.stringify(props)` or `v-bind="props"`.
+  (Closes [#7905](https://github.com/fallow-rs/fallow/issues/7905))
+  Thanks [@Smrtnyk](https://github.com/Smrtnyk) for the report.
+
+- **The GitHub Action no longer overwrites fresh reports on repeated invocations in one job.** Later steps for the same project root reuse the first analysis cache restore instead of extracting the cache again. When `artifacts-dir` is inside `<root>/.fallow`, the Action logs a warning advising you to move it outside `.fallow`. (Closes [#7895](https://github.com/fallow-rs/fallow/issues/7895))
+  Thanks [@hckhanh](https://github.com/hckhanh) for the report.
+
+- **Fallow recognises module tests selected by Jest's `testRegex`.**
+  A pattern such as `.*\.test\.m?js$` now selects both `.test.js` and
+  `.test.mjs` files, directory prefixes such as `src/` now match nested
+  directories, and a literal suffix such as `.*\.spec\.ts$` now selects
+  only `.spec.ts` files to match Jest. Fallow also reads arrays of test
+  expressions.
+  (Closes [#7733](https://github.com/fallow-rs/fallow/issues/7733))
+  Thanks [@kghamilton89](https://github.com/kghamilton89) for the report and patch in [#7734](https://github.com/fallow-rs/fallow/pull/7734).
+
+- **`fallow` no longer panics in debug builds on unknown subcommands with trailing flags.** `fallow nope -- --version` and similar invocations now exit 2 and report the unrecognized subcommand `nope` without triggering a clap debug assertion. (Closes [#7766](https://github.com/fallow-rs/fallow/issues/7766))
+  Thanks [@semih-aydin](https://github.com/semih-aydin) for the patch in [#7782](https://github.com/fallow-rs/fallow/pull/7782).
+- **`fallow` rejects global `--fail-on-findings` or `--ci` before `audit --no-fail-on-findings` with exit 2.** The conflict now applies regardless of whether `--fail-on-findings` or `--ci` appears before or after `audit`.
+
+- **An export that code reads through `` import(`./x.js?t=${Date.now()}`) `` is no longer an `unused-export`.** Before, the run-time query made the specifier match no file, so the exports were reported as unused, and `fallow fix` removed the `export` keyword, which broke the reload. The same applies to `'./x.js?v=' + version`, to a `#` fragment and to a `const` that holds such a source. The path before `?` or `#` must be relative and have a file extension, and no static text after it can have a `/`. A source with an asset query such as `?raw` or `?url`, and a path that is itself built at run time, behave as before. A path that names no file is now an `unresolved-import`, as for a constant query, and `fallow health` counts these imports for test reach. The string URL of a worker or a service worker, such as `new Worker('./worker.js?v=' + version)`, follows the same rule, so its file is no longer an `unused-file`. The extraction cache version changes, so the first run after the upgrade rebuilds the cache.
+  Thanks [@GGGODLIN](https://github.com/GGGODLIN) for the patch in [#7881](https://github.com/fallow-rs/fallow/pull/7881).
+
+- **`fallow audit` counts literal rows in parameterized tests.** `weakened-test` counts each row in literal `it.each`, `test.each`, `it.for`, and `test.for` tables. Converting separate tests into a literal table preserves the test and assertion counts, and removing a literal row reports a drop. When any changed test file has an uncountable parameterized or loop-registered test, both sides fall back to declaration-based counts. (Closes [#7802](https://github.com/fallow-rs/fallow/issues/7802))
+  Thanks [@kghamilton89](https://github.com/kghamilton89) for the patch in [#7807](https://github.com/fallow-rs/fallow/pull/7807), and [@Smrtnyk](https://github.com/Smrtnyk) for the report.
+
+- **`fallow duplication --changed-since` excludes short clones that longer groups already cover.** The detector checks coverage in unchanged files before it selects groups that touch a changed file.
+
+- **Fallow keeps exports that a bundler alias uses.** An import of `react` can use a replacement package and `@types/react` together. Fallow also recognizes scoped type packages such as `@types/m__ui` for `@m/ui`.
+- **`fallow fix` keeps packages that scripts can run through Windows executables.** For example, a script can name `tool.cmd` when the package declares `tool`.
+
+- **`constant-parameter` now reports `unused-default` for defined literal and object literal arguments.** Previously, calling a defaulted identifier parameter with distinct defined literals (such as `false` and `true`) or with object literals missed `unused-default` in both syntactic and `--type-aware` modes. (Closes [#7901](https://github.com/fallow-rs/fallow/issues/7901))
+  Thanks [@Smrtnyk](https://github.com/Smrtnyk) for the report.
+
+- **A tool config in a workspace package now names files of that package.** When only the root
+  `package.json` declared the tool, Fallow read `entry: './client/main.js'` in
+  `packages/a/webpack.config.js` from the root of the repository. It then reported
+  `packages/a/client/main.js` as an unused file. The fix applies to webpack, Rspack, Rsbuild,
+  Rollup, Rolldown, Vite, Astro, Cypress, Drizzle, TypeORM, Eleventy, Expo Router, GraphQL Code
+  Generator, Jasmine, tsd, AdonisJS, Angular, Docusaurus, TanStack Router, Markdoc and
+  Lunaria. An Nx project with only a `project.json` is a package too. Fallow can now report a file
+  at the root that only such a config kept in use.
+
+- **`fallow security` shows how many matches it omitted for lack of source evidence.** The human report, Markdown summaries and VS Code now tell you how to include those matches with `--candidates`. JSON reports include `matches_without_source_evidence` at the top level or under `summary` with `--summary`. When the scan only omits matches, Fallow posts a PR comment and reports a neutral status.
+
+- **`fallow audit` detects removed rows in literal `describe.each`, `describe.for`, `suite.each`, and `suite.for` tables.** Each row counts the tests and assertions inside the suite, including nested tables. When any changed test file has an uncountable suite table, a non-inline suite callback, or helper-registered tests, both sides fall back to declaration-based counts. (Closes [#7873](https://github.com/fallow-rs/fallow/issues/7873))
+  Thanks [@kghamilton89](https://github.com/kghamilton89) for the report and patch in [#7874](https://github.com/fallow-rs/fallow/pull/7874).
+
+- **`fallow fix` keeps an export that a hidden import can need.** `fix` removed
+  the `export` keyword in three cases where the report hides an import or
+  cannot resolve it. It now keeps the exports of a file with an unresolved
+  import when `--diff-file` or `"unresolved-import": "off"` hides the finding,
+  because the use of these exports is not known. It keeps an export that an
+  unreachable file reads, and still removes the other unused exports of the
+  same file. It also keeps an export that an unresolved path alias can name,
+  for example when `tsconfig.json` is not valid.
+
+- **Traces and `inspect` warn when the import graph is incomplete.** Fallow could report an unused export or dependency when it missed an import. Check `reachability_caveats` and the paths in `unread_sources` before you remove code. Export, member, import path and call chain traces also name unread sources in `reason`.
+
+- **Keep packages and exports that frameworks load by name or path.** Fallow
+  follows imports in Docusaurus Markdown pages. It recognizes native Capacitor
+  plugins, Prisma seed commands, Netlify build plugins, Express view engines
+  and local paths through `node_modules`. Fallow refreshes the parse cache
+  to include these package references.
+
+- **Dotted JSX tags such as `<Theme.Provider>` no longer hide `absent-component-prop` findings for unrelated components.** Fallow still skips components that can be used through the object.
+  (Closes [#7948](https://github.com/fallow-rs/fallow/issues/7948))
+  Thanks [@kghamilton89](https://github.com/kghamilton89) for the patch in [#7966](https://github.com/fallow-rs/fallow/pull/7966), and [@abrahamguo](https://github.com/abrahamguo) for the report.
+
+- **The commit gate no longer stalls on long commit messages with CRLF line endings on macOS.** Bash 3.2 runs `${var//$'\r'/}` in quadratic time on long strings. The gate now skips carriage-return stripping when a command is already too long for commit view classification, and strips carriage returns in chunks for shorter commands.
+
+- **`fallow security` now checks environment names before it reports a client leak.** The default report selects the shortest trace with a sensitive name such as `DATABASE_URL` or `API_TOKEN` per client root. Fallow counts a trace with only `PORT` and `HOST` as one omitted match. Use `--candidates` or `--only-rules client-server-leak` to include it. If the filter would hide every failure, `--gate new` exits with code 2.
+
+- **`fallow migrate` keeps the default checks when `include` only adds issue types.** A list with only `nsExports`, `nsTypes` or `classMembers` could disable every check.
+- **`fallow migrate` reports each config file it cannot read and continues with the other tools.** It reads JavaScript selector rules from the exported object. It tells you which files need conversion to JSON.
+- **`fallow migrate` keeps more settings for exports, unresolved imports and cycles.** It lists export kinds and regular expressions that it cannot translate. It also explains when a cycle through a top-level `await import()` can still appear.
+
+- **Audit catches new uses of unlisted packages and binaries in another file.** Editing a previous caller in the same change no longer hides the new use, while a net-zero move or package script rename stays inherited. Known limit: a removed caller (including one removed on merged `main`) offsets one unrelated new caller. (Closes [#7971](https://github.com/fallow-rs/fallow/issues/7971))
+  Thanks [@kghamilton89](https://github.com/kghamilton89) for the patch in [#7976](https://github.com/fallow-rs/fallow/pull/7976).
+
+- **Workspace audits recognize unused declarations moved from another package.** Copying an export while keeping the original still counts as a new finding. (Closes [#7973](https://github.com/fallow-rs/fallow/issues/7973))
+  Thanks [@kghamilton89](https://github.com/kghamilton89) for the patch in [#7977](https://github.com/fallow-rs/fallow/pull/7977).
+
+- **Count mixed-case CSS variable reads.** `health --css` recognizes `VAR(--brand)` and `Var(--brand)` while keeping `--brand` and `--Brand` distinct. (Closes [#7985](https://github.com/fallow-rs/fallow/issues/7985))
+  Thanks [@kghamilton89](https://github.com/kghamilton89) for the report and patch in [#7987](https://github.com/fallow-rs/fallow/pull/7987).
+
+- **The commit gate detects unstaged edits outside the current subdirectory when `diff.relative` is enabled.** Staged-content detection now ignores `diff.relative=true` so plain commits from a subdirectory still audit the staged index when files elsewhere in the repository differ.
+
+- **Audit catches types and members in unchanged files made unused by a config change.** Removing an entry point can now fail the new-only gate even when the source file did not change. (Closes [#7963](https://github.com/fallow-rs/fallow/issues/7963))
+  Thanks [@kghamilton89](https://github.com/kghamilton89) for the patch in [#7975](https://github.com/fallow-rs/fallow/pull/7975).
+
+- **CSS container style queries now count as custom property reads.**
+  `fallow health --css` inspects `@container` style query conditions (including
+  declaration queries, boolean property checks, named containers, `not` / `and`
+  / `or` combinators, range comparisons, and ASCII case-insensitive `STYLE(...)`
+  queries) and credits the queried custom properties as referenced. Nested
+  `var(--a, var(--b))` fallback variables are now traversed and credited without
+  counting fallback colors toward `unique_colors`. Preprocessor stylesheets
+  (`.scss` / `.less`) preserve bare declarations inside nested `@container`,
+  `@media`, `@supports`, and `@layer` blocks and record `@container` style query
+  reads at their original source lines. Tailwind v4 `@theme` tokens and
+  `@property` registrations read only by container style queries are no longer
+  reported as unused
+  (Closes [#7986](https://github.com/fallow-rs/fallow/issues/7986)).
+  Thanks [@kghamilton89](https://github.com/kghamilton89) for the report.
+
+- **Fallow recognizes Yarn constraints as project tooling.** The root `yarn.config.cjs` and helpers it imports now count as used in projects declaring Yarn 4 or later in `packageManager`.
+  (Closes [#7992](https://github.com/fallow-rs/fallow/issues/7992))
+  Thanks [@filipw01](https://github.com/filipw01) for the report and patch in [#7993](https://github.com/fallow-rs/fallow/pull/7993).
+
+- **Fallow follows scripts launched with `spawn(process.execPath, args)`.** It also recognizes module-level constant arrow functions that pass the program and arguments straight through to a process API.
+  (Closes [#7991](https://github.com/fallow-rs/fallow/issues/7991))
+  Thanks [@filipw01](https://github.com/filipw01) for the report and patch in [#7994](https://github.com/fallow-rs/fallow/pull/7994).
+
+- **The Fallow skill states the arguments of `fallow fix` and `fallow feedback`.**
+  `fix` has no rule filter, and `feedback` takes the whole message as one
+  quoted argument. Agents guessed other forms, which Fallow rejected. The skill
+  also tells an agent without a shell to use the MCP tools.
+
+- **Fallow credits the scripts and the packages that command files run.**
+  `fallow dead-code` no longer reports `tools/gen.js` or `eslint` as unused
+  when only one of these files runs `node tools/gen.js` or `npx eslint .`:
+  - Git hooks now keep script files. This covers husky, Lefthook,
+    simple-git-hooks and lint-staged.
+  - `Dockerfile`, `Procfile` and `fly.toml` now keep packages.
+  - The root `Makefile`, `justfile` and `Taskfile.yml` now keep both.
+  - CircleCI, Bitbucket Pipelines, Azure Pipelines, Buildkite, Drone,
+    Travis CI and Woodpecker files now keep both.
+
+- **Root `yarn.config.cjs` is detected in Yarn 4+ projects without a `packageManager` field.** When root `package.json` omits `packageManager`, discovery inspects the root `yarn.lock` `__metadata.version` header (`>= 8`) using the guarded lockfile reader and treats root `yarn.config.cjs` as a support entry. (Closes [#7997](https://github.com/fallow-rs/fallow/issues/7997))
+  Thanks [@olksndr08](https://github.com/olksndr08) for the patch in [#8001](https://github.com/fallow-rs/fallow/pull/8001).
+
+- **`fallow dead-code` no longer reports a class member as unused when the only
+  path to it is a `readonly` or `override` constructor parameter property.**
+  `constructor(readonly repo: Repo)` declares the property `repo`, as
+  `constructor(public repo: Repo)` does. A call such as `this.repo.save()` now
+  gives `Repo.save` credit. A call from outside the class, such as
+  `service.repo.save()`, gives credit through a `readonly` parameter. Before, only a parameter
+  with `public`, `protected` or `private` did.
+  A `fallow-ignore-next-line unused-class-member` comment that hid such a
+  finding is now a stale suppression, and you can remove it.
+- **`fallow dead-code` credits class members through more typed properties.**
+  A constructor parameter property without a type annotation takes its type
+  from its default value, for example `constructor(readonly repo = new Repo())`.
+  A subclass of `Holder<T>` credits members through the property `item: T` when
+  `T` has no constraint.
+- **`fallow audit --brief` reports a contract change when `override` is the only
+  modifier of a constructor parameter.** Such a parameter declares a public
+  property, as a `public` parameter does.
+  Thanks [@GGGODLIN](https://github.com/GGGODLIN) for the patch in [#7964](https://github.com/fallow-rs/fallow/pull/7964).
+
+- **Static `this` no longer credits the type of a same-named instance member on the same class.** `this.member` accesses inside static methods, getters, setters, field initializers, accessors, and static blocks now use a separate static scope key instead of resolving against same-class instance field or parameter-property bindings, so unused members on the instance member's type are reported. The extraction cache version is bumped so warm scans pick up the updated member reads. (Closes [#7995](https://github.com/fallow-rs/fallow/issues/7995))
+  Thanks [@olksndr08](https://github.com/olksndr08) for the patch in [#7999](https://github.com/fallow-rs/fallow/pull/7999).
+
+- **Review envelopes report `failure` when an enforced gate fails.**
+  `meta.check_conclusion` of `--format review-github` was `success` or
+  `neutral` when a gate without a finding failed the run, for example
+  `--fail-on-parse-error`, `--fail-on-stale-baseline` or
+  `--fail-on-regression`. It is now `failure` on a live run and on
+  `fallow report --from`. A saved `audit --brief` report does not record its
+  gates, so its envelope keeps the conclusion of the audit verdict.
+  The `exit_code` in the `review-github` and `review-gitlab` envelopes of
+  `fallow audit --brief` is now the advisory exit code of the brief. A saved brief of an incomplete run no longer shows a
+  failed `type-aware-require` gate.
+  (Closes [#7886](https://github.com/fallow-rs/fallow/issues/7886))
+
+- **`absent-component-prop` now reads callers that load a React component with `require('./Badge')` or `import Parts = require('./Badge')`.** A prop that only such a caller supplies no longer gives a false finding. This also applies to destructured, renamed, and re-exported bindings, and to tags in Astro and Svelte templates.
+  (Closes [#7974](https://github.com/fallow-rs/fallow/issues/7974))
+
+- **`fallow dead-code` no longer reports a React Router or Remix loader key as
+  unused when the route module reads it through its component props.** The route
+  component, `ErrorBoundary` or `HydrateFallback` can destructure `loaderData`
+  in its parameter or read `props.loaderData.key`.
+- **The same rule reports no keys for a route module that hands its loader data
+  on**, because the receiver can then read every key. Examples are
+  `<View {...loaderData} />`, `value={data}`, a call argument, an array item, an
+  object property, a returned value and `data ?? {}`. A direct condition, such
+  as `{data && <View item={data.item} />}`, and the dependency list of a React
+  hook such as `useEffect` hand nothing on. A default component from another
+  module, such as `export { default } from './page'`, also gets the data.
+  `useRouteLoaderData()`, a renamed or destructured argument of `meta()`, class
+  components, a component that is not the first argument of its wrapper call,
+  and other reads in another module are not covered.
+  Thanks [@GGGODLIN](https://github.com/GGGODLIN) for the patch in [#8016](https://github.com/fallow-rs/fallow/pull/8016).
+
+- **A slow exit of a signed extension no longer discards its complete result.** Runtime coverage and `fallow viz` failed when the extension needed more than 250 ms to exit after its response, for example on a busy machine. Fallow now stops the extension and keeps the response. When an extension stops before its response is complete, or fails after it, the error message shows the exit status or the forced stop. (Closes [#8015](https://github.com/fallow-rs/fallow/issues/8015))
+
+- **`fallow audit` reports every dead-code finding that a change introduces, in any file.** The `new-only` gate now fails when a change removes the last use of a dependency, a type, an enum member or a class member in a file that the change does not touch. Before, only unused files, unused exports and a config change had this rule, so such a change passed the audit and `fallow dead-code` failed after the merge. The rule also applies with `--diff-file` and with a path argument that names a file that only another edit affects. A config change is now compared for every finding kind, also when it is in an extended config, in a config above the audit root or in a deleted config file. A renamed entry point, a removed `production.ignore` glob or a removed plugin `usedClassMembers` rule does not introduce an old finding. A duplicate export that got a new file is introduced and names every file. Old findings outside the changed files stay out of the report.
+
+- **On Windows, type-aware analysis finds the API entry points of a package.** It did not read the nearest `package.json` of a TypeScript project. Type coupling was then partial with the reason `no-api-entry-point`, and `--type-aware-require complete` failed.
+- **On Windows, a Module Federation `exposes` target can be an absolute path.** Fallow ignored a target with a drive, such as `C:/repo/packages/shared/button.js`, and reported the file as unused.
+
+- **`fallow dead-code` and `fallow fix` read the commands of wireit.** A script
+  such as `"build": "wireit"` keeps its command in `wireit.build.command`. Fallow
+  did not read it, so it reported the packages that only this command runs as
+  unused, and `fallow fix` removed them. Fallow now treats such a command as the
+  same command in `scripts`: it credits the packages, the files that the command
+  starts, and the source of build output that it runs. `fallow fix` keeps a
+  dependency whose binary such a command names. In production mode, only the
+  packages of entries with a production script name count.
+  Thanks [@GGGODLIN](https://github.com/GGGODLIN) for the patch in [#8030](https://github.com/fallow-rs/fallow/pull/8030).
+
+### Performance
+
+- **Fallow reads each V8 coverage file once before it starts the runtime add-on.**
+  Fallow checks the format without a full JSON tree.
+  It reuses each source path within a source map and sends larger blocks to the add-on.
+
+- **A save of the parse cache uses less memory and does less work.** The save no longer copies the encoded cache into a second buffer. When the files of the run fit in the cap, a save above 80 percent of the cap no longer encodes each entry again to estimate its size. The cache format is unchanged.
+
+- **Fallow finds config files faster in production mode.** Plugins reuse wildcard matchers across directories and share directory listings.
+
+- **`fallow duplication --near` runs faster on projects with many exact clones.**
+  Fallow checks only the exact groups that include the first file of a near group.
+
+- **`fallow coverage upload-inventory` parses source files in parallel.** The command keeps the order of functions and warnings.
+- **`fallow coverage upload-source-maps` uses less memory for large batches.** Each worker prepares and uploads one map at a time.
+  The command reports successes in file order and warns about missing sources after the batch.
+  With `--fail-fast`, it still checks all maps and warns about missing sources before the first upload.
+
+- **`fallow health --coverage` processes Istanbul coverage maps faster.** Fallow
+  now processes the files of a map in parallel. It assigns statements to
+  functions with a sorted sweep instead of a scan of every function. The report
+  does not change.
+
+- **`fallow health --coverage` reads repeated V8 dumps faster.** Fallow reuses each source map and sums the hit counts across processes.
+
+- **The `low-signal-test` rule reads its facts from the parse cache.** The
+  analyzer read and parsed each test file again on every run. The first parse
+  now collects these facts, and a warm run reads them from the cache. With the
+  rule on, `fallow audit` also no longer needs a base worktree for this rule.
+  The findings do not change.
+
+- **The agent gate reads a long command faster in bash 3.2.** The scan time now
+  grows with the length of the command, not with its square.
+
+- **`low-signal-test` costs less in a run without a cache.** The parse walked
+  each file that has a variable with the name `context` or `test`, also when
+  the file has no tests. It now skips a file without a call that can register a
+  test, and it does less work for each test. The findings do not change.
+
+- **`fallow dead-code --production` reuses production work during the test-side import scan.**
+  The scan now reuses the production walk's excluded files, parsed production modules, and unchanged import resolutions instead of repeating a full second analysis.
+  It keeps its cache isolated under `test-side-scan/`, and findings and test-importer details stay identical.
+
+- **Fallow uses less memory for cached token spans.**
+  For files up to 65,535 bytes, Fallow stores each byte offset in two bytes instead of four.
+  Larger files keep the full range of offsets.
+
+- **Cold health checks skip Git line counts for unrelated files.** Large, frequently changed fixtures and snapshots no longer need a line diff for hotspot scoring. Audit still reads the history of those files for reviewer suggestions.
+  (Closes [#7921](https://github.com/fallow-rs/fallow/issues/7921))
+  Thanks [@kghamilton89](https://github.com/kghamilton89) for the patch in [#7968](https://github.com/fallow-rs/fallow/pull/7968), and [@abrahamguo](https://github.com/abrahamguo) for the report.
+
+- **Cache the plugin and script prelude stage across warm runs (`plugin-script-cache.bin`, format `4002`).**
+  Warm `dead-code` and bare runs reuse the aggregated plugin result, script analysis outputs, and plugin config diagnostics when the input manifest matches.
+  The manifest records watched files, directories, existence probes, negative probes, manifests, and lockfiles, and validates payload integrity with an `xxh3_64` checksum.
+
+- **`duplicate-export` runs faster on a barrel with many named re-exports.** To find a module that replaces names of a star re-export, the rule walked the imports and re-exports of the barrel again for each name. It now walks them once for this check. The findings do not change.
+  Thanks [@GGGODLIN](https://github.com/GGGODLIN) for the patch in [#8033](https://github.com/fallow-rs/fallow/pull/8033).
+
+### Security
+
+- **The commit gate disables `core.fsmonitor` on every `git` call.** Passing `-c core.fsmonitor=false` stops repository-configured fsmonitor programs from running during staged-content diff checks and other gate git commands.
+
+- **The commit gate no longer runs repository Git hooks, filters, diff drivers, pagers, or promisor fetches.** During commit classification, the gate now disables repository hooks (including `post-index-change` and config-defined hooks), configured filter drivers, external diff and textconv helpers, pagers, and lazy promisor fetches so untrusted repository configuration cannot execute programs. In repositories with content-transforming clean filters such as Git LFS, a stat-dirty file now triggers the staged audit instead of running the filter.
+
+- **Engine Git subprocesses disable repository filters, config hooks, external diff drivers, pagers, and promisor lazy fetches.**
+  - `git_command` sets `GIT_NO_LAZY_FETCH=1`, `GIT_ALLOW_PROTOCOL=none`, `--no-pager`, `log.showSignature=false`, and `diff.submodule=short`.
+  - It clears `GIT_CONFIG` and `GIT_EXTERNAL_DIFF` while preserving caller-supplied `GIT_CONFIG_COUNT` and `GIT_CONFIG_PARAMETERS` (such as `safe.directory=*`).
+  - It overrides configured `filter.*.{clean,process,smudge,required}` and `hook.*.command` keys (including empty driver names) through `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_N` / `GIT_CONFIG_VALUE_N`, and fails closed when an adversarial config exceeds override caps.
+  - Diff, log, show, and status callers also pass `--no-ext-diff`, `--no-textconv`, `--submodule=short`, and `--ignore-submodules=dirty` so submodule filters and diff drivers cannot run.
+  - Partial-clone blob prefetch pins `GIT_ALLOW_PROTOCOL` to standard transports (`file:git:http:https:ssh`), passes `--no-auto-maintenance`, and enforces a strict allowlist on repository-local config keys so `core.sshCommand`, `remote.*.uploadpack`, `http.cookieFile`, `http.saveCookies`, `gc.*`, `maintenance.*`, `credential.*`, and unknown local keys refuse the fetch.
+  - Known limit: in repositories with content-transforming clean filters such as Git LFS, stat-dirty files can appear changed until the Git index stat cache is refreshed.
+
+- **The VS Code extension bundles minimatch 11.0.25.** Earlier 11.x versions
+  can use a large amount of CPU time when they compile some glob patterns
+  ([GHSA-p9q2-3w37-w9wr](https://github.com/advisories/GHSA-p9q2-3w37-w9wr)).
+  The extension only matches globs that the fallow language server sends.
+  (Closes [#8009](https://github.com/fallow-rs/fallow/issues/8009))
+
+- **MCP tools, Code Mode, and core file I/O harden worker environments and input checks.** Code Mode clears the snippet process environment, enforces root scope before Rust workspace checks, bounds directory walks, and checks output size limits before returning payloads. MCP tools require regular input files, resolve config discovery from the validated root, and redact file values from parse errors. Core glob matching uses a linear-time matcher, symlink expansion stays inside the project root, and coverage reads use bounded helpers.
+
 ## [4.1.0] - 2026-12-27
 
 ### Added
@@ -24062,7 +24776,8 @@ The CLI flags and JSON fields stay the same.
 - Cross-workspace resolution for npm/yarn/pnpm workspaces
 
 [unreleased]: https://github.com/fallow-rs/fallow/compare/v3.59.1...HEAD
-[Unreleased]: https://github.com/fallow-rs/fallow/compare/v4.1.0...HEAD
+[Unreleased]: https://github.com/fallow-rs/fallow/compare/v4.2.0...HEAD
+[4.2.0]: https://github.com/fallow-rs/fallow/compare/v4.1.0...v4.2.0
 [4.1.0]: https://github.com/fallow-rs/fallow/compare/v4.0.1...v4.1.0
 [4.0.1]: https://github.com/fallow-rs/fallow/compare/v4.0.0...v4.0.1
 [4.0.0]: https://github.com/fallow-rs/fallow/compare/v3.59.1...v4.0.0
