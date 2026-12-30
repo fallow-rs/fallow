@@ -61,7 +61,9 @@ pub use outcome::{
     attribute_clone_regions, clone_group_effective_severity, compare, outcome,
     styling_finding_gates,
 };
-pub use own_config::{change_touches_config, own_config_unused_code_keys};
+pub use own_config::{
+    OwnConfigKeys, OwnConfigPasses, change_touches_config, own_config_unused_code_keys,
+};
 use scope::inherited_renamed_files;
 pub use scope::{
     BaseCoverageInputs, base_coverage_inputs, base_focus_files, remap_focus_files, renamed_files,
@@ -114,7 +116,7 @@ pub struct DeadCodeView<'a> {
     /// Keys of the unused code that a base side reports under the config of the
     /// base commit, when the change touched the config (see
     /// [`AuditKeySnapshot::own_config_unused_code`]).
-    pub own_config_unused_code: Option<&'a FxHashSet<String>>,
+    pub own_config_unused_code: Option<&'a OwnConfigKeys>,
     /// The match and eager closure of each `--critical-entry` selector, when
     /// the surface computed them (see [`AuditKeySnapshot::critical_entries`]).
     pub critical_entries: Option<&'a crate::critical_entries::CriticalEntrySide>,

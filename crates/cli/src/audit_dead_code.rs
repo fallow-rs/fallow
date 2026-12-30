@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use fallow_config::PlannedAnalysis;
+use fallow_engine::audit::audit_run::{
+    OwnConfigKeys, OwnConfigPasses, own_config_unused_code_keys,
+};
 use fallow_engine::resolved_run::ResolvedRun;
 use rustc_hash::FxHashSet;
 
@@ -340,9 +343,7 @@ pub(super) struct BaseOwnConfigInput<'a> {
 /// only evidence. A finding of that pass in code that the base config ignores
 /// also counts as unused under the base config (see
 /// `fallow_engine::audit::audit_run::own_config_unused_code_keys`).
-pub(super) fn base_own_config_unused_code(
-    input: &BaseOwnConfigInput<'_>,
-) -> Option<FxHashSet<String>> {
+pub(super) fn base_own_config_unused_code(input: &BaseOwnConfigInput<'_>) -> Option<OwnConfigKeys> {
     let BaseOwnConfigInput {
         opts,
         head,
@@ -367,26 +368,34 @@ pub(super) fn base_own_config_unused_code(
         enabled: Some(false),
         ..AuditTypeAwareOptions::default()
     };
-    let pass = CheckPass {
-        run: &own.run,
-        changed_since: None,
-        changed_files: focus,
-        retain_modules_for_health: false,
-        public_api_signatures: false,
-        snapshot: fallow_config::AnalysisSnapshot::Base,
-        handover: RunHandover::default(),
-        delta_duplication: None,
+    let run_pass = |run| {
+        let pass = CheckPass {
+            run,
+            changed_since: None,
+            changed_files: focus,
+            retain_modules_for_health: false,
+            public_api_signatures: false,
+            snapshot: fallow_config::AnalysisSnapshot::Base,
+            handover: RunHandover::default(),
+            delta_duplication: None,
+        };
+        run_audit_check(&own_opts, syntactic, pass).ok().flatten()
     };
-    let check = run_audit_check(&own_opts, syntactic, pass).ok()??;
-    let mut keys = fallow_engine::audit::audit_run::own_config_unused_code_keys(
-        &check.results,
-        &check.config,
+    let check = run_pass(&own.run)?;
+    let unused_code = run_pass(&own.unused_code_run)?;
+    let mut keys = own_config_unused_code_keys(
+        &OwnConfigPasses {
+            findings: &check.results,
+            unused_code: &unused_code.results,
+            config: &check.config,
+            used_class_members: &own.base_used_class_members,
+        },
         &base_check.results,
-        &own.base_used_class_members,
         &base_check.config.used_class_members,
         &check.config.root,
     );
-    keys.extend(check.other_workspace_moves.into_iter().flatten());
+    keys.findings
+        .extend(check.other_workspace_moves.into_iter().flatten());
     Some(keys)
 }
 

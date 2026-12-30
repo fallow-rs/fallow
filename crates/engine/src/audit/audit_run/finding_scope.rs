@@ -149,7 +149,9 @@ impl<'a> BaseEvidence<'a> {
             return Origin::Inherited;
         }
         let is_duplicate = key.starts_with("duplicate-export:");
-        if self.reported().contains(key) {
+        // A degraded comparison reads the syntactic keys, but a key of the whole
+        // refined base side is evidence too.
+        if self.reported().contains(key) || base.unscoped_dead_code.contains(key) {
             // The base keys in the change name only the changed files of a
             // duplicate, so the key of the whole duplicate decides.
             return if is_duplicate {

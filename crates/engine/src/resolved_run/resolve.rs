@@ -262,23 +262,22 @@ pub fn resolve_base_run_with_head_decisions(
     resolve_base_side(head, base, true)
 }
 
-/// The own-config run of an audit, and the `usedClassMembers` rules that the
-/// head options replace in it.
+/// The own-config runs of an audit, and the `usedClassMembers` rules that the
+/// head options replace in them.
 #[derive(Debug)]
 pub struct OwnConfigBaseRun {
-    /// The resolved base run.
+    /// The run that reports each finding of the base commit under the report
+    /// options of the head run.
     pub run: ResolvedRun,
+    /// The same run, but with each unused file and each unused export, also the
+    /// ones that a report option hides. Only these two kinds are evidence.
+    pub unused_code_run: ResolvedRun,
     /// The `usedClassMembers` rules of the base commit's config.
     pub base_used_class_members: Vec<UsedClassMemberRule>,
 }
 
 /// Resolve the own-config pass of an audit: the options of the base config
 /// that decide which code is in use, with each other option of the head run.
-///
-/// The pass reports each finding that was old on the base commit under the
-/// report options of the head run. It also reports the unused files and the
-/// unused exports that an option of the head run hides, because the analysis
-/// skips the members of such code (see `base_usage.rs`).
 ///
 /// # Errors
 ///
@@ -288,9 +287,7 @@ pub fn resolve_base_own_config_run(
     base: BaseSide,
     head_decisions: bool,
 ) -> Result<OwnConfigBaseRun, ResolveError> {
-    let mut base_used_class_members = Vec::new();
-    let run = resolve_base_side_with_overlay(head, base, head_decisions, |config| {
-        base_used_class_members.clone_from(&config.used_class_members);
+    let keep_usage = |config: &mut FallowConfig| {
         super::base_usage::keep_usage_of(config, &head.file);
         // The pass is syntactic, but type-aware analysis turns this rule on in
         // the head run.
@@ -304,9 +301,19 @@ pub fn resolve_base_own_config_run(
         {
             rules.private_type_leaks = Severity::Warn;
         }
+    };
+    let mut base_used_class_members = Vec::new();
+    let run = resolve_base_side_with_overlay(head, base.clone(), head_decisions, |config| {
+        base_used_class_members.clone_from(&config.used_class_members);
+        keep_usage(config);
+    })?;
+    let unused_code_run = resolve_base_side_with_overlay(head, base, head_decisions, |config| {
+        keep_usage(config);
+        super::base_usage::report_all_unused_code(config);
     })?;
     Ok(OwnConfigBaseRun {
         run,
+        unused_code_run,
         base_used_class_members,
     })
 }

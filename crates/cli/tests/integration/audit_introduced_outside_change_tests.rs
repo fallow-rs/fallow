@@ -876,6 +876,96 @@ fn a_production_ignore_edit_introduces_the_unused_export() {
     );
 }
 
+/// A tag, an option or a comment hides an export at the base. The pass with
+/// the base config that ignores these exemptions must not make the export look
+/// old after the change removes one, and must not introduce a stale comment.
+#[test]
+fn a_config_edit_keeps_the_exemptions_of_the_base() {
+    const TAGGED: &str = "export const used = 1;\n/** @public */\nexport const foo = 2;\n";
+    const PLAIN: &str = "export const used = 1;\nexport const foo = 2;\n";
+    let config = |entry: &str| {
+        format!(
+            r#"{{"entry": ["src/{entry}.ts"], "rules": {{"unused-export": "error", "stale-suppression": "error"}}}}"#
+        )
+    };
+    let untagged = change(
+        &[
+            (".fallowrc.json", &config("boot")),
+            ("src/boot.ts", USES_LIB),
+            ("src/lib.ts", TAGGED),
+        ],
+        &[("src/boot.ts", "src/launch.ts")],
+        &[(".fallowrc.json", &config("launch")), ("src/lib.ts", PLAIN)],
+    );
+    assert_eq!(
+        audit(untagged.path(), &[]).introduced,
+        ["unused-export src/lib.ts foo"]
+    );
+
+    let stale = change(
+        &[
+            (".fallowrc.json", &config("index")),
+            ("src/index.ts", USES_LIB),
+            (
+                "src/lib.ts",
+                "export const used = 1;\n/** @public */\n// fallow-ignore-next-line unused-export\nexport const foo = 2;\n",
+            ),
+        ],
+        &[],
+        &[(".fallowrc.json", &format!("{}\n", config("index")))],
+    );
+    assert_eq!(audit(stale.path(), &[]).introduced, Vec::<String>::new());
+}
+
+/// The change moves an export out of a file that was an entry point, so the
+/// export was in use at the base. A move out of a file that only the base
+/// config reaches is still a move.
+#[test]
+fn a_config_edit_compares_the_source_of_moved_code_with_the_base_config() {
+    const MOVED: &str = "export const moved = 2;\n";
+    let config = |entries: &str| {
+        format!(r#"{{"entry": [{entries}], "rules": {{"unused-export": "error"}}}}"#)
+    };
+    let imports = "import \"./a\";\nimport \"./b\";\n";
+    let was_entry = change(
+        &[
+            (".fallowrc.json", &config(r#""src/index.ts", "src/a.ts""#)),
+            ("src/index.ts", imports),
+            ("src/a.ts", MOVED),
+            ("src/b.ts", "console.log(1);\n"),
+        ],
+        &[],
+        &[
+            (".fallowrc.json", &config(r#""src/index.ts""#)),
+            ("src/a.ts", "console.log(2);\n"),
+            ("src/b.ts", MOVED),
+        ],
+    );
+    assert_eq!(
+        audit(was_entry.path(), &[]).introduced,
+        ["unused-export src/b.ts moved"]
+    );
+
+    let renamed_entry = change(
+        &[
+            (".fallowrc.json", &config(r#""src/boot.ts""#)),
+            ("src/boot.ts", imports),
+            ("src/a.ts", MOVED),
+            ("src/b.ts", "console.log(1);\n"),
+        ],
+        &[("src/boot.ts", "src/launch.ts")],
+        &[
+            (".fallowrc.json", &config(r#""src/launch.ts""#)),
+            ("src/a.ts", "console.log(2);\n"),
+            ("src/b.ts", MOVED),
+        ],
+    );
+    assert_eq!(
+        audit(renamed_entry.path(), &[]).introduced,
+        Vec::<String>::new()
+    );
+}
+
 /// The base config cannot prove that a file was in use when it hides the file
 /// in production mode.
 #[test]

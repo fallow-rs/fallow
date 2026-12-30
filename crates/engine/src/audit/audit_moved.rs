@@ -88,6 +88,12 @@ movable_rules! {
     "unused-load-data-key" => unused_load_data_keys.key,
 }
 
+/// Whether the finding with `key` can move to another file.
+pub fn is_movable(key: &str) -> bool {
+    key.split_once(':')
+        .is_some_and(|(rule, _)| MOVABLE_RULES.contains(&rule))
+}
+
 /// The parts of a movable dead-code key.
 struct MovableKey<'a> {
     /// The key with [`PATH_SLOT`] in place of the path.

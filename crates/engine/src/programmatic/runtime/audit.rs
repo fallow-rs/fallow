@@ -493,7 +493,7 @@ struct ProgrammaticAuditAnalyses<'a> {
     config: &'a ResolvedConfig,
     base_projects: Vec<PathBuf>,
     /// Unused-code keys of a base side under the config of the base commit.
-    own_config_unused_code: Option<FxHashSet<String>>,
+    own_config_unused_code: Option<crate::audit::audit_run::OwnConfigKeys>,
 }
 
 impl AuditAnalyses for ProgrammaticAuditAnalyses<'_> {

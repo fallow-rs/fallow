@@ -212,6 +212,8 @@ pub(super) struct CachedAuditKeySnapshot {
     pub(super) accepted_dupe_groups: Vec<CachedAcceptedCloneGroup>,
     /// Unused-code keys of the base under its own config, sorted.
     pub(super) own_config_unused_code: Option<Vec<String>>,
+    /// Keys of the unused files and exports that a report option hides, sorted.
+    pub(super) own_config_hidden_unused_code: Vec<String>,
     /// The match of each `--critical-entry` selector, in selector order.
     /// `None` when the base pass had no selector.
     pub(super) critical_entries: Option<Vec<CachedCriticalEntry>>,
@@ -460,9 +462,12 @@ pub(super) fn snapshot_from_cached(cached: CachedAuditKeySnapshot) -> Option<Aud
             .collect(),
         inherited_health: Vec::new(),
         inherited_public_api_signatures: Vec::new(),
-        own_config_unused_code: cached
-            .own_config_unused_code
-            .map(|keys| keys.into_iter().collect()),
+        own_config_unused_code: cached.own_config_unused_code.map(|findings| {
+            fallow_engine::audit::audit_run::OwnConfigKeys {
+                findings: findings.into_iter().collect(),
+                hidden_unused_code: cached.own_config_hidden_unused_code.into_iter().collect(),
+            }
+        }),
         critical_entries: cached.critical_entries.map(critical_entries_from_cached),
         inherited_critical_entries: Vec::new(),
     })
@@ -552,7 +557,14 @@ pub(super) fn cached_from_snapshot(
                 instances: group.instances.iter().map(cached_span).collect(),
             })
             .collect(),
-        own_config_unused_code: snapshot.own_config_unused_code.as_ref().map(sorted_keys),
+        own_config_unused_code: snapshot
+            .own_config_unused_code
+            .as_ref()
+            .map(|own| sorted_keys(&own.findings)),
+        own_config_hidden_unused_code: snapshot
+            .own_config_unused_code
+            .as_ref()
+            .map_or_default(|own| sorted_keys(&own.hidden_unused_code)),
         critical_entries: snapshot
             .critical_entries
             .as_ref()

@@ -3,19 +3,20 @@ use std::path::{Path, PathBuf};
 
 use fallow_types::output_dead_code::{
     BoundaryViolationFinding, CircularDependencyFinding, DuplicateExportFinding,
-    UnlistedDependencyFinding, UnresolvedImportFinding, UnusedDependencyFinding,
-    UnusedExportFinding,
+    UnlistedDependencyFinding, UnresolvedImportFinding, UnusedClassMemberFinding,
+    UnusedDependencyFinding, UnusedExportFinding,
 };
 use fallow_types::results::{
     BoundaryViolation, BoundaryViolationReason, CircularDependency, DependencyLocation,
     DuplicateExport, DuplicateLocation, ImportSite, UnlistedDependency, UnresolvedImport,
-    UnusedDependency, UnusedExport,
+    UnusedDependency, UnusedExport, UnusedMember,
 };
 use rustc_hash::FxHashSet;
 
 use super::base_files::{is_analysis_input, is_non_behavioral_doc, js_ts_tokens_equivalent};
 use super::*;
 
+use crate::audit::audit_keys::dead_code_keys;
 use crate::git_fixture::fixture_git as git;
 
 /// A git repository with one commit that holds `README.md` = `seed\n`.
@@ -1008,6 +1009,44 @@ impl AuditAnalyses for StubAnalyses {
     fn record_type_aware_warning(&mut self, _warning: &str) {}
 
     fn record_dead_code_diagnostic(&mut self, _diagnostic: WorkspaceDiagnostic) {}
+}
+
+/// Only type-aware analysis reports a class member of a framework contract.
+/// The syntactic pass with the base config cannot report it, so a config edit
+/// does not make the old finding look new.
+#[test]
+fn a_config_edit_keeps_an_old_semantic_only_member() {
+    let root = Path::new("/project");
+    let member = |name: &str| {
+        UnusedClassMemberFinding::with_actions(UnusedMember {
+            path: root.join("src/guard.ts"),
+            parent_name: "Guard".to_owned(),
+            member_name: name.to_owned(),
+            kind: fallow_types::extract::MemberKind::ClassMethod,
+            line: 1,
+            col: 0,
+        })
+    };
+    let mut head = StubAnalyses::new(root);
+    head.results.unused_exports.clear();
+    head.results.unused_class_members = vec![
+        member("canActivate").semantic_only_candidate(),
+        member("plain"),
+    ];
+    let keys = dead_code_keys(&head.results, root);
+    let mut base = AuditKeySnapshot {
+        syntactic_dead_code: Some(keys.clone()),
+        dead_code: keys.clone(),
+        unscoped_dead_code: keys,
+        own_config_unused_code: Some(OwnConfigKeys::default()),
+        ..AuditKeySnapshot::default()
+    };
+
+    base.settle_own_config(head.view().dead_code.as_ref().expect("dead code"));
+
+    let kept: Vec<&String> = base.unscoped_dead_code.iter().collect();
+    assert_eq!(kept, ["unused-class-member:src/guard.ts:Guard:canActivate"]);
+    assert_eq!(base.dead_code, base.unscoped_dead_code);
 }
 
 struct StubCheckout(PathBuf);

@@ -37,18 +37,23 @@ pub(super) fn keep_usage_of(base: &mut FallowConfig, head: &FallowConfig) {
     // pass of its own.
     base.rule_packs.clear();
     base.banned_dependencies = fallow_config::BannedDependenciesConfig::default();
-    // The analysis skips the declarations in an unused file and the members of
-    // an unused export. The run therefore always reports both, also when a head
-    // option hides them, as evidence that the declarations in them are old.
-    base.rules.unused_files = Severity::Warn;
-    base.rules.unused_exports = Severity::Warn;
-    for group in &mut base.overrides {
+}
+
+/// Report each unused file and each unused export, also the ones that an
+/// option of `config` hides.
+///
+/// The analysis skips the declarations in an unused file and the members of an
+/// unused export, so these findings show that such a declaration is old.
+pub(super) fn report_all_unused_code(config: &mut FallowConfig) {
+    config.rules.unused_files = Severity::Warn;
+    config.rules.unused_exports = Severity::Warn;
+    for group in &mut config.overrides {
         group.rules.unused_files = None;
         group.rules.unused_exports = None;
     }
-    base.ignore_exports.clear();
-    base.ignore_exports_used_in_file = IgnoreExportsUsedInFileConfig::Bool(false);
-    base.keep_export_tags = KeepExportTags::from(Vec::new());
+    config.ignore_exports.clear();
+    config.ignore_exports_used_in_file = IgnoreExportsUsedInFileConfig::Bool(false);
+    config.keep_export_tags = KeepExportTags::from(Vec::new());
 }
 
 /// The inline plugins of `usage`, with the `usedClassMembers` rules of the

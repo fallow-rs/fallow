@@ -2542,14 +2542,16 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
                 },
             ],
         }],
-        own_config_unused_code: Some(
-            [
+        own_config_unused_code: Some(fallow_engine::audit::audit_run::OwnConfigKeys {
+            findings: [
                 "unused-file:scripts/b.ts".to_string(),
                 "unused-file:scripts/a.ts".to_string(),
             ]
             .into_iter()
             .collect(),
-        ),
+            hidden_unused_code: std::iter::once("unused-export:scripts/c.ts:Kept".to_string())
+                .collect(),
+        }),
         ..AuditKeySnapshot::default()
     };
 

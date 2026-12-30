@@ -6,7 +6,7 @@ use fallow_config::{ResolvedConfig, UsedClassMemberRule};
 use fallow_types::results::AnalysisResults;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::audit::audit_keys::{clone_compared_findings, dead_code_keys};
+use crate::audit::audit_keys::{clone_compared_findings, collection_keys, dead_code_keys};
 use crate::changed_files::retain_findings_in_files;
 use crate::resolved_run::{ResolvedRun, canonical_place, path_in_base};
 
@@ -65,17 +65,72 @@ fn is_git_ignored(root: &Path, path: &Path) -> bool {
         .is_ok_and(|status| status.success())
 }
 
+/// The evidence of a base side under the config of the base commit.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OwnConfigKeys {
+    /// The keys of the findings that are old under that config, with the
+    /// report options of the head run.
+    pub findings: FxHashSet<String>,
+    /// The keys of the unused files and the unused exports that a report option
+    /// hides. The analysis skips the declarations in such code, so they show
+    /// that a type or a member is old.
+    pub hidden_unused_code: FxHashSet<String>,
+}
+
+impl OwnConfigKeys {
+    pub(super) fn remap(&mut self, remap: impl Fn(&FxHashSet<String>) -> FxHashSet<String>) {
+        self.findings = remap(&self.findings);
+        self.hidden_unused_code = remap(&self.hidden_unused_code);
+    }
+
+    /// Whether `key` is a type or a member in code that the base config leaves
+    /// unused: an unused file, or for a member an unused parent export.
+    pub(super) fn has_unused_owner(&self, key: &str) -> bool {
+        let mut parts = key.split(':');
+        let rule = parts.next().unwrap_or_default();
+        let is_member = matches!(
+            rule,
+            "unused-enum-member"
+                | "unused-class-member"
+                | "unused-protected-class-member"
+                | "unused-namespace-member"
+                | "unused-store-member"
+        );
+        if !is_member && rule != "unused-type" {
+            return false;
+        }
+        let (Some(path), Some(name)) = (parts.next(), parts.next()) else {
+            return false;
+        };
+        let is_unused =
+            |key: String| self.findings.contains(&key) || self.hidden_unused_code.contains(&key);
+        is_unused(format!("unused-file:{path}"))
+            || (is_member && is_unused(format!("unused-export:{path}:{name}")))
+    }
+}
+
+/// The base passes that [`crate::resolved_run::resolve_base_own_config_run`]
+/// gives.
+pub struct OwnConfigPasses<'a> {
+    /// The results of the pass with the report options of the head run.
+    pub findings: &'a AnalysisResults,
+    /// The results of the pass that reports all unused files and exports.
+    pub unused_code: &'a AnalysisResults,
+    /// The config of the passes.
+    pub config: &'a ResolvedConfig,
+    /// The `usedClassMembers` rules of the config of the base commit.
+    pub used_class_members: &'a [UsedClassMemberRule],
+}
+
 /// The keys for [`super::AuditKeySnapshot::own_config_unused_code`].
 ///
-/// `own` holds the results of the base pass that
-/// [`crate::resolved_run::resolve_base_own_config_run`] gives, and
-/// `own_config` is its config. `candidates` holds the results of the base pass
-/// under the head config. The set has each finding of `own`. It also has these
-/// candidates:
+/// `candidates` holds the results of the base pass under the head config. The
+/// findings are those of the first pass of `own` and these candidates:
 ///
-/// - a finding in a file that `own_config` ignores (`ignorePatterns`,
-///   `ignoreWorkspaces`, and `production.ignore` in production mode), or that `own` reports as an unused file;
-/// - a member of an export that `own` reports as unused;
+/// - a finding in a file that the base config ignores (`ignorePatterns`,
+///   `ignoreWorkspaces`, and `production.ignore` in production mode), or that
+///   it leaves unused;
+/// - a member of an export that the base config leaves unused;
 /// - a class member with a name that a removed `usedClassMembers` rule without
 ///   `extends` and `implements` covers.
 ///
@@ -83,36 +138,36 @@ fn is_git_ignored(root: &Path, path: &Path) -> bool {
 /// that only shows old unused code does not make it introduced.
 #[must_use]
 pub fn own_config_unused_code_keys(
-    own: &AnalysisResults,
-    own_config: &ResolvedConfig,
+    own: &OwnConfigPasses<'_>,
     candidates: &AnalysisResults,
-    base_used_class_members: &[UsedClassMemberRule],
     head_used_class_members: &[UsedClassMemberRule],
     root: &Path,
-) -> FxHashSet<String> {
-    if !own_config.ignore_workspaces.is_empty()
-        && !own_config.ignore_workspaces.is_bound_for(&own_config.root)
+) -> OwnConfigKeys {
+    let config = own.config;
+    if !config.ignore_workspaces.is_empty() && !config.ignore_workspaces.is_bound_for(&config.root)
     {
-        let _ = fallow_config::refresh_ignore_workspaces_snapshot(own_config);
+        let _ = fallow_config::refresh_ignore_workspaces_snapshot(config);
     }
     let unused_files: FxHashSet<&Path> = own
+        .unused_code
         .unused_files
         .iter()
         .map(|finding| relative(&finding.file.path, root))
         .collect();
-    let production_ignores = production_ignores(own_config);
+    let production_ignores = production_ignores(config);
     let mut unknown = clone_compared_findings(candidates);
     retain_findings_in_files(&mut unknown, root, |path| {
         let path = relative(path, root);
         unused_files.contains(path)
-            || own_config.is_path_ignored(path)
+            || config.is_path_ignored(path)
             || production_ignores
                 .as_ref()
                 .is_some_and(|globs| globs.is_match(path))
     });
-    let mut keys = dead_code_keys(own, root);
-    keys.extend(dead_code_keys(&unknown, root));
+    let mut findings = dead_code_keys(own.findings, root);
+    findings.extend(dead_code_keys(&unknown, root));
     let unused_parents: FxHashSet<(&Path, &str)> = own
+        .unused_code
         .unused_exports
         .iter()
         .map(|finding| {
@@ -123,7 +178,7 @@ pub fn own_config_unused_code_keys(
         })
         .collect();
     let exempt = crate::core_backend::removed_member_exemptions(
-        base_used_class_members,
+        own.used_class_members,
         head_used_class_members,
     );
     let mut members = AnalysisResults::default();
@@ -150,8 +205,16 @@ pub fn own_config_unused_code_keys(
         unused_namespace_members: false,
         unused_store_members: false
     );
-    keys.extend(dead_code_keys(&members, root));
-    keys
+    findings.extend(dead_code_keys(&members, root));
+    let hidden_unused_code = collection_keys(&own.unused_code.unused_files, root)
+        .into_iter()
+        .chain(collection_keys(&own.unused_code.unused_exports, root))
+        .filter(|key| !findings.contains(key))
+        .collect();
+    OwnConfigKeys {
+        findings,
+        hidden_unused_code,
+    }
 }
 
 /// The `production.ignore` globs of a run in production mode. The built-in
@@ -218,15 +281,18 @@ mod tests {
             }));
 
         let keys = own_config_unused_code_keys(
-            &AnalysisResults::default(),
-            &own_config,
+            &OwnConfigPasses {
+                findings: &AnalysisResults::default(),
+                unused_code: &AnalysisResults::default(),
+                config: &own_config,
+                used_class_members: &[],
+            },
             &candidates,
-            &[],
             &[],
             root,
         );
         assert_eq!(
-            keys.len(),
+            keys.findings.len(),
             1,
             "file excluded by base ignoreWorkspaces must stay in own-config keys"
         );

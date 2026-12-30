@@ -400,7 +400,7 @@ struct AuditReports {
     /// The HEAD diff evidence of the brief pass, which the brief data reuses.
     brief_diff_evidence: Option<BriefDiffEvidence>,
     /// Unused-code keys of a base side under the config of the base commit.
-    own_config_unused_code: Option<FxHashSet<String>>,
+    own_config_unused_code: Option<fallow_engine::audit::audit_run::OwnConfigKeys>,
 }
 
 impl AuditAnalyses for HeadAnalyses {

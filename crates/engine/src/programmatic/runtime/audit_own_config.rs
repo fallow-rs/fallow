@@ -6,6 +6,7 @@ use fallow_config::PlannedAnalysis;
 use fallow_types::results::AnalysisResults;
 use rustc_hash::FxHashSet;
 
+use crate::audit::audit_run::{OwnConfigKeys, OwnConfigPasses, own_config_unused_code_keys};
 use crate::programmatic::AuditOptions;
 use crate::programmatic::{AnalysisOptions, TypeAwareOptions, run};
 use crate::resolved_run::{
@@ -37,9 +38,7 @@ pub(super) struct BaseOwnConfigInput<'a> {
 /// finding of that pass in code that the base config ignores also counts as
 /// unused under the base config (see
 /// [`crate::audit::audit_run::own_config_unused_code_keys`]).
-pub(super) fn base_own_config_unused_code(
-    input: &BaseOwnConfigInput<'_>,
-) -> Option<FxHashSet<String>> {
+pub(super) fn base_own_config_unused_code(input: &BaseOwnConfigInput<'_>) -> Option<OwnConfigKeys> {
     let own = own_config_run(input)?;
     if !crate::audit::audit_run::change_touches_config(input.head_run, &own.run, input.base_root) {
         return None;
@@ -66,26 +65,30 @@ pub(super) fn base_own_config_unused_code(
         coverage_root: None,
         ..input.options.clone()
     };
-    let resolved = super::audit_section_context(&analysis).ok()?;
-    let pass = super::AuditPass::new(
-        &options,
-        &own.run,
-        super::AuditFiles::Base(input.focus),
-        false,
-    );
-    let subanalyses =
-        super::run_audit_subanalyses_in_context(&options, &analysis, &resolved, pass).ok()?;
-    let dead_code = subanalyses.dead_code?;
-    let mut keys = crate::audit::audit_run::own_config_unused_code_keys(
-        &dead_code.output.results,
-        own_config,
+    let run_pass = |run: &ResolvedRun| {
+        let resolved = super::audit_section_context(&analysis).ok()?;
+        let files = super::AuditFiles::Base(input.focus);
+        let pass = super::AuditPass::new(&options, run, files, false);
+        let subanalyses =
+            super::run_audit_subanalyses_in_context(&options, &analysis, &resolved, pass).ok()?;
+        let compared = resolved.compared_dead_code.into_inner().unwrap_or_default();
+        Some((subanalyses.dead_code?, compared.other_workspace_moves))
+    };
+    let (dead_code, other_workspace_moves) = run_pass(&own.run)?;
+    let (unused_code, _) = run_pass(&own.unused_code_run)?;
+    let mut keys = own_config_unused_code_keys(
+        &OwnConfigPasses {
+            findings: &dead_code.output.results,
+            unused_code: &unused_code.output.results,
+            config: own_config,
+            used_class_members: &own.base_used_class_members,
+        },
         input.base_results,
-        &own.base_used_class_members,
         &input.head_run.config().used_class_members,
         &dead_code.root,
     );
-    let compared = resolved.compared_dead_code.into_inner().unwrap_or_default();
-    keys.extend(compared.other_workspace_moves.into_iter().flatten());
+    keys.findings
+        .extend(other_workspace_moves.into_iter().flatten());
     Some(keys)
 }
 

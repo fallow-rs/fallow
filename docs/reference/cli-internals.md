@@ -589,22 +589,24 @@ file is not empty.
   When the config of the base commit has another text or another place than
   the head config (`change_touches_config`: the config file, each local file
   that it extends, and each file that a code config reads),
-  `base_own_config_unused_code` (`crates/cli/src/audit_dead_code.rs`) runs one
-  more syntactic dead-code pass with the config of the base commit and stores
-  its keys in `AuditKeySnapshot::own_config_unused_code`.
-  `resolve_base_own_config_run` resolves the pass: the base config gives the
+  `base_own_config_unused_code` (`crates/cli/src/audit_dead_code.rs`) runs two
+  more syntactic dead-code passes with the config of the base commit and
+  stores their keys in `AuditKeySnapshot::own_config_unused_code`.
+  `resolve_base_own_config_run` resolves the passes: the base config gives the
   options that decide which code is in use (entry points, plugins, ignored
   paths and the like, see `crates/engine/src/resolved_run/base_usage.rs`), and
   the head config gives each other option. Thus both sides run the same
   checks, and a change of a report option or a rule neither introduces an old
   finding nor hides a new one. When you add a config option that decides which
-  code is in use, add it to that file. The pass always reports unused files
-  and unused exports, and it ignores `ignoreExports`,
-  `ignoreExportsUsedInFile` and `keepExportTags`, because the analysis skips
-  the members of an unused export. The key set (`own_config_unused_code_keys`
-  in `crates/engine/src/audit/audit_run/own_config.rs`) also has each finding
-  of the base pass with the head config in a file that the base config ignores
-  or reports as an unused file, each member of an export that the base config
+  code is in use, add it to that file. The second pass has the same options,
+  but it reports each unused file and each unused export, also the ones that a
+  rule, `ignoreExports`, `ignoreExportsUsedInFile` or `keepExportTags` hides.
+  The analysis skips the members of such an export, so only these two kinds
+  are evidence (`OwnConfigKeys::hidden_unused_code`). The key set
+  (`own_config_unused_code_keys` in
+  `crates/engine/src/audit/audit_run/own_config.rs`) also has each finding of
+  the base pass with the head config in a file that the base config ignores or
+  reports as an unused file, each member of an export that the base config
   leaves unused, and each class member with a name that a removed
   `usedClassMembers` rule without `extends` and `implements` covers. The base
   config cannot prove that such code was in use. A head config file that git
@@ -614,17 +616,16 @@ file is not empty.
   agree with this set for each head finding. It removes a base key that the
   set lacks. It adds a key that only the set has, for example after a rename
   of an entry point, because the head config does not reach that code at the
-  base. An unused export or type of the set is evidence for a changed file
-  only when the head config does not reach that file at the base, because a
-  change of the source can remove an exemption that the pass ignores. A type
-  or member in code that the set reports as unused is evidence only for an
-  unchanged file. The function skips a policy finding, because the pass has no
-  policy, and a finding that only type-aware analysis gives. Each merged
-  default-branch commit settles with its own set before the primary base
-  absorbs its keys. The set is `None` when the base config does not load. The
-  programmatic backend gives the same verdict: its audit sections use the same
-  change scope owner, and its base pass runs the same second pass with the
-  base config (`crates/engine/src/programmatic/runtime/audit_own_config.rs`).
+  base. It also does this for each movable key that is gone from the head,
+  because such a finding can be the source of moved code. A type or member in
+  code that the base config leaves unused is old only in an unchanged file.
+  The function skips a policy finding, because the pass has no policy, and a
+  finding that only type-aware analysis gives. Each merged default-branch
+  commit settles with its own set before the primary base absorbs its keys.
+  The set is `None` when the base config does not load. The programmatic
+  backend gives the same verdict: its audit sections use the same change scope
+  owner, and its base pass runs the same second pass with the base config
+  (`crates/engine/src/programmatic/runtime/audit_own_config.rs`).
 - Audit test-file complexity: under every gate, unless the test-file gate is
   on, `audit_run::attribute` calls
   `exempt_test_file_gates` (`crates/engine/src/audit/audit_complexity.rs`) before the
