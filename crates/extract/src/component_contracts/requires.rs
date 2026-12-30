@@ -2,11 +2,13 @@
 //!
 //! The visitor keeps these loads in `require_calls`, not in `imports`. The
 //! resolver turns each one into an import row that has the span of the call.
-//! A reference to a loaded binding therefore uses the start of the call as its
-//! anchor, where an ES import uses the start of the binding.
+//! A reference to a loaded binding therefore uses the last byte of the call as
+//! its anchor, where an ES import uses the start of the binding. Two chained
+//! calls can have one start, but never one end.
 
 use oxc_ast::{AstKind, ast::*};
 use oxc_semantic::{NodeId, SymbolId};
+use oxc_span::Span;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use fallow_types::extract::{ComponentReference, RequireCallInfo};
@@ -15,14 +17,23 @@ use super::ContractCollector;
 use crate::js_text::JsText;
 use crate::visitor::is_this_file_create_require_call;
 
+/// The `require` facts that the visitor collects for one program.
+#[derive(Clone, Copy)]
+pub struct RequireInput<'a> {
+    /// The recorded loads.
+    pub calls: &'a [RequireCallInfo],
+    /// The other local names of `createRequire`.
+    pub create_require_aliases: &'a FxHashSet<String>,
+}
+
 /// The `require` loads of one program.
 #[derive(Default)]
 pub(super) struct RequireBindings {
     /// The loaded target of each binding, by the start of the binding.
     targets: FxHashMap<u32, ComponentReference>,
-    /// The start of each call that loads a whole module object.
+    /// The anchor of each call that loads a whole module object.
     module_objects: FxHashSet<u32>,
-    /// The start of each call that names its exports in a pattern.
+    /// The anchor of each call that names its exports in a pattern.
     named: FxHashSet<u32>,
 }
 
@@ -31,15 +42,20 @@ impl RequireBindings {
         self.targets.get(&binding)
     }
 
-    /// Whether `anchor` is the start of a recorded `require` call.
+    /// Whether `anchor` is the anchor of a recorded `require` call.
     pub(super) fn is_load(&self, anchor: u32) -> bool {
         self.module_objects.contains(&anchor) || self.named.contains(&anchor)
     }
 
-    /// Whether `anchor` is the start of a call that loads a module object.
+    /// Whether `anchor` is the anchor of a call that loads a module object.
     pub(super) fn is_module_object(&self, anchor: u32) -> bool {
         self.module_objects.contains(&anchor)
     }
+}
+
+/// The last byte of a call.
+fn anchor(call: Span) -> u32 {
+    call.end.saturating_sub(1)
 }
 
 /// The reference to one export of the module that `call` loads.
@@ -50,13 +66,13 @@ fn export_reference(call: &RequireCallInfo, key: &str, local: &str) -> Component
     if call.destructured_names.is_empty() {
         ComponentReference::NamespaceMember {
             local: call.local_name.clone().unwrap_or_default(),
-            span_start: call.span.start,
+            span_start: anchor(call.span),
             member: key.to_string(),
         }
     } else {
         ComponentReference::Import {
             local: local.to_string(),
-            span_start: call.span.start,
+            span_start: anchor(call.span),
         }
     }
 }
@@ -65,7 +81,7 @@ fn export_reference(call: &RequireCallInfo, key: &str, local: &str) -> Component
 fn module_reference(call: &RequireCallInfo) -> ComponentReference {
     ComponentReference::Import {
         local: call.local_name.clone().unwrap_or_default(),
-        span_start: call.span.start,
+        span_start: anchor(call.span),
     }
 }
 
@@ -76,23 +92,23 @@ impl ContractCollector<'_, '_> {
         let calls: FxHashMap<u32, &RequireCallInfo> = require_calls
             .iter()
             .filter(|call| !call.is_type_only)
-            .map(|call| (call.span.start, call))
+            .map(|call| (anchor(call.span), call))
             .collect();
         if calls.is_empty() {
             return;
         }
         for call in calls.values() {
             if call.destructured_names.is_empty() {
-                self.requires.module_objects.insert(call.span.start);
+                self.requires.module_objects.insert(anchor(call.span));
             } else {
-                self.requires.named.insert(call.span.start);
+                self.requires.named.insert(anchor(call.span));
             }
         }
         for node in self.semantic.nodes().iter() {
             match node.kind() {
                 AstKind::CallExpression(expression) => {
                     if let Some(call) = calls
-                        .get(&expression.span.start)
+                        .get(&anchor(expression.span))
                         .filter(|call| call.span == expression.span)
                         .filter(|_| self.is_module_loader(&expression.callee))
                     {
@@ -102,7 +118,7 @@ impl ContractCollector<'_, '_> {
                 AstKind::TSImportEqualsDeclaration(decl) => {
                     if let TSModuleReference::ExternalModuleReference(reference) =
                         &decl.module_reference
-                        && let Some(call) = calls.get(&reference.span.start)
+                        && let Some(call) = calls.get(&anchor(reference.span))
                     {
                         // `export import X = require()` has no export record,
                         // so an importer of `X` has no path to the target.
@@ -123,14 +139,11 @@ impl ContractCollector<'_, '_> {
     /// Whether a recorded callee is the module loader. The visitor records each
     /// call of the name `require`. A binding with that name hides the loader,
     /// except an ambient declaration or `createRequire(<this file>)`. The
-    /// visitor already proves the binding of a callee with another name.
+    /// visitor proves the initializer of a callee with another name.
     fn is_module_loader(&self, callee: &Expression<'_>) -> bool {
         let Expression::Identifier(id) = callee else {
             return true;
         };
-        if id.name != "require" {
-            return true;
-        }
         let scoping = self.semantic.scoping();
         let Some(symbol) = id
             .reference_id
@@ -139,6 +152,9 @@ impl ContractCollector<'_, '_> {
         else {
             return true;
         };
+        if id.name != "require" {
+            return self.has_one_value(symbol);
+        }
         let nodes = self.semantic.nodes();
         let declaration = scoping.symbol_declaration(symbol);
         match nodes.kind(declaration) {
@@ -147,10 +163,12 @@ impl ContractCollector<'_, '_> {
                 matches!(
                     nodes.parent_kind(declaration),
                     AstKind::VariableDeclaration(variable) if variable.declare
-                ) || decl
-                    .init
-                    .as_ref()
-                    .is_some_and(|init| is_this_file_create_require_call(init, |_| true))
+                ) || self.has_one_value(symbol)
+                    && decl.init.as_ref().is_some_and(|init| {
+                        is_this_file_create_require_call(init, |name| {
+                            self.create_require_aliases.contains(name)
+                        })
+                    })
             }
             _ => false,
         }
@@ -250,23 +268,6 @@ impl ContractCollector<'_, '_> {
                 self.requires.targets.insert(id.span.start, target);
             }
             _ => self.facts.escapes.push(target),
-        }
-    }
-
-    /// The target of a rendered binding. React can render a module object only
-    /// when the loader gives the default export in its place.
-    pub(super) fn rendered_target(&self, target: ComponentReference) -> ComponentReference {
-        match target {
-            ComponentReference::Import { local, span_start }
-                if self.requires.is_module_object(span_start) =>
-            {
-                ComponentReference::NamespaceMember {
-                    local,
-                    span_start,
-                    member: "default".to_string(),
-                }
-            }
-            target => target,
         }
     }
 

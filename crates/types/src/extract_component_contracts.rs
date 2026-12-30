@@ -39,8 +39,8 @@ pub enum ComponentReference {
     Import {
         /// Local name of the actual import binding, never a shadowing identifier.
         local: String,
-        /// Start byte of the import binding declaration, or of the `require`
-        /// call for a binding that a `require` call loads.
+        /// Start byte of the import binding declaration, or the last byte of
+        /// the call for a binding that a `require` call loads.
         span_start: u32,
     },
     /// A direct member of a proven namespace import.
@@ -48,7 +48,7 @@ pub enum ComponentReference {
         /// Local namespace import binding name. Empty when no binding holds
         /// the module object, as in `require('./x').Card`.
         local: String,
-        /// Namespace import binding byte anchor, or the start of the
+        /// Namespace import binding byte anchor, or the last byte of the
         /// `require` call.
         span_start: u32,
         /// Effective value export requested by the member access.

@@ -46,6 +46,32 @@ pub(super) fn order_sfc_scripts(kind: SfcKind, scripts: &[SfcScript]) -> Vec<&Sf
     }
 }
 
+/// Merge the component contracts of one script block. The template reads the
+/// bindings of a Svelte module script, but that script declares no props.
+fn merge_script_component_contracts(
+    input: &mut SfcScriptMergeInput<'_>,
+    mut contracts: fallow_types::extract::ComponentContractFacts,
+) {
+    if input.kind == SfcKind::Svelte && !is_template_visible_script(input.kind, input.script) {
+        if contracts.aliases.is_empty() {
+            return;
+        }
+        contracts = fallow_types::extract::ComponentContractFacts {
+            aliases: contracts.aliases,
+            ..Default::default()
+        };
+    }
+    crate::component_contracts::merge(
+        &mut input.combined.component_contracts,
+        contracts,
+        input.script.byte_offset as u32,
+        Some(match input.kind {
+            SfcKind::Vue => fallow_types::extract::ComponentFramework::Vue,
+            SfcKind::Svelte => fallow_types::extract::ComponentFramework::Svelte,
+        }),
+    );
+}
+
 pub(super) fn merge_script_into_module(input: &mut SfcScriptMergeInput<'_>) {
     if input.kind == SfcKind::Vue
         && let Some(src) = &input.script.src
@@ -79,17 +105,10 @@ pub(super) fn merge_script_into_module(input: &mut SfcScriptMergeInput<'_>) {
         &empty_template_used,
         input.gates,
     );
-    if input.kind == SfcKind::Vue || is_template_visible_script(input.kind, input.script) {
-        crate::component_contracts::merge(
-            &mut input.combined.component_contracts,
-            std::mem::take(&mut semantic_usage.component_contracts),
-            input.script.byte_offset as u32,
-            Some(match input.kind {
-                SfcKind::Vue => fallow_types::extract::ComponentFramework::Vue,
-                SfcKind::Svelte => fallow_types::extract::ComponentFramework::Svelte,
-            }),
-        );
-    }
+    merge_script_component_contracts(
+        input,
+        std::mem::take(&mut semantic_usage.component_contracts),
+    );
     input
         .shared_scope_references
         .record(input.kind, input.script, &extractor, &mut semantic_usage);

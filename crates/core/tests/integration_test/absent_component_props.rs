@@ -1568,6 +1568,8 @@ fn commonjs_callers_that_supply_a_prop_prevent_a_finding() {
         "declare const require: any; const { Badge } = require('./Badge'); export const app = <Badge label='x' />;",
         "import { createRequire as make } from 'node:module'; const require = make(import.meta.url); const { Badge } = require('./Badge'); export const app = <Badge label='x' />;",
         "import { createRequire } from 'node:module'; const load = createRequire(import.meta.url); const { Badge } = load('./Badge'); export const app = <Badge label='x' />;",
+        "const { Badge } = require('node:module').createRequire(__filename)('./Badge'); export const app = <Badge label='x' />;",
+        "const B = require('node:module').createRequire(__filename)('./Badge').Badge; export const app = <B label='x' />;",
         "namespace UI { export const Parts = require('./Badge'); } export const app = <UI.Parts.Badge label='x' />;",
     ] {
         let findings = findings_with_commonjs_caller(main, &[]);
@@ -1658,6 +1660,17 @@ fn template_tags_of_commonjs_bindings_supply_props() {
         ),
         ("const { Badge: B } = require('./Badge');", "<B />", 1),
         ("const B = Badge;", "<B label='x' />", 0),
+        (
+            "const Parts = require('./Badge');",
+            "<Parts.Badge label='x' />",
+            0,
+        ),
+        ("const Parts = require('./Badge');", "<Parts.Badge />", 1),
+        (
+            "import Parts = require('./Badge');",
+            "<Parts.Badge label='x' />",
+            0,
+        ),
     ] {
         let app = format!("---\nimport {{ Badge }} from './Badge';\n{loader}\n---\n<Badge />{tag}");
         let results = analyze_project(
@@ -1674,11 +1687,44 @@ fn template_tags_of_commonjs_bindings_supply_props() {
 }
 
 #[test]
+fn svelte_tags_of_commonjs_bindings_supply_props() {
+    let badge =
+        "<script lang=\"ts\">let { label }: { label?: string } = $props();</script><p>{label}</p>";
+    let load = "const B = require('./Badge.svelte').default;";
+    for (module, instance, template, expected) in [
+        ("", load, "<B label='x' />", 0),
+        ("", load, "<B />", 1),
+        (load, "", "<B label='x' />", 0),
+        // `B` in the block is another component, so the callers are not known.
+        ("", load, "{#if true}{@const B = Other}<B />{/if}", 0),
+    ] {
+        let app = format!(
+            "<script module>{module}</script><script>import Badge from './Badge.svelte'; {instance}</script><Badge />{template}"
+        );
+        let results = analyze_project(
+            serde_json::json!({"svelte":"*"}),
+            "src/App.svelte",
+            &[("src/App.svelte", &app), ("src/Badge.svelte", badge)],
+        );
+        assert_eq!(
+            results.absent_component_props.len(),
+            expected,
+            "{module} {instance} {template}"
+        );
+    }
+}
+
+#[test]
 fn a_local_require_function_is_not_a_component_caller() {
     let main = "function require(name: string) { return makeParts(name); } const Parts = require('./Badge'); export const app = <Parts.Badge />;";
     // `other` renders nothing, so `main` holds the only possible caller.
     let extra = [("src/other.tsx", "export const other = null;")];
     assert_eq!(findings_with_commonjs_caller(main, &extra), ["Card.flag"]);
+    let factory = "const make = (base: string) => (name: string) => makeParts(base, name); const require = make(import.meta.url); const { Badge } = require('./Badge'); export const app = <Badge />;";
+    assert_eq!(
+        findings_with_commonjs_caller(factory, &extra),
+        ["Card.flag"]
+    );
     let loaded = main.replace("function require", "function load");
     assert_eq!(
         findings_with_commonjs_caller(&loaded, &extra),

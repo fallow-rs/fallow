@@ -5,6 +5,7 @@
 
 mod classes;
 mod requires;
+pub use requires::RequireInput;
 #[cfg(test)]
 mod spread_tests;
 
@@ -18,7 +19,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use fallow_types::extract::{
     ComponentContractFacts, ComponentFramework, ComponentInvocation, ComponentPropDeclaration,
-    ComponentReference, ImportInfo, RequireCallInfo,
+    ComponentReference, ImportInfo,
 };
 
 use crate::js_text::JsText;
@@ -63,13 +64,14 @@ struct PropShape {
 pub fn collect(
     semantic: &Semantic<'_>,
     imports: &[ImportInfo],
-    require_calls: &[RequireCallInfo],
+    requires: RequireInput<'_>,
     exports: &[crate::ExportInfo],
 ) -> ComponentContractFacts {
     let framework = jsx_framework(imports);
     let mut collector = ContractCollector {
         semantic,
         imports,
+        create_require_aliases: requires.create_require_aliases,
         framework,
         facts: ComponentContractFacts::default(),
         types: FxHashMap::default(),
@@ -81,7 +83,7 @@ pub fn collect(
         components: FxHashSet::default(),
     };
     collector.collect_shapes();
-    collector.collect_requires(require_calls);
+    collector.collect_requires(requires.calls);
     collector.collect_alias_bindings();
     collector.collect_spread_bindings();
     collector.collect_declarations();
@@ -110,6 +112,7 @@ fn jsx_framework(imports: &[ImportInfo]) -> ComponentFramework {
 struct ContractCollector<'s, 'a> {
     semantic: &'s Semantic<'a>,
     imports: &'s [ImportInfo],
+    create_require_aliases: &'s FxHashSet<String>,
     framework: ComponentFramework,
     facts: ComponentContractFacts,
     types: FxHashMap<u32, Option<Vec<PropShape>>>,
@@ -899,7 +902,7 @@ impl ContractCollector<'_, '_> {
             let target = match &opening.name {
                 JSXElementName::IdentifierReference(id) if is_component_name(id.name.as_str()) => {
                     self.inspected_references.insert(id.span.start);
-                    self.rendered_target(self.binding_reference(id, 0))
+                    self.binding_reference(id, 0)
                 }
                 JSXElementName::Identifier(id) if id.name.contains('-') => {
                     ComponentReference::Selector(id.name.to_ascii_lowercase())

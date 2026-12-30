@@ -213,9 +213,12 @@ impl ModuleInfoExtractor {
         Self::default()
     }
 
-    /// The `require()` and `import X = require()` loads, in walk order.
-    pub(crate) fn require_calls(&self) -> &[crate::RequireCallInfo] {
-        &self.require_calls
+    /// The module loads and the `createRequire` names of the walk.
+    pub(crate) fn require_input(&self) -> crate::component_contracts::RequireInput<'_> {
+        crate::component_contracts::RequireInput {
+            calls: &self.require_calls,
+            create_require_aliases: &self.create_require_aliases,
+        }
     }
 
     /// Every non-destructured CommonJS namespace binding, including ordinary
