@@ -16794,3 +16794,183 @@ fn module_scope_read_keeps_class_binding_of_hoisted_block_var() {
         "{destructured:?}"
     );
 }
+
+/// Issue #7995: `this` inside a static method, static getter, static field
+/// initializer, static accessor, or static block refers to the class itself, not
+/// an instance, so `this.repo.save()` does not credit the type of a same-named
+/// instance member.
+#[test]
+fn static_this_does_not_credit_instance_member_type() {
+    for source in [
+        // Typed instance field with same-named static getter (exact #7995 case).
+        "import { Repo } from './repo';\n\
+         class Service {\n\
+           repo: Repo = null!;\n\
+           static get repo() { return { save() {} }; }\n\
+           static run() { this.repo.save(); Object.keys(this.repo); }\n\
+         }\n\
+         Service.run();",
+        // Constructor parameter property and private field, including arrow function.
+        "import { Repo } from './repo';\n\
+         class Service {\n\
+           #repo: Repo = null!;\n\
+           constructor(public repo: Repo) {}\n\
+           static run() {\n\
+             (() => { this.repo.save(); this.#repo.save(); })();\n\
+           }\n\
+         }\n\
+         Service.run();",
+        // Static block, static getter, static field initializer, and static accessor.
+        "import { Repo } from './repo';\n\
+         class Service {\n\
+           repo: Repo = null!;\n\
+           static x = this.repo.save();\n\
+           static accessor y = this.repo.save();\n\
+           static get out() { return this.repo.save(); }\n\
+           static { this.repo.save(); }\n\
+         }",
+        // Instance getter / method return binding and alias read from static method.
+        "import { Repo } from './repo';\n\
+         class Service {\n\
+           get repo(): Repo { return null!; }\n\
+           getRepo(): Repo { return null!; }\n\
+           static run() {\n\
+             this.repo.save();\n\
+             const r = this.getRepo();\n\
+             r.save();\n\
+           }\n\
+         }",
+        // Instance iterable and Map fields read from static method.
+        "import { Repo } from './repo';\n\
+         class Service {\n\
+           items: Repo[] = [];\n\
+           repos: Map<string, Repo> = new Map();\n\
+           static run() {\n\
+             for (const item of this.items) item.save();\n\
+             this.items.forEach((item) => item.save());\n\
+             this.repos.get('a')?.save();\n\
+           }\n\
+         }",
+    ] {
+        let info = parse(source);
+        assert!(
+            !info
+                .member_accesses
+                .iter()
+                .any(|access| access.object == "Repo" && access.member == "save"),
+            "static `this` must not credit instance member type:\n{source}\naccesses: {:?}",
+            info.member_accesses
+        );
+        assert!(
+            !info.whole_object_uses.iter().any(|obj| obj == "Repo"),
+            "static `this` must not credit whole-object use of instance member type:\n{source}\nwhole: {:?}",
+            info.whole_object_uses
+        );
+        assert!(
+            !info.semantic_facts.iter().any(|fact| {
+                matches!(
+                    fact,
+                    SemanticFact::ClassThisMemberAccess(access)
+                        if access.object == "this.repo" && access.member == "save"
+                ) || matches!(
+                    fact,
+                    SemanticFact::ClassThisWholeObjectUse(use_fact)
+                        if use_fact.object == "this.repo"
+                )
+            }),
+            "static `this` must not emit instance class-this facts:\n{source}\nfacts: {:?}",
+            info.semantic_facts
+        );
+        assert!(
+            info.member_accesses
+                .iter()
+                .all(|access| !access.object.contains('@'))
+                && info.whole_object_uses.iter().all(|obj| !obj.contains('@')),
+            "internal `this@` qualifiers must be stripped before emission:\n{source}\naccesses: {:?}\nwhole: {:?}",
+            info.member_accesses,
+            info.whole_object_uses
+        );
+    }
+}
+
+/// Issue #7995 positive controls: instance `this` still credits instance
+/// members, static `this` credits static fields (including iterable
+/// pre-seeding), and a class nested inside a static method keeps its own
+/// instance `this`.
+#[test]
+fn static_this_keeps_static_fields_and_nested_class_instance_scope() {
+    let has_access = |info: &ModuleInfo, object: &str, member: &str| {
+        info.member_accesses
+            .iter()
+            .any(|access| access.object == object && access.member == member)
+    };
+
+    let same_class = parse(
+        "import { InstanceRepo } from './instance-repo';\n\
+         import { StaticRepo } from './static-repo';\n\
+         import { StaticItem } from './static-item';\n\
+         class Service {\n\
+           repo: InstanceRepo = null!;\n\
+           static repo: StaticRepo = null!;\n\
+           static runStatic() {\n\
+             this.repo.saveStatic();\n\
+             for (const item of this.items) item.ping();\n\
+           }\n\
+           static items: StaticItem[] = [];\n\
+           runInstance() {\n\
+             this.repo.saveInstance();\n\
+           }\n\
+         }",
+    );
+    assert!(
+        has_access(&same_class, "StaticRepo", "saveStatic"),
+        "static `this.repo` must credit static field type: {:?}",
+        same_class.member_accesses
+    );
+    assert!(
+        !has_access(&same_class, "InstanceRepo", "saveStatic"),
+        "static `this.repo` must not credit instance field type: {:?}",
+        same_class.member_accesses
+    );
+    assert!(
+        has_access(&same_class, "InstanceRepo", "saveInstance"),
+        "instance `this.repo` must credit instance field type: {:?}",
+        same_class.member_accesses
+    );
+    assert!(
+        !has_access(&same_class, "StaticRepo", "saveInstance"),
+        "instance `this.repo` must not credit static field type: {:?}",
+        same_class.member_accesses
+    );
+    assert!(
+        has_access(&same_class, "StaticItem", "ping"),
+        "static iterable field must be credited from static method: {:?}",
+        same_class.member_accesses
+    );
+
+    let nested_class = parse(
+        "import { Repo } from './repo';\n\
+         class Outer {\n\
+           static make() {\n\
+             return class Inner {\n\
+               run() {\n\
+                 this.repo.save();\n\
+                 for (const item of this.items) item.touch();\n\
+               }\n\
+               repo: Repo = null!;\n\
+               items: Repo[] = [];\n\
+             };\n\
+           }\n\
+         }",
+    );
+    assert!(
+        has_access(&nested_class, "Repo", "save"),
+        "nested class inside static method must keep instance `this`: {:?}",
+        nested_class.member_accesses
+    );
+    assert!(
+        has_access(&nested_class, "Repo", "touch"),
+        "nested class inside static method must preseed instance iterables: {:?}",
+        nested_class.member_accesses
+    );
+}

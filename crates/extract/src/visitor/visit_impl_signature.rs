@@ -513,9 +513,6 @@ impl ModuleInfoExtractor {
     pub(super) fn preseed_class_bindings(&mut self, class: &Class<'_>) {
         for element in &class.body.body {
             if let ClassElement::PropertyDefinition(prop) = element {
-                if prop.r#static {
-                    continue;
-                }
                 let name = prop.key.static_name().map_or_else(
                     || match &prop.key {
                         PropertyKey::PrivateIdentifier(id) => Some(format!("#{}", id.name)),
@@ -529,7 +526,7 @@ impl ModuleInfoExtractor {
                         array_element_type_from_type(&annotation.type_annotation)
                 {
                     self.iterable_element_types
-                        .insert(self.this_member_key(&name), element_type);
+                        .insert(self.this_member_key_for(&name, prop.r#static), element_type);
                 }
                 continue;
             }
@@ -564,8 +561,10 @@ impl ModuleInfoExtractor {
                 if let Some(element_type) =
                     array_element_type_from_type(&annotation.type_annotation)
                 {
-                    self.iterable_element_types
-                        .insert(self.this_member_key(id.name.as_str()), element_type);
+                    self.iterable_element_types.insert(
+                        self.this_member_key_for(id.name.as_str(), false),
+                        element_type,
+                    );
                 }
             }
         }
@@ -642,7 +641,7 @@ impl ModuleInfoExtractor {
         if names_method_type_param {
             return;
         }
-        let key = self.this_member_key(&format!("{name}{call_suffix}"));
+        let key = self.this_member_key_for(&format!("{name}{call_suffix}"), false);
         self.record_typed_binding(&key, type_annotation);
     }
 
@@ -655,8 +654,8 @@ impl ModuleInfoExtractor {
     /// Only a call directly on `this` gives a binding. The arguments do not
     /// change the binding: `this.findBy(1)` binds to the return type of
     /// `findBy`, as the direct `this.findBy(1)?.reset()` does (issue #4199).
-    /// A cast (`as`) and a call in a function with its own `this` give no
-    /// binding.
+    /// A cast (`as`), a call in a function with its own `this`, and a call in
+    /// a static class context give no binding.
     pub(super) fn record_this_method_result_alias(
         &mut self,
         declarator: &VariableDeclarator<'_>,
@@ -673,7 +672,10 @@ impl ModuleInfoExtractor {
             locals.retain(|local| local.frame < frame);
         }
         self.mark_factory_local_rebound(id.name.as_str(), init);
-        if self.class_scope_stack.is_empty() || self.independent_this_depth > 0 {
+        if self.class_scope_stack.is_empty()
+            || self.independent_this_depth > 0
+            || self.static_class_member_depth > 0
+        {
             return;
         }
         let Some(name) = this_method_call_name(init) else {

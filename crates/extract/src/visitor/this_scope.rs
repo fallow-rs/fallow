@@ -86,15 +86,24 @@ impl ModuleInfoExtractor {
     }
 
     /// Build the class-scoped `binding_target_names` key for a `this.<suffix>`
-    /// member. Inside a class body the key is qualified with the enclosing
-    /// class's scope id (`this@<id>.<suffix>`) so two classes in one module that
-    /// declare a same-named field do not collide in the module-flat map: without
-    /// this, last-write-wins credits only the class declared last and falsely
-    /// reports the other class's members unused. Module-level `this` keeps the
-    /// plain `this.<suffix>` spelling. `strip_this_scope_qualifiers` removes the
-    /// qualifier before a spelling reaches `ModuleInfo` (issue #1821, Fix B).
+    /// member in the active receiver context (instance or static). Inside a
+    /// class body, instance members use `this@<id>.<suffix>` and static members
+    /// use `this@<id>:static.<suffix>` so two classes in one module with a
+    /// same-named field do not collide in the module-flat map (issue #1821,
+    /// Fix B) and static `this` does not resolve against same-named instance
+    /// bindings (issue #7995). Module-level `this` keeps the plain
+    /// `this.<suffix>` spelling. `strip_this_scope_qualifiers` removes the
+    /// qualifier before a spelling reaches `ModuleInfo`.
     pub(super) fn this_member_key(&self, suffix: &str) -> String {
+        self.this_member_key_for(suffix, self.static_class_member_depth > 0)
+    }
+
+    /// Build the class-scoped `binding_target_names` key for a `this.<suffix>`
+    /// member with an explicit static flag, for class pre-seeding where
+    /// `static_class_member_depth` does not reflect the member being seeded.
+    pub(super) fn this_member_key_for(&self, suffix: &str, is_static: bool) -> String {
         match self.class_scope_stack.last() {
+            Some(id) if is_static => format!("this@{id}:static.{suffix}"),
             Some(id) => format!("this@{id}.{suffix}"),
             None => format!("this.{suffix}"),
         }
@@ -114,15 +123,23 @@ impl ModuleInfoExtractor {
     /// `INDEPENDENT_THIS_SCOPE_ID`, which no class scope uses. So the access
     /// gives no class `this` fact and resolves through no class binding key
     /// (issue #4351).
+    ///
+    /// Inside a static method, static getter/setter, static field initializer,
+    /// static accessor, or static block, `this` refers to the class itself
+    /// rather than an instance, so the spelling gets the `this@<id>:static.`
+    /// prefix. It resolves only against static bindings of that class and emits
+    /// no instance `ClassThisMemberAccess` / `ClassThisWholeObjectUse` fact
+    /// (issue #7995).
     pub(super) fn qualify_this_scope(&self, spelling: &str) -> String {
         if let Some(id) = self.class_scope_stack.last()
             && let Some(rest) = spelling.strip_prefix("this.")
         {
-            let id = if self.independent_this_depth > 0 {
-                INDEPENDENT_THIS_SCOPE_ID
-            } else {
-                *id
-            };
+            if self.independent_this_depth > 0 {
+                return format!("this@{INDEPENDENT_THIS_SCOPE_ID}.{rest}");
+            }
+            if self.static_class_member_depth > 0 {
+                return format!("this@{id}:static.{rest}");
+            }
             return format!("this@{id}.{rest}");
         }
         spelling.to_string()
