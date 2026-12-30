@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use fallow_config::{
     AnalysisRequest, AnalysisSelection, AnalysisSnapshot, CodeConfigTrust, CommandKind,
     ConfigFallback, EnvProblem, EnvSnapshot, EnvVar, FallowConfig, PlannedAnalysis, RunCommand,
-    RunInputs, RunPlan, RunRequest, SelectionInput, Severity, Surface, UsedClassMemberRule,
-    parse_code_config_trust_value,
+    RunInputs, RunPlan, RunRequest, SelectionInput, Severity, Surface, TypeAwareInputs,
+    UsedClassMemberRule, parse_code_config_trust_value,
 };
 use fallow_types::sourced::{Given, Origin, Scope, Source, Sourced};
 
@@ -197,7 +197,7 @@ pub enum BaseConfig {
     /// The config file of [`Self::BaseCopy`]. An explicit config file above the
     /// head root but in the same repository has a base copy too. The
     /// own-config pass of an audit uses it (see
-    /// [`resolve_base_own_config_run`]).
+    /// [`resolve_base_own_config_run`]), without type-aware analysis.
     BaseUsage,
 }
 
@@ -361,6 +361,15 @@ fn resolve_base_side_with_overlay(
     let mut inputs = (*head.inputs).clone();
     if head_decisions {
         keep_head_decisions(&mut inputs, head, root.origin);
+    }
+    if matches!(config, BaseConfig::BaseUsage) {
+        inputs.type_aware = TypeAwareInputs {
+            enabled: Some(Given {
+                value: false,
+                origin: root.origin,
+            }),
+            ..TypeAwareInputs::default()
+        };
     }
     inputs.root = Some(root);
     inputs.config_path = None;

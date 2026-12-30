@@ -470,6 +470,7 @@ pub(super) fn snapshot_from_cached(cached: CachedAuditKeySnapshot) -> Option<Aud
         }),
         critical_entries: cached.critical_entries.map(critical_entries_from_cached),
         inherited_critical_entries: Vec::new(),
+        unused_owner_dead_code: FxHashSet::default(),
     })
 }
 

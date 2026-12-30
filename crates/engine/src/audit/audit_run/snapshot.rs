@@ -144,6 +144,11 @@ pub struct AuditKeySnapshot {
     /// [`super::own_config_unused_code_keys`]). `None` when the change did not
     /// touch the config, or when the base config does not load.
     pub own_config_unused_code: Option<OwnConfigKeys>,
+    /// Keys of head types and members in code that a base leaves unused under
+    /// its own config. The base gives no finding for the declaration itself, so
+    /// a key is evidence only for an unchanged file. The settle step computes
+    /// the set, and the snapshot cache does not hold it.
+    pub unused_owner_dead_code: FxHashSet<String>,
     /// The match and eager closure of each `--critical-entry` selector on
     /// this side. `None` when the run selected no entry or kept no module
     /// graph. The eager paths follow the rename map; the matched path stays
@@ -426,10 +431,7 @@ impl AuditKeySnapshot {
             } else if !reported && in_own {
                 self.restore_dead_code(key);
             } else if !reported && own.has_unused_owner(&key) {
-                // The base config gives no finding for the declaration itself.
-                // That is no evidence for a changed file, because the change
-                // can have added the declaration.
-                self.unscoped_dead_code.insert(key);
+                self.unused_owner_dead_code.insert(key);
             }
         }
     }
@@ -504,6 +506,8 @@ impl AuditKeySnapshot {
         }
         self.unscoped_dead_code.extend(inherited.unscoped_dead_code);
         self.dead_code.extend(inherited_unscoped);
+        self.unused_owner_dead_code
+            .extend(inherited.unused_owner_dead_code);
         self.unprovable_dead_code
             .extend(inherited.unprovable_dead_code);
         self.assumed_used_types.extend(inherited.assumed_used_types);

@@ -1481,6 +1481,56 @@ fn a_hidden_finding_that_the_config_introduced_is_no_origin_of_moved_code() {
     }
 }
 
+/// Commit `files` on `main`, and merge `main` into the branch of [`change`].
+fn merge_main_with(dir: &Path, files: &[(&str, &str)]) {
+    git(dir, &["remote", "add", "origin", &dir.to_string_lossy()]);
+    git(dir, &["update-ref", "refs/remotes/origin/head", "head"]);
+    git(dir, &["branch", "--set-upstream-to", "origin/head"]);
+    git(dir, &["checkout", "main"]);
+    for (path, content) in files {
+        fs::write(dir.join(path), content).unwrap();
+    }
+    commit_all(dir, "change the default branch");
+    git(dir, &["update-ref", "refs/remotes/origin/main", "main"]);
+    git(dir, &["checkout", "head"]);
+    git(dir, &["merge", "--no-ff", "--no-edit", "origin/main"]);
+}
+
+/// The branch merges an unused class from `main`, starts to use it and adds a
+/// member. The unused class is no evidence for the new member.
+#[test]
+fn a_merged_unused_class_does_not_hide_a_new_member() {
+    const CONFIG: &str =
+        r#"{"entry": ["src/index.ts"], "rules": {"unused-class-member": "error"}}"#;
+    let tmp = change(
+        &[
+            (".fallowrc.json", CONFIG),
+            ("src/index.ts", USES_LIB),
+            ("src/lib.ts", "export const used = 1;\n"),
+        ],
+        &[],
+        &[("note.txt", "note\n")],
+    );
+    let dir = tmp.path();
+    let library = |members: &str| {
+        format!("export const used = 1;\n/** @public */\nexport class Box {{ {members} }}\n")
+    };
+    merge_main_with(dir, &[("src/lib.ts", &library("live() {}"))]);
+    fs::write(dir.join(".fallowrc.json"), format!("{CONFIG}\n")).unwrap();
+    fs::write(
+        dir.join("src/index.ts"),
+        "import { Box, used } from \"./lib\";\nconsole.log(used);\nnew Box().live();\n",
+    )
+    .unwrap();
+    fs::write(dir.join("src/lib.ts"), library("live() {} dead() {}")).unwrap();
+    commit_all(dir, "use the class and add a member");
+
+    assert_eq!(
+        audit_against(dir, None, &[]).introduced,
+        ["unused-class-member src/lib.ts dead"]
+    );
+}
+
 /// `main` adds a library as an entry point, and the branch merges `main` but
 /// keeps its own entry points. The library was in use on `main`, so its unused
 /// type is new, also against the merged commit.
@@ -1498,21 +1548,15 @@ fn a_merged_default_branch_commit_compares_with_its_own_config() {
         &[("note.txt", "note\n")],
     );
     let dir = tmp.path();
-    git(dir, &["remote", "add", "origin", &dir.to_string_lossy()]);
-    git(dir, &["update-ref", "refs/remotes/origin/head", "head"]);
-    git(dir, &["branch", "--set-upstream-to", "origin/head"]);
-    git(dir, &["checkout", "main"]);
-    fs::write(
-        dir.join(".fallowrc.json"),
-        config(r#""src/index.ts", "src/lib.ts""#),
-    )
-    .unwrap();
-    fs::write(dir.join("src/index.ts"), USES_LIB).unwrap();
-    fs::write(dir.join("src/lib.ts"), LIB_WITH_TYPE).unwrap();
-    commit_all(dir, "add the library");
-    git(dir, &["update-ref", "refs/remotes/origin/main", "main"]);
-    git(dir, &["checkout", "head"]);
-    git(dir, &["merge", "--no-ff", "--no-edit", "origin/main"]);
+    let main_config = config(r#""src/index.ts", "src/lib.ts""#);
+    merge_main_with(
+        dir,
+        &[
+            (".fallowrc.json", &main_config),
+            ("src/index.ts", USES_LIB),
+            ("src/lib.ts", LIB_WITH_TYPE),
+        ],
+    );
     fs::write(dir.join(".fallowrc.json"), &branch_config).unwrap();
     commit_all(dir, "keep the entry points of the branch");
 
