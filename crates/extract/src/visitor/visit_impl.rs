@@ -203,9 +203,6 @@ use visit_source_paths::{
 };
 pub(super) use visit_spy_calls::SpyApi;
 
-const ROUTE_LOADER_DATA_SOURCES: &[&str] =
-    &["react-router", "react-router-dom", "@remix-run/react"];
-
 /// Per-module breadth cap on recorded factory-return candidates (issue #1843
 /// follow-up): the companion to `MAX_TAINTED_BINDINGS_PER_MODULE` for the
 /// `const local = callee(...)` factory-return channel. `factory_return_candidates`

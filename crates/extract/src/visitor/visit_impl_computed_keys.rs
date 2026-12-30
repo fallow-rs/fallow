@@ -27,7 +27,7 @@ use crate::js_text::JsText;
 
 /// The string values of a type that is a string literal or a union of only
 /// string literals. Any other branch gives `None`.
-fn string_literal_union(ty: &TSType<'_>) -> Option<Vec<String>> {
+pub fn string_literal_union(ty: &TSType<'_>) -> Option<Vec<String>> {
     let mut values = Vec::new();
     collect_string_literals(ty, &mut values).then_some(values)
 }

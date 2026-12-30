@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::template_usage::TemplateFactory;
+use crate::visitor::ROUTE_LOADER_DATA_SOURCES;
 use crate::visitor::VisitorFlags;
 
 impl<'a> ModuleInfoExtractor {

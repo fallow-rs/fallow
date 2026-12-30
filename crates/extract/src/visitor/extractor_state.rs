@@ -3,6 +3,7 @@
 //! the Open Graph image template calls.
 
 use super::*;
+use crate::route_loader_uses::RouteLoaderUses;
 
 impl ModuleInfoExtractor {
     pub(crate) fn subclass_reference_candidates(&self) -> FxHashSet<Span> {
@@ -281,6 +282,25 @@ impl ModuleInfoExtractor {
 
     pub(crate) fn set_route_load_harvest_mode(&mut self, mode: RouteLoadHarvestMode) {
         self.route_load_harvest_mode = mode;
+    }
+
+    /// Whether this is a React Router or Remix route module whose loader returns
+    /// keys that the unused load data key rule checks.
+    pub(crate) fn checks_route_loader_keys(&self) -> bool {
+        self.route_load_harvest_mode == RouteLoadHarvestMode::ConventionalRoute
+            && !self.load_return_keys.is_empty()
+    }
+
+    /// Record the loader data reads that the semantic pass found.
+    pub(crate) fn apply_route_loader_uses(&mut self, uses: RouteLoaderUses) {
+        if uses.whole {
+            self.push_whole_object_use(ROUTE_LOADER_DATA_OBJECT.to_string());
+        }
+        self.member_accesses
+            .extend(uses.keys.into_iter().map(|member| MemberAccess {
+                object: ROUTE_LOADER_DATA_OBJECT.to_string(),
+                member,
+            }));
     }
 
     pub(crate) fn computed_enum_key_reference_spans(&self) -> FxHashSet<Span> {

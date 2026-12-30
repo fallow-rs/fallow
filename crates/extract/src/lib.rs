@@ -81,6 +81,7 @@ mod parse;
 mod parse_degradation;
 mod parse_options;
 mod program_observer;
+mod route_loader_uses;
 pub mod sfc;
 mod sfc_blocks;
 pub mod sfc_css;
