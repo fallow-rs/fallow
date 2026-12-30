@@ -470,10 +470,20 @@ fn a_config_inside_a_nested_call_keeps_the_call() {
         ));
         assert_eq!(found, [Some("./a".to_string())], "{make}");
     }
-    let named = "const wrap = require('./wrap'); const base = { entry: './a' };
-        function make(o) { return wrap(o, 'production'); }
-        module.exports = make(wrap(wrap(wrap(base))));";
-    assert_eq!(entries(named), [Some("./a".to_string())]);
+    for exported in [
+        "make(wrap(wrap(wrap(base))))",
+        "make(wrap(wrap(Object.assign({}, base))))",
+        "make(wrap(isDev ? base : null))",
+        "wrap(wrap(wrap(wrap(Object.assign({}, base)))), 'production')",
+        "wrap(wrap(wrap(Object.assign({}, base))))",
+    ] {
+        let named = format!(
+            "const wrap = require('./wrap'); const base = {{ entry: './a' }};
+             function make(o) {{ return wrap(o, 'production'); }}
+             module.exports = {exported};"
+        );
+        assert_eq!(entries(&named), [Some("./a".to_string())], "{exported}");
+    }
 }
 
 #[test]

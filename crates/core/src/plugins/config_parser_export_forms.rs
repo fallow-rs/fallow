@@ -24,7 +24,7 @@ use super::visitors::is_object_assign_call;
 use super::wrapped_config::find_function_declaration;
 use super::{
     MAX_CONFIG_WRAPPER_DEPTH, is_module_exports_target, resolve_call_config_object,
-    top_level_variable_declarations, with_budget,
+    resolve_wrapped_config_object, top_level_variable_declarations, with_budget,
 };
 
 #[path = "config_parser_export_arguments.rs"]
@@ -34,7 +34,8 @@ mod effects;
 #[path = "config_parser_export_facts.rs"]
 mod facts;
 use arguments::{
-    ArgumentBinder, KeyReader, OwnObjects, has_known_keys, keep_last_keys, property_name,
+    ArgumentBinder, KeyReader, OwnObjects, has_known_keys, is_plain_value, keep_last_keys,
+    property_name,
 };
 use effects::Effects;
 use facts::{
@@ -293,6 +294,7 @@ fn normalize_exported_value<'a>(allocator: &'a Allocator, program: &mut Program<
             stage,
             last_changes,
             statement: 0,
+            wrappers: 0,
         };
         for (index, statement) in program.body.iter_mut().enumerate() {
             flattener.statement = index;
@@ -852,6 +854,8 @@ impl<'a> ExportRewriter<'_, 'a> {
             return true;
         }
         with_budget(|budget| resolve_call_config_object(self.program, value, budget)).is_some()
+            || with_budget(|budget| resolve_wrapped_config_object(self.program, value, budget))
+                .is_some()
             || call
                 .arguments
                 .iter()
@@ -1081,7 +1085,7 @@ fn function_statements<'e, 'a>(function: &'e Expression<'a>) -> Option<&'e [Stat
 }
 
 /// Finds a call that can wrap a config in the arguments of another call: it gets
-/// an object, a list or a name. `Object.assign` and a call that gives a string
+/// a value that can be an object. `Object.assign` and a call that gives a string
 /// are no such calls, and the keys of an object can have one.
 struct WrappedConfig<'d> {
     declarations: &'d Declarations,
@@ -1097,16 +1101,13 @@ impl<'a> Visit<'a> for WrappedConfig<'_> {
             Expression::CallExpression(call) if self.declarations.gives_string(&call.callee) => {}
             Expression::CallExpression(call) if !is_object_assign_call(value) => {
                 self.is_found |= call.arguments.iter().any(|argument| {
-                    matches!(
-                        argument
-                            .as_expression()
-                            .map(Expression::get_inner_expression),
-                        Some(
-                            Expression::ObjectExpression(_)
-                                | Expression::ArrayExpression(_)
-                                | Expression::Identifier(_)
-                        )
-                    )
+                    argument.as_expression().is_none_or(|argument| {
+                        let argument = argument.get_inner_expression();
+                        // The walk checks the arguments of another call.
+                        !is_plain_value(argument)
+                            && (is_object_assign_call(argument)
+                                || !matches!(argument, Expression::CallExpression(_)))
+                    })
                 });
                 walk::walk_call_expression(self, call);
             }
@@ -1137,6 +1138,8 @@ struct ObjectFlattener<'a> {
     last_changes: FxHashMap<String, usize>,
     /// The index of the current top-level statement.
     statement: usize,
+    /// How many other calls get the current value as an argument.
+    wrappers: u8,
 }
 
 impl ObjectFlattener<'_> {
@@ -1155,9 +1158,23 @@ impl ObjectFlattener<'_> {
 
 impl<'a> VisitMut<'a> for ObjectFlattener<'a> {
     fn visit_expression(&mut self, value: &mut Expression<'a>) {
+        let is_assign = is_object_assign_call(value);
+        if let Expression::CallExpression(call) = value
+            && !is_assign
+        {
+            self.visit_expression(&mut call.callee);
+            let wrappers = self.wrappers;
+            self.wrappers = wrappers.saturating_add(1);
+            self.visit_arguments(&mut call.arguments);
+            self.wrappers = wrappers;
+            return;
+        }
         // The inner calls first, so a nested call is a new object too.
         walk_mut::walk_expression(self, value);
-        if can_flatten(value, false)
+        // Inside more wrapper calls, the readers find the name in
+        // `Object.assign({}, base)`, but not an object literal.
+        if self.wrappers <= MAX_CONFIG_WRAPPER_DEPTH
+            && can_flatten(value, false)
             && (self.stage == Stage::Config || has_only_literal_sources(value))
             && !self.has_changed_source(value)
             && let Some(object) = flattened_object(self.allocator, value)

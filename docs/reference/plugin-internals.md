@@ -1371,12 +1371,15 @@ like a call to a function of another file. Examples:
 - the function reads a key that the argument also gives to the config, and the
   argument is a name, as in `make(base)` for `(o) => ({ entry: o.entry })`;
 - the function writes to an object, or passes an object of its own or a local to
-  a call that can change it, and names one of its literal objects more than once. `OwnObjects` makes
-  this check once for each call. It does not follow which name holds which
-  object. A plain value, such as the string of `o.name`, gives no access to the
-  object;
+  a call that can change it, and names one of its literal objects more than
+  once. `OwnObjects` makes this check once for each call. It does not follow
+  which name holds which object. A plain value, such as the string of `o.name`,
+  gives no access to the object;
 - an argument reads a name that the function also binds;
-- an argument has a call that can wrap a config, as in `make(wrap(base))`;
+- an argument has a call that can wrap a config, as in `make(wrap(base))` or
+  `make(wrap(Object.assign({}, base)))`;
+- more than `MAX_CONFIG_WRAPPER_DEPTH` other calls get the result of an
+  `Object.assign` call. The readers find the name `base` there, but no literal;
 - the function uses a parameter without a known value, except a string such as
   `process.env.ENTRY`;
 - a later statement, or another part of the exported value, changes a name that
