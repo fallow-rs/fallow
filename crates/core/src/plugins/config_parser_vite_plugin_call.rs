@@ -572,19 +572,19 @@ fn merge_scoped_plugin_import_bindings(
 /// applying `read_call` to each plugin call site with its scoped bindings.
 pub(super) fn extract_vite_plugin_option_deps<R: Copy + Sync>(
     ast: &super::ParsedConfigAst<'_, '_>,
-    readers: &[(R, &str)],
+    readers: &[(R, &str, &'static str)],
     read_call: impl Fn(&CallExpression<'_>, &[(PluginImportBindings, R)], &mut Vec<String>) + Sync,
 ) -> Vec<String> {
-    if !readers.iter().any(|(_, pkg)| ast.source.contains(*pkg)) {
+    if !readers.iter().any(|(_, pkg, _)| ast.source.contains(*pkg)) {
         return Vec::new();
     }
     ast.read(|program| {
         let top_bindings: Vec<(PluginImportBindings, R, &str)> = readers
             .iter()
-            .filter(|(_, pkg)| ast.source.contains(*pkg))
-            .map(|(reader, pkg)| {
+            .filter(|(_, pkg, _)| ast.source.contains(*pkg))
+            .map(|(reader, pkg, export)| {
                 (
-                    collect_plugin_import_bindings(program, pkg, "default"),
+                    collect_plugin_import_bindings(program, pkg, export),
                     *reader,
                     *pkg,
                 )
@@ -606,7 +606,7 @@ pub(super) fn extract_vite_plugin_option_deps<R: Copy + Sync>(
             .collect();
 
         let lazy_bindings = collect_lazy_plugins_bindings(program);
-        super::read_each_config(program, |obj| {
+        let read_obj = |obj: &ObjectExpression<'_>| -> Option<Vec<String>> {
             let plugins = get_nested_expression(obj, &["plugins"])?;
             let sites = collect_vite_plugin_calls_with_bindings(&lazy_bindings, plugins);
             let mut deps = Vec::new();
@@ -635,7 +635,23 @@ pub(super) fn extract_vite_plugin_option_deps<R: Copy + Sync>(
                 }
             }
             (!deps.is_empty()).then_some(deps)
-        })
+        };
+        if let Some(arr) = super::find_default_export_array(program) {
+            let mut deps = Vec::new();
+            for obj in arr
+                .elements
+                .iter()
+                .filter_map(|element| element.as_expression().and_then(super::object_expression))
+            {
+                if let Some(found) = read_obj(obj) {
+                    for dep in found {
+                        push_unique_string(&mut deps, dep);
+                    }
+                }
+            }
+            return (!deps.is_empty()).then_some(deps);
+        }
+        super::read_each_config(program, read_obj)
     })
     .unwrap_or_default()
 }

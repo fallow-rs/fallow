@@ -9,7 +9,8 @@
 use oxc_ast::ast::{
     Argument, ArrayExpression, ArrayExpressionElement, ArrowFunctionBody, BindingPattern,
     CallExpression, Declaration, ExportDefaultDeclarationKind, Expression, FormalParameters,
-    FunctionBody, LogicalOperator, ObjectExpression, ObjectPropertyKind, Program, Statement,
+    FunctionBody, ImportDeclarationSpecifier, LogicalOperator, ObjectExpression,
+    ObjectPropertyKind, Program, Statement,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -46,10 +47,21 @@ pub(super) fn extract_settings_dependencies(
         for obj in collector.objects {
             collect_object_settings_deps(obj, &mut deps, &mut seen);
         }
+        if collector.uses_import_typescript_preset
+            && seen.insert(IMPORT_TYPESCRIPT_RESOLVER.to_string())
+        {
+            deps.push(IMPORT_TYPESCRIPT_RESOLVER.to_string());
+        }
         Some(deps)
     })
     .unwrap_or_default()
 }
+
+const IMPORT_TYPESCRIPT_RESOLVER: &str = "eslint-import-resolver-typescript";
+
+/// The plugin whose `typescript` preset sets the TypeScript resolver. The preset
+/// of the same name in `eslint-plugin-import` sets the Node resolver.
+const IMPORT_X_PLUGIN: &str = "eslint-plugin-import-x";
 
 /// Resolve an ESLint import resolver name to a package dependency.
 ///
@@ -390,6 +402,8 @@ struct ConfigObjectCollector<'a> {
     seen_objects: FxHashSet<usize>,
     inits: Option<FxHashMap<&'a str, &'a Expression<'a>>>,
     functions: Option<FxHashMap<&'a str, LocalCallee<'a>>>,
+    import_bindings: ImportPluginBindings<'a>,
+    uses_import_typescript_preset: bool,
     checked_added: FxHashSet<&'a str>,
     walked_vars: FxHashMap<&'a str, (u8, u8)>,
     in_progress: FxHashSet<&'a str>,
@@ -405,6 +419,8 @@ impl<'a> ConfigObjectCollector<'a> {
             seen_objects: FxHashSet::default(),
             inits: None,
             functions: None,
+            import_bindings: ImportPluginBindings::collect(program),
+            uses_import_typescript_preset: false,
             checked_added: FxHashSet::default(),
             walked_vars: FxHashMap::default(),
             in_progress: FxHashSet::default(),
@@ -546,8 +562,36 @@ impl<'a> ConfigObjectCollector<'a> {
                 self.walk_expr(&logic.right, depth - 1, hops);
             }
             Expression::Identifier(id) => self.walk_variable(id.name.as_str(), depth, hops),
+            Expression::StaticMemberExpression(_) | Expression::ComputedMemberExpression(_)
+                if self.is_import_typescript_preset(expr) =>
+            {
+                self.uses_import_typescript_preset = true;
+            }
             _ => {}
         }
+    }
+
+    fn is_import_typescript_preset(&self, expr: &'a Expression<'a>) -> bool {
+        if self.import_bindings.plugin.is_empty() && self.import_bindings.configs.is_empty() {
+            return false;
+        }
+        let Some((root, props)) = extract_member_chain(expr) else {
+            return false;
+        };
+        let props: Vec<&str> = props.iter().map(String::as_str).collect();
+        if self.import_bindings.configs.contains(root) && props.as_slice() == ["typescript"] {
+            return true;
+        }
+        self.import_bindings.plugin.contains(root)
+            && matches!(
+                props.as_slice(),
+                ["flatConfigs" | "configs", "typescript"]
+                    | [
+                        "importX" | "default",
+                        "flatConfigs" | "configs",
+                        "typescript"
+                    ]
+            )
     }
 
     fn walk_array(&mut self, arr: &'a ArrayExpression<'a>, depth: u8, hops: u8) {
@@ -820,4 +864,132 @@ fn insert_function_callee<'a>(
         map.entry(id.name.as_str())
             .or_insert(LocalCallee::Function(&func.params, body));
     }
+}
+
+/// The local names that a config binds to exports of `eslint-plugin-import-x`.
+#[derive(Default)]
+struct ImportPluginBindings<'a> {
+    /// Names of the plugin object.
+    plugin: FxHashSet<&'a str>,
+    /// Names of its `flatConfigs` or `configs` object.
+    configs: FxHashSet<&'a str>,
+}
+
+impl<'a> ImportPluginBindings<'a> {
+    fn collect(program: &'a Program<'a>) -> Self {
+        let mut bindings = Self::default();
+        for stmt in &program.body {
+            match stmt {
+                Statement::ImportDeclaration(decl)
+                    if !decl.import_kind.is_type()
+                        && decl.source.value.as_str() == Some(IMPORT_X_PLUGIN) =>
+                {
+                    for specifier in decl.specifiers.iter().flatten() {
+                        bindings.add_specifier(specifier);
+                    }
+                }
+                Statement::VariableDeclaration(decl) => {
+                    for declarator in &decl.declarations {
+                        if declarator
+                            .init
+                            .as_ref()
+                            .is_some_and(is_import_plugin_require)
+                        {
+                            bindings.add_require(&declarator.id);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        bindings
+    }
+
+    fn add_specifier(&mut self, specifier: &'a ImportDeclarationSpecifier<'a>) {
+        match specifier {
+            ImportDeclarationSpecifier::ImportDefaultSpecifier(s) => {
+                self.plugin.insert(s.local.name.as_str());
+            }
+            ImportDeclarationSpecifier::ImportNamespaceSpecifier(s) => {
+                self.plugin.insert(s.local.name.as_str());
+            }
+            ImportDeclarationSpecifier::ImportSpecifier(s) if !s.import_kind.is_type() => {
+                self.add_export(s.imported.name().as_str(), s.local.name.as_str());
+            }
+            ImportDeclarationSpecifier::ImportSpecifier(_) => {}
+        }
+    }
+
+    fn add_require(&mut self, target: &'a BindingPattern<'a>) {
+        match target {
+            BindingPattern::BindingIdentifier(id) => {
+                self.plugin.insert(id.name.as_str());
+            }
+            BindingPattern::ObjectPattern(pattern) => {
+                for prop in &pattern.properties {
+                    if let Some(key) = config_parser::property_key_to_string(&prop.key)
+                        && let BindingPattern::BindingIdentifier(local) = &prop.value
+                    {
+                        self.add_export(&key, local.name.as_str());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn add_export(&mut self, export: &str, local: &'a str) {
+        match export {
+            "importX" | "default" => {
+                self.plugin.insert(local);
+            }
+            "flatConfigs" | "configs" => {
+                self.configs.insert(local);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn is_import_plugin_require(expr: &Expression<'_>) -> bool {
+    let Expression::CallExpression(call) = expr.get_inner_expression() else {
+        return false;
+    };
+    let Expression::Identifier(callee) = call.callee.get_inner_expression() else {
+        return false;
+    };
+    if callee.name != "require" {
+        return false;
+    }
+    call.arguments
+        .first()
+        .and_then(Argument::as_expression)
+        .and_then(config_parser::expression_to_string)
+        .is_some_and(|specifier| specifier == IMPORT_X_PLUGIN)
+}
+
+/// Extract `(root_identifier, [prop1, prop2, ...])` from a shallow member chain.
+fn extract_member_chain<'a>(mut expr: &'a Expression<'a>) -> Option<(&'a str, Vec<String>)> {
+    let mut props = Vec::new();
+    for _ in 0..4 {
+        match expr.get_inner_expression() {
+            Expression::StaticMemberExpression(member) => {
+                props.push(member.property.name.to_string());
+                expr = &member.object;
+            }
+            Expression::ComputedMemberExpression(member) => {
+                props.push(config_parser::expression_to_string(&member.expression)?);
+                expr = &member.object;
+            }
+            Expression::Identifier(id) => {
+                if props.is_empty() {
+                    return None;
+                }
+                props.reverse();
+                return Some((id.name.as_str(), props));
+            }
+            _ => return None,
+        }
+    }
+    None
 }

@@ -357,6 +357,11 @@ fn process_extends_entry(
             }
             result.referenced_dependencies.push(dep);
         }
+        if is_import_typescript_extends(name) {
+            result
+                .referenced_dependencies
+                .push("eslint-import-resolver-typescript".to_string());
+        }
         return;
     }
     let target = parent.join(name);
@@ -423,6 +428,20 @@ fn workspace_shared_config_file(
     let pkg_dir = workspace_package_dir(config_dir, pkg_name, walk)?;
     let subpath = full_name.get(pkg_name.len()..).unwrap_or_default();
     workspace_package_file(&pkg_dir, subpath, root, walk.project_root())
+}
+
+/// True when an `extends` entry names the `typescript` preset of
+/// `eslint-plugin-import-x`, which loads `eslint-import-resolver-typescript`.
+/// The same preset of `eslint-plugin-import` sets the Node resolver.
+fn is_import_typescript_extends(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("plugin:") else {
+        return false;
+    };
+    let Some((plugin_name, config_name)) = rest.rsplit_once('/') else {
+        return false;
+    };
+    config_name == "typescript"
+        && resolve_eslint_plugin_name(plugin_name) == "eslint-plugin-import-x"
 }
 
 /// True when an `extends` entry references a sibling file rather than a package.

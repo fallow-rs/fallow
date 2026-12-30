@@ -59,7 +59,7 @@ impl RootImporter {
     fn of(from_file: &Path, lookup: StyleLookup) -> Option<Self> {
         let extension = from_file.extension()?.to_str()?;
         match extension {
-            "html" | "mdx" => return Some(Self::Page),
+            "html" | "mdx" | "md" => return Some(Self::Page),
             "jsx" | "tsx" | "js" | "ts" | "mjs" | "cjs" | "mts" | "cts" | "gts" | "gjs" => {
                 return Some(Self::Script);
             }
@@ -112,7 +112,7 @@ pub(super) fn try_root_relative_specifier(
     {
         return Some(result);
     }
-    if has_extension(from_file, "mdx")
+    if is_markdown_page(from_file)
         && let Some(result) = base_dirs
             .iter()
             .flatten()
@@ -128,7 +128,7 @@ pub(super) fn try_root_relative_specifier(
 /// of such an import. A package or an app below the site folder does not use it.
 fn site_dir(ctx: &ResolveContext<'_>, from_file: &Path, source_dir: &Path) -> Option<PathBuf> {
     let extension = from_file.extension()?.to_str()?;
-    if !matches!(extension, "mdx" | "jsx" | "tsx") {
+    if !matches!(extension, "mdx" | "md" | "jsx" | "tsx") {
         return None;
     }
     let site = ctx
@@ -292,6 +292,10 @@ fn resolve_existing_file(ctx: &ResolveContext<'_>, path: &Path) -> Option<Resolv
 fn has_extension(path: &Path, expected: &str) -> bool {
     path.extension()
         .is_some_and(|extension| extension == expected)
+}
+
+fn is_markdown_page(path: &Path) -> bool {
+    has_extension(path, "mdx") || has_extension(path, "md")
 }
 
 /// Resolve a root-relative specifier to an existing project file that is not
@@ -767,7 +771,9 @@ mod tests {
             for (from, specifier, expected) in [
                 ("docs/index.mdx", "/snippets/note.mdx", Some(1)),
                 ("docs/guides/page.mdx", "/snippets/note.mdx", Some(1)),
+                ("docs/guides/page.md", "/snippets/note.mdx", Some(1)),
                 ("docs/guides/page.mdx", "/src/app.jsx", None),
+                ("docs/guides/page.md", "/src/app.jsx", None),
                 ("docs/demo/index.jsx", "/src/boot.jsx", Some(2)),
                 ("docs/demo/App.vue", "/src/boot.jsx", Some(2)),
                 ("docs/kit/App.vue", "/src/boot.jsx", Some(4)),
@@ -776,6 +782,7 @@ mod tests {
                 ("docs/demo/App.vue", "/ui/button.jsx", None),
                 ("other/page.mdx", "/snippets/note.mdx", None),
                 ("other/page.mdx", "/src/app.jsx", Some(3)),
+                ("other/page.md", "/src/app.jsx", Some(3)),
             ] {
                 let result = specifier::resolve_specifier(
                     ctx,

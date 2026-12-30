@@ -966,4 +966,54 @@ mod tests {
         );
         assert!(used(root, &["lint-tool"]).is_empty());
     }
+
+    #[test]
+    fn husky_hook_credits_script_behind_root_path_variable() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write(root, "scripts/copy-wellknown.cjs", "console.log('ok');\n");
+        write(root, "scripts/brace-form.cjs", "console.log('ok');\n");
+        write(root, "scripts/unused.cjs", "console.log('unused');\n");
+        write(
+            root,
+            ".husky/pre-commit",
+            concat!(
+                "#!/usr/bin/env sh\n",
+                "SCRIPT_DIR=\"$(readlink -f \"$(dirname \"$0\")\")\"\n",
+                "MONOREPO_ROOT=\"$(readlink -f \"$SCRIPT_DIR/../\")\"\n",
+                "node \"$MONOREPO_ROOT/scripts/copy-wellknown.cjs\"\n",
+                "node \"${MONOREPO_ROOT}\"/scripts/brace-form.cjs\n",
+                "node \"$MONOREPO_ROOT/scripts/missing.cjs\"\n",
+            ),
+        );
+        let analysis = analyze_hook_files(
+            root,
+            root,
+            &HookContext {
+                bin_map: &FxHashMap::default(),
+                declared_packages: &FxHashSet::default(),
+                scripts: &ScriptCatalog::default(),
+                ignored: IgnoredCommandEntries::NONE,
+            },
+        );
+        let normalized: Vec<String> = analysis
+            .entry_files
+            .iter()
+            .filter_map(|f| crate::scripts::normalize_script_entry_pattern("", f))
+            .collect();
+        assert!(
+            normalized.iter().any(|f| f == "scripts/copy-wellknown.cjs"),
+            "expected scripts/copy-wellknown.cjs in {normalized:?}"
+        );
+        assert!(
+            normalized.iter().any(|f| f == "scripts/brace-form.cjs"),
+            "expected scripts/brace-form.cjs in {normalized:?}"
+        );
+        assert!(
+            !normalized
+                .iter()
+                .any(|f| f == "scripts/missing.cjs" || f == "scripts/unused.cjs"),
+            "missing and unused scripts must not be entry files: {normalized:?}"
+        );
+    }
 }

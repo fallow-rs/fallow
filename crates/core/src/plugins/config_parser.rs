@@ -261,60 +261,9 @@ impl ParsedConfigAst<'_, '_> {
     }
 }
 
-/// A Vite plugin package whose options object names other packages as strings.
-struct VitePluginOptionReader {
-    package: &'static str,
-    read: fn(&ObjectExpression<'_>, &mut Vec<String>),
-}
-
-/// The Vite plugins whose options name packages that the plugin loads at
-/// build time. The list is closed so that an unknown plugin option never
-/// credits a package.
-const VITE_PLUGIN_OPTION_READERS: &[VitePluginOptionReader] = &[
-    VitePluginOptionReader {
-        package: "@vitejs/plugin-react",
-        read: collect_vite_react_babel_dependencies,
-    },
-    VitePluginOptionReader {
-        package: "@vitejs/plugin-react-swc",
-        read: collect_vite_react_swc_dependencies,
-    },
-    VitePluginOptionReader {
-        package: "@wyw-in-js/vite",
-        read: collect_wyw_babel_options_dependencies,
-    },
-];
-
 /// How many wrapper calls, such as `profile(wyw({ ... }))`, the reader looks
 /// through to find a known plugin call in a `plugins` array entry.
 const MAX_VITE_PLUGIN_WRAPPER_DEPTH: usize = 3;
-
-fn read_vite_plugin_call(
-    call: &CallExpression<'_>,
-    bindings: &[(PluginImportBindings, &VitePluginOptionReader)],
-    depth: usize,
-    deps: &mut Vec<String>,
-) {
-    if let Some((_, reader)) = bindings
-        .iter()
-        .find(|(imports, _)| is_plugin_binding_call(call, imports))
-    {
-        if let Some(Expression::ObjectExpression(options)) =
-            call.arguments.first().and_then(Argument::as_expression)
-        {
-            (reader.read)(options, deps);
-        }
-        return;
-    }
-    if depth >= MAX_VITE_PLUGIN_WRAPPER_DEPTH {
-        return;
-    }
-    for argument in &call.arguments {
-        if let Some(Expression::CallExpression(inner)) = argument.as_expression() {
-            read_vite_plugin_call(inner, bindings, depth + 1, deps);
-        }
-    }
-}
 
 /// The package name that a config string names, such as an SWC plugin in a
 /// `[name, options]` tuple. A relative or absolute path, a protocol value, or
