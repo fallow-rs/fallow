@@ -1239,7 +1239,7 @@ pub fn print_brief_result(
             ExitCode::SUCCESS
         }
         _ => {
-            let code = crate::audit::print_audit_result(result, quiet, explain);
+            let code = crate::audit::print_audit_result_for_brief(result, quiet, explain);
             if code == crate::exit_codes::exit_invalid_input() {
                 code
             } else {

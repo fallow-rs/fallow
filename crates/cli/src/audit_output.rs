@@ -70,7 +70,34 @@ pub fn print_audit_result_with_style(
     explain: bool,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
-    let format_exit = print_audit_format(result, quiet, explain, json_style);
+    let gates_exit_code =
+        fallow_engine::programmatic::gates::exit_code(audit_gate_outcomes(result).as_ref());
+    print_audit_with_exit_code(result, quiet, explain, json_style, gates_exit_code)
+}
+
+/// Print the audit report of `audit --brief` in a format that the brief does
+/// not render itself. The brief is advisory, so a review envelope states the
+/// exit code of the brief and not the exit code of the audit gates.
+pub fn print_audit_result_for_brief(result: &AuditResult, quiet: bool, explain: bool) -> ExitCode {
+    print_audit_with_exit_code(
+        result,
+        quiet,
+        explain,
+        crate::json_style::JsonStyle::Compact,
+        super::type_aware_require_code(result.type_aware_meta()),
+    )
+}
+
+/// Print the report and the gate failures, and return `exit_code`. A review
+/// envelope states the same `exit_code`.
+fn print_audit_with_exit_code(
+    result: &AuditResult,
+    quiet: bool,
+    explain: bool,
+    json_style: crate::json_style::JsonStyle,
+    exit_code: u8,
+) -> ExitCode {
+    let format_exit = print_audit_format(result, quiet, explain, json_style, exit_code);
 
     if format_exit != ExitCode::SUCCESS {
         return format_exit;
@@ -91,9 +118,7 @@ pub fn print_audit_result_with_style(
         super::weakening_gate::print_failure(gate);
     }
 
-    ExitCode::from(fallow_engine::programmatic::gates::exit_code(
-        audit_gate_outcomes(result).as_ref(),
-    ))
+    ExitCode::from(exit_code)
 }
 
 /// The gate status of an audit verdict.
@@ -168,6 +193,7 @@ fn print_audit_format(
     quiet: bool,
     explain: bool,
     json_style: crate::json_style::JsonStyle,
+    exit_code: u8,
 ) -> ExitCode {
     // Human, compact and markdown go through the dead-code printer, which
     // prints its own config pattern notes.
@@ -204,10 +230,10 @@ fn print_audit_format(
             print_audit_pr_comment(result, report::ci::pr_comment::Provider::Gitlab)
         }
         OutputFormat::ReviewGithub => {
-            print_audit_review(result, report::ci::pr_comment::Provider::Github)
+            print_audit_review(result, report::ci::pr_comment::Provider::Github, exit_code)
         }
         OutputFormat::ReviewGitlab => {
-            print_audit_review(result, report::ci::pr_comment::Provider::Gitlab)
+            print_audit_review(result, report::ci::pr_comment::Provider::Gitlab, exit_code)
         }
         OutputFormat::GithubAnnotations | OutputFormat::GithubSummary => {
             print_audit_github_format(result)
@@ -310,6 +336,7 @@ fn print_audit_pr_comment(
 fn print_audit_review(
     result: &AuditResult,
     provider: report::ci::pr_comment::Provider,
+    exit_code: u8,
 ) -> ExitCode {
     let issues = build_audit_codeclimate_findings(result);
     let incomplete = report::ci::required_type_aware_incomplete(
@@ -334,7 +361,8 @@ fn print_audit_review(
             message: note.as_deref(),
             config_patterns: audit_config_patterns(result),
             audit_gate: Some(audit_gate_policy(result)),
-            exit_code: fallow_engine::programmatic::gates::exit_code(gates.as_ref()),
+            gates: &report::gate_outcome_text::gate_rows_for_gates(gates.as_ref()),
+            exit_code,
         },
     )
 }

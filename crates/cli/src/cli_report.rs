@@ -523,10 +523,12 @@ fn render_saved_ci_target(
     let audit_gate = (kind == EnvelopeKind::Audit)
         .then(|| crate::report::ci::review::AuditGatePolicy::from_audit_envelope(envelope))
         .flatten();
+    let gates = crate::report::gate_outcome_text::gate_rows(envelope);
     let review_notes = crate::report::ci::review::ReviewSummaryNotes {
         message: status_message,
         config_patterns: &config_patterns,
         audit_gate,
+        gates: &gates,
         exit_code,
     };
     match target {
@@ -538,7 +540,7 @@ fn render_saved_ci_target(
                 conclusion,
                 crate::report::ci::pr_comment::PrCommentStatus {
                     message: status_message,
-                    gates: &crate::report::gate_outcome_text::gate_rows(envelope),
+                    gates: &gates,
                     config_patterns: &config_patterns,
                     audit_gate,
                     evidence: crate::report::ci::pr_comment::RunEvidence::of_run(

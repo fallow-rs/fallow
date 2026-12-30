@@ -286,8 +286,9 @@ fn render_pr_comment_with_mutation(
 /// not take this `Failure`: see [`check_run_conclusion`].
 ///
 /// The heading follows the CLI exit code. A CI job can also enforce
-/// conditions outside this report.
-fn heading_conclusion(
+/// conditions outside this report. The review envelope applies the same rule
+/// to its `meta.check_conclusion`.
+pub(super) fn heading_conclusion(
     conclusion: Option<PrDecisionConclusion>,
     gates: &[PrDecisionGate],
 ) -> Option<PrDecisionConclusion> {

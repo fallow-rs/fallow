@@ -382,6 +382,7 @@ fn print_combined_review(
             config_patterns: check_result
                 .map_or(&[], |check| check.workspace_diagnostics.as_slice()),
             audit_gate: None,
+            gates: &report::gate_outcome_text::gate_rows_for_gates(gates.as_ref()),
             exit_code: fallow_engine::programmatic::gates::exit_code(gates.as_ref()),
         },
     );

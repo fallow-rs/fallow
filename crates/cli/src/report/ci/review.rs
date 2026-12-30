@@ -4,16 +4,16 @@ use fallow_output::CodeClimateFinding;
 use serde::Deserialize;
 
 use super::diff_filter::DiffIndex;
-use super::pr_comment::review_conclusion;
+use super::pr_comment::{heading_conclusion, review_conclusion};
 use crate::exit_codes::{EXIT_INVALID_INPUT, exit_invalid_input, run_incomplete};
 use crate::report::emit_json;
-use fallow_output::PrDecisionConclusion;
 use fallow_output::{
     AuditReviewGate, CiFinding, CiProvider as Provider, ReviewCheckConclusion,
     ReviewEnvelopeOutput, ReviewEnvelopeRenderInput, ReviewEnvelopeTruncation,
     ReviewGitlabDiffRefs as GitlabDiffRefs, ReviewId, findings_from_codeclimate_findings,
 };
 use fallow_output::{MutationCiView, MutationHeading, render_mutation_section};
+use fallow_output::{PrDecisionConclusion, PrDecisionGate};
 
 /// The text a review summary body carries beside its inline-comment line.
 ///
@@ -33,7 +33,10 @@ pub struct ReviewSummaryNotes<'a> {
     /// The gate policy of an audit run. The inline comments use it to say
     /// when the gate does not count a finding. `None` outside an audit.
     pub audit_gate: Option<AuditGatePolicy>,
-    /// The exit code that the gates of the run give. The envelope has no
+    /// The gate rows of the run. A failed enforced gate sets
+    /// `meta.check_conclusion` to `failure`, also without a finding.
+    pub gates: &'a [PrDecisionGate],
+    /// The exit code of the run that the envelope states. The envelope has no
     /// `gate_outcomes`, so its serializer cannot compute this value.
     pub exit_code: u8,
 }
@@ -49,6 +52,7 @@ impl<'a> ReviewSummaryNotes<'a> {
             message: status.message,
             config_patterns: status.config_patterns,
             audit_gate: status.audit_gate,
+            gates: status.gates,
             exit_code,
         }
     }
@@ -308,7 +312,7 @@ pub(crate) fn print_review_envelope_with_mutation(
         command,
         provider,
         &findings,
-        conclusion.map(review_conclusion),
+        heading_conclusion(conclusion, notes.gates).map(review_conclusion),
         notes,
         mutation.map(|mutation| mutation.view),
     )
@@ -591,6 +595,7 @@ mod tests {
                 message: Some("Baseline advisory."),
                 config_patterns: &diagnostics,
                 audit_gate: None,
+                gates: &[],
                 exit_code: 0,
             },
         ));
@@ -654,6 +659,7 @@ mod tests {
                 message: None,
                 config_patterns: &diagnostics,
                 audit_gate: None,
+                gates: &[],
                 exit_code: 0,
             },
             Some(&view),
