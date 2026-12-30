@@ -1086,7 +1086,7 @@ test("regular CI keeps affected checks on Ubuntu", () => {
   );
   assert.match(
     windowsDriftJob,
-    /^[ \t]+run: cargo test -p fallow-cli --test drift -- --include-ignored$/m,
+    /^[ \t]+run: cargo test -p fallow-cli -p fallow-mcp -p fallow-lsp --test drift -- --include-ignored$/m,
   );
   assert.doesNotMatch(windowsRustJob, /--test drift|cargo build -p fallow-mcp/);
   // Check path separators on Windows before the weekly release validation.
@@ -4491,7 +4491,8 @@ test("every workflow that runs tests turns off git automatic maintenance", () =>
 test("the drift harness builds fallow-mcp, fallow-lsp and its test target in one invocation", () => {
   // `fallow-cli` turns on more dependency features than `fallow-mcp`. A
   // separate `cargo build -p fallow-mcp` resolves a smaller feature set, and
-  // the test step then compiles a second copy of most of the tree.
+  // the test step then compiles a second copy of most of the tree. The test
+  // step must name the same packages for the same reason.
   const single =
     "cargo build -p fallow-cli -p fallow-mcp -p fallow-lsp --bin fallow-mcp --bin fallow-lsp --test drift";
   let drift = 0;
@@ -4502,7 +4503,14 @@ test("the drift harness builds fallow-mcp, fallow-lsp and its test target in one
       /cargo build -p fallow-mcp\s*$/m,
       `${name} builds fallow-mcp alone`,
     );
-    const runs = source.match(/cargo test -p fallow-cli --test drift/g)?.length ?? 0;
+    const runs =
+      source.match(/cargo test -p fallow-cli -p fallow-mcp -p fallow-lsp --test drift/g)?.length ??
+      0;
+    assert.equal(
+      source.match(/cargo test [^\n]*--test drift/g)?.length ?? 0,
+      runs,
+      `${name} must test the drift harness with the packages of its build`,
+    );
     drift += runs;
     assert.equal(source.split(single).length - 1, runs, `${name} must build each drift run once`);
   }

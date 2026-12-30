@@ -541,13 +541,15 @@ fails with the same build command.
 
 ```bash
 cargo build -p fallow-cli -p fallow-mcp -p fallow-lsp --bin fallow-mcp --bin fallow-lsp --test drift
-cargo test -p fallow-cli --test drift -- --include-ignored
+cargo test -p fallow-cli -p fallow-mcp -p fallow-lsp --test drift -- --include-ignored
 ```
 
 Build the packages in one invocation. `fallow-cli` and its test target turn
 on more dependency features than `fallow-mcp` does. A separate
 `cargo build -p fallow-mcp` resolves a smaller feature set, so the test step
-compiles a second copy of most of the dependency tree.
+compiles a second copy of most of the dependency tree. Name the same packages
+in the test command. With only `-p fallow-cli`, Cargo resolves fewer features
+and compiles the engine and the CLI again.
 
 The invariant tests are marked `#[ignore]`, because a workspace-wide
 `cargo test` does not build `fallow-mcp` or `fallow-lsp`. The `drift` CI job and the
@@ -565,7 +567,7 @@ files, and the difference between the two key sets.
 
    ```bash
    FALLOW_DRIFT_SEED=<seed> FALLOW_DRIFT_CASES=<cases> \
-     cargo test -p fallow-cli --test drift <test name> -- --include-ignored
+     cargo test -p fallow-cli -p fallow-mcp -p fallow-lsp --test drift <test name> -- --include-ignored
    ```
 
 3. Proptest writes the failing case to

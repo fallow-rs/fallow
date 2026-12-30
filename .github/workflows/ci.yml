@@ -946,8 +946,10 @@ jobs:
 
       # The harness drives the MCP server and the language server as separate
       # binaries and fails when one is missing, so build them before the test
-      # target. One invocation for the packages resolves one feature set, so
-      # the test step reuses every artifact. A separate `cargo build -p
+      # target. One invocation for the packages resolves one feature set, and
+      # the test step names the same packages, so it reuses every artifact. A
+      # test step with only `-p fallow-cli` resolves fewer features and compiles
+      # the engine and the CLI a second time. A separate `cargo build -p
       # fallow-mcp` resolves fewer dependency features and builds a second
       # copy of most of the tree.
       - name: Build fallow-mcp and fallow-lsp
@@ -958,7 +960,7 @@ jobs:
       - name: Run drift harness
         env:
           FALLOW_DRIFT_CASES: '12'
-        run: cargo test -p fallow-cli --test drift -- --include-ignored
+        run: cargo test -p fallow-cli -p fallow-mcp -p fallow-lsp --test drift -- --include-ignored
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -1149,7 +1151,7 @@ jobs:
       - name: Build fallow-mcp and fallow-lsp for the drift harness
         run: cargo build -p fallow-cli -p fallow-mcp -p fallow-lsp --bin fallow-mcp --bin fallow-lsp --test drift
       - name: Test drift harness on Windows
-        run: cargo test -p fallow-cli --test drift -- --include-ignored
+        run: cargo test -p fallow-cli -p fallow-mcp -p fallow-lsp --test drift -- --include-ignored
 
   windows-type-aware:
     name: Windows type-aware npm and transport
