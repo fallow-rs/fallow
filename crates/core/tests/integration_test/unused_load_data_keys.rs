@@ -331,15 +331,15 @@ fn resource_route_and_response_body_keys_are_not_flagged() {
             "the keys of a Response.json body must not be harvested: {keys:?}"
         );
     }
+    assert!(
+        !keys.contains(&"forwardedDead".to_string()),
+        "a default component from another module can read any loader key: {keys:?}"
+    );
     let mut keys = keys;
     keys.sort();
     assert_eq!(
         keys,
-        vec![
-            "aliasDead".to_string(),
-            "dead".to_string(),
-            "forwardedDead".to_string()
-        ],
-        "a component route keeps its findings, also with `export {{ X as default }}` or `export {{ default }} from`"
+        vec!["aliasDead".to_string(), "dead".to_string()],
+        "a local component route keeps its findings, also with `export {{ X as default }}`"
     );
 }

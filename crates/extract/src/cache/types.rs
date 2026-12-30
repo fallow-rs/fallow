@@ -45,7 +45,9 @@ use crate::MemberKind;
 /// 4087: separate static and instance `this.<member>` binding keys so static
 /// contexts do not credit same-named instance member types.
 /// 4088: link component contracts to the targets of `require` bindings.
-pub const CACHE_VERSION: u32 = 4088;
+/// 4089: record the route loader data reads of a route component's props and of
+/// markup.
+pub const CACHE_VERSION: u32 = 4089;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the

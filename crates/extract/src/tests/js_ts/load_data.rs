@@ -344,3 +344,173 @@ fn non_data_binding_does_not_trip_whole_use() {
         "only the `data` binding is name-gated for the whole-use signal"
     );
 }
+
+/// Parse a route module at `app/routes/home.tsx` that has a loader and `body`.
+fn parse_route(body: &str) -> crate::ModuleInfo {
+    parse_at_path(
+        "app/routes/home.tsx",
+        &format!(
+            "import React, {{ useImperativeHandle, useMemo, useReducer }} from 'react';\n\
+             import {{ useLoaderData }} from 'react-router';\n\
+             export async function loader() {{ return {{ used: 1 }}; }}\n{body}"
+        ),
+    )
+}
+
+#[test]
+fn route_component_reads_of_loader_data_record_the_key() {
+    for body in [
+        "export default function R({ loaderData: { used } }) { return <p>{used}</p>; }",
+        "export default function R({ loaderData: d }) { return <p>{d.used}</p>; }",
+        "export default function R(props) { return <p>{props.loaderData.used}</p>; }",
+        "export default function R(props) { const { used } = props.loaderData; return used; }",
+        "export default function R({ params, ...rest }) { return rest.loaderData.used; }",
+        "function R({ loaderData: { used } }) { return used; }\nexport default memo(R);",
+        "const R = ({ loaderData: { used } }) => used;\nexport { R as default };",
+        "export function ErrorBoundary({ loaderData: { used } }) { return used; }",
+        "export default function R({ loaderData: d }) { return <d.used />; }",
+        // The rest does not hold the `loaderData` that the pattern names.
+        "export default function R({ loaderData, ...rest }) { return <V {...rest}>{loaderData.used}</V>; }",
+        "export default function R(props) { const { loaderData: { used }, ...rest } = props; fmt(rest); return used; }",
+        // Each form below reads the data only by member access, so it hands
+        // nothing on.
+        "export default function R({ loaderData: d }) { fmt({ value: d.used }); }",
+        "export default function R({ loaderData: d }) { const v = useMemo(() => ({ value: d.used }), [d]); return <V v={v} />; }",
+        "function useHome() { return useLoaderData().used; }",
+        "export default function R({ loaderData: d }) { return d.used ?? null; }",
+        "export default function R({ loaderData: d }) { const v = ok ? d.used : null; return v; }",
+        "export default function R({ loaderData: d }) { return d && d.used; }",
+        "export default function R({ loaderData: d }) { return d ? d.used : null; }",
+        "export default function R({ loaderData: d }) { return <button onClick={() => { if (!d) return; fmt(d.used); }} />; }",
+        "function R({ loaderData: { used } }) { return used; }\nexport default memo(R, (a, b) => fmt(a) === fmt(b));",
+        // A test in markup hands nothing on.
+        "export default function R({ loaderData: d }) { return <>{d && <V v={d.used} />}</>; }",
+        "export default function R({ loaderData: d }) { return <>{d ? <V v={d.used} /> : null}</>; }",
+        "export default function R({ loaderData: d }) { return <V off={!d}>{d !== null && d.used}</V>; }",
+        "export default function R({ loaderData: d }) { return <>{'used' in d && <V v={d.used} />}</>; }",
+        "export default function R(props) { return <p>{props['params'].id}{props.loaderData.used}</p>; }",
+        // The value of each logical expression below is only tested.
+        "export default function R({ loaderData: d }) { if (ok && d) { return d.used; } }",
+        "export default function R({ loaderData: d }) { if (d || ok) { return d.used; } }",
+        "export default function R({ loaderData: d }) { while (ok && d) { return d.used; } }",
+        "export default function R({ loaderData: d }) { do {} while (ok && d); return d.used; }",
+        "export default function R({ loaderData: d }) { for (; ok && d; ) { return d.used; } }",
+        "export default function R({ loaderData: d }) { return (d ?? ok) ? d.used : null; }",
+        "export default function R({ loaderData: d }) { const off = !(d || ok); return off || d.used; }",
+        "export default function R({ loaderData: d }) { return (d || ok) && d.used; }",
+        "export default function R({ loaderData: d }) { if (other || (ok && d)) { return d.used; } }",
+        "export default function R({ loaderData: d }) { if ((d ?? null) !== null) { return d.used; } }",
+        // The code drops the value of a statement.
+        "export default function R({ loaderData: d }) { d || init(); return d.used; }",
+        "export default function R({ loaderData: d }) { type D = typeof d; return typeof d === 'object' && d.used; }",
+        "export default function R({ loaderData: d }) { switch (d) { case null: return null; } return d.used; }",
+        // A dependency list hands nothing on.
+        "export default function R({ loaderData: d }) { React.useEffect(() => fmt(d.used), [ok, d]); }",
+        "export default function R({ loaderData: d }) { useImperativeHandle(ref, () => d.used, [d]); }",
+        "export default function R({ loaderData: d }) { useMemo(() => d.used, [d] as const); }",
+        "import { useEffect as useFx } from 'react';\nexport default function R({ loaderData: d }) { useFx(() => fmt(d.used), [d]); }",
+        // A key with known names reads only these keys.
+        "export default function R({ loaderData: d }) { return d[ok ? 'used' : ('other' as const)]; }",
+        "export default function R({ loaderData: d }) { const f = (k: 'used' | 'other') => d[k]; return f(x); }",
+        "export default function R({ loaderData: d }) { const k: 'used' = pick(); return d[k]; }",
+        "export default function R(props) { return props[ok ? 'loaderData' : 'params'].used; }",
+        "export default function R({ loaderData: d }) { return 'used' in d ? <V /> : null; }",
+        "const KEY = 'used';\nexport default function R({ loaderData: d }) { return KEY in d ? d.used : null; }",
+        "import { default as React2 } from 'react';\nexport default function R({ loaderData: d }) { React2.useEffect(() => fmt(d.used), [d]); }",
+        // Optional chains, brackets and tags read the props like a member access.
+        "export default function R(props) { const d = props?.loaderData; return d.used; }",
+        "export default function R(props) { return props?.loaderData?.used; }",
+        "export default function R(props) { return props['loaderData'].used; }",
+        "export default function R(props) { return <props.loaderData.used />; }",
+        "const R = ({ loaderData: { used } }) => used;\nconst Auth = withAuth(memo(R));\nexport default withLayout(withTheme(Auth));",
+    ] {
+        let info = parse_route(body);
+        assert!(has_route_data_access(&info, "used"), "{body}");
+        assert!(!has_route_data_whole_use(&info), "{body}");
+    }
+}
+
+#[test]
+fn route_loader_data_that_is_handed_on_marks_a_whole_use() {
+    for body in [
+        "export default function R({ loaderData }) { return <View {...loaderData} />; }",
+        "export default function R({ loaderData }) { return <View value={loaderData!} />; }",
+        "export default function R() { const d = useLoaderData(); return <C.Provider value={d} />; }",
+        "export default function R() { return <View {...useLoaderData()} />; }",
+        "export default function R(props) { return <View {...props} />; }",
+        "export default function R({ params, ...rest }) { return <View {...rest} />; }",
+        "export default function R({ loaderData: d }) { let v; v = d; return v.used; }",
+        "export default function R({ loaderData: d }) { for (const key in d) fmt(key); }",
+        "export default function R({ loaderData: d }) { return d[name]; }",
+        "export default function R({ loaderData: d }) { const f = (k: 'used' | string) => d[k]; return f(x); }",
+        "export default function R({ loaderData: d }) { const f = ({ k }: { k: 'used' }) => d[k]; return f(x); }",
+        "export default function R(props) { consume(props.loaderData); }",
+        "export default function R({ loaderData: { ...all } }) { return all; }",
+        "export default function R({ loaderData }) { fmt({ loaderData }); }",
+        "export default function R({ loaderData: data }) { const v = useMemo(() => ({ data }), [data]); return <C.Provider value={v} />; }",
+        "function useHome() { return useLoaderData(); }",
+        "const useHome = () => useLoaderData();",
+        "export default function R({ loaderData }) { const d = loaderData ?? {}; return d.used; }",
+        "export default function R({ loaderData: d }) { const v = ok && d; return v.used; }",
+        "export default function R({ loaderData: d }) { const v = (ok && d) || other; return v.used; }",
+        "import * as router from 'react-router';\nexport default function R() { return <View {...router.useLoaderData()} />; }",
+        "export default function R() { const { used } = useLoaderData() || {}; return used; }",
+        "export default function R() { const d = useLoaderData(); const e = d ? d : null; return e.used; }",
+        "export default function R({ loaderData }) { return <button onClick={() => save(loaderData)} />; }",
+        "export default function R({ loaderData: d }) { return <View items={[d]} />; }",
+        "export default function R({ loaderData: d }) { const v = useMemo(() => [d], [d]); return v[0].used; }",
+        "export default function R({ loaderData: d }) { return useStore([d]).used; }",
+        "export default function R({ loaderData: d }) { const [s] = useReducer(reducer, [d]); return s[0].used; }",
+        "export default function R({ loaderData: d }) { return user('a', [d]).used; }",
+        // A function that only has the name of a React hook.
+        "export default function R({ loaderData: d }) { const useMemo = (f, x) => x[0]; return useMemo(f, [d]).used; }",
+        "export default function R(props) { return <View value={props?.loaderData} />; }",
+        "export default function R(props) { return <View value={props['loaderData']} />; }",
+        "export default function R(props) { return <View value={props[name]} />; }",
+        "export default function R(props) { const { used } = props?.loaderData ?? {}; return used; }",
+        "export default function R({ loaderData: d }) { for (const item of d) fmt(item.used); }",
+        "export default function R({ loaderData: d }) { const f = (x = d) => x.used; return f(); }",
+        "export default function R({ loaderData: d }) { return (init(), d); }",
+        "export default async function R(props) { const d = await props.loaderData; return d.used; }",
+        // The component of another module gets the data there.
+        "export { default } from './page';",
+        "export { Page as default, ErrorBoundary } from './page';",
+        "import Page from './page';\nexport default Page;",
+        "import { Page } from './page';\nexport { Page as default };",
+        "import Page from './page';\nconst Wrapped = memo(Page);\nexport default withAuth(Wrapped);",
+    ] {
+        assert!(has_route_data_whole_use(&parse_route(body)), "{body}");
+    }
+}
+
+#[test]
+fn same_names_that_do_not_hold_the_loader_data_give_no_credit() {
+    for body in [
+        // A shadowed local.
+        "export default function R() { const d = useLoaderData(); return list.map((d) => <View {...d} />); }",
+        // An object of the same name that no loader returns.
+        "function Other() { const d = useForm(); return <View {...d} />; }\n\
+         export default function R() { const d = useLoaderData(); return <p>{d.other}</p>; }",
+        "function Child({ loaderData }) { return <View {...loaderData} />; }",
+        // A hook of the same name that the router does not export here.
+        "function R() { const useLoaderData = () => ({}); return <View {...useLoaderData()} />; }",
+        // A dependency list and a test read no key.
+        "export default function R({ loaderData: d }) { useMemo(f, [d]); if (!d) return null; }",
+        // A guard in an event handler is code, not markup.
+        "export default function R({ loaderData: d }) { return <button onClick={() => { if (!d) return; }} />; }",
+        // A component from the props is not the loader data.
+        "export default function R(props) { return <props.Icon />; }",
+        // Only the first argument of a wrapper call is a component.
+        "function R() {}\nexport default memo(R, (props) => fmt(props));",
+        // A boundary of another module is often shared and reads no loader data.
+        "export { ErrorBoundary } from './shared';\nexport default function R() { return null; }",
+        "import { Boundary } from './shared';\nexport { Boundary as ErrorBoundary };\nexport default function R() { return null; }",
+        // A type-only default re-export does not render the route.
+        "export type { Props as default } from './page';\nexport default function R() { return null; }",
+        "export { type Props as default } from './page';\nexport default function R() { return null; }",
+    ] {
+        let info = parse_route(body);
+        assert!(!has_route_data_whole_use(&info), "{body}");
+        assert!(!has_route_data_access(&info, "used"), "{body}");
+    }
+}

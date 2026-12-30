@@ -43,6 +43,7 @@ pub(crate) use proof_sites::{BlockTypeBindings, BlockWrappers, root_value_wrappe
 pub(crate) use record_extend::{extend_member_accesses, extend_whole_object_uses};
 pub(crate) use semantic_calls::mark_template_callers;
 pub(crate) use ssr_load_module::{ssr_load_module_call, ssr_load_module_source};
+pub(crate) use visit_impl::visit_computed_keys::string_literal_union;
 pub(crate) use visit_impl::{MAX_RECORDED_CHAIN_LINKS, SinkCalleeRoot, push_member_tag_accesses};
 
 use oxc_ast::ast::{
@@ -84,6 +85,9 @@ use static_imports::{
 };
 
 pub(crate) const ROUTE_LOADER_DATA_OBJECT: &str = "$fallow.routeLoaderData";
+/// The modules that export `useLoaderData`.
+pub(crate) const ROUTE_LOADER_DATA_SOURCES: &[&str] =
+    &["react-router", "react-router-dom", "@remix-run/react"];
 const MAX_DIRECT_OBJECT_BINDING_MEMBER_ACCESSES: usize = 8192;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
