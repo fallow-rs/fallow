@@ -202,3 +202,63 @@ fn node_executable_and_forwarders_respect_local_bindings() {
     let local = "import { spawn } from 'node:child_process'; function f() { spawn(process.execPath, ['local.js']); } const process = {}; f();";
     assert!(commands(local).is_empty());
 }
+
+#[test]
+fn imported_node_process_exec_path_is_accepted_and_other_specifiers_rejected() {
+    for import_stmt in [
+        "import process from 'node:process';",
+        "import process from 'process';",
+        "import * as process from 'node:process';",
+        "import * as process from 'process';",
+        "import { default as process } from 'node:process';",
+        "import { default as process } from 'process';",
+    ] {
+        let source = format!(
+            "import {{ spawn }} from 'node:child_process';\n\
+             {import_stmt}\n\
+             spawn(process.execPath, ['scripts/run.mjs']);"
+        );
+        assert_eq!(commands(&source), vec![program("node")], "{import_stmt}");
+    }
+
+    // Shadowing a real `node:process` import in an inner scope still rejects `process.execPath`.
+    let shadowed_inner = r"
+        import { spawn } from 'node:child_process';
+        import process from 'node:process';
+        function f(process) {
+            spawn(process.execPath, ['scripts/shadowed.mjs']);
+        }
+        f({});
+    ";
+    assert!(commands(shadowed_inner).is_empty());
+
+    // Imports from any other specifier or non-default named exports of `node:process` remain rejected.
+    for rejected_import in [
+        "import process from './process';",
+        "import * as process from './process';",
+        "import { default as process } from './process';",
+        "import { argv as process } from 'node:process';",
+        "import { process } from 'node:process';",
+    ] {
+        let source = format!(
+            "import {{ spawn }} from 'node:child_process';\n\
+             {rejected_import}\n\
+             spawn(process.execPath, ['scripts/other.mjs']);"
+        );
+        assert!(commands(&source).is_empty(), "{rejected_import}");
+    }
+}
+
+#[test]
+fn namespace_scoped_forwarder_does_not_leak_to_module_scope() {
+    let source = r"
+        import { spawn } from 'node:child_process';
+        namespace N {
+            const run = (cmd: string, args: string[]) => spawn(cmd, args);
+            export const keep = run;
+        }
+        declare function run(cmd: string, args: string[]): void;
+        run('node', ['scripts/leaked.mjs']);
+    ";
+    assert!(commands(source).is_empty());
+}
