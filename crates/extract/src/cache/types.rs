@@ -40,7 +40,8 @@ use crate::MemberKind;
 /// 4083: record installed package paths and Express view engines.
 /// 4084: scope dotted JSX component escapes to their root bindings and escape
 /// expression and TypeScript namespace components.
-pub const CACHE_VERSION: u32 = 4084;
+/// 4085: record Node executable paths and direct program argument forwarders.
+pub const CACHE_VERSION: u32 = 4085;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the

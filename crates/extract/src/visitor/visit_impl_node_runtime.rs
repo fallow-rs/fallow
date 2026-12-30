@@ -49,6 +49,7 @@ pub(in crate::visitor) struct NodeRuntimeBindingCache {
     imports_scanned: usize,
     requires_scanned: usize,
     has_command_api: bool,
+    program_forwarders: Vec<String>,
     has_pino_factory: bool,
     has_node_module_register: bool,
 }

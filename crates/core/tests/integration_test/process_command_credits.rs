@@ -82,8 +82,12 @@ fn live_process_commands_credit_packages_and_script_files() {
 import { execSync, spawn, execFile } from 'node:child_process';
 import { execa } from 'execa';
 import { $ } from 'zx';
+const run = (cmd, args) => spawn(cmd, args);
 
 export async function main() {
+  spawn(process.execPath, ['--no-warnings', 'scripts/direct.mjs']);
+  run('node', ['scripts/wrapped.cjs']);
+  run(process.execPath, ['scripts/forwarded.mjs']);
   execSync('tsx scripts/gen.ts');
   spawn('node', ['-r', 'dotenv/config', 'scripts/build.js']);
   execFile('./scripts/shebang.mjs', []);
@@ -94,6 +98,13 @@ export async function main() {
 main();
 ",
     );
+    for script in [
+        "scripts/direct.mjs",
+        "scripts/wrapped.cjs",
+        "scripts/forwarded.mjs",
+    ] {
+        write_file(root, script, "console.log('ran');");
+    }
     write_file(root, "scripts/gen.ts", "console.log('gen');\n");
     write_file(
         root,

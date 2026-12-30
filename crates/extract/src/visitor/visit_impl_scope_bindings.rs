@@ -542,7 +542,7 @@ impl ModuleInfoExtractor {
             return;
         };
         // A lexical loop head binding at module level is not a module binding.
-        if self.sink_literal_name_is_shadowed(id.name.as_str()) {
+        if self.local_binding_shadows(id.name.as_str()) {
             return;
         }
         let enum_prefix = static_enum_member_key(id.name.as_str(), "");
@@ -604,7 +604,7 @@ impl ModuleInfoExtractor {
         };
         if member.is_empty()
             || self.namespace_depth > 0
-            || self.sink_literal_name_is_shadowed(object.name.as_str())
+            || self.local_binding_shadows(object.name.as_str())
         {
             return None;
         }
@@ -618,7 +618,7 @@ impl ModuleInfoExtractor {
     /// Whether a nested scope declares `name`. The direct object binding roots
     /// also hold catch parameters, loop head bindings, and namespace locals,
     /// which `nested_declaration_stack` does not track.
-    fn sink_literal_name_is_shadowed(&self, name: &str) -> bool {
+    pub(super) fn local_binding_shadows(&self, name: &str) -> bool {
         self.nested_scope_shadows(name)
             || self
                 .scoped_direct_object_binding_roots
@@ -639,7 +639,7 @@ impl ModuleInfoExtractor {
             LocalBinding::Local(_) => return None,
             LocalBinding::NotLocal => {}
         }
-        if self.sink_literal_name_is_shadowed(name) {
+        if self.local_binding_shadows(name) {
             return None;
         }
         self.module_static_sink_literals
@@ -867,8 +867,14 @@ impl ModuleInfoExtractor {
         &mut self,
         statements: &oxc_allocator::Vec<'a, Statement<'a>>,
     ) {
-        for declaration in statements.iter().filter_map(Statement::as_declaration) {
-            self.record_passed_on_declaration(declaration);
+        // A function can read a module binding declared later in the file.
+        for statement in statements {
+            if let Statement::ExportDeclaration(export) = statement {
+                self.record_top_level_declaration_space(&export.declaration);
+            } else if let Some(declaration) = statement.as_declaration() {
+                self.record_top_level_declaration_space(declaration);
+                self.record_passed_on_declaration(declaration);
+            }
         }
         self.shadowed_reads
             .module_vars

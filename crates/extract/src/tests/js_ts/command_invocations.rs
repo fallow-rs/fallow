@@ -179,3 +179,26 @@ fn a_space_of_more_than_one_byte_ends_a_word_of_a_template() {
         assert_eq!(found, vec![shell(&format!("echo{space}"))], "{space:?}");
     }
 }
+
+#[test]
+fn node_executable_and_forwarders_respect_local_bindings() {
+    let source = r"
+        import { spawn } from 'node:child_process';
+        const run = (cmd, args) => spawn(cmd, args);
+        const swapped = (cmd, args) => spawn(args, cmd);
+        const fake = (spawn, args) => spawn(spawn, args);
+        spawn(process.execPath, ['direct.js']);
+        run(process.execPath, ['forwarded.js']);
+        function shadow(process, run) {
+            spawn(process.execPath, ['local.js']);
+            run('node', ['shadowed.js']);
+        }
+        try {} catch (process) { spawn(process.execPath, ['caught.js']); }
+        for (const run of runners) { run('node', ['loop.js']); }
+        swapped('node', ['wrong.js']);
+        fake('node', ['fake.js']);
+    ";
+    assert_eq!(commands(source), vec![program("node"), program("node")]);
+    let local = "import { spawn } from 'node:child_process'; function f() { spawn(process.execPath, ['local.js']); } const process = {}; f();";
+    assert!(commands(local).is_empty());
+}
