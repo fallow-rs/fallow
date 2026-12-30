@@ -5,12 +5,17 @@ fn candidate(source: &str, operator: Operator, replacement: &str) -> Candidate {
     let allocator = oxc_allocator::Allocator::default();
     let parsed = parse_text(&allocator, source, SourceKind::Ts);
     assert!(!parsed.diagnostics.has_errors());
-    collect(&parsed.program, source, &std::collections::BTreeMap::new())
-        .sites
-        .into_iter()
-        .flat_map(|site| site.candidates)
-        .find(|c| c.operator == operator && c.replacement == replacement)
-        .unwrap_or_else(|| panic!("missing {operator:?} replacement {replacement:?} for {source}"))
+    collect(
+        &parsed.program,
+        source,
+        &std::collections::BTreeMap::new(),
+        false,
+    )
+    .sites
+    .into_iter()
+    .flat_map(|site| site.candidates)
+    .find(|c| c.operator == operator && c.replacement == replacement)
+    .unwrap_or_else(|| panic!("missing {operator:?} replacement {replacement:?} for {source}"))
 }
 
 #[test]

@@ -67,12 +67,14 @@ mod equivalent;
 mod filtered_lookups;
 mod opt_in;
 pub mod server_fn;
+mod sized;
 
 use arrays::ArrayBindings;
 use compile_time::CompileTimeCalls;
 pub use equivalent::{SkipReason, TruthFlip};
 use filtered_lookups::{FILTER_BOOLEAN, FilteredLookups};
 use server_fn::ServerFnImports;
+use sized::SizedValues;
 
 /// One part of a mutation before token padding and statement guards.
 pub enum EditPart {
@@ -176,7 +178,14 @@ struct PendingFunction {
     constructor: bool,
 }
 
-pub fn collect(program: &Program<'_>, source: &str, imports: &ServerFnImports) -> Collected {
+/// Finds the sites of `program`. `is_block` is true for a script block of a
+/// component, where another block can declare a name that this one reads.
+pub fn collect(
+    program: &Program<'_>,
+    source: &str,
+    imports: &ServerFnImports,
+    is_block: bool,
+) -> Collected {
     let arrays = ArrayBindings::scan(program);
     let lookups = source.contains(FILTER_BOOLEAN);
     let semantic =
@@ -214,6 +223,7 @@ pub fn collect(program: &Program<'_>, source: &str, imports: &ServerFnImports) -
         logging_globals: crate::logging_only::LoggingGlobals::scan(program, source),
         compile_time_calls: CompileTimeCalls::scan(program),
         server_fn_calls: server_fn::calls(program, imports),
+        has_size_test: false,
         const_declaration: false,
         const_initializer: false,
         logger_call_depth: 0,
@@ -223,7 +233,12 @@ pub fn collect(program: &Program<'_>, source: &str, imports: &ServerFnImports) -
     // A statement site goes outside an expression site with the same span:
     // a statement can hold an expression, not the reverse.
     sites.sort_by_key(|site| (site.span.0, std::cmp::Reverse(site.span.1), !site.statement));
-    equivalent::mark(program, &mut sites);
+    let sized = if collector.has_size_test {
+        SizedValues::prove(program, semantic, is_block)
+    } else {
+        SizedValues::default()
+    };
+    equivalent::mark(program, &sized, &mut sites);
     Collected {
         owners: collector.owners,
         sites,
@@ -233,6 +248,9 @@ pub fn collect(program: &Program<'_>, source: &str, imports: &ServerFnImports) -
 
 struct Collector<'s> {
     source: &'s str,
+    /// True when a swap of a size comparison can need a proof. See
+    /// `SizedValues`.
+    has_size_test: bool,
     sites: BTreeMap<((u32, u32), bool), Site>,
     statement_starts: BTreeSet<u32>,
     frames: Vec<Frame>,
@@ -1396,6 +1414,7 @@ impl<'a> Visit<'a> for Collector<'_> {
             }
             if let Some((operators, constants)) = relational_replacements(operator) {
                 let equivalent = self.equivalent_replacement(it);
+                self.has_size_test |= sized::size_test(it).is_some() && equivalent.is_none();
                 let equality_loop_test = matches!(
                     operator,
                     BinaryOperator::Equality | BinaryOperator::StrictEquality

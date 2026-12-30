@@ -516,10 +516,11 @@ find such mutants. A plan and a run leave them out, so they are not in
 | `literal-truth` | an edit of a constant test that keeps its truth, such as `while (1)` to `while (true)`; a literal edit or a `!` removal that gives the same flip as a kept `negate-condition` mutant | a literal whose value leaves the test (`y = a \|\| "x"`), a run with one operator |
 | `void-operand` | an edit of the literal in `void "x"` | an operand with a call, a member read or an assignment |
 | `bare-string` | an edit of a string statement in a function or in a file with `import` or `export` | a directive, each string that starts with `use `, a template with an expression, a top-level statement of a script |
-| `proven-comparison` | an edit that keeps the result of a comparison of two primitive literals of one type, such as `1 < 2` to `1 <= 2` | a name (also `NaN` and `undefined`), an object, a template with an expression, two types |
+| `proven-comparison` | an edit that keeps the result of a comparison of two primitive literals of one type, such as `1 < 2` to `1 <= 2`; the `!=` or `==` swap of a zero comparison on a proven size, such as `text.length > 0` to `text.length != 0` | a name (also `NaN` and `undefined`), an object, a template with an expression, two types; a size without a proof (see below) |
 | `never-nullish` | the `nullish-fallback` edit when the left operand of `??` is a non-null literal, an object, an array, a named function or class, `new`, a template, an arithmetic or comparison expression, a unary expression other than `void`, an update, or a `? :` with two such branches | the default edit of `??` to `&&`; a name, a call, a member read, `await`, `void x`; an anonymous function or class, because it can get the name of its variable without the fallback |
 
-The rules read syntax only. They do not use a type or the value of a name.
+The rules read syntax only. They do not use a type or the value of a name,
+except for the size comparisons (see "Zero comparisons on a proven size").
 Two edits look equivalent but are not:
 
 - `x + 0` and `x - 0` differ for `x = -0`: the results are `0` and `-0`.
@@ -533,6 +534,61 @@ For `if ("a")`, the edits to `""` and to `false` give the same program, and a
 test can kill both. The run keeps the `false` mutant of `negate-condition`.
 A run with one operator, such as `--operators string-literal`, keeps each
 `literal-truth` mutant, because no other mutant then makes the same flip.
+
+#### Zero comparisons on a proven size
+
+The length of an array or a string and the size of a `Map` or a `Set` are
+non-negative integers. So `n > 0` and `n != 0` give the same result, and also
+`n <= 0` and `n == 0`. The constant mutants and the `>=` or `<` swap do not
+change. The rule for known arrays (see "Operators") also covers `n < 0` and
+`n >= 0`.
+
+`n` is `value.length` for an array or a string, and `value.size` for a `Map`
+or a `Set`. The rule needs a proof for `value`. These expressions have one:
+
+- an array literal, a string, a template, and a `+` with a string literal or
+  a template as an operand;
+- `new Array`, `new Map`, `new Set`, `Array.from(...)`, `Array.of(...)`,
+  `Object.keys(...)`, `Object.values(...)`, `Object.entries(...)` and
+  `String(...)`;
+- a built-in method that gives an array or a string, such as `.filter()`,
+  `.map()`, `.split()` or `.trim()`, on an expression with a proof. For
+  `.split()`, `.replace()` and `.replaceAll()`, the first argument must be a
+  string with a proof or a regular expression literal;
+- `a ?? b`, `a || b`, `a && b` and `c ? a : b`, when `a` and `b` have a proof;
+- a name that resolves to a binding with a proof.
+
+A binding has a proof when it is one of these:
+
+- a `const` whose value has a proof;
+- in a TypeScript file, a `let` or a `var` that has no type annotation and
+  gets its type from a value with a proof;
+- a variable or parameter with an array, tuple, `string`, string literal,
+  `Map`, `Set`, `ReadonlyMap` or `ReadonlySet` type, or with a union of such
+  types that have the same size property;
+- a rest parameter (`...items`) or the rest element of an array pattern
+  (`[first, ...items]`) with no assignment to it.
+
+A type can also include `null` or `undefined`. The read of `.length` then
+throws in the original and in the mutant.
+
+These values keep each mutant: an object with a `length` property, a value of
+an unknown type, a parameter that has only a default value, an optional chain
+(`items?.length`), a computed access (`items["length"]`), and a binding with a redeclaration. A `with` statement or
+a direct `eval` call stops each proof in the file. A local binding with the
+name of a global, such as `Map`, stops each proof through that global. In a
+script block of a Vue, Svelte or Astro component, no global gives a proof,
+because another block can declare its name. A long chain of constants
+(`const b = a; const c = b; ...`) also has no proof after the first steps.
+
+The rule accepts these risks:
+
+- A type is a type-level proof. A cast such as `as any` can pass another
+  value.
+- A program can replace a built-in method, or change the constructor that an
+  array method uses (`Symbol.species`).
+
+#### Ids of the skipped mutants
 
 The other mutants keep their ids: Fallow assigns the ids before it applies the
 rules. The rules do not apply to a mutant that a command names by its id. So
