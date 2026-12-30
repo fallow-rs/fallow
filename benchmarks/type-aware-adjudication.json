@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "reviewed_on": "2026-12-26",
+  "reviewed_on": "2026-12-30",
   "reviewer": "primary-source-adjudication",
   "method": "Confirmed uses require an exact checker-resolved declaration and concrete source use. Contract-preserved records require an exact inherited declaration and independently reviewed contract or override behavior. Retained candidates are indeterminate unless source review proves that only the declaration exists.",
   "default_confirmed_bucket": "exact-cross-file-symbol-use",
@@ -10,19 +10,89 @@
     "tac_32088e6c4f7a2034f692": "TypeScript Project.getPackageJsonCache occurs only at its internal declaration and has no source consumer in the pinned repository."
   },
   "feature_overrides": {
+    "tac_04ef7fe280650856d2cf": [
+      "framework-runtime"
+    ],
+    "tac_11c4b12dfaaa5ddf82a3": [
+      "framework-runtime"
+    ],
+    "tac_1928713288df165f48d7": [
+      "framework-runtime"
+    ],
+    "tac_1a12236302c2c8904871": [
+      "framework-runtime"
+    ],
+    "tac_29ab70bab39550cfb2da": [
+      "framework-runtime"
+    ],
+    "tac_4651b1722a4797ad6e16": [
+      "framework-runtime"
+    ],
+    "tac_494135ca79c02cfe9d9f": [
+      "framework-runtime"
+    ],
+    "tac_68655cdfbd1232f019f3": [
+      "framework-runtime"
+    ],
+    "tac_729c11804cd71d323eff": [
+      "framework-runtime"
+    ],
+    "tac_75cc9dac99b031ade44e": [
+      "framework-runtime"
+    ],
+    "tac_8e87454cd715cb5bf37c": [
+      "generics"
+    ],
+    "tac_9c09d95414a8908981df": [
+      "framework-runtime"
+    ],
+    "tac_a38df3b1db8b6f1d97cd": [
+      "framework-runtime"
+    ],
+    "tac_b8a4df8033956ab30209": [
+      "framework-runtime"
+    ],
+    "tac_b95cde9433a7421c9ad4": [
+      "framework-runtime"
+    ],
+    "tac_bf66f0e5a8e4bee6c82f": [
+      "framework-runtime"
+    ],
+    "tac_db0a3bf2d1aa4601fdcd": [
+      "framework-runtime"
+    ],
+    "tac_dcfef9d14c1f3c6238fd": [
+      "framework-runtime"
+    ],
+    "tac_dfcc0fe422eb1a1c3c49": [
+      "framework-runtime"
+    ],
+    "tac_e16d0ebc32709e861dba": [
+      "framework-runtime"
+    ],
+    "tac_e412c90f6a524fce6e7e": [
+      "generics"
+    ],
     "tac_160e41f6096e48ffe23e": [
+      "astro",
       "framework-runtime"
     ],
     "tac_3ef2b2da0bdf367d478b": [
+      "astro",
       "framework-runtime"
     ],
     "tac_85f23b82821c3c60a378": [
       "framework-runtime"
     ],
+    "tac_9bc83d5e63dc5e3f0a1f": [
+      "generics"
+    ],
     "tac_9d71cd8de8a8b2291f9f": [
+      "astro",
       "framework-runtime"
     ],
     "tac_a22d1b4537f317511aad": [
+      "astro",
       "framework-runtime"
     ],
     "tac_cc2f9611311ba2ae4148": [
@@ -32,12 +102,7 @@
       "framework-runtime"
     ],
     "tac_e747ecd127e9cb23ffbd": [
-      "framework-runtime"
-    ],
-    "tac_3fdf71b546318dce31a5": [
-      "generics"
-    ],
-    "tac_0ddcf52f16aec7dc6155": [
+      "astro",
       "framework-runtime"
     ],
     "tac_183164dfe6776f1108b8": [
@@ -46,16 +111,7 @@
     "tac_1e14dd6de378d2762631": [
       "framework-runtime"
     ],
-    "tac_6630c7957ed99738660d": [
-      "framework-runtime"
-    ],
     "tac_664a873a06ea6c377f74": [
-      "framework-runtime"
-    ],
-    "tac_6f66c791819ba29dacaa": [
-      "framework-runtime"
-    ],
-    "tac_8068f043d2061407fae3": [
       "framework-runtime"
     ],
     "tac_85ce40576e33bb0c5140": [
@@ -64,32 +120,16 @@
     "tac_85f4091233673a50e54b": [
       "framework-runtime"
     ],
-    "tac_9b024cd635310ec9c2ea": [
-      "framework-runtime"
-    ],
     "tac_bee37139de7f50472834": [
       "framework-runtime"
     ],
-    "tac_c334441bc5fc5fe0fb78": [
-      "framework-runtime"
-    ],
-    "tac_cf68b16fd788c7c1c2f7": [
-      "framework-runtime"
-    ],
-    "tac_e97d3e83c690604051a5": [
-      "framework-runtime"
-    ],
-    "tac_efdc3f0d4f4f4a850973": [
-      "framework-runtime"
-    ],
-    "tac_f59eeba39378ec667b77": [
-      "framework-runtime"
-    ],
     "tac_71d52168787dffda875a": [
-      "callback-inference"
+      "callback-inference",
+      "generics"
     ],
     "tac_a58570150901b3248410": [
-      "callback-inference"
+      "callback-inference",
+      "generics"
     ],
     "tac_c4399132fb54506ebf8d": [
       "callback-inference",
@@ -98,13 +138,7 @@
     "tac_18e2dacb242082000600": [
       "plugin-api"
     ],
-    "tac_322bc4e69dcc33869f36": [
-      "plugin-api"
-    ],
     "tac_54b62c1fb19f1c36621e": [
-      "plugin-api"
-    ],
-    "tac_5dd431d8b4ea3c3cee27": [
       "plugin-api"
     ],
     "tac_7a1f86ad7f82aa7bccdf": [
@@ -118,9 +152,6 @@
     ],
     "tac_cb573da83a058bd610e6": [
       "callback-inference"
-    ],
-    "tac_fd2527ae5fe0241e678e": [
-      "plugin-api"
     ],
     "tac_ff2014ee73489b71dae1": [
       "plugin-api"
@@ -147,9 +178,9 @@
     },
     {
       "project_id": "typescript",
-      "candidate_count": 72,
-      "candidate_set_sha256": "c7125f01dee6cb0bf40f7ac72c6ae4df6adcc8fc89d8310b11876335db712f55",
-      "evidence_sha256": "1015cf110e253d65377a44067cb89755b311f5e1ee6ad6d83219a3f8449aed2f",
+      "candidate_count": 45,
+      "candidate_set_sha256": "a111483ce484e81c4f665fbbb62d6c9596f26e9e5292a7dafbe0bdc4ad4745e6",
+      "evidence_sha256": "d6ec511145054fad269f6b5960bc90b3377f240c9bf7b57bf55e97d7783c7f90",
       "reviewer": "independent-source-review-typescript",
       "method": "Two or more reviewers checked each record against the pinned source. Confirmed uses were checked for a concrete source use of the exact member, with accessor reads and writes credited to the matching half. Contract-preserved records were checked for the declaration, the heritage edge, the signature, and a required interface member, an abstract member, or an override that changes the behavior of the class.",
       "verdict": "approved"
@@ -266,5 +297,13 @@
       "method": "Every removed declaration and at least one exact type-resolved use were checked against the pinned public Vitest source.",
       "verdict": "approved"
     }
-  ]
+  ],
+  "overruled_rejections": {
+    "tac_322bc4e69dcc33869f36": {
+      "reason": "UnknownEnvironment is exported as part of Vite's Environment discriminated union (packages/vite/src/node/environment.ts:11). Its literal mode property ('unknown' as const) is read at every environment.mode discriminant check in plugins (asset.ts:224, css.ts:397, oxc.ts:272, resolve.ts:245, worker.ts:543, pluginContainer.ts:216); removing it breaks union narrowing.",
+      "rejected_by": [
+        "astra"
+      ]
+    }
+  }
 }

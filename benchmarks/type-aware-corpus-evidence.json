@@ -2,14 +2,14 @@
   "schema_version": 1,
   "generated_from": {
     "discovery_provenance": {
-      "generated_at": "2026-12-26T17:59:02.256Z",
+      "generated_at": "2026-12-30T12:18:58.500Z",
       "manifest_sha256": "e9ed2fcfb3f872f258bff97ebfe888e61d35487b7aec88301cd26655581bafdc",
       "fallow": {
-        "version": "fallow 4.0.1",
-        "sha256": "d727192e9ce971ecc6cff4568884a49c9b2f2ed215345f2e1a58ad411445cd34"
+        "version": "fallow 4.1.0",
+        "sha256": "691a1f8137e8a12ea4ceee4d40a743faa1465eaef43b280ca02582973310df44"
       },
       "sidecar": {
-        "sha256": "6833e38bb9d6190cfdcfc81d5a2ebcdc978876bf31837a2e8fe035e32e605c9a"
+        "sha256": "3d8b117550904fb23c7087aa77cc448d14ccf8efe91c43347d6d9bafc1bf46b6"
       },
       "runtime": {
         "platform": "darwin",
@@ -163,13 +163,13 @@
     },
     "evidence_producer": {
       "protocol_version": 26,
-      "sidecar_sha256": "6833e38bb9d6190cfdcfc81d5a2ebcdc978876bf31837a2e8fe035e32e605c9a",
-      "request_set_sha256": "549d8e186f6d3ba35388cffea818af5127130ba8f050bb5807936ee346f98e92",
-      "response_set_sha256": "a149435988bcc995e31406b3a526aecc0e8615dec2c966448bbf32dd4e8e8437"
+      "sidecar_sha256": "3d8b117550904fb23c7087aa77cc448d14ccf8efe91c43347d6d9bafc1bf46b6",
+      "request_set_sha256": "0c084bb375caf1669a21c51d196ca02767748cc278519d009a4f283c0c485d3a",
+      "response_set_sha256": "a4d5315895880d95e88aa89fb59610a51dcf91e1d1bf0c3c7fab475aeeb4045d"
     },
     "adjudication": {
-      "decisions_sha256": "34b33c9e97de1dfe77a632c1c4397c3d35b23aa4a1701150dc5c93e3ccf68974",
-      "reviewed_on": "2026-12-26",
+      "decisions_sha256": "b93fa0cc36b2cbf19f00e657f8d0dec7d9558aaca6325ef8f9df1e4cdb7b49f1",
+      "reviewed_on": "2026-12-30",
       "reviewer": "primary-source-adjudication",
       "method": "Confirmed uses require an exact checker-resolved declaration and concrete source use. Contract-preserved records require an exact inherited declaration and independently reviewed contract or override behavior. Retained candidates are indeterminate unless source review proves that only the declaration exists.",
       "independent_signoff": {
@@ -195,9 +195,9 @@
           },
           {
             "project_id": "typescript",
-            "candidate_count": 72,
-            "candidate_set_sha256": "c7125f01dee6cb0bf40f7ac72c6ae4df6adcc8fc89d8310b11876335db712f55",
-            "evidence_sha256": "1015cf110e253d65377a44067cb89755b311f5e1ee6ad6d83219a3f8449aed2f",
+            "candidate_count": 45,
+            "candidate_set_sha256": "a111483ce484e81c4f665fbbb62d6c9596f26e9e5292a7dafbe0bdc4ad4745e6",
+            "evidence_sha256": "d6ec511145054fad269f6b5960bc90b3377f240c9bf7b57bf55e97d7783c7f90",
             "reviewer": "independent-source-review-typescript",
             "method": "Two or more reviewers checked each record against the pinned source. Confirmed uses were checked for a concrete source use of the exact member, with accessor reads and writes credited to the matching half. Contract-preserved records were checked for the declaration, the heritage edge, the signature, and a required interface member, an abstract member, or an override that changes the behavior of the class.",
             "verdict": "approved"
@@ -268,25 +268,25 @@
       "multiple_feature_buckets": true
     },
     "accuracy": {
-      "candidate_count": 369,
-      "confirmed_used_count": 164,
+      "candidate_count": 342,
+      "confirmed_used_count": 137,
       "contract_preserved_count": 25,
       "retained_count": 180,
       "truth_counts": {
-        "used": 164,
+        "used": 137,
         "preserved": 25,
         "unused": 2,
         "indeterminate": 178
       },
       "confirmation_precision": 1,
-      "correct_confirmed_count": 164,
-      "confirmation_yield": 0.444444,
-      "checked_candidate_count": 358,
-      "checked_confirmation_yield": 0.458101,
+      "correct_confirmed_count": 137,
+      "confirmation_yield": 0.400585,
+      "checked_candidate_count": 331,
+      "checked_confirmation_yield": 0.413897,
       "blocking_diagnostics_count": 11,
-      "blocking_diagnostics_share": 0.02981,
+      "blocking_diagnostics_share": 0.032164,
       "no_type_evidence_count": 180,
-      "no_type_evidence_share": 0.487805,
+      "no_type_evidence_share": 0.526316,
       "blocked_projects": [
         {
           "project_id": "astro",
@@ -549,15 +549,15 @@
           ]
         }
       ],
-      "safe_resolution_yield": 0.512195,
-      "adjudicated_truth_count": 191,
-      "adjudicated_truth_coverage": 0.517615,
+      "safe_resolution_yield": 0.473684,
+      "adjudicated_truth_count": 164,
+      "adjudicated_truth_coverage": 0.479532,
       "adjudication_scope": "Baseline class members only: confirmed uses, required contracts, and reviewed declaration-only negatives. Semantic-only promotions and indeterminate candidates are excluded; corpus-wide recall is not claimed.",
       "correct_unused_retention": 1,
       "abstained_count": 106,
-      "abstention": 0.287263,
+      "abstention": 0.309942,
       "unresolved_count": 74,
-      "unresolved": 0.200542
+      "unresolved": 0.216374
     },
     "ignored_paths": [
       {
@@ -593,6 +593,7 @@
         "vitest"
       ],
       "confirmed_feature_buckets": [
+        "astro",
         "callback-inference",
         "exact-cross-file-symbol-use",
         "framework-runtime",
@@ -602,25 +603,25 @@
     },
     "performance": {
       "baseline_wall_ms": {
-        "median": 270.964,
-        "p95": 2413.091
+        "median": 417.706,
+        "p95": 3736.376
       },
       "refined_wall_ms": {
-        "median": 1502.471,
-        "p95": 5784.31
+        "median": 2275.544,
+        "p95": 20121.516
       },
       "marginal_overhead_ms": {
         "clock": "process-tree-cpu",
-        "median": 2315,
-        "p95": 6795
+        "median": 3080,
+        "p95": 11177.5
       },
       "marginal_wall_overhead_ms": {
-        "median": 1255.206,
-        "p95": 4320.997
+        "median": 1881.11,
+        "p95": 14504.257
       },
       "process_tree_peak_rss_kb": {
-        "baseline_p95": 549486.4,
-        "refined_p95": 2558179.2
+        "baseline_p95": 529948,
+        "refined_p95": 2471720
       },
       "program_counts": [
         2,
@@ -1484,16 +1485,16 @@
       ],
       "phase_timings_ms": {
         "diagnostics": {
-          "median": 224.5,
-          "p95": 987.65
+          "median": 427.5,
+          "p95": 4324.75
         },
         "project_setup": {
-          "median": 192.5,
-          "p95": 1083.05
+          "median": 265,
+          "p95": 3768.8
         },
         "symbol_scan": {
-          "median": 691.5,
-          "p95": 3045.25
+          "median": 987,
+          "p95": 9579.5
         }
       },
       "reason_counts": {
@@ -1622,25 +1623,6 @@
       ]
     },
     {
-      "key": "tac_00530fea3fe4fb81fc5b",
-      "project_id": "typescript",
-      "declaration": {
-        "path": "src/server/editorServices.ts",
-        "line": 2444,
-        "col": 4
-      },
-      "uses": [
-        {
-          "path": "src/server/project.ts",
-          "line": 2973,
-          "col": 28
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
       "key": "tac_04ef7fe280650856d2cf",
       "project_id": "svelte",
       "declaration": {
@@ -1666,45 +1648,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
-      "key": "tac_06561417b6e4718c6097",
-      "project_id": "typescript",
-      "declaration": {
-        "path": "src/server/editorServices.ts",
-        "line": 1328,
-        "col": 4
-      },
-      "uses": [
-        {
-          "path": "src/server/project.ts",
-          "line": 2755,
-          "col": 39
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
-      "key": "tac_0935deb14d9fa757e01c",
-      "project_id": "typescript",
-      "declaration": {
-        "path": "src/server/editorServices.ts",
-        "line": 5585,
-        "col": 4
-      },
-      "uses": [
-        {
-          "path": "src/server/project.ts",
-          "line": 2195,
-          "col": 35
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -1742,25 +1686,6 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
-      ]
-    },
-    {
-      "key": "tac_0fc597b5939de9cd5312",
-      "project_id": "typescript",
-      "declaration": {
-        "path": "src/server/editorServices.ts",
-        "line": 1696,
-        "col": 4
-      },
-      "uses": [
-        {
-          "path": "src/server/project.ts",
-          "line": 3002,
-          "col": 28
-        }
-      ],
-      "feature_buckets": [
         "exact-cross-file-symbol-use"
       ]
     },
@@ -1785,7 +1710,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -1804,26 +1729,8 @@
         }
       ],
       "feature_buckets": [
+        "astro",
         "framework-runtime"
-      ]
-    },
-    {
-      "key": "tac_178d329df6f526dd2161",
-      "project_id": "typescript",
-      "declaration": {
-        "path": "src/server/editorServices.ts",
-        "line": 2807,
-        "col": 4
-      },
-      "uses": [
-        {
-          "path": "src/server/project.ts",
-          "line": 3003,
-          "col": 28
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -1944,7 +1851,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -1982,7 +1889,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -2053,44 +1960,6 @@
       ]
     },
     {
-      "key": "tac_26f7418f1db2d28b474a",
-      "project_id": "typescript",
-      "declaration": {
-        "path": "src/server/scriptVersionCache.ts",
-        "line": 348,
-        "col": 4
-      },
-      "uses": [
-        {
-          "path": "src/server/scriptVersionCache.ts",
-          "line": 401,
-          "col": 34
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
-      "key": "tac_2995385373bebb7df1f2",
-      "project_id": "typescript",
-      "declaration": {
-        "path": "src/server/editorServices.ts",
-        "line": 5414,
-        "col": 4
-      },
-      "uses": [
-        {
-          "path": "src/server/project.ts",
-          "line": 595,
-          "col": 113
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
       "key": "tac_29ab70bab39550cfb2da",
       "project_id": "svelte",
       "declaration": {
@@ -2116,7 +1985,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -2184,7 +2053,7 @@
         }
       ],
       "feature_buckets": [
-        "plugin-api"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -2265,25 +2134,6 @@
       ]
     },
     {
-      "key": "tac_3da88eb5ab1320baa323",
-      "project_id": "typescript",
-      "declaration": {
-        "path": "src/server/editorServices.ts",
-        "line": 1426,
-        "col": 21
-      },
-      "uses": [
-        {
-          "path": "src/server/project.ts",
-          "line": 1728,
-          "col": 28
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
       "key": "tac_3e0952b005c7113b678e",
       "project_id": "typescript",
       "declaration": {
@@ -2318,6 +2168,7 @@
         }
       ],
       "feature_buckets": [
+        "astro",
         "framework-runtime"
       ]
     },
@@ -2361,7 +2212,7 @@
         }
       ],
       "feature_buckets": [
-        "generics"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -2385,7 +2236,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -2452,25 +2303,6 @@
       ]
     },
     {
-      "key": "tac_484d0c754beab3131a44",
-      "project_id": "typescript",
-      "declaration": {
-        "path": "src/server/editorServices.ts",
-        "line": 5693,
-        "col": 4
-      },
-      "uses": [
-        {
-          "path": "src/server/project.ts",
-          "line": 2311,
-          "col": 35
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
       "key": "tac_494135ca79c02cfe9d9f",
       "project_id": "svelte",
       "declaration": {
@@ -2496,7 +2328,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -2531,25 +2363,6 @@
           "path": "src/server/project.ts",
           "line": 746,
           "col": 29
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
-      "key": "tac_515c90b6e299989701bb",
-      "project_id": "typescript",
-      "declaration": {
-        "path": "src/server/editorServices.ts",
-        "line": 1330,
-        "col": 4
-      },
-      "uses": [
-        {
-          "path": "src/server/project.ts",
-          "line": 2521,
-          "col": 39
         }
       ],
       "feature_buckets": [
@@ -2634,44 +2447,6 @@
       ]
     },
     {
-      "key": "tac_57850407e5f32726a85b",
-      "project_id": "typescript",
-      "declaration": {
-        "path": "src/server/editorServices.ts",
-        "line": 5616,
-        "col": 4
-      },
-      "uses": [
-        {
-          "path": "src/server/project.ts",
-          "line": 2200,
-          "col": 35
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
-      "key": "tac_57faa59112016dc3dff8",
-      "project_id": "typescript",
-      "declaration": {
-        "path": "src/server/editorServices.ts",
-        "line": 3216,
-        "col": 4
-      },
-      "uses": [
-        {
-          "path": "src/server/project.ts",
-          "line": 2319,
-          "col": 32
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
       "key": "tac_5c27d1a2170a893e1ed5",
       "project_id": "typescript",
       "declaration": {
@@ -2696,25 +2471,6 @@
       ]
     },
     {
-      "key": "tac_5caaafb59cab8f75396a",
-      "project_id": "typescript",
-      "declaration": {
-        "path": "src/server/editorServices.ts",
-        "line": 5428,
-        "col": 4
-      },
-      "uses": [
-        {
-          "path": "src/server/project.ts",
-          "line": 2140,
-          "col": 28
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
       "key": "tac_5dd431d8b4ea3c3cee27",
       "project_id": "vite",
       "declaration": {
@@ -2730,7 +2486,7 @@
         }
       ],
       "feature_buckets": [
-        "plugin-api"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -2768,7 +2524,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -2850,7 +2606,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -2873,25 +2629,6 @@
       ]
     },
     {
-      "key": "tac_69a9a29e96fecfcf0acf",
-      "project_id": "typescript",
-      "declaration": {
-        "path": "src/server/editorServices.ts",
-        "line": 3771,
-        "col": 4
-      },
-      "uses": [
-        {
-          "path": "src/server/project.ts",
-          "line": 978,
-          "col": 35
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
       "key": "tac_6f66c791819ba29dacaa",
       "project_id": "next.js",
       "declaration": {
@@ -2907,7 +2644,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -2926,7 +2663,8 @@
         }
       ],
       "feature_buckets": [
-        "callback-inference"
+        "callback-inference",
+        "generics"
       ]
     },
     {
@@ -2945,7 +2683,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -3008,7 +2746,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -3024,25 +2762,6 @@
           "path": "src/server/scriptVersionCache.ts",
           "line": 310,
           "col": 38
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
-      "key": "tac_796b79e543194e1dfca1",
-      "project_id": "typescript",
-      "declaration": {
-        "path": "src/server/editorServices.ts",
-        "line": 1427,
-        "col": 21
-      },
-      "uses": [
-        {
-          "path": "src/server/project.ts",
-          "line": 646,
-          "col": 28
         }
       ],
       "feature_buckets": [
@@ -3133,25 +2852,6 @@
       ]
     },
     {
-      "key": "tac_7e380c598bc4f7426001",
-      "project_id": "typescript",
-      "declaration": {
-        "path": "src/server/editorServices.ts",
-        "line": 4010,
-        "col": 4
-      },
-      "uses": [
-        {
-          "path": "src/server/project.ts",
-          "line": 844,
-          "col": 32
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
       "key": "tac_8068f043d2061407fae3",
       "project_id": "next.js",
       "declaration": {
@@ -3167,7 +2867,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -3364,7 +3064,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "generics"
       ]
     },
     {
@@ -3380,25 +3080,6 @@
           "path": "src/server/scriptInfo.ts",
           "line": 605,
           "col": 82
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
-      "key": "tac_8ed491ed1da3685bed6f",
-      "project_id": "typescript",
-      "declaration": {
-        "path": "src/server/editorServices.ts",
-        "line": 1548,
-        "col": 4
-      },
-      "uses": [
-        {
-          "path": "src/server/project.ts",
-          "line": 1047,
-          "col": 28
         }
       ],
       "feature_buckets": [
@@ -3440,7 +3121,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -3459,7 +3140,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "generics"
       ]
     },
     {
@@ -3488,7 +3169,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -3507,6 +3188,7 @@
         }
       ],
       "feature_buckets": [
+        "astro",
         "framework-runtime"
       ]
     },
@@ -3545,6 +3227,7 @@
         }
       ],
       "feature_buckets": [
+        "astro",
         "framework-runtime"
       ]
     },
@@ -3583,7 +3266,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -3669,26 +3352,8 @@
         }
       ],
       "feature_buckets": [
-        "callback-inference"
-      ]
-    },
-    {
-      "key": "tac_a7fadbd91b68fc65a02c",
-      "project_id": "typescript",
-      "declaration": {
-        "path": "src/server/editorServices.ts",
-        "line": 1425,
-        "col": 21
-      },
-      "uses": [
-        {
-          "path": "src/server/project.ts",
-          "line": 1078,
-          "col": 28
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "callback-inference",
+        "generics"
       ]
     },
     {
@@ -3958,25 +3623,6 @@
       ]
     },
     {
-      "key": "tac_b0d9163e0bf154040137",
-      "project_id": "typescript",
-      "declaration": {
-        "path": "src/server/scriptVersionCache.ts",
-        "line": 417,
-        "col": 4
-      },
-      "uses": [
-        {
-          "path": "src/server/scriptVersionCache.ts",
-          "line": 338,
-          "col": 41
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
       "key": "tac_b316254a46a867fec29e",
       "project_id": "typescript",
       "declaration": {
@@ -4030,7 +3676,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -4049,7 +3695,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -4074,25 +3720,6 @@
       ],
       "feature_buckets": [
         "callback-inference"
-      ]
-    },
-    {
-      "key": "tac_bcf1b253bd9149f5cde1",
-      "project_id": "typescript",
-      "declaration": {
-        "path": "src/server/editorServices.ts",
-        "line": 1710,
-        "col": 4
-      },
-      "uses": [
-        {
-          "path": "src/server/project.ts",
-          "line": 1799,
-          "col": 28
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -4150,7 +3777,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -4185,25 +3812,6 @@
           "path": "src/services/codefixes/generateAccessors.ts",
           "line": 282,
           "col": 58
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
-      "key": "tac_c13c522275ed919110e4",
-      "project_id": "typescript",
-      "declaration": {
-        "path": "src/server/editorServices.ts",
-        "line": 4290,
-        "col": 4
-      },
-      "uses": [
-        {
-          "path": "src/server/session.ts",
-          "line": 897,
-          "col": 94
         }
       ],
       "feature_buckets": [
@@ -4264,7 +3872,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -4288,44 +3896,6 @@
       ]
     },
     {
-      "key": "tac_c5eaf1fb50f492a89b69",
-      "project_id": "typescript",
-      "declaration": {
-        "path": "src/server/editorServices.ts",
-        "line": 5681,
-        "col": 4
-      },
-      "uses": [
-        {
-          "path": "src/server/project.ts",
-          "line": 2231,
-          "col": 32
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
-      "key": "tac_c6b03fcb3d5195ed2764",
-      "project_id": "typescript",
-      "declaration": {
-        "path": "src/server/editorServices.ts",
-        "line": 3594,
-        "col": 4
-      },
-      "uses": [
-        {
-          "path": "src/server/project.ts",
-          "line": 2306,
-          "col": 35
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
       "key": "tac_c70ff4f5aac8c0455ee7",
       "project_id": "typescript",
       "declaration": {
@@ -4343,25 +3913,6 @@
           "path": "src/services/codefixes/fixUnmatchedParameter.ts",
           "line": 67,
           "col": 28
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
-      "key": "tac_c80a27028d7c13ba2423",
-      "project_id": "typescript",
-      "declaration": {
-        "path": "src/server/editorServices.ts",
-        "line": 3187,
-        "col": 4
-      },
-      "uses": [
-        {
-          "path": "src/server/project.ts",
-          "line": 2990,
-          "col": 45
         }
       ],
       "feature_buckets": [
@@ -4552,7 +4103,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -4697,25 +4248,6 @@
       ]
     },
     {
-      "key": "tac_d24cbf9ae7795e5c78d6",
-      "project_id": "typescript",
-      "declaration": {
-        "path": "src/server/editorServices.ts",
-        "line": 1670,
-        "col": 4
-      },
-      "uses": [
-        {
-          "path": "src/server/scriptInfo.ts",
-          "line": 286,
-          "col": 63
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
       "key": "tac_d434dc19107ee0e3a483",
       "project_id": "typescript",
       "declaration": {
@@ -4836,7 +4368,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -4855,7 +4387,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -4913,7 +4445,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -4951,7 +4483,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -5010,7 +4542,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "generics"
       ]
     },
     {
@@ -5067,6 +4599,7 @@
         }
       ],
       "feature_buckets": [
+        "astro",
         "framework-runtime"
       ]
     },
@@ -5130,7 +4663,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -5246,7 +4779,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -5303,7 +4836,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -5324,44 +4857,6 @@
           "path": "packages/svelte/src/compiler/phases/1-parse/state/element.js",
           "line": 71,
           "col": 22
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
-      "key": "tac_f6deeb9f6dbd5e554c47",
-      "project_id": "typescript",
-      "declaration": {
-        "path": "src/server/editorServices.ts",
-        "line": 2538,
-        "col": 4
-      },
-      "uses": [
-        {
-          "path": "src/server/project.ts",
-          "line": 2468,
-          "col": 28
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
-      "key": "tac_f85fe65206f7a71882cc",
-      "project_id": "typescript",
-      "declaration": {
-        "path": "src/server/scriptVersionCache.ts",
-        "line": 413,
-        "col": 4
-      },
-      "uses": [
-        {
-          "path": "src/server/scriptVersionCache.ts",
-          "line": 334,
-          "col": 41
         }
       ],
       "feature_buckets": [
@@ -5403,7 +4898,7 @@
         }
       ],
       "feature_buckets": [
-        "plugin-api"
+        "exact-cross-file-symbol-use"
       ]
     },
     {

@@ -6,8 +6,8 @@
     "syntax-and-style-lint-rules"
   ],
   "artifacts": {
-    "fallow_sha256": "d727192e9ce971ecc6cff4568884a49c9b2f2ed215345f2e1a58ad411445cd34",
-    "sidecar_sha256": "6833e38bb9d6190cfdcfc81d5a2ebcdc978876bf31837a2e8fe035e32e605c9a"
+    "fallow_sha256": "691a1f8137e8a12ea4ceee4d40a743faa1465eaef43b280ca02582973310df44",
+    "sidecar_sha256": "3d8b117550904fb23c7087aa77cc448d14ccf8efe91c43347d6d9bafc1bf46b6"
   },
   "coverage": {
     "capability_ids": [
