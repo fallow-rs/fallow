@@ -15,6 +15,9 @@ use super::webpack_config_imports::{Link, config_imports};
 use super::{Plugin, PluginResult};
 use crate::discover::project_read::read_project_file;
 
+#[path = "webpack_provide_plugin.rs"]
+pub(super) mod provide_plugin;
+
 /// Webpack config files. A project that keeps one config per target commonly
 /// puts them in a config directory with the target in the name, such as
 /// `config/webpack.client.js`. The same directory often holds helper modules,
@@ -373,6 +376,7 @@ impl ConfigTree<'_> {
         }
 
         add_webpack_loaders(ast, result);
+        provide_plugin::add_provided_modules(result, ast, root);
     }
 }
 

@@ -1160,7 +1160,7 @@ const ALIAS_SIBLING_EXTS: [&str; 6] = ["js", "mjs", "cjs", "ts", "mts", "cts"];
 /// (array, object, or another identifier). Covers bare `const NAME = ...` and
 /// `export const NAME = ...`. Generalizes [`find_variable_init_object`] to any
 /// init shape so the alias resolver can recurse on array/identifier inits.
-fn find_variable_init_expression<'a>(
+pub(super) fn find_variable_init_expression<'a>(
     program: &'a Program<'a>,
     name: &str,
 ) -> Option<&'a Expression<'a>> {

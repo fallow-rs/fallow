@@ -142,8 +142,8 @@ fn adapter_module(ast: &ParsedConfigAst<'_, '_>) -> Option<String> {
 }
 
 /// Credit a module of the config: the package, or else the local file and the
-/// `exports` that Next.js reads from it.
-fn credit_module(
+/// `exports` that the tool reads from it.
+pub(super) fn credit_module(
     result: &mut PluginResult,
     project_dir: &Path,
     root: &Path,
