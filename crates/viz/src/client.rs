@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use fallow_process::extension::wire::{ControlFrame, Frame};
 use fallow_process::extension::{
-    ClientOptions, ExtensionClient, PROTOCOL_VERSION, VerifiedExtension,
+    ClientOptions, ExtensionClient, PROTOCOL_VERSION, VerifiedExtension, finish_exchange,
 };
 
 use crate::{Format, stream};
@@ -24,12 +24,7 @@ impl Renderer {
         let mut client = ExtensionClient::spawn(&self.0, &[], ClientOptions::default())
             .map_err(io::Error::other)?;
         let result = exchange(&mut client, format, &bytes);
-        let exit = client.cancel()?;
-        let document = result?;
-        if exit.forced || !exit.status.success() {
-            return Err(io::Error::other("fallow-viz did not shut down cleanly"));
-        }
-        Ok(document)
+        finish_exchange("fallow-viz", result, client.cancel())
     }
 }
 

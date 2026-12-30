@@ -66,12 +66,54 @@ impl From<io::Error> for ClientError {
     }
 }
 
-/// Status and the last bytes of stderr after cancellation.
+/// Status and the last bytes of stderr after cancellation. The tail is empty
+/// when a descendant outside the process tree keeps stderr open.
 #[derive(Debug)]
 pub struct ExtensionExit {
     pub status: ExitStatus,
     pub forced: bool,
     pub stderr_tail: Vec<u8>,
+}
+
+impl fmt::Display for ExtensionExit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.forced {
+            f.write_str("forced stop")
+        } else {
+            self.status.fmt(f)
+        }
+    }
+}
+
+/// Combine the result of a request with the result of [`ExtensionClient::cancel`].
+///
+/// A complete response passed every wire check, so a slow or forced stop does
+/// not discard it. A failure status that the extension returns by itself does,
+/// because a provider also reports a protocol error in this way.
+pub fn finish_exchange<T>(
+    name: &str,
+    response: io::Result<T>,
+    exit: io::Result<ExtensionExit>,
+) -> io::Result<T> {
+    match (response, exit) {
+        (Ok(_), Ok(exit)) if !exit.forced && !exit.status.success() => Err(io::Error::other(
+            format!("{name} failed after a complete response ({exit})"),
+        )),
+        // `cancel` times out only when the system is slow to reap a killed child.
+        (Ok(_), Err(error)) if error.kind() != io::ErrorKind::TimedOut => Err(error),
+        (Err(error), Ok(exit))
+            if matches!(
+                error.kind(),
+                io::ErrorKind::UnexpectedEof | io::ErrorKind::BrokenPipe
+            ) =>
+        {
+            Err(io::Error::new(
+                error.kind(),
+                format!("{name} stopped before its response was complete ({exit})"),
+            ))
+        }
+        (response, _) => response,
+    }
 }
 
 /// The client owns the process and the three private pipes.
@@ -219,7 +261,10 @@ impl ExtensionClient {
         }));
         // Release the Windows Job Object before the last stderr read.
         let (status, forced) = self.process.stop()?;
-        let stderr_tail = receive(&self.stderr, CLEANUP_TIMEOUT)?;
+        let stderr_tail = match receive(&self.stderr, CLEANUP_TIMEOUT) {
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => Vec::new(),
+            tail => tail?,
+        };
         Ok(ExtensionExit {
             status,
             forced,

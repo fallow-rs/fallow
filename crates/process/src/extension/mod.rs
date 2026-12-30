@@ -12,7 +12,7 @@ pub mod wire;
 
 pub use client::{
     CANCEL_GRACE, ClientError, ClientOptions, DEFAULT_HANDSHAKE_TIMEOUT, ExtensionClient,
-    ExtensionExit, STDERR_TAIL_CAP,
+    ExtensionExit, STDERR_TAIL_CAP, finish_exchange,
 };
 pub use discovery::{ExtensionEnv, VerifiedExtension, discover};
 pub use manifest::{
