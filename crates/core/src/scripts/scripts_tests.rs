@@ -2486,6 +2486,12 @@ fn node_modules_package_path_avoids_pollution_and_false_positives() {
         ),
         ("rm -rf node_modules/@scope/pkg", "@scope/pkg"),
         ("rm -rf node_modules/@scope/pkg/", "@scope/pkg"),
+        ("rm -rf node_modules/.bin/esbuild", "esbuild"),
+        ("rm node_modules/esbuild/bin/esbuild", "esbuild"),
+        ("/bin/rm -f ./node_modules/.bin/esbuild", "esbuild"),
+        ("rm -rf $(pwd)/node_modules/.bin/esbuild", "esbuild"),
+        ("npx rimraf node_modules/.bin/esbuild", "esbuild"),
+        ("sh -c 'rm -rf node_modules/.bin/esbuild'", "esbuild"),
         (
             "node other_node_modules/typescript-native/bin/tsc",
             "typescript-native",

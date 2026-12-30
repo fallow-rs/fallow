@@ -14,6 +14,10 @@ const BIN_DIR_SEGMENT: &str = "node_modules/.bin/";
 /// Shells whose `-c` option runs an inline shell command string.
 const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash"];
 
+/// Commands that delete their path arguments. Such an argument does not use the
+/// package that the path names.
+const DELETE_COMMANDS: &[&str] = &["rm", "rmdir", "unlink", "rimraf"];
+
 /// Maximum nesting depth for `sh -c "sh -c '...'"` scans.
 const MAX_SHELL_C_DEPTH: usize = 4;
 
@@ -543,6 +547,9 @@ pub(super) fn segment_bin_path_args(
     tokens: &[&str],
     command_idx: Option<usize>,
 ) -> Vec<String> {
+    if command_idx.is_some_and(|idx| deletes_arguments(tokens[idx])) {
+        return Vec::new();
+    }
     let mut collector = BinPathCollector::default();
     let comment_idx = words.iter().position(|word| is_comment_word(segment, word));
     let limit = comment_idx.unwrap_or(words.len());
@@ -572,6 +579,10 @@ pub(super) fn segment_bin_path_args(
     }
 
     collector.finish()
+}
+
+fn deletes_arguments(command: &str) -> bool {
+    DELETE_COMMANDS.contains(&tool_name(command))
 }
 
 /// Scan the portion of `segment` that `shell::split_words` stopped before (at
@@ -795,6 +806,16 @@ fn collect_shell_c_bin_paths(script: &str, depth: usize, out: &mut BinPathCollec
         let tokens: Vec<&str> = words.iter().map(|word| word.value.as_ref()).collect();
         let comment_idx = words.iter().position(|word| is_comment_word(segment, word));
         let limit = comment_idx.unwrap_or(words.len());
+        let command_idx = shell::skip_initial_wrappers(&tokens[..limit], 0);
+        if let Some(idx) = command_idx
+            && deletes_arguments(tokens[idx])
+        {
+            // The command itself can be a `.bin` path, such as rimraf.
+            if let Some(path) = bin_path_from_token(tokens[idx]) {
+                out.push(path);
+            }
+            continue;
+        }
         for &token in &tokens[..limit] {
             if let Some(path) = bin_path_from_token(token) {
                 out.push(path);
@@ -803,7 +824,7 @@ fn collect_shell_c_bin_paths(script: &str, depth: usize, out: &mut BinPathCollec
         if comment_idx.is_none() {
             collect_tail_bin_paths(segment, &words, out);
         }
-        if let Some(inner_idx) = shell::skip_initial_wrappers(&tokens[..limit], 0)
+        if let Some(inner_idx) = command_idx
             && let Some(nested) = shell_c_command_or_tail(
                 segment,
                 &words[..limit],
