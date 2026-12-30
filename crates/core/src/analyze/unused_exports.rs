@@ -28,7 +28,7 @@ use super::{LineOffsetsMap, byte_offset_to_line_col, read_source};
 
 #[path = "unused_exports_adapter.rs"]
 mod adapter;
-use adapter::star_re_export_overlays;
+use adapter::{AliasedStarImports, star_re_export_overlays};
 #[path = "unused_exports_cjs.rs"]
 mod cjs;
 #[path = "unused_exports_condition_targets.rs"]
@@ -1439,6 +1439,7 @@ pub(super) fn find_duplicate_exports_with_plugins(
         graph,
         line_offsets_by_file,
         suppressions,
+        aliased_star_imports: AliasedStarImports::collect(graph),
     };
 
     let mut sorted_locations: Vec<_> = export_locations.into_iter().collect();
@@ -1654,7 +1655,7 @@ fn evaluate_duplicate_export_group(
     // that re-exports the export of another group member, or star re-exports
     // that member and replaces one binding, is not an independent origin.
     let module_indices: FxHashSet<usize> = locations.iter().map(|e| e.module_idx).collect();
-    let overlays = star_re_export_overlays(&locations, &name, graph);
+    let overlays = star_re_export_overlays(&locations, &name, graph, &report.aliased_star_imports);
     let independent_entries: Vec<ExportEntry> = locations
         .into_iter()
         .filter(|entry| {

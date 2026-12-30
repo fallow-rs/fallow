@@ -2,17 +2,19 @@
 
 use rustc_hash::FxHashSet;
 
-use super::{ExportEntry, partition_by_common_importer};
+use super::{AliasedStarImports, ExportEntry, partition_by_common_importer};
 use crate::analyze::{LineOffsetsMap, byte_offset_to_line_col};
 use crate::graph::ModuleGraph;
 use crate::results::DuplicateLocation;
 use crate::suppress::{Rule, SuppressionContext};
 
-/// What it takes to turn the origins of one export name into its locations.
+/// What each export name of one run shares to find its origins and turn them
+/// into its locations.
 pub(super) struct DuplicateReport<'a> {
     pub(super) graph: &'a ModuleGraph,
     pub(super) line_offsets_by_file: &'a LineOffsetsMap<'a>,
     pub(super) suppressions: &'a SuppressionContext<'a>,
+    pub(super) aliased_star_imports: AliasedStarImports<'a>,
 }
 
 /// The locations that the independent origins of one export name report. A
