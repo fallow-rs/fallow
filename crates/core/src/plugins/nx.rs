@@ -202,7 +202,7 @@ pub(super) fn resolve_collection(
 
 /// Credit each executor reference: a package for `<package>:<name>`, and the
 /// collections of the local plugin for `./<path>:<name>`.
-fn credit_executors<'a>(
+pub(super) fn credit_executors<'a>(
     executors: impl IntoIterator<Item = &'a String>,
     collections: &mut LocalCollections<'_, '_>,
     result: &mut PluginResult,
@@ -283,14 +283,14 @@ fn resolve_local_manifest(
 
 /// Several targets can name the same collection. Repeat its entries in
 /// reference order without a second parse.
-struct LocalCollections<'p, 'a> {
+pub(super) struct LocalCollections<'p, 'a> {
     config: &'p config_parser::ParsedConfigAst<'p, 'a>,
     root: &'p Path,
     ranges: FxHashMap<PathBuf, (Range<usize>, Range<usize>)>,
 }
 
 impl<'p, 'a> LocalCollections<'p, 'a> {
-    fn new(config: &'p config_parser::ParsedConfigAst<'p, 'a>, root: &'p Path) -> Self {
+    pub(super) fn new(config: &'p config_parser::ParsedConfigAst<'p, 'a>, root: &'p Path) -> Self {
         Self {
             config,
             root,
