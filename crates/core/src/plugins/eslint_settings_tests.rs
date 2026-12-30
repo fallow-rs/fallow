@@ -391,7 +391,7 @@ fn import_typescript_presets_credit_typescript_resolver() {
         (
             "eslint.config.mjs",
             r"
-                import importPlugin from 'eslint-plugin-import';
+                import importPlugin from 'eslint-plugin-import-x';
                 export default [importPlugin.flatConfigs.typescript];
             ",
         ),
@@ -413,10 +413,6 @@ fn import_typescript_presets_credit_typescript_resolver() {
             ".eslintrc.json",
             r#"{"extends": ["plugin:import-x/typescript"]}"#,
         ),
-        (
-            ".eslintrc.json",
-            r#"{"extends": ["plugin:import/typescript"]}"#,
-        ),
     ] {
         let deps = deps_for(file, source);
         assert!(
@@ -425,8 +421,20 @@ fn import_typescript_presets_credit_typescript_resolver() {
         );
     }
 
-    // Positive control: other presets of the same plugin do not load the TypeScript resolver.
+    // Other presets of the plugin do not load the TypeScript resolver, and the
+    // `typescript` preset of `eslint-plugin-import` sets the Node resolver.
     for (file, source) in [
+        (
+            "eslint.config.mjs",
+            r"
+                import importPlugin from 'eslint-plugin-import';
+                export default [importPlugin.flatConfigs.typescript];
+            ",
+        ),
+        (
+            ".eslintrc.json",
+            r#"{"extends": ["plugin:import/typescript"]}"#,
+        ),
         (
             "eslint.config.mjs",
             r"
@@ -442,7 +450,7 @@ fn import_typescript_presets_credit_typescript_resolver() {
         let deps = deps_for(file, source);
         assert!(
             !deps.contains(&"eslint-import-resolver-typescript".to_string()),
-            "{file}: recommended preset must not credit typescript resolver, got {deps:?}"
+            "{file}: this preset must not credit the TypeScript resolver, got {deps:?}"
         );
     }
 }

@@ -59,9 +59,9 @@ pub(super) fn extract_settings_dependencies(
 
 const IMPORT_TYPESCRIPT_RESOLVER: &str = "eslint-import-resolver-typescript";
 
-fn is_import_plugin_package(source: &str) -> bool {
-    matches!(source, "eslint-plugin-import" | "eslint-plugin-import-x")
-}
+/// The plugin whose `typescript` preset sets the TypeScript resolver. The preset
+/// of the same name in `eslint-plugin-import` sets the Node resolver.
+const IMPORT_X_PLUGIN: &str = "eslint-plugin-import-x";
 
 /// Resolve an ESLint import resolver name to a package dependency.
 ///
@@ -870,9 +870,8 @@ fn insert_function_callee<'a>(
     }
 }
 
-/// Collect local bindings imported from `eslint-plugin-import` or
-/// `eslint-plugin-import-x`, split into plugin bindings and direct
-/// `flatConfigs`/`configs` bindings.
+/// Collect local bindings imported from `eslint-plugin-import-x`, split into
+/// plugin bindings and direct `flatConfigs`/`configs` bindings.
 fn collect_import_plugin_bindings<'a>(
     program: &'a Program<'a>,
 ) -> (FxHashSet<&'a str>, FxHashSet<&'a str>) {
@@ -882,11 +881,7 @@ fn collect_import_plugin_bindings<'a>(
         match stmt {
             Statement::ImportDeclaration(decl)
                 if !decl.import_kind.is_type()
-                    && decl
-                        .source
-                        .value
-                        .as_str()
-                        .is_some_and(is_import_plugin_package) =>
+                    && decl.source.value.as_str() == Some(IMPORT_X_PLUGIN) =>
             {
                 let Some(specifiers) = &decl.specifiers else {
                     continue;
@@ -972,7 +967,7 @@ fn is_import_plugin_require(expr: &Expression<'_>) -> bool {
         .first()
         .and_then(Argument::as_expression)
         .and_then(config_parser::expression_to_string)
-        .is_some_and(|specifier| is_import_plugin_package(&specifier))
+        .is_some_and(|specifier| specifier == IMPORT_X_PLUGIN)
 }
 
 /// Extract `(root_identifier, [prop1, prop2, ...])` from a shallow member chain.

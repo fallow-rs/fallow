@@ -637,17 +637,6 @@ fn trace_outside_project_target(project_root: &Path, path: &Path) {
     }
 }
 
-/// The canonical form of `path` when it resolves inside the canonical
-/// `project_root`.
-///
-/// The step-by-step check applies to a path with a `..` step: each step
-/// must stay inside the root, so a path that leaves the root and comes back
-/// through `..` is refused, and the answer does not depend on entries
-/// outside the root. A path without a `..` step gets only the check of where
-/// it ends, which keeps the common case at one resolve. A link target that
-/// leaves the root and comes back, with no `..` in the path text, is thus
-/// checked only where it ends. No file outside the root is read in that
-/// case.
 /// Replace any shell variable (`$VAR` or `${VAR}`) that prefixes a path whose
 /// suffix exists under `project_root` with the relative path to `project_root`
 /// from `depth` directories below it.
@@ -767,6 +756,17 @@ fn is_safe_root_relative_suffix(rel_path: &str) -> bool {
             .any(|c| matches!(c, std::path::Component::ParentDir))
 }
 
+/// The canonical form of `path` when it resolves inside the canonical
+/// `project_root`.
+///
+/// The step-by-step check applies to a path with a `..` step: each step
+/// must stay inside the root, so a path that leaves the root and comes back
+/// through `..` is refused, and the answer does not depend on entries
+/// outside the root. A path without a `..` step gets only the check of where
+/// it ends, which keeps the common case at one resolve. A link target that
+/// leaves the root and comes back, with no `..` in the path text, is thus
+/// checked only where it ends. No file outside the root is read in that
+/// case.
 fn canonical_inside(project_root: &Path, path: &Path) -> Option<PathBuf> {
     // Most candidates of a command do not exist. One `lstat` call rules them
     // out, where a resolve walks each component.

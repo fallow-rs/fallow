@@ -1,9 +1,8 @@
 ### Fixed
 
-- **ESLint `import-x` and `import` TypeScript presets now credit
-  `eslint-import-resolver-typescript`.** Using `importX.flatConfigs.typescript`,
-  `importPlugin.flatConfigs.typescript`, or `extends: ["plugin:import-x/typescript"]`
-  configures the TypeScript import resolver implicitly. Fallow previously
-  credited that resolver only when listed in `settings`, so it was reported as
-  an unused dev dependency.
+- **The TypeScript preset of `eslint-plugin-import-x` now credits
+  `eslint-import-resolver-typescript`.** The preset loads that resolver by
+  name, in a flat config (`importX.flatConfigs.typescript`) and in
+  `extends: ["plugin:import-x/typescript"]`. Fallow read only the resolvers in
+  `settings`, so it reported the resolver as an unused dev dependency.
   (Closes [#8041](https://github.com/fallow-rs/fallow/issues/8041))

@@ -431,8 +431,8 @@ fn workspace_shared_config_file(
 }
 
 /// True when an `extends` entry names the `typescript` preset of
-/// `eslint-plugin-import` or `eslint-plugin-import-x`, which configures
-/// `eslint-import-resolver-typescript`.
+/// `eslint-plugin-import-x`, which loads `eslint-import-resolver-typescript`.
+/// The same preset of `eslint-plugin-import` sets the Node resolver.
 fn is_import_typescript_extends(name: &str) -> bool {
     let Some(rest) = name.strip_prefix("plugin:") else {
         return false;
@@ -441,10 +441,7 @@ fn is_import_typescript_extends(name: &str) -> bool {
         return false;
     };
     config_name == "typescript"
-        && matches!(
-            resolve_eslint_plugin_name(plugin_name).as_str(),
-            "eslint-plugin-import" | "eslint-plugin-import-x"
-        )
+        && resolve_eslint_plugin_name(plugin_name) == "eslint-plugin-import-x"
 }
 
 /// True when an `extends` entry references a sibling file rather than a package.
