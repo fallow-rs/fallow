@@ -1305,6 +1305,69 @@ fn the_equal_finding_on_the_added_line_is_the_introduced_one() {
     assert_eq!(origins(&["--dead-code-baseline", "base.diff"]), [(1, true)]);
 }
 
+/// Issue #7979: in an untouched file with two equal suppressions where only
+/// the later one was stale at the base, the earlier one is introduced when it
+/// becomes stale on both cold and cached base snapshots.
+#[test]
+fn the_equal_suppression_in_an_untouched_file_keeps_its_base_line() {
+    const LIB: &str = concat!(
+        "// fallow-ignore-next-line unused-export\n",
+        "export const first = 1;\n",
+        "// fallow-ignore-next-line unused-export\n",
+        "export const second = 2;\n",
+    );
+    let tmp = change(
+        &[
+            (
+                ".fallowrc.json",
+                r#"{"entry": ["src/index.ts"], "rules": {"stale-suppression": "error"}}"#,
+            ),
+            (
+                "src/index.ts",
+                "import { second } from \"./lib\";\nconsole.log(second);\n",
+            ),
+            ("src/lib.ts", LIB),
+        ],
+        &[],
+        &[(
+            "src/index.ts",
+            "import { first, second } from \"./lib\";\nconsole.log(first, second);\n",
+        )],
+    );
+
+    let dir = tmp.path();
+    let origins = |extra: &[&str]| -> Vec<(u64, bool)> {
+        let mut args = vec!["audit", "--base", "main", "--format", "json", "--quiet"];
+        args.extend_from_slice(extra);
+        let output = run_fallow_raw_in_dir(dir, &args);
+        assert_eq!(output.code, 1, "stderr: {}", output.stderr);
+        parse_json(&output)["dead_code"]["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|finding| {
+                finding["rule"].as_str() == Some("stale-suppression")
+                    && finding["location"]["path"].as_str() == Some("src/lib.ts")
+            })
+            .map(|finding| {
+                (
+                    finding["location"]["line"].as_u64().unwrap(),
+                    finding["details"]["introduced"].as_bool().unwrap(),
+                )
+            })
+            .collect()
+    };
+
+    assert_eq!(origins(&["--no-cache"]), [(1, true)]);
+    // Cold cache write, then warm cache hit.
+    assert_eq!(origins(&[]), [(1, true)]);
+    assert_eq!(origins(&[]), [(1, true)]);
+    // A new file forces the worktree base path instead of in-memory replay.
+    fs::write(dir.join("notes.config.ts"), "export default {};\n").unwrap();
+    commit_all(dir, "force worktree base");
+    assert_eq!(origins(&["--no-cache"]), [(1, true)]);
+}
+
 const EXPORT_RULE: &str = r#"{"entry": ["src/index.ts"], "rules": {"duplicate-export": "off", "unused-export": "error"}}"#;
 const SHARED: &str = "export const shared = 1;\n";
 
