@@ -6,7 +6,8 @@ use fallow_config::PackageJson;
 
 use super::helpers::{config_files_of, process_config_result};
 use super::{
-    AggregatedPluginResult, ConfigMatchers, Plugin, PluginRegexValidationError, config_scope,
+    AggregatedPluginResult, ConfigMatchers, Plugin, PluginRegexValidationError, PluginResult,
+    config_scope,
 };
 use crate::plugins::config_parser::ParsedConfigAst;
 
@@ -47,7 +48,9 @@ pub(super) fn process_package_json_inline_configs(
         let mut plugin_result =
             crate::discover::project_read::with_project_root(input.project_root, || {
                 ParsedConfigAst::with(&config_json, &fake_path, |ast| {
-                    plugin.resolve_config_in_project(ast, input.root, input.project_root)
+                    PluginResult::of_forms(|| {
+                        plugin.resolve_config_in_project(ast, input.root, input.project_root)
+                    })
                 })
             });
         if plugin_result.is_empty() {

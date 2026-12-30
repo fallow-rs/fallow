@@ -10,6 +10,7 @@ use std::path::Path;
 
 use fallow_extract::JsText;
 use oxc_ast::ast::{Expression, ObjectExpression};
+use rustc_hash::FxHashSet;
 
 use super::{PackageSelector, RunLocation};
 use crate::discover::project_read::ProjectReader;
@@ -224,18 +225,21 @@ pub fn task_commands(dir: &Path) -> Vec<(String, String)> {
         let config = config_parser::find_config_object(program)?;
         let tasks = config_parser::property_object(config, "run")
             .and_then(|run| config_parser::property_object(run, "tasks"))?;
-        Some(
-            tasks
-                .properties
-                .iter()
-                .filter_map(|property| property.as_property())
-                .filter_map(|property| {
-                    let name = property.key.static_name()?.text().into_owned();
-                    let command = task_command(&property.value)?;
-                    Some((name, command))
-                })
-                .collect(),
-        )
+        let mut names = FxHashSet::default();
+        // The last task of a name has effect.
+        let mut commands: Vec<_> = tasks
+            .properties
+            .iter()
+            .rev()
+            .filter_map(|property| property.as_property())
+            .filter_map(|property| {
+                let name = property.key.static_name()?.text().into_owned();
+                let command = task_command(&property.value)?;
+                names.insert(name.clone()).then_some((name, command))
+            })
+            .collect();
+        commands.reverse();
+        Some(commands)
     })
     .unwrap_or_default()
 }

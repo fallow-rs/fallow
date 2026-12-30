@@ -475,7 +475,7 @@ fn astro_unproven_config_forms_keep_wide_rule_and_image_endpoint_is_credited() {
             r#"{"name":"astro-wrap","dependencies":{"astro":"^5.0.0"}}"#,
             Some((
                 "astro.config.mjs",
-                "const wrap = (c) => c;\nexport default wrap({});",
+                "import { wrap } from \"./wrap.mjs\";\nexport default wrap({});",
             )),
         ),
         (

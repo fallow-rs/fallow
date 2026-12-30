@@ -109,6 +109,17 @@ impl ConfigMode<'_> {
         root: &Path,
         project_root: &Path,
     ) -> PluginResult {
+        PluginResult::of_forms(|| self.resolve_form(plugin, ast, index, root, project_root))
+    }
+
+    fn resolve_form(
+        self,
+        plugin: &dyn Plugin,
+        ast: &ParsedConfigAst<'_, '_>,
+        index: usize,
+        root: &Path,
+        project_root: &Path,
+    ) -> PluginResult {
         let mut result = match self {
             Self::Script {
                 production_mode,

@@ -550,14 +550,14 @@ fn reasons<'a>(envelope: &'a Value, kind: &str) -> Vec<(&'a str, &'a str)> {
         .collect()
 }
 
-/// A call that is not a known config wrapper keeps the credit from its object
+/// An imported call that is not a known config wrapper keeps the credit from its object
 /// literal and records `unrecognized-call` against the key that literal
 /// declares. The token and its sentence reach the JSON envelope, and a saved
 /// envelope that carries it loads in `report --from` (issue #2757).
 #[test]
 fn an_unrecognized_call_reaches_the_envelope_and_the_saved_report() {
     let project = federation_project(
-        "const withShared = (options: object) => options;\n\
+        "import { withShared } from './with-shared';\n\
          export default withShared({ name: 'host', exposes: { './main': './src/index.ts' } });\n",
     );
     let root = root_arg(&project);

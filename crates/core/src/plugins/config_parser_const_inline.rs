@@ -81,7 +81,18 @@ fn inline_value_constants<'a>(
     source_len: usize,
 ) {
     let literals = Literals::of_program(allocator, program);
-    Inliner::new(allocator, &literals, source_len).visit_program(program);
+    let mut inliner = Inliner::new(allocator, &literals, source_len);
+    inliner.visit_program(program);
+    // The readers use the first export.
+    let index = (0..program.body.len())
+        .find(|index| super::export_forms::exported_value_mut(&mut program.body[*index]).is_some());
+    if let Some(index) = index
+        && let Some(name) = exported_list_name(&mut program.body[index]).map(str::to_owned)
+        && let Some(list) = inliner.exported_list(program, &name)
+        && let Some(value) = exported_list_mut(&mut program.body[index])
+    {
+        *value = list;
+    }
 }
 
 /// Copies literal values into the positions that name them. Each copy charges
@@ -94,19 +105,22 @@ pub(super) struct Inliner<'a, 'v> {
     nesting: usize,
     /// The number of enclosing copies that come from an array spread or a call.
     list_copies: usize,
-    budget: usize,
+    budget: CopySize,
     /// The budget of the copies for array spreads and calls. A list that
     /// nothing uses then takes no budget from the names in the config.
-    list_budget: usize,
-    /// The node count of each value or object that was copied, by address.
+    list_budget: CopySize,
+    /// The size of each value or object that was copied, by address.
     /// The values do not change during a pass, so each count is computed once.
-    node_counts: FxHashMap<usize, usize>,
+    sizes: FxHashMap<usize, CopySize>,
     /// Active property scope controlling partial-list and conditional-spread inlining.
     scope: InlineScope,
+    /// Whether a list element that [`has_object_argument`] accepts stays.
+    keep_calls: bool,
 }
 
 impl<'a, 'v> Inliner<'a, 'v> {
     pub(super) fn new(allocator: &'a Allocator, literals: &'v Literals<'a>, budget: usize) -> Self {
+        let budget = CopySize::budget(budget);
         Self {
             allocator,
             literals,
@@ -114,43 +128,52 @@ impl<'a, 'v> Inliner<'a, 'v> {
             list_copies: 0,
             budget,
             list_budget: budget,
-            node_counts: FxHashMap::default(),
+            sizes: FxHashMap::default(),
             scope: InlineScope::Default,
+            keep_calls: false,
         }
     }
 
-    fn charge(&mut self, count: usize) -> Option<()> {
+    /// Whether the pass can replace the list element `expr`.
+    fn can_replace_element(&self, expr: &Expression<'a>) -> bool {
+        if self.keep_calls && has_object_argument(expr) {
+            return false;
+        }
+        !self.scope.is_complete_list() || !self.literals.is_partial(expr)
+    }
+
+    fn charge(&mut self, size: CopySize) -> Option<()> {
         let budget = if self.list_copies > 0 {
             &mut self.list_budget
         } else {
             &mut self.budget
         };
-        *budget = budget.checked_sub(count)?;
+        *budget = budget.checked_sub(size)?;
         Some(())
     }
 
-    /// Charge the node count of a value to the budget. Returns `None` when
+    /// Charge the size of a value to the budget. Returns `None` when
     /// the budget is too small.
     fn charge_value(&mut self, value: &Expression<'a>) -> Option<()> {
         let key = std::ptr::from_ref(value) as usize;
-        let count = *self.node_counts.entry(key).or_insert_with(|| {
-            let mut counter = NodeCounter::default();
+        let size = *self.sizes.entry(key).or_insert_with(|| {
+            let mut counter = CopySize::default();
             counter.visit_expression(value);
-            counter.count
+            counter
         });
-        self.charge(count)
+        self.charge(size)
     }
 
-    /// Charge the node count of an object literal to the budget. Returns
+    /// Charge the size of an object literal to the budget. Returns
     /// `None` when the budget is too small.
     fn charge_object(&mut self, object: &ObjectExpression<'a>) -> Option<()> {
         let key = std::ptr::from_ref(object) as usize;
-        let count = *self.node_counts.entry(key).or_insert_with(|| {
-            let mut counter = NodeCounter::default();
+        let size = *self.sizes.entry(key).or_insert_with(|| {
+            let mut counter = CopySize::default();
             counter.visit_object_expression(object);
-            counter.count
+            counter
         });
-        self.charge(count)
+        self.charge(size)
     }
 
     /// Replace `expr` with a copy of the value it names, then inline inside it.
@@ -164,6 +187,38 @@ impl<'a, 'v> Inliner<'a, 'v> {
         self.nesting += 1;
         self.visit_expression(expr);
         self.nesting -= 1;
+    }
+
+    /// The list that the exported name `name` holds, through other names. A
+    /// list that a statement extends has the added elements. `None` when a
+    /// write or an unknown call can change the list.
+    fn exported_list(&mut self, program: &Program<'a>, name: &str) -> Option<Expression<'a>> {
+        let mut name = name.to_owned();
+        for _ in 0..MAX_INLINE_NESTING {
+            if self.literals.is_combined_list(&name) {
+                let mut list = self.copy_of(self.literals.value_of(&name)?)?;
+                self.nesting += 1;
+                self.keep_calls = true;
+                self.visit_expression(&mut list);
+                self.keep_calls = false;
+                self.nesting -= 1;
+                return Some(list);
+            }
+            if !holds_one_stable_object(program, &name, false) {
+                return None;
+            }
+            let init = super::find_variable_init(program, &name)?.get_inner_expression();
+            match init {
+                Expression::Identifier(id) => name = id.name.to_string(),
+                // The pass already changed the elements of the declaration.
+                Expression::ArrayExpression(_) => {
+                    self.charge(copy_size(init))?;
+                    return Some(init.clone_in(self.allocator));
+                }
+                _ => return None,
+            }
+        }
+        None
     }
 
     /// A copy of the literal that `expr` names, when the nesting and size
@@ -361,7 +416,7 @@ impl<'a, 'v> Inliner<'a, 'v> {
             spread.argument = rest;
         } else if let Some(values) = element
             .as_expression()
-            .filter(|expr| !self.scope.is_complete_list() || !self.literals.is_partial(expr))
+            .filter(|expr| self.can_replace_element(expr))
             .and_then(|expr| self.literals.alternatives(expr))
             && let Some(Expression::ArrayExpression(values)) = self.copy_for_list(values, copies)
         {
@@ -377,15 +432,98 @@ impl<'a, 'v> Inliner<'a, 'v> {
     }
 }
 
-/// Counts the AST nodes of a value.
-#[derive(Default)]
-struct NodeCounter {
-    count: usize,
+/// The value that holds an exported list: the export, or the first argument of
+/// an exported helper such as `defineWorkspace(projects)`.
+fn exported_list_mut<'p, 'a>(statement: &'p mut Statement<'a>) -> Option<&'p mut Expression<'a>> {
+    let value = super::export_forms::exported_value_mut(statement)?.get_inner_expression_mut();
+    match value {
+        Expression::CallExpression(call) => {
+            let is_helper = matches!(&call.callee,
+                Expression::Identifier(id) if id.name.starts_with("define"));
+            call.arguments
+                .first_mut()
+                .filter(|_| is_helper)?
+                .as_expression_mut()
+        }
+        value => Some(value),
+    }
 }
 
-impl<'a> Visit<'a> for NodeCounter {
-    fn enter_node(&mut self, _kind: oxc_ast::AstKind<'a>) {
-        self.count += 1;
+fn exported_list_name<'p>(statement: &'p mut Statement<'_>) -> Option<&'p str> {
+    match exported_list_mut(statement)?.get_inner_expression() {
+        Expression::Identifier(id) => Some(id.name.as_str()),
+        _ => None,
+    }
+}
+
+/// Whether `expr` is a call with an object argument. The readers that follow a
+/// call also read its arguments.
+fn has_object_argument(expr: &Expression<'_>) -> bool {
+    matches!(expr, Expression::CallExpression(call)
+    if call.arguments.iter().filter_map(Argument::as_expression).any(|argument| {
+        matches!(argument.get_inner_expression(), Expression::ObjectExpression(_))
+    }))
+}
+
+/// The most bytes of names and literals that the copies of one pass can have.
+/// A copy of a literal can also copy its text, so one long string in many
+/// copies needs a limit of its own.
+const MAX_COPIED_TEXT: usize = 4 * 1024 * 1024;
+
+/// The size of a copy of a value, or what is left for more copies.
+#[derive(Clone, Copy, Default)]
+pub(super) struct CopySize {
+    /// The number of AST nodes.
+    nodes: usize,
+    /// The number of bytes of the names and literals.
+    text: usize,
+}
+
+impl CopySize {
+    pub(super) const fn budget(nodes: usize) -> Self {
+        Self {
+            nodes,
+            text: MAX_COPIED_TEXT,
+        }
+    }
+
+    pub(super) const fn is_used_up(self) -> bool {
+        self.nodes == 0
+    }
+
+    pub(super) fn checked_sub(self, size: Self) -> Option<Self> {
+        Some(Self {
+            nodes: self.nodes.checked_sub(size.nodes)?,
+            text: self.text.checked_sub(size.text)?,
+        })
+    }
+}
+
+/// The size of a copy of `value`.
+pub(super) fn copy_size(value: &Expression<'_>) -> CopySize {
+    let mut size = CopySize::default();
+    size.visit_expression(value);
+    size
+}
+
+impl<'a> Visit<'a> for CopySize {
+    fn enter_node(&mut self, kind: oxc_ast::AstKind<'a>) {
+        use oxc_ast::AstKind;
+        use oxc_span::GetSpan;
+        self.nodes += 1;
+        if matches!(
+            kind,
+            AstKind::StringLiteral(_)
+                | AstKind::TemplateElement(_)
+                | AstKind::RegExpLiteral(_)
+                | AstKind::BigIntLiteral(_)
+                | AstKind::JSXText(_)
+                | AstKind::IdentifierName(_)
+                | AstKind::IdentifierReference(_)
+                | AstKind::BindingIdentifier(_)
+        ) {
+            self.text += kind.span().size() as usize;
+        }
     }
 }
 
@@ -494,12 +632,14 @@ fn drop_overridden_properties(obj: &mut ObjectExpression<'_>, copied: &mut Vec<b
 impl<'a> VisitMut<'a> for Inliner<'a, '_> {
     fn visit_object_expression(&mut self, obj: &mut ObjectExpression<'a>) {
         let saved_scope = self.scope;
+        let keep_calls = std::mem::take(&mut self.keep_calls);
         if self.scope.is_complete_list() {
             self.scope = InlineScope::Default;
         }
         let Some(copied) = self.splice_spreads(obj) else {
             walk_mut::walk_object_expression(self, obj);
             self.scope = saved_scope;
+            self.keep_calls = keep_calls;
             return;
         };
         for (prop, is_copy) in obj.properties.iter_mut().zip(copied) {
@@ -512,6 +652,7 @@ impl<'a> VisitMut<'a> for Inliner<'a, '_> {
             }
         }
         self.scope = saved_scope;
+        self.keep_calls = keep_calls;
     }
 
     fn visit_assignment_expression(&mut self, assign: &mut AssignmentExpression<'a>) {
@@ -595,7 +736,7 @@ impl<'a> VisitMut<'a> for Inliner<'a, '_> {
         unwrap_define_helper_call(element);
         let copy = element
             .as_expression()
-            .filter(|expr| !self.scope.is_complete_list() || !self.literals.is_partial(expr))
+            .filter(|expr| self.can_replace_element(expr))
             .and_then(|expr| self.copy_for(expr));
         let Some(value) = copy else {
             walk_mut::walk_array_expression_element(self, element);
@@ -973,13 +1114,13 @@ const MUTATING_METHODS: &[&str] = &[
 /// whose method changes the receiver, or the target of a call such as
 /// `Object.assign(name.resolve, ...)` or `Reflect.set(name, ...)`. A change to a
 /// member changes the value of the root name too.
-fn mutated_receiver<'e>(call: &'e CallExpression<'_>) -> Option<&'e str> {
+pub(super) fn mutated_receiver<'e>(call: &'e CallExpression<'_>) -> Option<&'e str> {
     mutated_target(call).and_then(member_root)
 }
 
 /// The value that a call changes: the receiver of a mutating method, or the
 /// first argument of a mutator such as `Object.assign`.
-fn mutated_target<'e, 'a>(call: &'e CallExpression<'a>) -> Option<&'e Expression<'a>> {
+pub(super) fn mutated_target<'e, 'a>(call: &'e CallExpression<'a>) -> Option<&'e Expression<'a>> {
     let (object, method) = match call.callee.without_parentheses() {
         Expression::StaticMemberExpression(member) => {
             (&member.object, member.property.name.as_str())
@@ -1037,7 +1178,7 @@ fn global_name<'e>(expr: &'e Expression<'_>) -> Option<&'e str> {
 /// The root name of an identifier or of a member chain such as
 /// `name.resolve.alias`. A binding or an assignment that holds such a value
 /// is an alias, and a write through the alias changes the root name.
-fn member_root<'e>(expr: &'e Expression<'_>) -> Option<&'e str> {
+pub(super) fn member_root<'e>(expr: &'e Expression<'_>) -> Option<&'e str> {
     let mut current = expr.without_parentheses().get_inner_expression();
     loop {
         current = match current {

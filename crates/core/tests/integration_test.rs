@@ -76,6 +76,8 @@ mod class_member_inferred_receivers;
 mod class_value_projections;
 #[path = "integration_test/class_value_source_shapes.rs"]
 mod class_value_source_shapes;
+#[path = "integration_test/config_export_forms.rs"]
+mod config_export_forms;
 #[path = "integration_test/config_file_targets_credit.rs"]
 mod config_file_targets_credit;
 #[path = "integration_test/config_function_locals.rs"]

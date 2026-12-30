@@ -5,11 +5,13 @@ use std::path::{Path, PathBuf};
 use rustc_hash::FxHashMap;
 
 use super::config_dirs::{AppDirs, LayerHost};
+use super::config_parser::read_forms;
 use super::{
     AUTO_LAYERS_DIR, LAYER_CONFIG_FILES, NUXT_CONFIG_FILES, auto_registered_layer_dirs,
     config_parser, default_nuxt_src_dir, extract_nuxt_src_dir, is_local_path, local_layer_dirs,
     project_read,
 };
+use crate::plugins::registry::push_missing;
 
 /// Whether `dir` holds a Nuxt config inside the read scope of `root`: that makes it a layer.
 pub(super) fn has_layer_config(root: &Path, dir: &Path) -> bool {
@@ -59,37 +61,57 @@ impl LayerFiles {
 
 /// The value of `future.compatibilityVersion` in the Nuxt config of `root`.
 pub(super) fn compatibility_version(root: &Path) -> Option<f64> {
-    let mut files = LayerFiles::default();
-    NUXT_CONFIG_FILES
-        .iter()
-        .find_map(|file| files.read(root, &root.join(file))?.compatibility_version)
+    read_forms(
+        || {
+            let mut files = LayerFiles::default();
+            NUXT_CONFIG_FILES
+                .iter()
+                .find_map(|file| files.read(root, &root.join(file))?.compatibility_version)
+        },
+        |version, original| *version = original.or(*version),
+    )
 }
 
 /// The source directory of the Nuxt project in `root`: the `srcDir` of its
 /// config, or the default of Nuxt.
 pub(in crate::plugins) fn project_src_dir(root: &Path) -> PathBuf {
-    let mut files = LayerFiles::default();
-    let src_dir = NUXT_CONFIG_FILES
-        .iter()
-        .find_map(|file| {
-            Some(
-                files
-                    .read(root, &root.join(file))?
-                    .configured_src_dir
-                    .clone(),
-            )
-        })
-        .flatten();
+    let src_dir = read_forms(
+        || {
+            let mut files = LayerFiles::default();
+            NUXT_CONFIG_FILES
+                .iter()
+                .find_map(|file| {
+                    Some(
+                        files
+                            .read(root, &root.join(file))?
+                            .configured_src_dir
+                            .clone(),
+                    )
+                })
+                .flatten()
+        },
+        |src_dir, original| *src_dir = original.or_else(|| src_dir.take()),
+    );
     root.join(src_dir.unwrap_or_else(|| default_nuxt_src_dir(root)))
 }
 
 /// Visit settings in root and layer order, independent of discovery order.
 pub(super) fn visit_settings(root: &Path, mut visit: impl FnMut(&super::AutoImportSettings)) {
-    let mut files = LayerFiles {
-        read_settings: true,
-        ..LayerFiles::default()
-    };
-    let local = local_layer_roots(root, &mut files);
+    let (local, mut files) = read_forms(
+        || {
+            let mut files = LayerFiles {
+                read_settings: true,
+                ..LayerFiles::default()
+            };
+            (local_layer_roots(root, &mut files), files)
+        },
+        // The original form of a config decides its settings, but it does not
+        // reach each layer.
+        |(local, files), (original, original_files)| {
+            push_missing(local, original);
+            files.files.extend(original_files.files);
+        },
+    );
     for dir in std::iter::once(root.to_path_buf()).chain(local) {
         for file in NUXT_CONFIG_FILES {
             if let Some(settings) = files
@@ -146,11 +168,16 @@ pub(super) fn layer_host(root: &Path, layer_dir: &Path) -> Option<LayerHost> {
 }
 
 pub(super) fn all_layer_roots(root: &Path) -> Vec<PathBuf> {
-    let mut files = LayerFiles::default();
-    let mut local = local_layer_roots(root, &mut files);
-    let outside = outside_layer_roots_from(root, &local, &mut files);
-    local.extend(outside);
-    local
+    read_forms(
+        || {
+            let mut files = LayerFiles::default();
+            let mut local = local_layer_roots(root, &mut files);
+            let outside = outside_layer_roots_from(root, &local, &mut files);
+            local.extend(outside);
+            local
+        },
+        push_missing,
+    )
 }
 
 /// The absolute roots of every local layer that `root` uses: each local
@@ -200,11 +227,19 @@ fn local_layer_roots(root: &Path, files: &mut LayerFiles) -> Vec<PathBuf> {
 /// name that matches no workspace, so they have no effect. One walk of the
 /// local layers serves both lists.
 pub fn extended_layers(root: &Path) -> (Vec<PathBuf>, Vec<String>) {
-    let mut files = LayerFiles::default();
-    let local = local_layer_roots(root, &mut files);
-    (
-        outside_layer_roots_from(root, &local, &mut files),
-        package_layer_names_from(root, &local, &mut files),
+    read_forms(
+        || {
+            let mut files = LayerFiles::default();
+            let local = local_layer_roots(root, &mut files);
+            (
+                outside_layer_roots_from(root, &local, &mut files),
+                package_layer_names_from(root, &local, &mut files),
+            )
+        },
+        |(roots, names), (original_roots, original_names)| {
+            push_missing(roots, original_roots);
+            push_missing(names, original_names);
+        },
     )
 }
 

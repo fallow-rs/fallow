@@ -62,10 +62,10 @@ pub(super) fn find_variable_init_object<'a>(
 }
 
 /// Find the top-level `function name() {}` declaration, exported or not.
-pub(super) fn find_function_declaration<'a>(
-    program: &'a Program<'a>,
+pub(super) fn find_function_declaration<'e, 'a>(
+    program: &'e Program<'a>,
     name: &str,
-) -> Option<&'a Function<'a>> {
+) -> Option<&'e Function<'a>> {
     program.body.iter().find_map(|stmt| {
         let func = match stmt {
             Statement::FunctionDeclaration(func) => func,

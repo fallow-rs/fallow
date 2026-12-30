@@ -39,15 +39,8 @@ pub fn config_task_scripts(
                     .into_iter()
                     .collect()
             });
-    let vp_tasks: HashMap<String, String> =
-        super::vite_plus::task_commands(dir).into_iter().collect();
-    let keep = |tasks: HashMap<String, String>| {
-        if production {
-            super::filter_production_scripts(&tasks)
-        } else {
-            tasks
-        }
-    };
+    let vp_tasks = super::vite_plus::task_commands(dir);
+    let is_kept = |(name, _): &(String, String)| !production || super::is_production_script(name);
     let prefixed = |prefix: &'static str| {
         move |(name, command): (String, String)| (format!("{prefix}\0{name}"), command)
     };
@@ -55,16 +48,18 @@ pub fn config_task_scripts(
         .and_then(|pkg| pkg.inline_tool_config("prisma"))
         .and_then(|settings| settings.get("seed"))
         .and_then(serde_json::Value::as_str);
-    keep(nx_targets)
+    let commands = nx_targets
         .into_iter()
+        .filter(is_kept)
         .map(prefixed("nx"))
         .chain(seed.map(|command| ("prisma\0seed".to_owned(), command.to_owned())))
         .chain(
-            keep(wireit_commands(package))
+            wireit_commands(package)
                 .into_iter()
+                .filter(is_kept)
                 .map(prefixed("wireit")),
         )
-        .chain(keep(vp_tasks).into_iter().map(prefixed("vp")))
+        .chain(vp_tasks.into_iter().filter(is_kept).map(prefixed("vp")))
         .chain(
             vercel_commands::config_commands(config, dir)
                 .into_iter()
@@ -79,8 +74,16 @@ pub fn config_task_scripts(
             pm2_commands::config_commands(config, dir)
                 .into_iter()
                 .map(prefixed("pm2")),
-        )
-        .collect()
+        );
+    let mut scripts = HashMap::new();
+    for (mut name, command) in commands {
+        // A config can give more than one command for a name.
+        while scripts.get(&name).is_some_and(|other| *other != command) {
+            name.push('\0');
+        }
+        scripts.insert(name, command);
+    }
+    scripts
 }
 
 /// The commands of the `wireit` key, each with the name of its entry.

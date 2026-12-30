@@ -12,6 +12,11 @@ use oxc_span::SourceType;
 #[path = "config_parser_const_inline.rs"]
 mod const_inline;
 use const_inline::holds_one_stable_object;
+#[path = "config_parser_config_forms.rs"]
+mod config_forms;
+pub(crate) use config_forms::{join_lists, read_either, read_forms};
+#[path = "config_parser_export_forms.rs"]
+mod export_forms;
 #[path = "config_parser_local_inline.rs"]
 mod local_inline;
 #[path = "config_parser_merge_config.rs"]
@@ -329,7 +334,12 @@ pub struct ParsedConfigAst<'p, 'a> {
     input: &'a str,
     json: bool,
     literal: std::cell::OnceCell<Program<'a>>,
-    expanded: std::cell::OnceCell<Program<'a>>,
+    /// The program before a rewrite of its exports, when there was one.
+    original: std::cell::OnceCell<Program<'a>>,
+    /// The program for the readers that follow names, and whether its exports
+    /// differ from the original ones.
+    expanded: std::cell::OnceCell<(Program<'a>, bool)>,
+    expanded_original: std::cell::OnceCell<Program<'a>>,
     #[cfg(test)]
     count: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -359,6 +369,7 @@ impl<'a> ParsedConfigAst<'_, 'a> {
         let input = wrapped.as_deref().unwrap_or(source);
         #[cfg(test)]
         let count = PARSE_COUNT.with(std::sync::Arc::clone);
+        let form = config_forms::CarriedForm::current();
         let mut run = |enabled: bool| {
             let allocator = enabled.then(oxc_allocator::Allocator::default);
             let ast = ParsedConfigAst {
@@ -368,18 +379,22 @@ impl<'a> ParsedConfigAst<'_, 'a> {
                 input,
                 json,
                 literal: std::cell::OnceCell::new(),
+                original: std::cell::OnceCell::new(),
                 expanded: std::cell::OnceCell::new(),
+                expanded_original: std::cell::OnceCell::new(),
                 #[cfg(test)]
                 count: std::sync::Arc::clone(&count),
             };
-            let result = read(&ast);
+            let result = form.run(|| read(&ast));
             const_inline::clear_program_caches();
             result
         };
         // A bounded parse can run on a worker. Keep the config path on its warnings.
         let trace = crate::trace_context::TraceContext::current();
-        fallow_extract::parse_bounded(input, carry_project_root(|| trace.run(|| run(true))))
-            .unwrap_or_else(|| run(false))
+        let result =
+            fallow_extract::parse_bounded(input, carry_project_root(|| trace.run(|| run(true))))
+                .unwrap_or_else(|| run(false));
+        form.finish(result)
     }
 
     fn parse(&self, allocator: &'a oxc_allocator::Allocator) -> Program<'a> {
@@ -391,29 +406,13 @@ impl<'a> ParsedConfigAst<'_, 'a> {
         #[cfg(test)]
         self.count
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        oxc_parser::Parser::new(allocator, self.input, source_type)
+        let mut program = oxc_parser::Parser::new(allocator, self.input, source_type)
             .parse()
-            .program
-    }
-
-    /// The original syntax for plugins that accept only literal values.
-    pub(crate) fn literal(&self) -> Option<&Program<'a>> {
-        let allocator = self.allocator?;
-        Some(self.literal.get_or_init(|| self.parse(allocator)))
-    }
-
-    fn program(&self) -> Option<&Program<'a>> {
-        use oxc_allocator::CloneIn;
-        let allocator = self.allocator?;
-        let program = self.literal()?;
-        if self.json {
-            return Some(program);
+            .program;
+        if let Some(original) = export_forms::normalize_exports(allocator, &mut program) {
+            self.original.get_or_init(|| original);
         }
-        Some(self.expanded.get_or_init(|| {
-            let mut expanded = program.clone_in(allocator);
-            const_inline::inline_program(allocator, &mut expanded, self.source.len());
-            expanded
-        }))
+        program
     }
 
     pub(crate) fn query<R>(&self, read: impl FnOnce(&Self) -> R) -> Option<R> {
@@ -421,13 +420,16 @@ impl<'a> ParsedConfigAst<'_, 'a> {
     }
 }
 
-/// Entry point for the Vite+ package script reader.
-pub(crate) fn extract_from_source<T: Send>(
+/// Entry point for the package script readers. The list has the values of both
+/// forms of the config, those of the original form first.
+pub(crate) fn extract_from_source<T: Eq + std::hash::Hash + Send>(
     source: &str,
     path: &Path,
-    extractor: impl Fn(&Program) -> Option<T> + Send,
-) -> Option<T> {
-    ParsedConfigAst::with(source, path, move |ast| ast.read(&extractor))
+    extractor: impl Fn(&Program) -> Option<Vec<T>> + Send,
+) -> Option<Vec<T>> {
+    ParsedConfigAst::with(source, path, move |ast| {
+        read_forms(|| ast.read(&extractor), join_lists)
+    })
 }
 
 #[cfg(all(test, unix))]
@@ -792,28 +794,13 @@ pub(crate) fn is_module_exports_target(target: &AssignmentTarget) -> bool {
 }
 
 /// The init expression of the first top-level variable declaration of `name`.
-fn find_variable_init<'a>(program: &'a Program<'a>, name: &str) -> Option<&'a Expression<'a>> {
+fn find_variable_init<'e, 'a>(program: &'e Program<'a>, name: &str) -> Option<&'e Expression<'a>> {
     top_level_variable_declarations(program)
         .flat_map(|decl| &decl.declarations)
         .find(|declarator| {
             matches!(&declarator.id, BindingPattern::BindingIdentifier(id) if id.name == name)
         })
         .and_then(|declarator| declarator.init.as_ref())
-}
-
-/// The expression that the config file exports with `export default` or
-/// `module.exports =`.
-fn exported_config_expression<'a>(program: &'a Program<'a>) -> Option<&'a Expression<'a>> {
-    program.body.iter().find_map(|stmt| match stmt {
-        Statement::ExportDefaultDeclaration(decl) => decl.declaration.as_expression(),
-        Statement::ExpressionStatement(expr_stmt) => match &expr_stmt.expression {
-            Expression::AssignmentExpression(assign) if is_module_exports_target(&assign.left) => {
-                Some(&assign.right)
-            }
-            _ => None,
-        },
-        _ => None,
-    })
 }
 
 /// The call that `expr` stands for, through parentheses, type assertions and
@@ -852,7 +839,7 @@ fn config_call<'a>(
 pub(crate) fn find_config_merge_arguments<'a>(
     program: &'a Program<'a>,
 ) -> Option<Vec<Option<&'a ObjectExpression<'a>>>> {
-    let call = config_call(program, exported_config_expression(program)?, true)?;
+    let call = config_call(program, find_module_export_expression(program)?, true)?;
     if call.arguments.len() < 2 {
         return None;
     }

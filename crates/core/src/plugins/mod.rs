@@ -1411,7 +1411,7 @@ pub trait Plugin: Send + Sync {
 
     #[cfg(test)]
     fn resolve_fixture(&self, path: &Path, source: &str, root: &Path) -> PluginResult {
-        config_parser::ParsedConfigAst::with(source, path, |ast| self.resolve_config(ast, root))
+        PluginResult::of_fixture(source, path, |ast| self.resolve_config(ast, root))
     }
 
     #[cfg(test)]

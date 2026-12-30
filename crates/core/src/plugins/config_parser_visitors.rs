@@ -108,7 +108,7 @@ fn gets_object_assign<'a>(program: &'a Program<'a>, expr: &'a Expression<'a>) ->
     false
 }
 
-fn is_object_assign_call(expr: &Expression<'_>) -> bool {
+pub(super) fn is_object_assign_call(expr: &Expression<'_>) -> bool {
     matches!(expr, Expression::CallExpression(call)
         if matches!(&call.callee, Expression::StaticMemberExpression(member)
             if member.property.name == "assign"

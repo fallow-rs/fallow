@@ -39,6 +39,9 @@ pub(super) struct ConfigDirs<'a> {
     configured_src_dir: Option<PathBuf>,
     /// The app that uses this config as a layer.
     host: Option<LayerHost>,
+    /// Whether only the rewritten form of an app config uses this config as a
+    /// layer. Its files then take no aliases of an independent app.
+    is_rewritten_layer: bool,
 }
 
 impl<'a> ConfigDirs<'a> {
@@ -57,6 +60,9 @@ impl<'a> ConfigDirs<'a> {
         let host = (!app_dir.as_os_str().is_empty())
             .then(|| layers::layer_host(root, config_dir))
             .flatten();
+        let is_rewritten_layer = host.is_none()
+            && !app_dir.as_os_str().is_empty()
+            && config_parser::read_either(|| layers::layer_host(root, config_dir)).is_some();
         Self {
             config_path,
             root,
@@ -67,6 +73,7 @@ impl<'a> ConfigDirs<'a> {
             custom_src_dir,
             configured_src_dir,
             host,
+            is_rewritten_layer,
         }
     }
 
@@ -117,6 +124,8 @@ impl<'a> ConfigDirs<'a> {
                 push_aliases(&mut aliases, &["~~/", "@@/"], app_dir);
                 scope_aliases(result, src_dir, &aliases);
             }
+        } else if self.is_rewritten_layer {
+            // The rewritten form adds the aliases of the layer.
         } else if self.is_nested_app() {
             push_aliases(&mut result.path_aliases, &["~/", "@/"], src_dir);
             push_aliases(&mut result.path_aliases, &["~~/", "@@/"], app_dir);
@@ -134,7 +143,7 @@ impl<'a> ConfigDirs<'a> {
     /// app, so `~/` keeps its meaning in the other apps. The source directory
     /// can be outside the directory of the config file.
     pub fn scope_app_aliases(&self, result: &mut PluginResult) {
-        if !self.is_nested_app() {
+        if !self.is_nested_app() || self.is_rewritten_layer {
             return;
         }
         let AppDirs { app_dir, src_dir } = &self.own;

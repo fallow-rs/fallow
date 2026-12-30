@@ -1320,6 +1320,113 @@ of `...(flag === false ? [] : [defineProject(value)])` then gives each
 project object. The rule applies to each list in a config, not only to
 `test.projects`.
 
+## Export forms of a script config
+
+`config_parser_export_forms.rs` rewrites the parsed config once, so a reader
+only looks for a default export, a `module.exports` assignment and a literal.
+A new export form belongs in this module, not in a reader.
+`config_parser_export_arguments.rs` puts the arguments of a call in the place of
+the parameters. `config_parser_export_facts.rs` finds the names that the file
+changes. `config_parser_export_effects.rs` finds the functions that change an
+object that they do not make.
+
+The syntax changes first:
+
+- `export { config as default }` and `export = config` become
+  `export default config`.
+- `exports = module.exports = config` and `module.exports = exports = config`
+  become `module.exports = config`.
+
+Then the exported value changes. The value can be the export, the value of an
+exported variable, an element of an exported list, or an argument of
+`defineConfig` or `mergeConfig`:
+
+- A call to a function of the file, such as `make()`, becomes the literal that
+  the function returns. When the function has more statements and no other
+  reference, the call becomes the function, because the readers read the value
+  that an exported function returns. In the other cases, each `const` local
+  takes the place of its name.
+- Each argument takes the place of its parameter, also through a static key of
+  the parameter and a destructured parameter.
+- A key of a literal argument becomes its value. A key of a name stays a key, as
+  in `base.entry`. Other code can change the object of a name, so its value in
+  the declaration never decides a result.
+- `Object.assign({}, a, { b })` becomes `{ ...a, b }` in each position. An
+  exported `Object.assign(base, { b })` changes in the same way.
+
+The rewrite runs in two stages. The first stage runs for each parse, also for
+the readers that accept only literal values. Those readers follow no names, so
+the result is an object with all its keys, or the call stays. The export
+syntax also stays when the exported value still holds such a call, or when the
+value needs too many steps to follow. A call to an imported or global function,
+such as `defineConfig`, does not have this effect. The second stage runs before
+the constant inline pass and can give spreads and functions.
+
+A call stays when the file does not show its value. The readers then read it
+like a call to a function of another file. Examples:
+
+- the function hides an argument, as in `[options.entry].flat()`;
+- an argument for a parameter with a default can be `undefined`, as in
+  `process.env.ENTRY`. A call gives a value only when it is a helper of the
+  `path` module or `require.resolve`, and the file does not change that name;
+- another value names the target of `Object.assign(base, ..)`, or the target is
+  not an object literal or a module;
+- the function reads a key that the argument also gives to the config, and the
+  argument is a name, as in `make(base)` for `(o) => ({ entry: o.entry })`;
+- the function writes to an object, or passes an object of its own or a local to
+  a call that can change it, and names one of its literal objects more than
+  once. `OwnObjects` makes this check once for each call. It does not follow
+  which name holds which object. A plain value, such as the string of `o.name`,
+  gives no access to the object;
+- an argument reads a name that the function also binds;
+- the function uses a parameter without a known value, except a string such as
+  `process.env.ENTRY`;
+- a later statement, or another part of the exported value, changes a name that
+  the call or the function reads;
+- a write changes the name of the function, or a parameter has the name of
+  another binding;
+- an object has a getter, a computed key or `__proto__`;
+- the file declares its own `Object`, or writes to `Object`.
+
+A reader can miss a value in the rewritten config that it finds in the original
+one. Examples are a value that moves into a condition, or a spread of a config
+that another module changes. So the parser keeps both forms, and a plugin reads
+both when they differ (`config_parser_config_forms.rs`). `read_forms` runs the
+reader two times, also for the configs that the reader opens itself.
+`PluginResult::add_original` joins the results:
+
+- each file, package and pattern of the original form stays;
+- an alias of the original form gives way when the rewritten form has its prefix
+  or a shorter one. When the rewritten form gives the prefix more targets, and
+  the target of the original form is one of them, the original alias stays;
+- all entry files share these aliases. An entry that only the original form has
+  resolves its imports with the alias of the rewritten form;
+- the original form decides whether the config replaces the default patterns of
+  the plugin;
+- the messages about the config come from the rewritten form.
+
+A change of the export syntax also gives two forms. A reader outside
+`resolve_config` must call `read_forms` with its own join to get the rewritten
+form, as the script command readers and the Nuxt layer walks do. Without
+`read_forms`, it gets the original form. A `read_forms` inside another one keeps
+the form of the outer one, so a result never has values of both forms before the
+join. Values that belong together, such as the Markdown format and the page
+directories of Docusaurus, must come from one read.
+
+The rewrite can thus only add credit for a file or a package. To support a new
+form, extend the rewrite.
+
+All exports stay when a write such as `module.exports.entry = value` changes a
+key that an object of the file has. The number of calls, the nodes and the text
+of the copies, and the number of key lookups have limits. The limits for nodes
+and text are separate, so long names in a shared object take no nodes from a
+list of builds.
+
+The constant inline pass puts an exported list in the place of its name, as in
+`const configs = [a, b]; export default configs`. A list that `push` or
+`unshift` extends has the added entries. A list that a write or another method
+changes stays unread.
+
 ## Constants and functions in a script config
 
 A config can keep a part of its value under a name. Before a reader runs, the
