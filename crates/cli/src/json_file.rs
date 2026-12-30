@@ -290,12 +290,18 @@ fn record_failed_run(request: &Request, report: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
 
-    /// Serialize changes to the process-wide request and telemetry run ID.
-    use crate::report::sink_test_guard;
+    /// [`arm`] and [`write()`] change the process-wide request, the telemetry
+    /// run ID and the incomplete-run flag. Other tests read this state and can
+    /// take the request, so each test that arms a request runs alone.
+    fn runs_alone(test: &str) -> bool {
+        crate::isolated_test::is_isolated_child(&format!("json_file::tests::{test}"))
+    }
 
     #[test]
     fn first_write_takes_the_request_and_a_later_write_does_nothing() {
-        let _guard = sink_test_guard();
+        if !runs_alone("first_write_takes_the_request_and_a_later_write_does_nothing") {
+            return;
+        }
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("nested/report.json");
         arm(&path, false, true).expect("arm");
@@ -320,19 +326,24 @@ mod tests {
 
     #[test]
     fn pretty_selects_the_pretty_style() {
-        let _guard = sink_test_guard();
+        if !runs_alone("pretty_selects_the_pretty_style") {
+            return;
+        }
         let dir = tempfile::tempdir().expect("tempdir");
         arm(&dir.path().join("report.json"), true, true).expect("arm");
         write(|style| {
             assert_eq!(style, JsonStyle::Pretty);
+            crate::report::sink::write_fmt_line(format_args!("{{}}"));
             ExitCode::SUCCESS
         });
-        let _ = finish(ExitCode::SUCCESS);
+        assert_eq!(finish(ExitCode::SUCCESS), ExitCode::SUCCESS);
     }
 
     #[test]
     fn a_failed_render_gives_exit_code_2() {
-        let _guard = sink_test_guard();
+        if !runs_alone("a_failed_render_gives_exit_code_2") {
+            return;
+        }
         let dir = tempfile::tempdir().expect("tempdir");
         arm(&dir.path().join("report.json"), false, true).expect("arm");
         write(|_| exit_invalid_input());
@@ -341,7 +352,9 @@ mod tests {
 
     #[test]
     fn a_request_that_no_command_took_gives_exit_code_2() {
-        let _guard = sink_test_guard();
+        if !runs_alone("a_request_that_no_command_took_gives_exit_code_2") {
+            return;
+        }
         let dir = tempfile::tempdir().expect("tempdir");
         arm(&dir.path().join("report.json"), false, true).expect("arm");
         assert_eq!(
@@ -356,7 +369,6 @@ mod tests {
 
     #[test]
     fn a_parent_that_is_a_file_is_refused() {
-        let _guard = sink_test_guard();
         let dir = tempfile::tempdir().expect("tempdir");
         let blocker = dir.path().join("blocker");
         std::fs::write(&blocker, "x").expect("write");

@@ -21,6 +21,10 @@ pub(super) struct DuplicationJsonRender<'a> {
     pub(super) baseline_staleness: Option<fallow_output::BaselineStaleness>,
     /// Every gate this run evaluated, for the envelope's `gate_outcomes`.
     pub(super) gate_outcomes: Option<fallow_output::GateOutcomes>,
+    /// What became of the narrowing requests of this run, for the envelope's
+    /// `request_outcomes`. The caller reads the process-wide record, so two
+    /// renders of one value agree.
+    pub(super) request_outcomes: Option<fallow_output::RequestOutcomes>,
     /// Attach the `_meta` explain block.
     pub(super) explain: bool,
     /// Serialize `instances[].fragment`. Off for a location-only payload.
@@ -49,7 +53,7 @@ pub(super) fn api_duplication_json_document(
         DuplicationJsonOutputInput {
             package_baselines: render.package_baselines.to_vec(),
             gate_outcomes: render.gate_outcomes.clone(),
-            request_outcomes: crate::requests::request_outcomes(),
+            request_outcomes: render.request_outcomes.clone(),
             report,
             root,
             elapsed,
@@ -87,7 +91,7 @@ pub(super) fn print_duplication_json(
     let input = DuplicationJsonOutputInput {
         package_baselines: render.package_baselines.to_vec(),
         gate_outcomes: render.gate_outcomes.clone(),
-        request_outcomes: crate::requests::request_outcomes(),
+        request_outcomes: render.request_outcomes.clone(),
         report,
         root,
         elapsed,
@@ -151,7 +155,7 @@ pub(super) fn api_grouped_duplication_json_document(
         GroupedDuplicationJsonOutputInput {
             package_baselines: render.package_baselines.to_vec(),
             gate_outcomes: render.gate_outcomes.clone(),
-            request_outcomes: crate::requests::request_outcomes(),
+            request_outcomes: render.request_outcomes.clone(),
             report,
             grouping,
             root,
@@ -169,6 +173,7 @@ pub(super) fn api_grouped_duplication_json_document(
 
 #[cfg(test)]
 mod tests {
+    use fallow_output::{RequestName, RequestOutcome, RequestOutcomes};
     use fallow_types::duplication::{
         CloneFamily, CloneGroup, CloneInstance, DuplicationReport, DuplicationStats,
     };
@@ -243,10 +248,13 @@ mod tests {
 
     #[test]
     fn streamed_duplication_json_matches_dom_document_byte_for_byte() {
-        // JSON file tests temporarily set the process-wide telemetry run ID.
-        let _guard = crate::report::sink_test_guard();
         let root = Path::new("/project");
         let report = sample_report(root);
+        let mut request_outcomes = RequestOutcomes::new();
+        request_outcomes.insert(
+            RequestName::ChangedSince,
+            RequestOutcome::applied(RequestName::ChangedSince, "main"),
+        );
 
         for explain in [false, true] {
             for include_fragments in [true, false] {
@@ -255,6 +263,7 @@ mod tests {
                         package_baselines: &[],
                         baseline_staleness: None,
                         gate_outcomes: None,
+                        request_outcomes: Some(request_outcomes.clone()),
                         explain,
                         include_fragments,
                     };

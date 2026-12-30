@@ -969,22 +969,9 @@ mod tests {
     fn compare_returns_skipped_when_scoped() {
         // A skipped comparison sets a process-wide flag that changes exit_code
         // between JSON renders in parallel tests (https://github.com/fallow-rs/fallow/issues/6555).
-        const CHILD: &str = "FALLOW_SCOPED_REGRESSION_TEST_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "regression::baseline::tests::compare_returns_skipped_when_scoped",
-                ])
-                .env(CHILD, "1")
-                .output()
-                .unwrap();
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            assert!(
-                output.status.success() && stdout.contains("1 passed"),
-                "scoped regression test failed: {stdout}\n{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
+        if !crate::isolated_test::is_isolated_child(
+            "regression::baseline::tests::compare_returns_skipped_when_scoped",
+        ) {
             return;
         }
 
