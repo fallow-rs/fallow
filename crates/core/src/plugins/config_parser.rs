@@ -331,6 +331,8 @@ pub struct ParsedConfigAst<'p, 'a> {
     input: &'a str,
     json: bool,
     literal: std::cell::OnceCell<Program<'a>>,
+    /// The program before a rewrite of its exports, when there was one.
+    original: std::cell::OnceCell<Program<'a>>,
     expanded: std::cell::OnceCell<Program<'a>>,
     #[cfg(test)]
     count: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -370,6 +372,7 @@ impl<'a> ParsedConfigAst<'_, 'a> {
                 input,
                 json,
                 literal: std::cell::OnceCell::new(),
+                original: std::cell::OnceCell::new(),
                 expanded: std::cell::OnceCell::new(),
                 #[cfg(test)]
                 count: std::sync::Arc::clone(&count),
@@ -396,7 +399,9 @@ impl<'a> ParsedConfigAst<'_, 'a> {
         let mut program = oxc_parser::Parser::new(allocator, self.input, source_type)
             .parse()
             .program;
-        export_forms::normalize_exports(allocator, &mut program);
+        if let Some(original) = export_forms::normalize_exports(allocator, &mut program) {
+            self.original.get_or_init(|| original);
+        }
         program
     }
 
@@ -407,16 +412,14 @@ impl<'a> ParsedConfigAst<'_, 'a> {
     }
 
     fn program(&self) -> Option<&Program<'a>> {
-        use oxc_allocator::CloneIn;
         let allocator = self.allocator?;
         let program = self.literal()?;
         if self.json {
             return Some(program);
         }
         Some(self.expanded.get_or_init(|| {
-            let mut expanded = program.clone_in(allocator);
-            const_inline::inline_program(allocator, &mut expanded, self.source.len());
-            expanded
+            let original = self.original.get();
+            export_forms::expand(allocator, program, original, self.source.len())
         }))
     }
 

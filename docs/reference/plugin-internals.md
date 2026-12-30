@@ -1378,13 +1378,6 @@ like a call to a function of another file. Examples:
 - an argument reads a name that the function also binds;
 - an argument has a call that can wrap a config, as in `make(wrap(base))` or
   `make(wrap(Object.assign({}, base)))`;
-- the readers find a config through an argument, but not in a spread of it.
-  They expand a spread only for a constant with an object literal that has no
-  spread. The call stays for `const base = wrap(config)`, for a condition, and
-  for an object that the file changes;
-- a source of an `Object.assign` call leads to a `mergeConfig` call;
-- at least `MAX_CONFIG_WRAPPER_DEPTH` other calls get the result of an
-  `Object.assign` call. The readers find the name `base` there, but no literal;
 - the function uses a parameter without a known value, except a string such as
   `process.env.ENTRY`;
 - a later statement, or another part of the exported value, changes a name that
@@ -1393,6 +1386,16 @@ like a call to a function of another file. Examples:
   another binding;
 - an object has a getter, a computed key or `__proto__`;
 - the file declares its own `Object`, or writes to `Object`.
+
+The readers follow a name, a call or a condition to a config, but they do not
+expand each spread of such a value. `config_parser_export_check.rs` therefore
+compares the config objects that the readers find before and after the rewrite,
+at each depth. When a spread in the new config can hide a key that the readers
+found before, all exports of the file stay. Examples are `const base =
+wrap(config)` with `{ ...base, mode }`, a source that `mergeConfig` gives, and
+`{ ...(isDev ? devConfig : config) }`. A key that no spread can have, such as an
+option of the config function, is no loss. To support a new form, extend the
+rewrite. Do not add a list of unsafe arguments to it.
 
 All exports stay when a write such as `module.exports.entry = value` changes a
 key that an object of the file has. The number of calls, the nodes and the text

@@ -920,7 +920,6 @@ pub(super) fn inline_program<'a>(
     program: &mut Program<'a>,
     source_len: usize,
 ) {
-    super::export_forms::normalize_config_exports(allocator, program);
     clear_program_caches();
     inline_value_constants(allocator, program, source_len);
     clear_program_caches();

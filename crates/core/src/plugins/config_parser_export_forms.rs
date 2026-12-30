@@ -17,19 +17,22 @@ use oxc_ast_visit::{Visit, VisitMut, walk, walk_mut};
 use oxc_span::{GetSpan, Span};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::const_inline::{CopySize, binding_counts, clear_program_caches, copy_size};
+use super::const_inline::{
+    CopySize, binding_counts, clear_program_caches, copy_size, inline_program,
+};
 use super::merge_config::{is_define_config_callee, is_merge_config_callee};
 use super::multi_config::array_from_config_expression;
 use super::visitors::is_object_assign_call;
 use super::wrapped_config::find_function_declaration;
 use super::{
     MAX_CONFIG_WRAPPER_DEPTH, is_module_exports_target, resolve_call_config_object,
-    resolve_config_argument, resolve_wrapped_config_object, top_level_variable_declarations,
-    with_budget,
+    resolve_wrapped_config_object, top_level_variable_declarations, with_budget,
 };
 
 #[path = "config_parser_export_arguments.rs"]
 mod arguments;
+#[path = "config_parser_export_check.rs"]
+mod check;
 #[path = "config_parser_export_effects.rs"]
 mod effects;
 #[path = "config_parser_export_facts.rs"]
@@ -38,11 +41,11 @@ use arguments::{
     ArgumentBinder, KeyReader, OwnObjects, has_known_keys, is_plain_value, keep_last_keys,
     property_name,
 };
+use check::loses_keys;
 use effects::Effects;
 use facts::{
-    BoundNames, ChangedNames, Declarations, MergeNames, ReferencedNames, adding_call,
-    changed_names_from, changes_object, is_exports_target, last_changes, referenced_names,
-    required_module,
+    BoundNames, ChangedNames, Declarations, ReferencedNames, adding_call, changed_names_from,
+    changes_object, is_exports_target, last_changes, referenced_names, required_module,
 };
 
 /// The maximum number of names that lead from the export to its value, as in
@@ -67,18 +70,46 @@ enum Stage {
 
 /// Rewrite each export of a parsed config to a default export or a
 /// `module.exports` assignment, with an object literal when the file shows it.
-pub(super) fn normalize_exports<'a>(allocator: &'a Allocator, program: &mut Program<'a>) {
-    if !changes_exported_keys(program) {
-        normalize_export_syntax(allocator, program);
-        normalize_exported_value(allocator, program, Stage::Literal);
+/// Returns the program before the change of the values, when they changed.
+pub(super) fn normalize_exports<'a>(
+    allocator: &'a Allocator,
+    program: &mut Program<'a>,
+) -> Option<Program<'a>> {
+    if changes_exported_keys(program) {
+        return None;
     }
+    normalize_export_syntax(allocator, program);
+    let original = program.clone_in(allocator);
+    if !normalize_exported_value(allocator, program, Stage::Literal) {
+        return None;
+    }
+    if loses_keys(&original, program) {
+        *program = original.clone_in(allocator);
+    }
+    Some(original)
 }
 
-/// Rewrite the exports that need a reader which follows names and functions.
-pub(super) fn normalize_config_exports<'a>(allocator: &'a Allocator, program: &mut Program<'a>) {
-    if !changes_exported_keys(program) {
-        normalize_exported_value(allocator, program, Stage::Config);
+/// The program for the readers that follow names and functions. `original` is
+/// the result of [`normalize_exports`]. The exports stay as they are there when
+/// their rewrite hides a key from the readers.
+pub(super) fn expand<'a>(
+    allocator: &'a Allocator,
+    program: &Program<'a>,
+    original: Option<&Program<'a>>,
+    source_len: usize,
+) -> Program<'a> {
+    let mut expanded = program.clone_in(allocator);
+    let is_changed = !changes_exported_keys(program)
+        && normalize_exported_value(allocator, &mut expanded, Stage::Config);
+    inline_program(allocator, &mut expanded, source_len);
+    if !is_changed && original.is_none() {
+        return expanded;
     }
+    let mut kept = original.unwrap_or(program).clone_in(allocator);
+    inline_program(allocator, &mut kept, source_len);
+    let has_loss = loses_keys(&kept, &expanded);
+    clear_program_caches();
+    if has_loss { kept } else { expanded }
 }
 
 /// Whether a statement such as `module.exports.entry = value` changes a key
@@ -246,7 +277,12 @@ fn unchain_module_exports<'a>(allocator: &'a Allocator, expression: &mut Express
 ///
 /// A call stays when the file does not show its value, so the readers use it in
 /// the same way as a call to a function of another file.
-fn normalize_exported_value<'a>(allocator: &'a Allocator, program: &mut Program<'a>, stage: Stage) {
+/// Rewrite each exported value. Returns whether the program changed.
+fn normalize_exported_value<'a>(
+    allocator: &'a Allocator,
+    program: &mut Program<'a>,
+    stage: Stage,
+) -> bool {
     clear_program_caches();
     let assigns_objects = program.source_text.contains("assign") && !changes_object(program);
     let mut references = ReferencedNames::default();
@@ -254,7 +290,6 @@ fn normalize_exported_value<'a>(allocator: &'a Allocator, program: &mut Program<
     let declarations = Rc::new(Declarations::new(program));
     let effects = Effects::new(program, &declarations);
     let last_changes = assigns_objects.then(|| last_changes(program));
-    let merges = Rc::new(MergeNames::new(program));
     let mut rewriter = ExportRewriter {
         allocator,
         budget: CopySize::budget(program.source_text.len()),
@@ -266,8 +301,8 @@ fn normalize_exported_value<'a>(allocator: &'a Allocator, program: &mut Program<
         references: references.0,
         declarations,
         effects,
-        merges: Rc::clone(&merges),
         stable_names: None,
+        is_changed: false,
         calls_left: MAX_CALLS,
     };
     for index in 0..rewriter.program.body.len() {
@@ -291,21 +326,23 @@ fn normalize_exported_value<'a>(allocator: &'a Allocator, program: &mut Program<
             *slot = value;
         }
     }
+    let mut is_changed = rewriter.is_changed;
     clear_program_caches();
     if let Some(last_changes) = last_changes {
         let mut flattener = ObjectFlattener {
             allocator,
             stage,
             last_changes,
-            merges,
             statement: 0,
-            wrappers: 0,
+            count: 0,
         };
         for (index, statement) in program.body.iter_mut().enumerate() {
             flattener.statement = index;
             flattener.visit_statement(statement);
         }
+        is_changed |= flattener.count > 0;
     }
+    is_changed
 }
 
 /// The value of `export default value` or `module.exports = value`.
@@ -347,11 +384,11 @@ struct ExportRewriter<'p, 'a> {
     references: FxHashMap<String, usize>,
     declarations: Rc<Declarations>,
     effects: Effects,
-    merges: Rc<MergeNames>,
     /// The variables that already have their new value, or that must stay.
     rewritten: FxHashSet<String>,
     /// The result of [`Self::stable_names`] for the current export.
     stable_names: Option<Rc<FxHashSet<String>>>,
+    is_changed: bool,
     /// Each call reads the program, so the number of calls has a limit.
     calls_left: usize,
     /// What the copies can still take.
@@ -398,6 +435,7 @@ impl<'a> ExportRewriter<'_, 'a> {
             && let Some(function) = self.take_declared_function(name)
         {
             *value = function;
+            self.is_changed = true;
         }
     }
 
@@ -422,6 +460,7 @@ impl<'a> ExportRewriter<'_, 'a> {
         };
         if let Some(result) = result {
             *value = result;
+            self.is_changed = true;
         }
     }
 
@@ -551,14 +590,7 @@ impl<'a> ExportRewriter<'_, 'a> {
     /// for a key.
     fn complete_literal(&mut self, mut value: Expression<'a>) -> Option<Expression<'a>> {
         if is_object_assign_call(&value) {
-            if !self.assigns_objects || !can_flatten(&value, true) || self.merges.is_in(&value) {
-                return None;
-            }
-            if self.stage == Stage::Config
-                && let Expression::CallExpression(call) = &value
-                && let Some(target) = call.arguments.first().and_then(Argument::as_expression)
-                && self.is_hidden_by_spread(target)
-            {
+            if !self.assigns_objects || !can_flatten(&value, true) {
                 return None;
             }
             value = flattened_object(self.allocator, &mut value)?;
@@ -643,6 +675,7 @@ impl<'a> ExportRewriter<'_, 'a> {
             && let Some(result) = self.called_value(element, at.statement, true)
         {
             *element = result;
+            self.is_changed = true;
         }
     }
 
@@ -753,14 +786,6 @@ impl<'a> ExportRewriter<'_, 'a> {
             _ => return None,
         };
         let arguments = self.flat_arguments(call)?;
-        if self.stage == Stage::Config
-            && (arguments.len() > MAX_ARGUMENT_NAMES
-                || arguments
-                    .iter()
-                    .any(|argument| self.is_hidden_by_spread(argument)))
-        {
-            return None;
-        }
         let mut function = match name {
             Some(name) => self.function_copy(name)?,
             None => call.callee.get_inner_expression().clone_in(self.allocator),
@@ -812,9 +837,8 @@ impl<'a> ExportRewriter<'_, 'a> {
                     stage: Stage::Config,
                     // The caller checks the later changes of each name.
                     last_changes: FxHashMap::default(),
-                    merges: Rc::clone(&self.merges),
                     statement: 0,
-                    wrappers: 0,
+                    count: 0,
                 }
                 .visit_expression(&mut argument);
             }
@@ -918,32 +942,6 @@ impl<'a> ExportRewriter<'_, 'a> {
                         Expression::ArrayExpression(_)
                     )
                 })
-    }
-
-    /// Whether the readers find a config through `value`, but not in a spread of
-    /// it. They expand a spread of a constant with an object literal that has no
-    /// spread, and follow each other value only as the argument of a call.
-    fn is_hidden_by_spread(&mut self, value: &Expression<'a>) -> bool {
-        let value = value.get_inner_expression();
-        let init = match value {
-            Expression::ObjectExpression(_) => return false,
-            Expression::Identifier(id) if self.stable_names().contains(id.name.as_str()) => self
-                .variable_init(&id.name)
-                .map(Expression::get_inner_expression),
-            _ => None,
-        };
-        let is_expanded = init.is_some_and(|init| match init {
-            Expression::ObjectExpression(object) => {
-                !object.properties.iter().any(ObjectPropertyKind::is_spread)
-            }
-            init => {
-                self.assigns_objects && can_flatten(init, false) && has_only_literal_sources(init)
-            }
-        });
-        !is_expanded
-            && (self.merges.is_in(value)
-                || with_budget(|budget| resolve_config_argument(self.program, value, budget))
-                    .is_some_and(|object| !object.properties.is_empty()))
     }
 
     /// A copy of the only function with the name `name`.
@@ -1206,11 +1204,10 @@ struct ObjectFlattener<'a> {
     allocator: &'a Allocator,
     stage: Stage,
     last_changes: FxHashMap<String, usize>,
-    merges: Rc<MergeNames>,
     /// The index of the current top-level statement.
     statement: usize,
-    /// How many calls that stay get the current value as an argument.
-    wrappers: u8,
+    /// The number of new objects.
+    count: usize,
 }
 
 impl ObjectFlattener<'_> {
@@ -1228,30 +1225,24 @@ impl ObjectFlattener<'_> {
 }
 
 impl<'a> VisitMut<'a> for ObjectFlattener<'a> {
-    fn visit_expression(&mut self, value: &mut Expression<'a>) {
-        let stays = !can_flatten(value, false);
-        if let Expression::CallExpression(call) = value
-            && stays
-        {
-            self.visit_expression(&mut call.callee);
-            let wrappers = self.wrappers;
-            self.wrappers = wrappers.saturating_add(1);
-            self.visit_arguments(&mut call.arguments);
-            self.wrappers = wrappers;
-            return;
+    fn visit_object_expression(&mut self, object: &mut ObjectExpression<'a>) {
+        let count = self.count;
+        walk_mut::walk_object_expression(self, object);
+        if self.count > count {
+            splice_literal_spreads(self.allocator, object);
         }
+    }
+
+    fn visit_expression(&mut self, value: &mut Expression<'a>) {
         // The inner calls first, so a nested call is a new object too.
         walk_mut::walk_expression(self, value);
-        // Inside more wrapper calls, the readers find the name in
-        // `Object.assign({}, base)`, but not an object literal.
-        if self.wrappers < MAX_CONFIG_WRAPPER_DEPTH
-            && can_flatten(value, false)
-            && !self.merges.is_in(value)
+        if can_flatten(value, false)
             && (self.stage == Stage::Config || has_only_literal_sources(value))
             && !self.has_changed_source(value)
             && let Some(object) = flattened_object(self.allocator, value)
         {
             *value = object;
+            self.count += 1;
         }
     }
 }

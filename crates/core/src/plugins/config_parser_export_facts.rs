@@ -6,10 +6,7 @@ use oxc_ast_visit::{Visit, walk};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::super::const_inline::mutated_receiver;
-use super::super::merge_config::is_merge_config_callee;
-use super::super::{
-    MAX_CONFIG_WRAPPER_DEPTH, is_module_exports_target, top_level_variable_declarations,
-};
+use super::super::is_module_exports_target;
 use super::is_function;
 
 /// Where the top-level statements declare and extend the names of a program.
@@ -471,71 +468,5 @@ pub(super) fn is_exports(value: &Expression<'_>) -> bool {
                 && matches!(&member.object, Expression::Identifier(id) if id.name == "module")
         }
         _ => false,
-    }
-}
-
-/// The variables whose value a `mergeConfig` call gives. The reader of a merge
-/// follows call arguments and names to that call, but not a spread.
-#[derive(Default)]
-pub(super) struct MergeNames {
-    names: FxHashSet<String>,
-    /// Whether the file can have such a call.
-    has_merges: bool,
-}
-
-impl MergeNames {
-    pub(super) fn new(program: &Program<'_>) -> Self {
-        let mut merges = Self {
-            names: FxHashSet::default(),
-            has_merges: program.source_text.contains("mergeConfig"),
-        };
-        if !merges.has_merges {
-            return merges;
-        }
-        for _ in 0..MAX_CONFIG_WRAPPER_DEPTH {
-            let found: Vec<_> = top_level_variable_declarations(program)
-                .flat_map(|declaration| &declaration.declarations)
-                .filter_map(|declarator| {
-                    let BindingPattern::BindingIdentifier(id) = &declarator.id else {
-                        return None;
-                    };
-                    merges
-                        .is_in(declarator.init.as_ref()?)
-                        .then(|| id.name.to_string())
-                })
-                .collect();
-            merges.names.extend(found);
-        }
-        merges
-    }
-
-    /// Whether `value` has a merge outside of an object literal.
-    pub(super) fn is_in(&self, value: &Expression<'_>) -> bool {
-        let mut finder = MergeFinder {
-            names: &self.names,
-            is_found: false,
-        };
-        if self.has_merges {
-            finder.visit_expression(value);
-        }
-        finder.is_found
-    }
-}
-
-struct MergeFinder<'n> {
-    names: &'n FxHashSet<String>,
-    is_found: bool,
-}
-
-impl<'a> Visit<'a> for MergeFinder<'_> {
-    fn visit_expression(&mut self, value: &Expression<'a>) {
-        match value {
-            Expression::ObjectExpression(_) => {}
-            Expression::CallExpression(call) if is_merge_config_callee(&call.callee) => {
-                self.is_found = true;
-            }
-            Expression::Identifier(id) => self.is_found |= self.names.contains(id.name.as_str()),
-            _ => walk::walk_expression(self, value),
-        }
     }
 }

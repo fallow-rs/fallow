@@ -502,13 +502,9 @@ impl<'a> VisitMut<'a> for ArgumentBinder<'_, 'a> {
     }
 
     fn visit_object_expression(&mut self, object: &mut ObjectExpression<'a>) {
-        let has_argument = object.properties.iter().any(|property| {
-            matches!(property, ObjectPropertyKind::SpreadProperty(spread)
-                if matches!(&spread.argument, Expression::Identifier(id)
-                    if self.values.contains_key(id.name.as_str())))
-        });
+        let copies = self.copies;
         walk_mut::walk_object_expression(self, object);
-        if has_argument {
+        if self.copies > copies {
             splice_literal_spreads(self.allocator, object);
         }
     }

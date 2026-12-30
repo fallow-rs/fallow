@@ -509,12 +509,20 @@ fn a_config_behind_a_name_keeps_the_call() {
             "make(base)",
         ),
         ("0; own.devtool = 'x'", "make(own)"),
+        (
+            "0",
+            "fallback(Object.assign({ entry: './a' }, isDev && { devtool: 'x' }))",
+        ),
+        ("0", "choose(own)"),
+        ("0", "debug(own, (own) => own.name)"),
         ("0; var old = { entry: './a' }", "make(old)"),
     ] {
         let source = format!(
             "const own = {{ entry: './a' }}; const base = {base};
              function make(o) {{ return Object.assign({{}}, o, {{ mode: 'production' }}); }}
              function debug(o) {{ return {{ ...o, ...(isDev && {{ devtool: 'x' }}) }}; }}
+             function fallback(o) {{ return {{ ...(o || {{}}), mode: 'x' }}; }}
+             function choose(o) {{ return {{ ...(isDev ? {{ ...o, devtool: 'x' }} : o) }}; }}
              module.exports = {exported};"
         );
         assert!(
@@ -522,6 +530,16 @@ fn a_config_behind_a_name_keeps_the_call() {
             "{source}"
         );
     }
+}
+
+#[test]
+fn a_changed_nested_option_keeps_the_other_keys() {
+    let source = "function make(o) { return { ...o, build: { ...o.build, sourcemap: true } }; }
+        module.exports = make({ build: { input: './a' } });";
+    let input = ParsedConfigAst::with(source, Path::new("vite.config.js"), |ast| {
+        ast.string(&["build", "input"])
+    });
+    assert_eq!(input.as_deref(), Some("./a"));
 }
 
 #[test]
