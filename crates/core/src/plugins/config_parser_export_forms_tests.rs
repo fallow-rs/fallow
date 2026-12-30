@@ -23,6 +23,14 @@ fn entries(source: &str) -> Vec<Option<String>> {
     .unwrap_or_default()
 }
 
+/// The source of the first config that the readers find.
+fn first_config(source: &str) -> &str {
+    let span = ParsedConfigAst::with(source, Path::new("webpack.config.ts"), |ast| {
+        ast.read(|program| Some(find_config_objects(program).first()?.span))
+    });
+    span.expect("a config").source_text(source)
+}
+
 fn assert_entries(cases: &[(&str, &[&str])]) {
     for (source, expected) in cases {
         let expected: Vec<_> = expected
@@ -577,6 +585,45 @@ fn a_condition_in_a_nested_list_keeps_the_call() {
     assert_eq!(calls, Some(2));
 }
 
+/// The config that a function returns can hide a value of its argument, also
+/// without a change of the same key.
+#[test]
+fn a_value_that_the_result_hides_keeps_the_call() {
+    for (argument, result) in [
+        (
+            "{ setupFiles: ['./a'] }",
+            "{ late: isCi ? o.setupFiles : [], setupFiles: [] }",
+        ),
+        (
+            "{ setupFiles: ['./a'] }",
+            "{ late: isCi ? o.setupFiles : [] }",
+        ),
+        (
+            "{ setupFiles: ['./a'] }",
+            "{ late: [].concat(o.setupFiles) }",
+        ),
+        (
+            "{ entry: { a: './a' } }",
+            "{ entry: { b: isCi ? o.entry.a : x } }",
+        ),
+        (
+            "{ testMatch: /a/ }",
+            "{ ...o, testMatch: isCi ? [/b/, o.testMatch] : o.testMatch }",
+        ),
+        (
+            "{ testMatch: '*.a' }",
+            "{ ...o, projects: [{ name: 'b', ...(isCi && { c: 2 }) }] }",
+        ),
+        (
+            "{ testMatch: '*.a' }",
+            "{ ...o, testDir: isCi ? './b' : '.' }",
+        ),
+    ] {
+        let source = format!("const make = (o) => ({result}); module.exports = make({argument});");
+        assert_eq!(first_config(&source), argument, "{source}");
+    }
+}
+
 #[test]
 fn a_key_that_a_call_can_change_selects_no_value() {
     let selects_first = |setup: &str, mode: &str, argument: &str| {
@@ -642,24 +689,20 @@ fn a_key_that_a_call_can_change_selects_no_value() {
 /// default.
 #[test]
 fn an_argument_from_another_resolver_keeps_the_call() {
-    let value = |setup: &str| {
-        entries(&format!(
-            "{setup} const make = ({{ entry }}, main = entry) => ({{ entry: main }});
-             module.exports = make({{ entry: './a' }}, tool.resolve('./b'));"
-        ))
+    let config = |setup: &str| {
+        let source = format!(
+            "{setup} const make = ({{ file }}, main = file) => ({{ entry: main }});
+             module.exports = make({{ file: './a' }}, tool.resolve('./b'));"
+        );
+        first_config(&source).to_string()
     };
-    assert_eq!(
-        value("const tool = { resolve: (key) => process.env[key] };"),
-        [Some("./a".to_string())]
-    );
-    assert_eq!(
-        value("let tool = require('path'); if (dev) tool = other;"),
-        [Some("./a".to_string())]
-    );
-    assert_ne!(
-        value("const tool = require('path');"),
-        [Some("./a".to_string())]
-    );
+    for setup in [
+        "const tool = { resolve: (key) => process.env[key] };",
+        "let tool = require('path'); if (dev) tool = other;",
+    ] {
+        assert_eq!(config(setup), "{ file: './a' }", "{setup}");
+    }
+    assert_eq!(config("const tool = require('path');"), "{ entry: main }");
 }
 
 /// The readers of a literal config follow no names, so the objects have all

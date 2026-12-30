@@ -37,6 +37,8 @@ mod check;
 mod effects;
 #[path = "config_parser_export_facts.rs"]
 mod facts;
+#[path = "config_parser_export_moves.rs"]
+mod moves;
 use arguments::{
     ArgumentBinder, KeyReader, OwnObjects, has_known_keys, is_plain_value, keep_last_keys,
     property_name,

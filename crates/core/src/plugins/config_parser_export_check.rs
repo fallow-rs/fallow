@@ -10,6 +10,7 @@ use oxc_ast::ast::*;
 use oxc_span::ContentEq;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::super::merge_config::MAX_MULTI_CONFIGS;
 use super::super::multi_config::{find_config_objects, find_default_export_array};
 use super::super::wrapped_config::find_function_declaration;
 use super::super::{
@@ -20,6 +21,7 @@ use super::super::{
 use super::MAX_NAME_HOPS;
 use super::arguments::property_name;
 use super::facts::required_module;
+use super::moves::ConfigStrings;
 
 /// The most values and keys that one comparison reads. A larger config keeps
 /// its original form.
@@ -29,19 +31,26 @@ const MAX_STEPS: usize = 1_000_000;
 /// lookup reads the program. A longer list keeps its original form.
 const MAX_LIST_LOOKUPS: usize = 256;
 
+/// The keys that select the test files of Playwright. A project takes each key
+/// that it does not have from the config.
+const SCOPE_KEYS: [&str; 4] = ["projects", "testDir", "testIgnore", "testMatch"];
+
 /// Whether the readers find a key in a config of `original` that the configs of
 /// `rewritten` can have, but no longer show. A key that the rewritten config
 /// certainly does not have is no loss, such as an option of a config function.
 pub(super) fn loses_keys(original: &Program<'_>, rewritten: &Program<'_>) -> bool {
+    let before = find_config_objects(original);
+    let after = find_config_objects(rewritten);
     let sources = SpreadSources {
         program: rewritten,
         steps: Cell::new(MAX_STEPS),
+        strings: ConfigStrings::of(&after),
     };
-    let before = find_config_objects(original);
-    let after = find_config_objects(rewritten);
     let has_loss = sources.hide_key_of(&before, &after);
     let finds_config = before.iter().any(|config| !config.properties.is_empty());
+    // The readers take a limited number of configs, so a new one can hide the last.
     if has_loss
+        || (finds_config && after.len() >= MAX_MULTI_CONFIGS)
         || (finds_config && unread_elements(rewritten) > unread_elements(original))
         || moves_to_list(original, rewritten)
     {
@@ -51,12 +60,13 @@ pub(super) fn loses_keys(original: &Program<'_>, rewritten: &Program<'_>) -> boo
     let arguments = find_config_merge_arguments(original).unwrap_or_default();
     arguments.iter().enumerate().any(|(index, config)| {
         let is_open = arguments[index + 1..].iter().any(Option::is_none);
+        let level = if is_open { Level::Merged } else { Level::Top };
         config.is_some_and(|config| {
             !config.properties.is_empty()
                 && (after.is_empty()
                     || after
                         .iter()
-                        .any(|rewritten| sources.hides_key_of(config, rewritten, is_open)))
+                        .any(|rewritten| sources.hides_key_of(config, rewritten, level)))
         })
     }) || loses_element(&sources, original)
 }
@@ -129,9 +139,21 @@ fn loses_element(sources: &SpreadSources<'_>, original: &Program<'_>) -> bool {
             })
 }
 
+/// The place of an object in the config.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Level {
+    Top,
+    /// An argument of an exported call, when a later argument is not known.
+    /// That argument can already replace each key.
+    Merged,
+    Nested,
+}
+
 struct SpreadSources<'p> {
     program: &'p Program<'p>,
     steps: Cell<usize>,
+    /// The strings of the configs that the readers find in `program`.
+    strings: ConfigStrings,
 }
 
 impl SpreadSources<'_> {
@@ -147,42 +169,49 @@ impl SpreadSources<'_> {
                 return false;
             }
             if before.len() == after.len() {
-                return self.hides_key_of(config, after[index], false);
+                return self.hides_key_of(config, after[index], Level::Top);
             }
             after.is_empty()
                 || after
                     .iter()
-                    .any(|rewritten| self.hides_key_of(config, rewritten, false))
+                    .any(|rewritten| self.hides_key_of(config, rewritten, Level::Top))
         })
     }
 
     /// Whether `rewritten` can have a key of `config`, at each depth, but does
-    /// not show its value like `config`. When `is_open` is true, another value
-    /// can already replace each key of `config`.
+    /// not show its value like `config`.
     fn hides_key_of(
         &self,
         config: &ObjectExpression<'_>,
         rewritten: &ObjectExpression<'_>,
-        is_open: bool,
+        level: Level,
     ) -> bool {
         let before = Keys::of(config);
         let after = Keys::of(rewritten);
         if !self.takes(before.values.len() + after.values.len()) {
             return true;
         }
+        if opens_scope(&before, &after) {
+            return true;
+        }
         before.values.iter().any(|(name, &(index, value))| {
+            let is_moved = || self.strings.hide(name, value, level == Level::Nested);
             let Some(&(found, rewritten)) = after.values.get(name) else {
                 return after
                     .unread
                     .as_ref()
                     .is_none_or(|names| names.contains(name))
-                    || after.has_spread_with(self, name);
+                    || after.has_spread_with(self, name)
+                    || is_moved();
             };
             // Some readers take no value before a spread that they do not know.
-            if !is_open && after.has_spread_after(found) && !before.has_spread_after(index) {
+            if level != Level::Merged
+                && after.has_spread_after(found)
+                && !before.has_spread_after(index)
+            {
                 return true;
             }
-            !self.keeps_value(value, rewritten)
+            !self.keeps_value(value, rewritten) || is_moved()
         })
     }
 
@@ -199,7 +228,7 @@ impl SpreadSources<'_> {
         }
         match (value, after) {
             (Expression::ObjectExpression(value), Expression::ObjectExpression(after)) => {
-                !self.hides_key_of(value, after, false)
+                !self.hides_key_of(value, after, Level::Nested)
             }
             (Expression::ArrayExpression(value), Expression::ArrayExpression(after)) => {
                 let configs: Vec<_> = after.elements.iter().map(element_keys).collect();
@@ -239,11 +268,12 @@ impl SpreadSources<'_> {
         };
         !value.values.is_empty()
             && configs.iter().flatten().any(|config| {
-                value.values.iter().all(|(name, (_, value))| {
-                    config.values.get(name).is_some_and(|(found, element)| {
-                        element.content_eq(value) && !config.has_spread_after(*found)
+                config.unread.is_some()
+                    && value.values.iter().all(|(name, (_, value))| {
+                        config.values.get(name).is_some_and(|(found, element)| {
+                            element.content_eq(value) && !config.has_spread_after(*found)
+                        })
                     })
-                })
             })
     }
 
@@ -255,7 +285,9 @@ impl SpreadSources<'_> {
                 Expression::ObjectExpression(object) => {
                     object.properties.iter().all(|property| match property {
                         ObjectPropertyKind::ObjectProperty(entry) => {
-                            property_name(property).is_some() && self.is_complete(&entry.value)
+                            !entry.key.is_computed()
+                                && property_name(property).is_some()
+                                && self.is_complete(&entry.value)
                         }
                         _ => false,
                     })
@@ -265,8 +297,7 @@ impl SpreadSources<'_> {
                         .as_expression()
                         .is_some_and(|element| self.is_complete(element))
                 }),
-                Expression::StringLiteral(_) => true,
-                Expression::CallExpression(_) => expression_to_path_string(value).is_some(),
+                Expression::StringLiteral(_) | Expression::RegExpLiteral(_) => true,
                 Expression::TemplateLiteral(template) => template.expressions.is_empty(),
                 _ => is_plain_value(value),
             }
@@ -368,14 +399,52 @@ impl SpreadSources<'_> {
     }
 }
 
+/// Whether `after` has a new selection of test files that a reader cannot fully
+/// read. That selection can hide a pattern of `before` that stays the same.
+fn opens_scope(before: &Keys<'_, '_>, after: &Keys<'_, '_>) -> bool {
+    let has_scope = SCOPE_KEYS
+        .iter()
+        .any(|name| before.values.contains_key(*name));
+    has_scope
+        && SCOPE_KEYS.iter().any(|name| {
+            after.values.get(*name).is_some_and(|(_, value)| {
+                let is_same = before
+                    .values
+                    .get(*name)
+                    .is_some_and(|(_, old)| old.content_eq(value));
+                !is_same && !shows_scope(value)
+            })
+        })
+}
+
+/// Whether a reader sees which test files `value` selects. `value` is a pattern,
+/// a directory, a project or a list of them.
+fn shows_scope(value: &Expression<'_>) -> bool {
+    match value {
+        Expression::ArrayExpression(list) => list
+            .elements
+            .iter()
+            .all(|element| element.as_expression().is_some_and(shows_scope)),
+        Expression::ObjectExpression(object) => {
+            let keys = Keys::of(object);
+            keys.spreads.is_empty()
+                && keys.unread.is_some()
+                && SCOPE_KEYS.iter().all(|name| {
+                    keys.values
+                        .get(*name)
+                        .is_none_or(|(_, value)| shows_scope(value))
+                })
+        }
+        Expression::RegExpLiteral(_) => true,
+        _ => expression_to_path_string(value).is_some(),
+    }
+}
+
 /// Whether `value` holds no path, name or pattern for a reader.
 fn is_plain_value(value: &Expression<'_>) -> bool {
     matches!(
         value,
-        Expression::NumericLiteral(_)
-            | Expression::BooleanLiteral(_)
-            | Expression::NullLiteral(_)
-            | Expression::RegExpLiteral(_)
+        Expression::NumericLiteral(_) | Expression::BooleanLiteral(_) | Expression::NullLiteral(_)
     ) || matches!(value, Expression::Identifier(id) if id.name == "undefined")
 }
 
@@ -391,7 +460,8 @@ fn element_keys<'e, 'a>(element: &'e ArrayExpressionElement<'a>) -> Option<Keys<
 struct Keys<'e, 'a> {
     values: FxHashMap<String, (usize, &'e Expression<'a>)>,
     spreads: Vec<(usize, &'e Expression<'a>)>,
-    /// The keys whose value is a method. `None` when a key has no known name.
+    /// The keys whose value is a method. `None` when a key is computed, because
+    /// some readers do not take its name.
     unread: Option<FxHashSet<String>>,
     /// The keys that the spreads can have. `None` when they can have each key.
     possible: OnceCell<Option<FxHashSet<String>>>,
@@ -411,10 +481,11 @@ impl<'e, 'a> Keys<'e, 'a> {
                     keys.spreads.push((index, &spread.argument));
                 }
                 ObjectPropertyKind::ObjectProperty(value) => {
+                    if value.key.is_computed() {
+                        keys.unread = None;
+                    }
                     if let Some(name) = property_name(property) {
                         keys.values.insert(name, (index, &value.value));
-                    } else {
-                        keys.unread = None;
                     }
                 }
                 ObjectPropertyKind::MethodProperty(_) => {
