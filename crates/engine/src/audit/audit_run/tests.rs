@@ -1847,7 +1847,13 @@ fn narrow_against(head: &mut AnalysisResults, base_keys: &[&str]) -> FxHashSet<S
     );
     let change = ChangeFindings::new(&root, &changed, None, IgnoredFindings::of(&config));
     let base = BaseEvidence::new(&snapshot, false, None);
-    scope_head_findings(head, None, &root, &change, Some(&base), &|_, _| false).inherited
+    let touched = FxHashSet::default();
+    let order = crate::audit::audit_keys::EqualFindingOrder {
+        on_added_line: &|_, _| false,
+        touched_paths: &touched,
+        base_suppression_lines: None,
+    };
+    scope_head_findings(head, None, &root, &change, Some(&base), &order).inherited
 }
 
 fn duplicate_export(files: &[&str]) -> DuplicateExportFinding {
@@ -1973,4 +1979,41 @@ fn absorb_inherited_merges_unscoped_dead_code_and_remaps_renames() {
             && keys.contains("prop-drilling:src/new.tsx:App:user")
             && keys.contains("unresolved-import:src/new.tsx:./missing")
     }));
+}
+
+#[test]
+fn absorb_inherited_merges_suppression_lines_without_double_counting_and_remaps_renames() {
+    let root = PathBuf::from("/repo");
+    let mut primary = AuditKeySnapshot {
+        suppression_lines: std::iter::once((
+            "stale-suppression:src/new.ts:comment:unused-export:line".to_string(),
+            vec![3, 3, 5],
+        ))
+        .collect(),
+        ..AuditKeySnapshot::default()
+    };
+    let mut inherited = AuditKeySnapshot {
+        suppression_lines: std::iter::once((
+            "stale-suppression:src/old.ts:comment:unused-export:line".to_string(),
+            vec![1, 3, 7],
+        ))
+        .collect(),
+        ..AuditKeySnapshot::default()
+    };
+    inherited.remap_for_renames(
+        &[RenamedFile {
+            from: root.join("src/old.ts"),
+            to: root.join("src/new.ts"),
+        }],
+        &root,
+    );
+    primary.absorb_inherited(inherited);
+
+    assert_eq!(
+        primary
+            .suppression_lines
+            .get("stale-suppression:src/new.ts:comment:unused-export:line")
+            .map(Vec::as_slice),
+        Some(&[1, 3, 3, 5, 7][..])
+    );
 }

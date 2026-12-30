@@ -15,8 +15,8 @@ mod renames;
 mod styling;
 
 pub(crate) use compared::{
-    FindingCounts, SplitPart, clone_compared_findings, keeping_compared_findings,
-    split_compared_findings, visit_compared_findings,
+    EqualFindingOrder, FindingCounts, SplitPart, clone_compared_findings,
+    keeping_compared_findings, split_compared_findings, visit_compared_findings,
 };
 pub use compared::{append_compared_findings, hiding_compared_findings};
 pub(crate) use renames::{

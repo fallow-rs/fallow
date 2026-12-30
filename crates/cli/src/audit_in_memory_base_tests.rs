@@ -154,6 +154,7 @@ fn run_worktree_snapshot(
 fn assert_snapshots_equal(in_memory: &AuditKeySnapshot, worktree: &AuditKeySnapshot) {
     assert_eq!(in_memory.dead_code, worktree.dead_code);
     assert_eq!(in_memory.unscoped_dead_code, worktree.unscoped_dead_code);
+    assert_eq!(in_memory.suppression_lines, worktree.suppression_lines);
     assert_eq!(in_memory.duplication, worktree.duplication);
     assert_eq!(in_memory.dupe_groups, worktree.dupe_groups);
     assert_eq!(

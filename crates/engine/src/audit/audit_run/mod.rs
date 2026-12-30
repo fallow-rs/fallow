@@ -1254,11 +1254,14 @@ fn narrow_head_findings<A: AuditAnalyses>(
     diff: Option<&fallow_output::DiffIndex>,
     base: Option<(&AuditKeySnapshot, bool)>,
 ) -> NarrowedKeys {
-    let (dead_code_root, ignored, hidden, base) = {
+    let (dead_code_root, ignored, hidden, base, base_suppression_lines) = {
         let view = analyses.view();
         let Some(dead_code) = view.dead_code.as_ref() else {
             return NarrowedKeys::default();
         };
+        let suppression_lines = base.and_then(|(snapshot, _)| {
+            (!snapshot.suppression_lines.is_empty()).then_some(&snapshot.suppression_lines)
+        });
         (
             dead_code.root.to_path_buf(),
             IgnoredFindings::of(dead_code.config),
@@ -1267,6 +1270,7 @@ fn narrow_head_findings<A: AuditAnalyses>(
                 let head_syntactic = dead_code.syntactic_keys.filter(|_| syntactic).cloned();
                 BaseEvidence::new(snapshot, syntactic, head_syntactic)
             }),
+            suppression_lines,
         )
     };
     let Some(results) = analyses.dead_code_results_mut() else {
@@ -1284,13 +1288,27 @@ fn narrow_head_findings<A: AuditAnalyses>(
                 .is_some_and(|key| diff.line_is_added(&key, u64::from(line)))
         })
     };
+    let touched_paths: FxHashSet<String> = if base_suppression_lines.is_some() {
+        run_change
+            .all_changed_files()
+            .iter()
+            .map(|path| crate::module_graph::relative_key_path(path, &dead_code_root))
+            .collect()
+    } else {
+        FxHashSet::default()
+    };
+    let order = crate::audit::audit_keys::EqualFindingOrder {
+        on_added_line: &on_added_line,
+        touched_paths: &touched_paths,
+        base_suppression_lines,
+    };
     scope_head_findings(
         results,
         hidden.as_ref(),
         &dead_code_root,
         &change,
         base.as_ref(),
-        &on_added_line,
+        &order,
     )
 }
 

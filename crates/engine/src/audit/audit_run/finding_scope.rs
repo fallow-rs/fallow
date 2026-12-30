@@ -23,8 +23,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::AuditKeySnapshot;
 use crate::audit::audit_keys::{
-    FindingCounts, SplitPart, append_compared_findings, key_omits_use_site, set_members,
-    split_compared_findings, visit_compared_findings,
+    EqualFindingOrder, FindingCounts, SplitPart, append_compared_findings, key_omits_use_site,
+    set_members, split_compared_findings, visit_compared_findings,
 };
 use crate::result_scope::{
     Anchor, ComponentRule, OwnerRule, ProjectFinding, ResultScope, SiteRule, retain_in_scope,
@@ -266,7 +266,7 @@ pub(super) fn scope_head_findings(
     root: &Path,
     change: &ChangeFindings<'_>,
     base: Option<&BaseEvidence<'_>>,
-    on_added_line: &dyn Fn(&str, u32) -> bool,
+    order: &EqualFindingOrder<'_>,
 ) -> NarrowedKeys {
     let Some(base) = base else {
         change.retain(results);
@@ -278,7 +278,7 @@ pub(super) fn scope_head_findings(
         results,
         hidden,
         root,
-        on_added_line,
+        order,
         |collection, key, is_hidden| {
             let part = match base.origin(collection, key) {
                 Origin::Introduced => SplitPart::First,
@@ -297,8 +297,12 @@ pub(super) fn scope_head_findings(
     if change.has_empty_diff() {
         change.retain(&mut introduced);
     }
+    let changed_order = EqualFindingOrder {
+        base_suppression_lines: None,
+        ..*order
+    };
     let [mut in_change, _] =
-        split_compared_findings(&mut compared, None, root, on_added_line, |_, key, _| {
+        split_compared_findings(&mut compared, None, root, &changed_order, |_, key, _| {
             if base.reports_in_change(key) {
                 SplitPart::Stays
             } else {

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::changed_files::RenamedFile;
 use crate::module_graph::relative_key_path;
-use fallow_types::identity::{IdentityPaths, dead_code_canonical_key};
+use fallow_types::identity::{IdentifiedFinding, IdentityPaths, dead_code_canonical_key};
 use fallow_types::results::AnalysisResults;
 use fallow_types::trace::SignatureBackingReason;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -78,6 +78,10 @@ pub struct AuditKeySnapshot {
     pub health: ComplexityBaseline,
     /// Keys of invalid markers.
     pub invalid_markers: FxHashSet<String>,
+    /// Sorted source lines of base suppression findings keyed by canonical
+    /// audit key (without any `:~N` occurrence suffix), so equal suppressions
+    /// in an untouched file keep their base identity (#7979).
+    pub suppression_lines: FxHashMap<String, Vec<u32>>,
     /// Keys of invalid thresholds.
     pub invalid_thresholds: FxHashSet<String>,
     /// Styling keys.
@@ -182,6 +186,8 @@ impl AuditKeySnapshot {
                 .map_or_else(Vec::new, type_aware_gap_signature);
             snapshot.syntactic_dead_code = dead_code.syntactic_keys.cloned();
             snapshot.dead_code = dead_code_keys(dead_code.results, dead_code.root);
+            snapshot.suppression_lines =
+                suppression_lines(&dead_code.results.stale_suppressions, dead_code.root);
             snapshot.unlisted_sites = unlisted_sites(dead_code.results, dead_code.root);
             snapshot.unprovable_dead_code =
                 crate::unprovable::unprovable_dead_code_collections(dead_code.config)
@@ -514,6 +520,9 @@ impl AuditKeySnapshot {
         self.styling.extend(inherited.styling);
         self.invalid_thresholds.extend(inherited.invalid_thresholds);
         self.invalid_markers.extend(inherited.invalid_markers);
+        for (key, lines) in inherited.suppression_lines {
+            merge_sorted_lines(self.suppression_lines.entry(key).or_default(), lines);
+        }
         self.duplication.extend(inherited.duplication);
         self.boundary_edges.extend(inherited.boundary_edges);
         self.cycles.extend(inherited.cycles);
@@ -619,6 +628,11 @@ impl AuditKeySnapshot {
                 .collect();
         }
         self.dead_code = remap_dead_code_keys(&self.dead_code, &rename_map);
+        self.suppression_lines = self
+            .suppression_lines
+            .drain()
+            .map(|(key, lines)| (remap_dead_code_key(&key, &rename_map), lines))
+            .collect();
         if let Some(syntactic) = self.syntactic_dead_code.as_mut() {
             *syntactic = remap_dead_code_keys(syntactic, &rename_map);
         }
@@ -693,6 +707,57 @@ impl AuditKeySnapshot {
                 .collect(),
         }
     }
+}
+
+/// Sorted source lines per canonical key for stale and reasonless suppressions.
+fn suppression_lines(
+    suppressions: &[fallow_types::results::StaleSuppression],
+    root: &Path,
+) -> FxHashMap<String, Vec<u32>> {
+    let paths = IdentityPaths::new(root);
+    let mut by_key: FxHashMap<String, Vec<u32>> = FxHashMap::default();
+    for suppression in suppressions {
+        by_key
+            .entry(suppression.canonical_key(&paths))
+            .or_default()
+            .push(suppression.line);
+    }
+    for lines in by_key.values_mut() {
+        lines.sort_unstable();
+    }
+    by_key
+}
+
+/// Merge two sorted line lists keeping the maximum multiplicity of each line so
+/// an inherited base does not double-count lines already present on the primary
+/// base.
+fn merge_sorted_lines(target: &mut Vec<u32>, incoming: Vec<u32>) {
+    if target.is_empty() {
+        *target = incoming;
+        return;
+    }
+    let mut merged = Vec::with_capacity(target.len() + incoming.len());
+    let (mut i, mut j) = (0, 0);
+    while i < target.len() && j < incoming.len() {
+        match target[i].cmp(&incoming[j]) {
+            std::cmp::Ordering::Less => {
+                merged.push(target[i]);
+                i += 1;
+            }
+            std::cmp::Ordering::Greater => {
+                merged.push(incoming[j]);
+                j += 1;
+            }
+            std::cmp::Ordering::Equal => {
+                merged.push(target[i]);
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    merged.extend_from_slice(&target[i..]);
+    merged.extend_from_slice(&incoming[j..]);
+    *target = merged;
 }
 
 /// The `unused-type` keys of the types that the analysis kept because a

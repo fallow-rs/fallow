@@ -139,7 +139,9 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// Version 4015 stores the dead-code keys of every kind for the whole base. An
 /// older snapshot holds only the kinds that omit the use site and the unused
 /// code, so another old finding outside the changed files looks new.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4015;
+/// Version 4016 stores source lines of base suppressions so equal suppressions
+/// in untouched files keep their base identity (#7979).
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4016;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a
@@ -191,6 +193,8 @@ pub(super) struct CachedAuditKeySnapshot {
     pub(super) styling: Vec<String>,
     pub(super) invalid_thresholds: Vec<String>,
     pub(super) invalid_markers: Vec<String>,
+    /// Sorted base suppression source lines per canonical key, sorted by key.
+    pub(super) suppression_lines: Vec<(String, Vec<u32>)>,
     pub(super) duplication: Vec<String>,
     pub(super) boundary_edges: Vec<String>,
     pub(super) cycles: Vec<String>,
@@ -416,6 +420,7 @@ pub(super) fn snapshot_from_cached(cached: CachedAuditKeySnapshot) -> Option<Aud
         styling: cached.styling.into_iter().collect(),
         invalid_thresholds: cached.invalid_thresholds.into_iter().collect(),
         invalid_markers: cached.invalid_markers.into_iter().collect(),
+        suppression_lines: cached.suppression_lines.into_iter().collect(),
         duplication: cached.duplication.into_iter().collect(),
         boundary_edges: cached.boundary_edges.into_iter().collect(),
         cycles: cached.cycles.into_iter().collect(),
@@ -516,6 +521,15 @@ pub(super) fn cached_from_snapshot(
         styling: sorted_keys(&snapshot.styling),
         invalid_thresholds: sorted_keys(&snapshot.invalid_thresholds),
         invalid_markers: sorted_keys(&snapshot.invalid_markers),
+        suppression_lines: {
+            let mut entries: Vec<(String, Vec<u32>)> = snapshot
+                .suppression_lines
+                .iter()
+                .map(|(key, lines)| (key.clone(), lines.clone()))
+                .collect();
+            entries.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+            entries
+        },
         duplication: sorted_keys(&snapshot.duplication),
         boundary_edges: sorted_keys(&snapshot.boundary_edges),
         cycles: sorted_keys(&snapshot.cycles),
