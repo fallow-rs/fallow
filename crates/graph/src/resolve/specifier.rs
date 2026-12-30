@@ -268,7 +268,7 @@ fn path_alias_capture<'a>(pattern: &str, specifier: &'a str) -> Option<&'a str> 
     }
 }
 
-fn matches_nearest_tsconfig_path_alias(
+pub(super) fn matches_nearest_tsconfig_path_alias(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
