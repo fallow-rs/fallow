@@ -1516,6 +1516,25 @@ them as `package.json` scripts. Production mode leaves out `devCommand`,
 because only `vercel dev` runs it. A config that `ignorePatterns` excludes gives
 no commands.
 
+## wireit commands
+
+`crates/core/src/scripts/config_tasks.rs` reads `wireit.<name>.command` of each
+`package.json`, and the script layer reads it as a script. The same rule in
+`crates/config/src/workspace/package_json_wireit.rs` applies to the guard of `fallow fix`:
+
+- An entry without a `scripts` entry of its name can run as a dependency of
+  another entry, so it counts.
+- wireit stops with an error when the script of that name does not call wireit,
+  so such an entry does not count.
+- An entry with only `dependencies` or `files` has no command.
+- Production mode credits only the packages of the entries with a production
+  script name, as for `scripts`. It does not follow `dependencies` to other names.
+
+`PackageJson::run_commands` gives the `scripts` with these commands in place of
+the call of wireit. Entry point discovery reads it, so `node lib/x.js` keeps
+`src/x.ts`. The scope of hidden directories and the activation of plugins in a
+workspace package read it too.
+
 ## nodemon and PM2 commands
 
 `crates/core/src/scripts/nodemon_commands.rs` reads `nodemon.json`, or `nodemonConfig` in

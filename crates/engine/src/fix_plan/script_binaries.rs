@@ -105,19 +105,33 @@ impl PackageScripts {
     }
 }
 
+/// Add the `scripts` of `manifest` and the commands of its `wireit` entries.
 fn push_scripts(scripts: &mut Vec<Script>, path: &Path, manifest: &serde_json::Value) {
-    let entries = manifest
-        .get("scripts")
-        .and_then(serde_json::Value::as_object)
-        .into_iter()
-        .flatten();
-    scripts.extend(entries.filter_map(|(name, command)| {
-        Some(Script {
-            manifest: path.to_path_buf(),
-            name: name.clone(),
-            command: command.as_str()?.to_owned(),
-        })
-    }));
+    let object = |key: &str| manifest.get(key).and_then(serde_json::Value::as_object);
+    let script = |name: &str, command: &str| Script {
+        manifest: path.to_path_buf(),
+        name: name.to_owned(),
+        command: command.to_owned(),
+    };
+    let package_scripts = object("scripts");
+    scripts.extend(
+        package_scripts
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, command)| Some(script(name, command.as_str()?))),
+    );
+    scripts.extend(
+        object("wireit")
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, entry)| {
+                let own = package_scripts.and_then(|scripts| scripts.get(name)?.as_str());
+                Some(script(
+                    name,
+                    fallow_config::PackageJson::wireit_command(entry, own)?,
+                ))
+            }),
+    );
 }
 
 fn words<'a>(command: &'a str, package: &str) -> impl Iterator<Item = &'a str> {

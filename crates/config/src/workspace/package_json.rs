@@ -12,6 +12,8 @@ use super::pnpm_catalog::PnpmCatalogData;
 
 #[path = "package_json_exports.rs"]
 mod exports;
+#[path = "package_json_wireit.rs"]
+mod wireit;
 use exports::extract_exports_subdirectories;
 
 /// Type alias for standard `HashMap` used in serde-deserialized structs.
@@ -203,7 +205,7 @@ fn manifest_location<'p>(
 
 /// The `package.json` keys that hold the inline config of a built-in plugin
 /// ([`PackageJson::inline_tool_config`]). The npm `config` object holds the
-/// `commitizen` settings.
+/// `commitizen` settings. Script analysis reads `wireit`.
 pub const INLINE_TOOL_CONFIG_KEYS: &[&str] = &[
     "auto",
     "ava",
@@ -235,6 +237,7 @@ pub const INLINE_TOOL_CONFIG_KEYS: &[&str] = &[
     "tsdown",
     "tsup",
     "typedocOptions",
+    "wireit",
 ];
 
 /// Keeps the value of each [`INLINE_TOOL_CONFIG_KEYS`] key raw. A repeated key

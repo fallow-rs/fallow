@@ -1090,6 +1090,29 @@ mod tests {
         assert!(help.contains("packages/app/package.json"), "{help}");
     }
 
+    #[test]
+    fn a_dependency_whose_binary_a_wireit_command_names_is_withheld() {
+        for (scripts, kept) in [
+            (serde_json::json!({ "build": "wireit" }), true),
+            // A wireit entry without a script runs as a dependency of another.
+            (serde_json::json!({}), true),
+            // wireit does not run the entry of a script that does not call it.
+            (serde_json::json!({ "build": "toolbox build" }), false),
+        ] {
+            let manifest = serde_json::json!({
+                "scripts": scripts,
+                "wireit": {
+                    "build": { "command": "custom-runner tool" },
+                    "all": { "dependencies": ["build"] },
+                },
+                "dependencies": { "tool": "1.0.0", "react": "1.0.0" },
+            })
+            .to_string();
+            let (fix, removed) = fix_one_dependency("tool", &manifest, None, OutputFormat::Json);
+            assert_eq!(!removed, kept, "{manifest}: {fix}");
+        }
+    }
+
     /// Plan the removal of `runner` in `packages/a` below a root that holds
     /// `files`. Returns whether the plan keeps it.
     fn keeps_runner(specifier: &str, script: &str, files: &[(&str, &str)]) -> bool {

@@ -686,7 +686,7 @@ fn push_package_json_entries(
         }
     }
 
-    let Some(scripts) = &pkg.scripts else {
+    let Some(scripts) = &pkg.run_commands() else {
         return;
     };
     let package = ScriptPackage {
@@ -970,7 +970,7 @@ fn collect_nested_package_entries(
             entries.runtime.push(ep);
         }
     }
-    if let Some(scripts) = &pkg.scripts {
+    if let Some(scripts) = &pkg.run_commands() {
         let package = ScriptPackage {
             root: pkg_dir,
             canonical_root: search.canonical_root,
@@ -1014,7 +1014,7 @@ pub fn discover_workspace_package_entry_points(
                 discovery.entries.push(ep);
             }
         }
-        if let Some(scripts) = &pkg.scripts {
+        if let Some(scripts) = &pkg.run_commands() {
             let package = ScriptPackage {
                 root: ws_root,
                 canonical_root: &canonical_ws_root,

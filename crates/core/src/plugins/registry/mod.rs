@@ -1891,14 +1891,14 @@ fn script_activation_packages(
     all_deps: &[String],
     production_mode: bool,
 ) -> FxHashSet<String> {
-    let Some(pkg_scripts) = pkg.scripts.as_ref() else {
+    let Some(pkg_scripts) = pkg.run_commands() else {
         return FxHashSet::default();
     };
 
     let scripts_to_analyze = if production_mode {
-        scripts::filter_production_scripts(pkg_scripts)
+        scripts::filter_production_scripts(&pkg_scripts)
     } else {
-        pkg_scripts.clone()
+        pkg_scripts.clone().into_owned()
     };
 
     let mut nm_roots: Vec<&Path> = Vec::new();
@@ -1911,7 +1911,7 @@ fn script_activation_packages(
     let bin_map = scripts::build_bin_to_package_map(&nm_roots, all_deps);
     let dep_set: FxHashSet<String> = all_deps.iter().cloned().collect();
     let catalog =
-        scripts::ScriptCatalog::from_scripts_with_bodies(pkg_scripts, &scripts_to_analyze);
+        scripts::ScriptCatalog::from_scripts_with_bodies(&pkg_scripts, &scripts_to_analyze);
 
     scripts::analyze_scripts_with_dependency_context(
         &scripts_to_analyze,

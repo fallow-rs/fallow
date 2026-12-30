@@ -680,8 +680,8 @@ fn build_package_path_scope(
         }
     };
 
-    if let Some(scripts) = pkg.scripts.as_ref() {
-        for (script_name, script_value) in scripts {
+    if let Some(scripts) = pkg.run_commands() {
+        for (script_name, script_value) in scripts.iter() {
             for cmd in parse_script_value(script_value) {
                 for path in cmd.config_args.iter().chain(cmd.file_args.iter()) {
                     admit(path, script_name);
