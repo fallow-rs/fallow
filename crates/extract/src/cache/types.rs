@@ -50,7 +50,9 @@ use crate::MemberKind;
 /// 4090: credit each read of an ambiguous local name to its last class too.
 /// 4091: an `import()` of a `new URL(..., import.meta.url)` loads the path, as
 /// for a string specifier.
-pub const CACHE_VERSION: u32 = 4091;
+/// 4092: accept imported `node:process` for `process.execPath` and skip
+/// namespace-scoped program forwarders.
+pub const CACHE_VERSION: u32 = 4092;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the

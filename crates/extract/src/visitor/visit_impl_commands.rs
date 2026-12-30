@@ -32,6 +32,22 @@ pub(super) enum CommandApi {
 /// The global that exposes the Bun process APIs.
 const BUN_GLOBAL: &str = "Bun";
 
+/// Whether `source` is Node's built-in `process` module specifier.
+fn is_node_process_source(source: &str) -> bool {
+    matches!(source, "node:process" | "process")
+}
+
+/// Whether `import` binds the real Node `process` module (`import process`,
+/// `import * as process`, or `import { default as process }`).
+fn is_node_process_import(import: &crate::ImportInfo) -> bool {
+    !import.is_type_only
+        && is_node_process_source(&import.source)
+        && matches!(
+            import.imported_name(),
+            ImportedName::Default | ImportedName::Namespace | ImportedName::Named("default")
+        )
+}
+
 /// The process API that the export `name` of the module `source` is.
 fn command_api_export(source: &str, name: &str) -> Option<CommandApi> {
     if is_child_process_source(source) {
@@ -165,6 +181,8 @@ impl ModuleInfoExtractor {
             return;
         };
         if !self.is_module_scope()
+            || self.local_namespace_depth > 0
+            || self.ambient_module_depth > 0
             || decl.kind != VariableDeclarationKind::Const
             || arrow.params.rest.is_some()
         {
@@ -200,14 +218,25 @@ impl ModuleInfoExtractor {
         }
     }
 
+    fn is_unshadowed_node_process(&self) -> bool {
+        if self.module_value_names.contains("process")
+            || self.local_binding_shadows("process")
+            || self.shadowed_reads.module_vars.contains("process")
+        {
+            return false;
+        }
+        !self.has_imported_local("process")
+            || self
+                .imports_for_local("process")
+                .filter(|import| !import.is_type_only)
+                .all(is_node_process_import)
+    }
+
     fn program_name(&self, expr: &Expression<'_>) -> Option<(String, u32)> {
         if let Expression::StaticMemberExpression(member) = expr
             && member.property.name == "execPath"
             && matches!(&member.object, Expression::Identifier(id) if id.name == "process")
-            && !self.has_imported_local("process")
-            && !self.module_value_names.contains("process")
-            && !self.local_binding_shadows("process")
-            && !self.shadowed_reads.module_vars.contains("process")
+            && self.is_unshadowed_node_process()
         {
             return Some(("node".to_string(), member.span.start));
         }
