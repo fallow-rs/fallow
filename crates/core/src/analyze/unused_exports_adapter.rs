@@ -3,9 +3,68 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::discover::FileId;
-use crate::graph::{EffectiveExportResolution, ImportedNameRef, ModuleGraph};
+use crate::graph::{EffectiveExportResolution, ImportedNameRef, ModuleGraph, ModuleNode};
 
 use super::ExportEntry;
+
+#[cfg(test)]
+thread_local! {
+    /// The re-exports, edges and symbols that this thread read, for the test of
+    /// how the work grows with a barrel.
+    pub(super) static WALK_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[inline]
+fn walk_step() {
+    #[cfg(test)]
+    WALK_STEPS.with(|steps| steps.set(steps.get() + 1));
+}
+
+/// For each module and name, the modules that it imports the name from under
+/// another local name and also star re-exports. Only these imports can make a
+/// module an overlay.
+///
+/// One index serves each group. A walk over the imports and re-exports of a
+/// module for each of its names costs work that grows with the cube of the size
+/// of a barrel.
+pub(super) struct AliasedStarImports<'g> {
+    targets: FxHashMap<(FileId, &'g str), Vec<FileId>>,
+}
+
+impl<'g> AliasedStarImports<'g> {
+    pub(super) fn collect(graph: &'g ModuleGraph) -> Self {
+        let mut targets: FxHashMap<(FileId, &'g str), Vec<FileId>> = FxHashMap::default();
+        for module in graph.modules() {
+            let starred = star_re_export_sources(module);
+            if starred.is_empty() {
+                continue;
+            }
+            for (target, symbols) in graph.outgoing_edge_symbols(module.file_id) {
+                walk_step();
+                if !starred.contains(&target) {
+                    continue;
+                }
+                for symbol in symbols {
+                    walk_step();
+                    if let ImportedNameRef::Named(imported) = symbol.imported_name
+                        && symbol.local_name != imported
+                        && !symbol.import_span.is_empty()
+                    {
+                        targets
+                            .entry((module.file_id, imported))
+                            .or_default()
+                            .push(target);
+                    }
+                }
+            }
+        }
+        Self { targets }
+    }
+
+    fn of<'n>(&'n self, module: FileId, name: &'n str) -> &'n [FileId] {
+        self.targets.get(&(module, name)).map_or(&[], Vec::as_slice)
+    }
+}
 
 /// The group files that are overlays of another group member.
 ///
@@ -34,6 +93,7 @@ pub(super) fn star_re_export_overlays(
     entries: &[ExportEntry],
     export_name: &str,
     graph: &ModuleGraph,
+    aliased_star_imports: &AliasedStarImports<'_>,
 ) -> FxHashSet<FileId> {
     let group_files: FxHashSet<FileId> = entries.iter().map(|e| e.file_id).collect();
     let mut wrapped: FxHashMap<FileId, FxHashSet<FileId>> = FxHashMap::default();
@@ -44,6 +104,7 @@ pub(super) fn star_re_export_overlays(
             export_name,
             &group_files,
             graph,
+            aliased_star_imports,
         ));
     }
 
@@ -77,18 +138,12 @@ fn wrapped_group_origins<'a>(
     export_name: &'a str,
     group_files: &'a FxHashSet<FileId>,
     graph: &'a ModuleGraph,
+    aliased_star_imports: &'a AliasedStarImports<'_>,
 ) -> impl Iterator<Item = FileId> + 'a {
-    graph
-        .outgoing_edge_symbols(entry.file_id)
-        .filter(move |(target, symbols)| {
-            star_re_exports(graph, entry.module_idx, *target)
-                && symbols.iter().any(|symbol| {
-                    matches!(symbol.imported_name, ImportedNameRef::Named(imported) if imported == export_name)
-                        && symbol.local_name != export_name
-                        && !symbol.import_span.is_empty()
-                })
-        })
-        .flat_map(move |(target, _)| {
+    aliased_star_imports
+        .of(entry.file_id, export_name)
+        .iter()
+        .flat_map(move |&target| {
             entry.namespaces().iter().filter_map(move |&namespace| {
                 match graph.resolve_export(target, export_name, namespace) {
                     EffectiveExportResolution::Unique(binding)
@@ -103,17 +158,16 @@ fn wrapped_group_origins<'a>(
         })
 }
 
-/// Whether the module at `module_idx` declares `export * from` the module
-/// `target`. A namespace re-export (`export * as ns from`) does not re-export
-/// the full surface and does not count. A star edge that the graph layer
-/// synthesizes has an empty span and does not count.
-fn star_re_exports(graph: &ModuleGraph, module_idx: usize, target: FileId) -> bool {
-    graph.modules().get(module_idx).is_some_and(|module| {
-        module.re_exports.iter().any(|edge| {
-            edge.source_file == target
-                && edge.imports_star()
-                && edge.exports_star()
-                && !edge.span.is_empty()
-        })
-    })
+/// The modules that `module` declares `export * from`. A namespace re-export
+/// (`export * as ns from`) does not re-export the full surface and does not
+/// count. A star edge that the graph layer synthesizes has an empty span and
+/// does not count.
+fn star_re_export_sources(module: &ModuleNode) -> FxHashSet<FileId> {
+    module
+        .re_exports
+        .iter()
+        .inspect(|_| walk_step())
+        .filter(|edge| edge.imports_star() && edge.exports_star() && !edge.span.is_empty())
+        .map(|edge| edge.source_file)
+        .collect()
 }
