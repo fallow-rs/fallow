@@ -113,6 +113,41 @@ fn import_meta_resolve_references_the_package() {
 }
 
 #[test]
+fn a_local_resolve_helper_references_the_package() {
+    let source = "import { fileURLToPath } from 'node:url';\n\
+         const metaArrow = (specifier) => fileURLToPath(import.meta.resolve(specifier));\n\
+         export const metaBlock = (from, name) => { return import.meta.resolve(name); };\n\
+         const requireExpression = function (name) { return require.resolve(name); };\n\
+         function metaDeclaration(name) { return import.meta.resolve(`${name}/package.json`); }\n\
+         metaArrow('arrow-pkg');\n\
+         metaBlock('from-pkg', '@scope/block');\n\
+         requireExpression('expression-pkg/lib');\n\
+         metaDeclaration('declaration-pkg');\n";
+    assert_eq!(
+        package_references(source),
+        [
+            "arrow-pkg",
+            "@scope/block",
+            "expression-pkg",
+            "declaration-pkg"
+        ]
+    );
+}
+
+#[test]
+fn a_helper_that_changes_its_parameter_credits_nothing() {
+    let source = "const prefixed = (name) => import.meta.resolve(`plugin-${name}`);\n\
+         const joined = (name) => import.meta.resolve('plugin-' + name);\n\
+         const local = (name) => meta.resolve(name);\n\
+         let replaced = (name) => import.meta.resolve(name);\n\
+         prefixed('prefixed-pkg');\n\
+         joined('joined-pkg');\n\
+         local('local-pkg');\n\
+         replaced('replaced-pkg');\n";
+    assert!(package_references(source).is_empty());
+}
+
+#[test]
 fn a_deep_subpath_credits_the_package() {
     let source = "import { createRequire } from 'node:module';\n\
          const require = createRequire(import.meta.url);\n\

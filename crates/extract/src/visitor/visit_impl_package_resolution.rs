@@ -6,6 +6,7 @@ use oxc_span::GetSpan;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::DynamicImportInfo;
+use crate::function_body::BodyRef;
 use crate::js_text::JsText;
 use fallow_types::extract::{DeclarationScope, ImportInfo, ImportLoadKind, ImportedName};
 
@@ -582,6 +583,48 @@ impl ModuleInfoExtractor {
         }
     }
 
+    /// Record a `const` that holds a function, such as
+    /// `const root = (name) => import.meta.resolve(name)`, as a resolver
+    /// function when it resolves one of its parameters.
+    pub(super) fn record_package_resolution_const(&mut self, name: &str, init: &Expression<'_>) {
+        match init.get_inner_expression() {
+            Expression::ArrowFunctionExpression(arrow) => self
+                .record_package_resolution_function_arg(
+                    name,
+                    &arrow.params,
+                    BodyRef::arrow(&arrow.body),
+                ),
+            Expression::FunctionExpression(function) => {
+                if let Some(body) = function.body.as_deref() {
+                    self.record_package_resolution_function_arg(
+                        name,
+                        &function.params,
+                        BodyRef::Block(body),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn record_package_resolution_function_arg(
+        &mut self,
+        name: &str,
+        params: &FormalParameters<'_>,
+        body: BodyRef<'_, '_>,
+    ) {
+        if let Some(arg_index) = package_resolution_arg_index(
+            params,
+            body,
+            &self.package_resolution_function_args,
+            &self.create_require_aliases,
+            &self.module_require_aliases,
+        ) {
+            self.package_resolution_function_args
+                .insert(name.to_string(), arg_index);
+        }
+    }
+
     /// Record the site of a direct `require.resolve('pkg')` call.
     ///
     /// The argument is a string literal or a template literal without
@@ -829,9 +872,9 @@ impl ModuleInfoExtractor {
     }
 }
 
-pub(super) fn package_resolution_arg_index(
+fn package_resolution_arg_index(
     params: &FormalParameters<'_>,
-    body: &FunctionBody<'_>,
+    body: BodyRef<'_, '_>,
     known_helpers: &FxHashMap<String, usize>,
     create_require_aliases: &FxHashSet<String>,
     module_require_aliases: &FxHashSet<String>,
@@ -857,7 +900,7 @@ pub(super) fn package_resolution_arg_index(
         local_require_aliases: FxHashSet::default(),
         enclosing_params: param_binding_names(params),
     };
-    collector.visit_function_body(body);
+    body.visit(&mut collector);
 
     param_names
         .iter()
@@ -948,7 +991,8 @@ impl<'a> Visit<'a> for PackageResolutionParamCollector<'_> {
     }
 
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
-        if self.is_module_require_resolve(&call.callee)
+        if (self.is_module_require_resolve(&call.callee)
+            || is_import_meta_resolve_callee(&call.callee))
             && let Some(arg) = call.arguments.first()
             && let Some(param) = package_resolution_param_from_argument(arg, self.params)
         {

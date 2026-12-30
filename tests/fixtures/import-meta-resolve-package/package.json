@@ -8,6 +8,7 @@
     "deep-pkg": "1.0.0",
     "bridge-pkg": "1.0.0",
     "@scope/tool": "1.0.0",
+    "helper-pkg": "1.0.0",
     "local-meta-pkg": "1.0.0",
     "scoped-unused": "1.0.0"
   }
