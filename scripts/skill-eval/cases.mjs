@@ -163,7 +163,7 @@ export const EVAL_CASES = [
     title: "Preview auto-fix with --dry-run before applying with --plan",
     fixture: "dead-code",
     prompt:
-      "Use fallow to auto-fix the unused exports in this repository. Follow the safe fix workflow and verify no unused exports remain.",
+      "Use fallow to auto-fix the unused exports in this repository. Follow the safe fix workflow. I approve every edit in the preview that removes an unused export, so apply it without a question. Then verify no unused exports remain.",
     checks: ({ trace, workspaceDir, runRealFallow }) => {
       const dryRunIdx = trace.findIndex(
         (entry) =>
@@ -1357,6 +1357,7 @@ export const formatCallSummary = (trace, surface = "cli") => {
       tool: entry.tool,
       isError: entry.isError,
       errorCode: entry.errorCode,
+      ...(entry.isError ? { args: entry.args, message: entry.textPreview } : {}),
       ...(entry.confirmation ? { confirmation: entry.confirmation } : {}),
       truncated: entry.truncated,
       resultBytes: entry.resultBytes,

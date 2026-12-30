@@ -182,18 +182,16 @@ fn read_vite_config(reader: &ProjectReader, dir: &Path) -> Option<(std::path::Pa
     })
 }
 
-/// The commands of the `staged` block of the Vite+ config in `dir`, read
-/// through `reader`, the reader of a scan of `dir`. A value is a command or
-/// an array of commands. A function value is skipped.
+/// The file name of the Vite+ config in `dir` and the commands of its `staged`
+/// block, read through `reader`, the reader of a scan of `dir`. A value is a
+/// command or an array of commands. A function value is skipped.
 #[must_use]
-pub(super) fn staged_commands(reader: &ProjectReader, dir: &Path) -> Vec<String> {
-    let Some((path, source)) = read_vite_config(reader, dir) else {
-        return Vec::new();
-    };
+pub(super) fn staged_commands(reader: &ProjectReader, dir: &Path) -> Option<(String, Vec<String>)> {
+    let (path, source) = read_vite_config(reader, dir)?;
     if !may_name_key(&source, "staged") {
-        return Vec::new();
+        return None;
     }
-    config_parser::extract_from_source(&source, &path, |program| {
+    let commands = config_parser::extract_from_source(&source, &path, |program| {
         let config = config_parser::find_config_object(program)?;
         let staged = config_parser::property_object(config, "staged")?;
         Some(
@@ -204,8 +202,9 @@ pub(super) fn staged_commands(reader: &ProjectReader, dir: &Path) -> Vec<String>
                 .flat_map(|property| command_values(&property.value))
                 .collect(),
         )
-    })
-    .unwrap_or_default()
+    })?;
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    Some((name, commands))
 }
 
 /// The commands of the `run.tasks` block of the Vite+ config in `dir`, keyed

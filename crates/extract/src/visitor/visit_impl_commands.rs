@@ -1,8 +1,8 @@
 //! Literal commands of process-spawning calls, for the `unlisted-binaries`
 //! detector.
 //!
-//! The extractor records a call only when its callee is an import or a
-//! `require()` binding of a known process API, or the `Bun` global. A binding
+//! Calls can reach a known process API through an import, a `require()`
+//! binding, a direct forwarder, or the `Bun` global. A binding
 //! that a nested scope shadows is not a process API.
 
 use oxc_ast::ast::*;
@@ -153,19 +153,92 @@ impl ModuleInfoExtractor {
         })
     }
 
+    /// A module-level const can forward a program and argument array unchanged.
+    /// Only accept a direct call with the same two parameters in the same order.
+    pub(in crate::visitor) fn record_program_forwarder(
+        &mut self,
+        decl: &VariableDeclaration<'_>,
+        declarator: &VariableDeclarator<'_>,
+        init: &Expression<'_>,
+    ) {
+        let Expression::ArrowFunctionExpression(arrow) = init else {
+            return;
+        };
+        if !self.is_module_scope()
+            || decl.kind != VariableDeclarationKind::Const
+            || arrow.params.rest.is_some()
+        {
+            return;
+        }
+        let BindingPattern::BindingIdentifier(binding) = &declarator.id else {
+            return;
+        };
+        let Some(Expression::CallExpression(call)) = arrow.body.as_expression() else {
+            return;
+        };
+        let Expression::Identifier(callee) = &call.callee else {
+            return;
+        };
+        if arrow.params.items.len() != 2 || call.arguments.len() != 2 {
+            return;
+        }
+        for (param, arg) in arrow.params.items.iter().zip(&call.arguments) {
+            let (BindingPattern::BindingIdentifier(id), Argument::Identifier(value)) =
+                (&param.pattern, arg)
+            else {
+                return;
+            };
+            if id.name != value.name || id.name == callee.name || param.initializer.is_some() {
+                return;
+            }
+        }
+        self.sync_node_runtime_binding_cache();
+        if self.bound_command_api(callee.name.as_str()) == Some(CommandApi::Program) {
+            self.node_runtime_cache
+                .program_forwarders
+                .push(binding.name.to_string());
+        }
+    }
+
+    fn program_name(&self, expr: &Expression<'_>) -> Option<(String, u32)> {
+        if let Expression::StaticMemberExpression(member) = expr
+            && member.property.name == "execPath"
+            && matches!(&member.object, Expression::Identifier(id) if id.name == "process")
+            && !self.has_imported_local("process")
+            && !self.module_value_names.contains("process")
+            && !self.local_binding_shadows("process")
+            && !self.shadowed_reads.module_vars.contains("process")
+        {
+            return Some(("node".to_string(), member.span.start));
+        }
+        static_string(expr)
+    }
+
     /// Record the literal command of a process-spawning call.
     pub(super) fn try_record_command_call(&mut self, expr: &CallExpression<'_>) {
         let Some(first) = expr.arguments.first().and_then(Argument::as_expression) else {
             return;
         };
-        let Some(api) = self.command_api_of(&expr.callee) else {
+        let Some(api) = self.command_api_of(&expr.callee).or_else(|| {
+            if let Expression::Identifier(id) = &expr.callee
+                && self
+                    .node_runtime_cache
+                    .program_forwarders
+                    .iter()
+                    .any(|name| name == id.name.as_str())
+                && !self.local_binding_shadows(id.name.as_str())
+            {
+                return Some(CommandApi::Program);
+            }
+            None
+        }) else {
             return;
         };
         let invocation = match api {
             // `$("cmd", args)` of execa runs a program like `execa("cmd", args)`.
             CommandApi::Program | CommandApi::Template => {
                 let second = expr.arguments.get(1).and_then(Argument::as_expression);
-                static_string(first)
+                self.program_name(first)
                     .map(|(command, span_start)| program_invocation(command, second, span_start))
             }
             CommandApi::Shell => {

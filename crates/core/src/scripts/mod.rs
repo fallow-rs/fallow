@@ -47,7 +47,7 @@ mod runner_packages;
 mod script_references;
 use runner_packages::collect_runner_package_flags;
 mod shell;
-mod shell_helpers;
+pub mod shell_helpers;
 pub mod vite_plus;
 mod working_dir;
 mod workspace_selection;
@@ -80,7 +80,7 @@ pub use resolve::{
 };
 pub use script_references::{referenced_package_scripts, referenced_workspace_scripts};
 use shell::is_builtin_command;
-pub use shell::{command_substitutions, split_shell_operators, split_unquoted_tokens};
+pub use shell::{command_substitutions, quote_word, split_shell_operators, split_unquoted_tokens};
 pub use working_dir::mentions_directory_change;
 pub use workspace_selection::WorkspacePackages;
 use workspace_selection::{PackageSelector, WorkspacePackage, relative_dir};

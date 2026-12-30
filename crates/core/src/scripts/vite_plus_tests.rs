@@ -210,7 +210,12 @@ fn staged_block_gives_string_and_array_commands() {
     );
     assert_eq!(
         staged_commands(&ProjectReader::new(temp.path()), temp.path()),
-        ["vp check --fix", "prettier --write", "markdownlint"]
+        Some((
+            "vite.config.ts".to_string(),
+            ["vp check --fix", "prettier --write", "markdownlint"]
+                .map(str::to_string)
+                .to_vec()
+        ))
     );
 }
 
@@ -246,7 +251,10 @@ fn run_tasks_give_commands_and_skip_a_task_with_cwd() {
 #[test]
 fn no_config_gives_no_commands() {
     let temp = tempfile::tempdir().expect("tempdir");
-    assert!(staged_commands(&ProjectReader::new(temp.path()), temp.path()).is_empty());
+    assert_eq!(
+        staged_commands(&ProjectReader::new(temp.path()), temp.path()),
+        None
+    );
     assert!(task_commands(temp.path()).is_empty());
 }
 
@@ -264,7 +272,10 @@ fn escaped_staged_and_tasks_keys_still_give_commands() {
     );
     assert_eq!(
         staged_commands(&ProjectReader::new(temp.path()), temp.path()),
-        ["vp check --fix"]
+        Some((
+            "vite.config.ts".to_string(),
+            vec!["vp check --fix".to_string()]
+        ))
     );
     assert_eq!(
         task_commands(temp.path()),

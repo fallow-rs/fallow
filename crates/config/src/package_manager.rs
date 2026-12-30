@@ -126,6 +126,18 @@ impl PackageManager {
         }
     }
 
+    /// Read the `__metadata.version` integer from a Yarn Berry `yarn.lock`
+    /// header in `dir`, using the guarded lockfile header reader.
+    ///
+    /// Returns `None` when `yarn.lock` is absent, outside the project read
+    /// scope, a Yarn Classic (`v1`) lockfile, or lacks a numeric
+    /// `__metadata.version` field.
+    #[must_use]
+    pub fn yarn_lockfile_metadata_version(dir: &Path) -> Option<u64> {
+        let head = read_yarn_lockfile_header(dir)?;
+        parse_yarn_lockfile_metadata_version(&head)
+    }
+
     fn from_package_json_field(root: &Path) -> Option<Self> {
         let content = crate::PackageJson::read_source(&root.join("package.json")).ok()?;
         let value: serde_json::Value = serde_json::from_str(&content).ok()?;
@@ -179,27 +191,63 @@ fn is_local_file(dir: &Path, path: &Path) -> bool {
     }
 }
 
-fn has_yarn_classic_lockfile(dir: &Path) -> bool {
+fn read_yarn_lockfile_header(dir: &Path) -> Option<String> {
     use std::io::Read as _;
     let lockfile = dir.join("yarn.lock");
     // A FIFO named `yarn.lock` would block the read.
     if !is_local_file(dir, &lockfile) {
-        return false;
+        return None;
     }
-    let Ok(file) = std::fs::File::open(lockfile) else {
+    let file = std::fs::File::open(lockfile).ok()?;
+    let mut head = Vec::new();
+    file.take(LOCKFILE_HEADER_BYTES)
+        .read_to_end(&mut head)
+        .ok()?;
+    Some(String::from_utf8_lossy(&head).into_owned())
+}
+
+fn has_yarn_classic_lockfile(dir: &Path) -> bool {
+    let Some(head) = read_yarn_lockfile_header(dir) else {
         return false;
     };
-    let mut head = Vec::new();
-    if file
-        .take(LOCKFILE_HEADER_BYTES)
-        .read_to_end(&mut head)
-        .is_err()
-    {
-        return false;
-    }
-    String::from_utf8_lossy(&head)
-        .lines()
+    head.lines()
         .any(|line| line.trim_end() == YARN_CLASSIC_LOCKFILE_HEADER)
+}
+
+fn parse_yarn_lockfile_metadata_version(head: &str) -> Option<u64> {
+    let mut in_metadata = false;
+    for line in head.lines() {
+        let line = line.trim_end();
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if !line.starts_with([' ', '\t']) {
+            if let Some(rest) = line.strip_prefix("__metadata:") {
+                let rest = rest.trim_start();
+                in_metadata = rest.is_empty() || rest.starts_with('#');
+                continue;
+            }
+            if in_metadata {
+                break;
+            }
+            continue;
+        }
+        if !in_metadata {
+            continue;
+        }
+        let Some(rest) = trimmed.strip_prefix("version:") else {
+            continue;
+        };
+        let value = rest.split('#').next().unwrap_or(rest).trim();
+        let value = value
+            .strip_prefix('"')
+            .and_then(|v| v.strip_suffix('"'))
+            .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
+            .unwrap_or(value);
+        return value.parse::<u64>().ok();
+    }
+    None
 }
 
 #[cfg(test)]
@@ -507,6 +555,38 @@ mod tests {
         }
         assert_eq!(PackageManager::detect(root.path()), None);
         assert!(!PackageManager::Yarn.needs_workspace_root_flag(root.path()));
+        std::fs::write(outside.path().join("yarn.lock"), YARN_BERRY_LOCKFILE)
+            .expect("write berry lockfile");
+        assert_eq!(
+            PackageManager::yarn_lockfile_metadata_version(root.path()),
+            None
+        );
+    }
+
+    #[test]
+    fn yarn_lockfile_metadata_version_parses_berry_headers_only() {
+        for (content, expected) in [
+            (YARN_BERRY_LOCKFILE, Some(8)),
+            (
+                "__metadata:\r\n  cacheKey: 10c0\r\n  version: \"10\"\r\n",
+                Some(10),
+            ),
+            ("__metadata:\n  version: 6\n  cacheKey: 8\n", Some(6)),
+            (YARN_CLASSIC_LOCKFILE, None),
+            ("__metadata:\n\"pkg@npm:1.0.0\":\n  version: 8\n", None),
+        ] {
+            let root = yarn_root(r#"{"name":"app"}"#, Some(content));
+            assert_eq!(
+                PackageManager::yarn_lockfile_metadata_version(root.path()),
+                expected,
+                "{content:?}"
+            );
+        }
+        let absent = yarn_root(r#"{"name":"app"}"#, None);
+        assert_eq!(
+            PackageManager::yarn_lockfile_metadata_version(absent.path()),
+            None
+        );
     }
 
     #[cfg(unix)]

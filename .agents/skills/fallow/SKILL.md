@@ -2,7 +2,7 @@
 name: fallow
 description: Analyze TypeScript and JavaScript codebases for changed-code PR risk, dead code, duplication, architecture boundaries, import cycles, complexity hotspots, styling drift, feature flags, opt-in security candidates, opt-in mutation testing, optional local similar-code discovery, and runtime coverage. Use when asked to audit PR risk, find unused code or dependencies, compare semantically similar functions, detect duplicates, inspect boundaries, merge runtime coverage, check tests of a change, auto-fix supported issues, send feedback with fallow feedback, or run fallow.
 license: MIT
-compatibility: Requires a shell and the fallow CLI, from the fallow npm package (Node.js 22 or later) or a fallow binary on PATH.
+compatibility: Requires a shell and the fallow CLI, from the fallow npm package (Node.js 22 or later) or a fallow binary on PATH. Without a shell, requires a connected fallow-mcp server.
 ---
 
 # Fallow: keep TypeScript and JavaScript codebases clean
@@ -30,12 +30,14 @@ Fallow analyzes TypeScript and JavaScript code and styles for changed-code risk,
 ## Prerequisites
 Install Fallow if it is not on PATH: `npm install -g fallow` (prebuilt binaries), `npx fallow`, or `cargo install fallow-cli`. If `$ARGUMENTS` is provided, use it as `--root` or the command target.
 
+If you have no shell, or the host denies it, use the `fallow-mcp` tools (for example `mcp__fallow__analyze`) and skip the `doctor` preflight. Load the tools first when the host defers them. Do not answer from the config file alone.
+
 ## Agent Rules
 1. **Always use `--format json --quiet`** and parse stdout as JSON. Keep default compact JSON (never add `--pretty`) and never merge stderr with `2>&1`.
 2. **Preserve and interpret the exit status.** In every format, 0 means no enforced gate failed, 1 means an enforced gate failed, and 2 means invalid input, execution error, or incomplete required comparison (8 for `security --gate`; see `fallow schema`). On `audit`, `--fail-on-findings` or `audit.failOnFindings: true` fails on counted warnings. Use `--no-findings-gate` (not with `--fail-on-findings` or `--ci`) to report default verdicts without enforcing them, or `--report-only` to compute `gate_outcomes` with `enforced: false`. Check exit status even when stdout has a report; do not force a successful status.
 3. **Use `--explain`** to include `_meta` metric definitions and ranges in JSON output (or section descriptions in human format).
 4. **Check the root `kind` field** to identify typed JSON envelopes (`dead-code`, `architecture`, `health`, `duplication`, `combined`, `audit`, etc.).
-5. **Filter rules by code or group** with `--only-rules` or `--skip-rules`.
+5. **Filter rules by code or group** with `--only-rules` or `--skip-rules` on the commands in [Rules and Suppressions](#rules-and-suppressions). `fix` has no rule filter: it plans every supported fix, and a path limits the files.
 6. **Always preview fixes and wait for approval.** Save `fix --dry-run` JSON, show the proposed edits, and after approval run `fix --plan <file>` with the same scope and policy flags.
 7. **All output paths are relative** to the project root.
 8. **Never run `fallow watch`**. It is interactive and never exits.
@@ -45,9 +47,9 @@ Install Fallow if it is not on PATH: `npm install -g fallow` (prebuilt binaries)
 12. **Use `fallow project impact statusline` only as plain-text user status.** It ignores `--format`, starts no analysis, and never emits JSON.
 13. **Treat similar-code output as discovery only.** Never describe its score as a probability, finding, proof of equivalent behavior, or safe-refactor decision. Agents must not authorize setup. Inspect a candidate before judging it: save discovery as `similar-code.json`, inspect with `--candidates similar-code.json`, and pass the unchanged file to `fallow similar-code review`. In MCP, use `similar_code` with `kind: "find"` and `files: ["src/lib.ts"]` to limit the search. For `kind: "inspect"`, pass a typed `snapshot`. The tool fails closed on stale source. Keep `candidate_worthy`, `behaviorally_equivalent`, and `refactor_safe` separate, use `needs-human-review`, and abstain when evidence is incomplete. Only `completion.status: "complete"` makes an empty result conclusive. Follow [the complete workflow to compare semantically similar functions](references/similar-code.md).
 14. **Check production runtime data before editing or deleting when Fallow Cloud is connected.** Prefer scoped reads over full `cloud-context`. Before deleting, require `period_tracking_state: "never_called"` (not only `tracking_state`) and check `evidence_window.observed_hours` so low-traffic code is not mistaken for dead. Details: [references/mcp.md](references/mcp.md#scoped-cloud-reads).
-15. **Run `fallow doctor --format json --quiet` as a preflight** before the first analysis of a project or when results look wrong (empty output, many unresolved imports, missing workspaces). Fix any `status: "fail"` check (exit 2) before trusting analysis. Run `remediation.command` from project root (`.`); run `mutating: false` without asking, and ask the user before `mutating: true`.
+15. **Run `fallow doctor --format json --quiet` as a preflight** when you have a shell, before the first analysis of a project or when results look wrong (empty output, many unresolved imports, missing workspaces). Fix any `status: "fail"` check (exit 2) before trusting analysis. Run `remediation.command` from project root (`.`); run `mutating: false` without asking, and ask the user before `mutating: true`.
 16. **Treat a rejected argument from this skill as a version mismatch.** Exit 2 with `unexpected argument`, `invalid value`, or `PATH '<name>' does not exist` means installed `fallow` is older than this skill. Run `fallow --version`, ask the user to update, and continue without that flag when the task permits instead of guessing spellings.
-17. **Preview `fallow feedback` before you submit it**. Run `fallow feedback <message> --type <kind> --format json --quiet` with kind `bug`, `false-positive`, `false-negative`, `friction`, `feature`, or `docs` (first line is the title). Show the preview (`title`, `body`, `digest`, `new_issue_url`). A submit opens a public issue on `fallow-rs/fallow`, so submit only after the user approves with `--yes --confirm <digest>` (or MCP `submit: true` and `confirm: <digest>`). On exit 3 (`manual`), give the user `new_issue_url`. Never include source code, secrets, or private names.
+17. **Preview `fallow feedback` before you submit it**. Run `fallow feedback "<message>" --type <kind> --format json --quiet` with kind `bug`, `false-positive`, `false-negative`, `friction`, `feature`, or `docs`. Pass the whole message as one quoted argument. Its first line becomes the title. Show the preview (`title`, `body`, `digest`, `new_issue_url`). A submit opens a public issue on `fallow-rs/fallow`, so submit only after the user approves with `--yes --confirm <digest>` (or MCP `submit: true` and `confirm: <digest>`). On exit 3 (`manual`), give the user `new_issue_url`. Never include source code, secrets, or private names.
 18. **Check coupling and boundaries before you edit shared modules**. Check architecture rules with `fallow guard <files>`, trace callers with `fallow trace <file>:<symbol>` or `fallow trace --path <from> <to>`, and verify exact TypeScript consumers with `fallow dead-code --type-aware --symbol-impact <file>:<export>`. Keep `fallow audit` as the end-of-change check, not a mid-task polish loop.
 19. **Simplify control flow to resolve complexity findings**. When `fallow audit` or `fallow health` flags a complex function, simplify its control flow instead of extracting single-use helpers. `fallow audit` checks `cleared_complexity.functions[].expanded_cognitive` with single-use helpers inlined.
 
@@ -93,7 +95,7 @@ Full command catalogue: **[references/cli-reference.md](references/cli-reference
 | Scope | Include | Exclude |
 |---|---|---|
 | Analyses on bare run, `audit`, and `config show --resolved` | `--only-analyses` | `--skip-analyses` |
-| Rules on `dead-code`, `architecture`, `health`, and `security` | `--only-rules` | `--skip-rules` |
+| Rules on `dead-code`, `architecture`, `duplication`, `health`, and `security` | `--only-rules` | `--skip-rules` |
 
 Use one flag per row (repeat or comma-separate). Use `config baselines prune --only-analyses dead-code` to prune only the dead-code baseline. Never pass rule lists to bare `fallow` or `audit`. Copy codes from `findings[].rule` (e.g., `unused-export`) or use groups (`unused-deps`, `misplaced-deps`, `suppressions` on `dead-code`; `cycles`, `boundaries` on `architecture`; `complexity`, `coverage-gaps` on `health`; `security-sinks`, `server-leaks` on `security`). In config `rules` and `overrides[].rules`, a specific code overrides a group. `dead-code` excludes architecture rules; use bare `fallow` to gate both in one pass.
 

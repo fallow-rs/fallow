@@ -1621,7 +1621,7 @@ records where the command runs as a `RunLocation` in
   substitution, `cd "$DIR"`, a nested command with a `cd`) makes each command
   resolve in the directory in which the script starts. Fallow does not simulate
   the shell, because a wrong directory reports a used file as unused.
-- A `cd` in a CI command does not move the commands after it, and Fallow reads
+- A `cd` in a GitHub or GitLab CI command does not move the commands after it, and Fallow reads
   no shell helper that a script with a `cd` names.
 - A script can run a copy that another script of the package made. When the file
   is missing or ignored, a `cp`, `cpy`, `cpx` or `copyfiles` command with a
@@ -1675,6 +1675,72 @@ folded block (`>`) are one command. In GitLab CI, a list item can be a block
 scalar too (`- |`). A flow sequence (`script: ["npm test"]`) is not read. A
 word with an unbalanced brace, such as a part of a
 JSON text, is never a file path (`could_be_file_path`).
+
+`ci_command_files.rs` reads the other project files with commands. Each command
+goes through the same analysis as a CI step (`analyze_located_commands`), so it
+credits its package and its script file:
+
+- `ci_command_formats.rs` holds one `CommandListFormat` for each YAML format:
+  CircleCI, Bitbucket Pipelines, Azure Pipelines, Buildkite, Drone, Travis CI,
+  Woodpecker and Taskfile. The format names the command keys, the directory key,
+  the spellings of the project root, and the keys whose value is data, a mapping
+  of names or a mapping of variables. The reader walks the parsed document
+  and does not check its full structure. The `vars` of a Taskfile task hide the
+  variables of the file. A template argument counts only when it is a list and
+  the template file inserts the parameter in its steps, or when Fallow cannot
+  read that file. A
+  parameter default counts when the parameter has a step type. To add a format,
+  add an entry.
+- `ci_makefile.rs` reads the recipe lines of the root `Makefile` and
+  `justfile`. It resolves variables that hold plain text, `$<` and `$^`, within
+  a fixed budget (`ci_variables.rs`). It expands a `:=` value and the
+  prerequisites of a rule at their line, as make does. A `$(shell ...)` call
+  counts when make expands the text that holds it, so `$(or ...)`, `$(and ...)`
+  and `$(if ...)` skip an argument that make does not reach. A `define` block
+  counts only where a recipe expands it. A variable of a target hides the
+  variable of the file in the recipe of that target, also for a target pattern. A
+  longer pattern hides a shorter one. A later rule replaces the recipe of a
+  target, except for a `::` rule and in a conditional.
+  The reader reads both
+  branches of a conditional, and no included file.
+- A recipe line and a Taskfile command run in a shell of their own, so
+  Fallow follows a `cd` in a plain list there. A Taskfile or Lefthook command
+  with more than one line, and a justfile recipe with a shell shebang, is one
+  shell script (`accumulate_script_text`), so a `cd` moves the lines after it.
+  One shell runs the full command list of a CI step in these formats, so the
+  list is one script too. One shell also runs all phases of a Travis CI job, where
+  `after_success` and `after_failure` start in the same directory. The rule for a `cd` in a GitHub or GitLab job above
+  does not apply.
+- A disabled step counts too (`enabled: false`, `skip: true`). It still names its
+  script, and the step needs that file when someone enables it again.
+- Each reader has a limit for the nesting, the number of commands and the amount
+  of text, because an alias or a variable can repeat a long text many times.
+
+`hooks.rs` reads the Git hooks and the staged-file configs of the root and of
+each workspace package. Git runs a husky or Vite+ hook script at the
+repository root, so the reader handles it as the shell helper `sh <hook>` and
+follows its `cd` commands. The commands of a config file run in the directory
+of that file, or in the `root` of a Lefthook command. A string of a JavaScript
+config makes an entry point only when it is a value of the exported config or a
+result of its functions (`hook_config_commands.rs`). Each other string credits
+packages only. In `.husky/`, only a file with the name of a Git hook is a hook.
+The hooks of each package have their own limits for the shell helpers, so the
+helpers of other commands cannot hide them and parallel runs agree. The walk
+stops at an unknown directory, at the depth limit and at a file of more than
+1 MiB. Each line of a hook script or of a Lefthook script therefore also credits
+its packages without the walk, with limits of its own. Production mode skips the
+hooks.
+The untracked `.git/hooks` directory is not read, so a local run and a CI run
+agree.
+
+The infrastructure files credit their packages in
+`script_entries::analyze_ci_scripts` and their script files in
+`discover/infrastructure.rs`. The script files that a shell helper of such a
+command runs also come from `analyze_ci_scripts`. The `[env]` and `[build.args]`
+sections of a `fly.toml` are data. A shell in an exec form with arguments can take
+a file from them in many ways, so the file references of the words, read as a plain
+command, count too. The here-document of a Dockerfile `RUN <<EOF`
+is a script, and the one of a `COPY` or an `ADD` is data.
 
 Three CI forms name a script outside a plain `run:` value
 (`crates/core/src/scripts/ci_references.rs` and `ci.rs`):

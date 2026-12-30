@@ -457,7 +457,14 @@ Fallow treats `Config` and `Result` in `./types.ts` as used. Works with `@param`
 
 ## Command File Arguments Are Entry Points
 
-A file that a command names in a `package.json` script, a CI file (GitHub Actions, GitLab CI), a Dockerfile, a Procfile, or `fly.toml` becomes an entry point: `node scripts/seed.ts` keeps `scripts/seed.ts` and its imports reachable.
+A file that a command names in a `package.json` script or in one of these files becomes an entry point: `node scripts/seed.ts` keeps `scripts/seed.ts` and its imports reachable. A package whose binary the command runs (`eslint .`) counts as used.
+
+- CI files: GitHub Actions, GitLab CI, CircleCI, Bitbucket Pipelines, Azure Pipelines, Buildkite, Drone, Travis CI, Woodpecker.
+- Task files at the project root: `Makefile`, `justfile`, `Taskfile.yml`.
+- Git hooks and staged-file commands: husky, Lefthook, simple-git-hooks, lint-staged. Production mode skips them.
+- Infrastructure files: Dockerfile, Procfile, `fly.toml`.
+
+In a `Makefile` and a `justfile`, Fallow resolves variables that hold plain text. It does not read included files.
 
 Formatters, linters, and checkers are the exception. They read their file arguments but do not run them, so `eslint src/a.ts`, `prettier --check "**/*.ts"`, `oxlint src/`, `biome check`, `stylelint`, `textlint`, and similar tools make no entry points. This applies to the common package-manager and wrapper forms (`npx`, `pnpm exec`, `pnpm --filter web exec`, `pnpm -r exec`, `yarn run`, `cross-env`, `dotenv -e .env --`, `varlock run --`), and to a call of a script that runs the tool (`npm run lint -- src/a.ts`, `npm run lint src/a.ts`, `yarn lint src/a.ts`). The tool stays a used dependency, its `--config` file stays tracked, and a module that it loads through a flag (`eslint -f ./fmt.js`, `prettier --plugin=./plugin.mjs`) stays reachable.
 

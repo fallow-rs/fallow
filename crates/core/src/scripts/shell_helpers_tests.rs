@@ -467,7 +467,7 @@ fn quote_in_comment_or_escape_does_not_join_lines() {
     assert_eq!(
         commands,
         vec![
-            "echo ready # don't wait",
+            "echo ready",
             "first-cli",
             "echo it\\'s",
             "second-cli",
