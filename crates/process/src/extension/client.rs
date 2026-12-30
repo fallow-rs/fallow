@@ -17,6 +17,8 @@ pub const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(2);
 pub const CANCEL_GRACE: Duration = Duration::from_millis(250);
 pub const STDERR_TAIL_CAP: usize = 64 * 1024;
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(1);
+/// A busy machine can need more than a second to reap a terminated child.
+const REAP_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone)]
 pub struct ClientOptions {
@@ -100,8 +102,10 @@ pub fn finish_exchange<T>(
         (Ok(_), Ok(exit)) if !exit.forced && !exit.status.success() => Err(io::Error::other(
             format!("{name} failed after a complete response ({exit})"),
         )),
-        // `cancel` times out only when the system is slow to reap a killed child.
-        (Ok(_), Err(error)) if error.kind() != io::ErrorKind::TimedOut => Err(error),
+        // The exit status is not known, so it can be a failure.
+        (Ok(_), Err(error)) => Err(io::Error::other(format!(
+            "{name} did not stop after a complete response ({error})"
+        ))),
         (Err(error), Ok(exit))
             if matches!(
                 error.kind(),
@@ -296,7 +300,7 @@ impl ExtensionProcess {
         self.terminate()?;
         let status = self
             .child
-            .wait_timeout(CLEANUP_TIMEOUT)?
+            .wait_timeout(REAP_TIMEOUT)?
             .ok_or(io::ErrorKind::TimedOut)?;
         Ok((status, forced && ended_by_termination(status)))
     }
@@ -317,10 +321,9 @@ fn ended_by_termination(status: ExitStatus) -> bool {
         use std::os::unix::process::ExitStatusExt as _;
         status.signal() == Some(libc::SIGKILL)
     }
-    // Windows termination sets exit code 1.
     #[cfg(not(unix))]
     {
-        status.code() == Some(1)
+        status.code() == Some(crate::process_tree::TERMINATION_EXIT_CODE.cast_signed())
     }
 }
 

@@ -9,6 +9,11 @@ const REAP_RETRY_GRACE: Duration = Duration::from_millis(100);
 const CLEANUP_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const MANAGED_PROCESS_TREE_ENV: &str = "FALLOW_MANAGED_PROCESS_TREE";
 
+/// Exit code of a process that Fallow terminates on Windows. It differs from
+/// the usual failure codes, so a client can tell a forced stop from a failure.
+#[cfg(not(unix))]
+pub const TERMINATION_EXIT_CODE: u32 = 0x00FA_1109;
+
 /// Configure a Tokio command so its descendants can be terminated as one tree.
 #[cfg(feature = "tokio")]
 pub fn configure_tokio_command(command: &mut tokio::process::Command) {
@@ -337,7 +342,7 @@ impl ProcessTree {
         use windows_sys::Win32::System::JobObjects::TerminateJobObject;
 
         // SAFETY: The handle remains owned by this ProcessTree until Drop.
-        if unsafe { TerminateJobObject(self.job.raw(), 1) } != 0 {
+        if unsafe { TerminateJobObject(self.job.raw(), TERMINATION_EXIT_CODE) } != 0 {
             return Ok(());
         }
         Err(io::Error::last_os_error())
