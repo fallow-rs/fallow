@@ -178,6 +178,47 @@ fn docusaurus_root_relative_mdx_import_resolves_from_the_site_directory() {
     );
 }
 
+/// Issue #8040: Docusaurus compiles `.md` files as MDX, so a site-root import
+/// such as `/docs/partials/_n.md` resolves in both `.md` and `.mdx` files,
+/// while a missing target still reports an unresolved import.
+#[test]
+fn docusaurus_root_relative_md_import_resolves_from_the_site_directory() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    let partials = root.join("docs/partials");
+    std::fs::create_dir_all(&partials).expect("create docs/partials");
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"repro-docusaurus-md-root","private":true,"version":"1.0.0","dependencies":{"@docusaurus/core":"3.9.0","@docusaurus/preset-classic":"3.9.0"}}"#,
+    )
+    .expect("write package.json");
+    std::fs::write(
+        root.join("docusaurus.config.js"),
+        r"module.exports = { presets: [['@docusaurus/preset-classic', { docs: { path: 'docs' } }]] };",
+    )
+    .expect("write docusaurus.config.js");
+    std::fs::write(partials.join("_n.md"), "Shared partial.\n").expect("write _n.md");
+    std::fs::write(
+        root.join("docs/i.md"),
+        "import N from '/docs/partials/_n.md';\nimport Missing from '/docs/partials/_missing.md';\n\n<N /><Missing />\n",
+    )
+    .expect("write i.md");
+    std::fs::write(
+        root.join("docs/i.mdx"),
+        "import N from '/docs/partials/_n.md';\n\n<N />\n",
+    )
+    .expect("write i.mdx");
+
+    let config = create_config(root.to_path_buf());
+    let results = crate::run(&config).expect("analysis should succeed");
+    let unresolved: Vec<&str> = results
+        .unresolved_imports
+        .iter()
+        .map(|u| u.import.specifier.as_str())
+        .collect();
+    assert_eq!(unresolved, ["/docs/partials/_missing.md"]);
+}
+
 /// A Docusaurus site in `dev-docs` has its own `package.json` and `yarn.lock`,
 /// and the root workspace list (`packages/*`) does not declare it. The site
 /// is an independent project, so the Docusaurus plugin activates from its
