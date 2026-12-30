@@ -4,7 +4,8 @@ use super::*;
 use crate::js_text::JsText;
 use crate::visitor::{
     LoaderImport, LocalImportLoader, all_static_import_branches, cache_busted_path,
-    collect_loader_imports, collect_returned_imports, namespace_import,
+    collect_loader_imports, collect_returned_imports, inline_module_url, module_url_operand,
+    namespace_import,
 };
 
 /// The default-export contract of an imported component loader.
@@ -22,21 +23,25 @@ pub(in crate::visitor) struct NewUrlContext {
     /// Spans of URLs passed directly to a filesystem call or to
     /// `fileURLToPath`. The path names a file on disk, not a module the code
     /// loads, so the reference is speculative.
-    pub(in crate::visitor) filesystem_path_spans: FxHashSet<Span>,
+    filesystem_path_spans: FxHashSet<Span>,
     /// Spans of URLs passed directly to a `Worker` or `SharedWorker`
     /// constructor. A worker module runs as a script, so the edge credits the
     /// file and no export.
-    pub(in crate::visitor) worker_spans: FxHashSet<Span>,
+    worker_spans: FxHashSet<Span>,
     /// Spans of the string worker URLs, each with the global that receives it
     /// (`Worker`, `navigator`). A module-level binding of that name drops the
     /// URL.
     pub(in crate::visitor) worker_url_globals: Vec<(Span, &'static str)>,
-    /// Spans of URLs that code passes to a framework function which loads the
-    /// module. The record of that call holds the edge.
+    /// Spans of URLs that code passes to `import()` or to a framework function
+    /// which loads the module. The record of that call holds the edge.
     pub(in crate::visitor) registered_spans: FxHashSet<Span>,
     /// Sources that `module.register()` loads as Node loader hooks. A URL
     /// edge to such a source credits only the hook exports.
     pub(in crate::visitor) register_loader_sources: FxHashSet<String>,
+    /// The sources that each `import()` span loads from a module URL and that
+    /// must not report a missing file. The edge of a `const` URL reports it,
+    /// and a path without an extension can name a directory.
+    silent_import_sources: FxHashMap<Span, Vec<String>>,
 }
 
 /// Constructors that run a module as a worker script.
@@ -183,6 +188,8 @@ enum ConstSpecifier {
     /// [`cache_busted_path`]. An `import()` or a worker URL loads the file
     /// without the query. A build entry point of the same text names no file.
     QueriedPath(String),
+    /// The path of a module URL, or of its text. Only an `import()` reads it.
+    ModuleUrl(String),
 }
 
 /// The `const` locals with a string value, such as `const pkg = 'pkg'`, that
@@ -349,6 +356,10 @@ impl<'a> ModuleInfoExtractor {
                 .map(ConstSpecifier::QueriedPath)
                 .or_else(|| {
                     base_url_path(init.get_inner_expression()).map(ConstSpecifier::BaseUrlPath)
+                })
+                .or_else(|| {
+                    self.module_url(init)
+                        .map(|(path, _)| ConstSpecifier::ModuleUrl(path))
                 }),
         };
         let Some(value) = value else {
@@ -364,13 +375,36 @@ impl<'a> ModuleInfoExtractor {
         frame.insert(id.name.to_string(), value);
     }
 
+    /// Drop the path of a `const` module URL that `url.pathname = value` or
+    /// `url.href = value` rewrites. An `import()` of it can then load any module.
+    pub(super) fn forget_rewritten_module_url(&mut self, target: &AssignmentTarget<'_>) {
+        let AssignmentTarget::StaticMemberExpression(member) = target else {
+            return;
+        };
+        let Expression::Identifier(url) = member.object.get_inner_expression() else {
+            return;
+        };
+        let name = url.name.as_str();
+        if !matches!(member.property.name.as_str(), "href" | "pathname")
+            || !matches!(self.const_value(name), Some(ConstSpecifier::ModuleUrl(_)))
+        {
+            return;
+        }
+        let nested = self.const_specifiers.nested.iter_mut().rev();
+        if !nested.into_iter().any(|frame| frame.remove(name).is_some()) {
+            self.const_specifiers.module.remove(name);
+        }
+    }
+
     /// The value of the `const` string that `name` refers to here. A nearer
     /// declaration of the same name, such as a parameter or a `let`, hides
     /// it, so the name then gives no specifier.
     pub(in crate::visitor) fn const_specifier(&self, name: &str) -> Option<&str> {
         match self.const_value(name)? {
             ConstSpecifier::Text(text) => Some(text),
-            ConstSpecifier::BaseUrlPath(_) | ConstSpecifier::QueriedPath(_) => None,
+            ConstSpecifier::BaseUrlPath(_)
+            | ConstSpecifier::QueriedPath(_)
+            | ConstSpecifier::ModuleUrl(_) => None,
         }
     }
 
@@ -378,7 +412,56 @@ impl<'a> ModuleInfoExtractor {
     fn const_import_specifier(&self, name: &str) -> Option<&str> {
         match self.const_value(name)? {
             ConstSpecifier::Text(text) | ConstSpecifier::QueriedPath(text) => Some(text),
-            ConstSpecifier::BaseUrlPath(_) => None,
+            ConstSpecifier::BaseUrlPath(_) | ConstSpecifier::ModuleUrl(_) => None,
+        }
+    }
+
+    /// The path of the module URL that `expr` is, directly, as text or through
+    /// a `const`. The span is the one of an inline `new URL()`.
+    fn module_url(&self, expr: &Expression<'_>) -> Option<(String, Option<Span>)> {
+        if let Some((path, span)) = inline_module_url(expr) {
+            return Some((path, Some(span)));
+        }
+        let Expression::Identifier(ident) = module_url_operand(expr) else {
+            return None;
+        };
+        match self.const_value(ident.name.as_str())? {
+            ConstSpecifier::ModuleUrl(path) => Some((path.clone(), None)),
+            _ => None,
+        }
+    }
+
+    /// Give the `import()` at `span` the edge of the module URL at `path`, so
+    /// that it follows the rules of `import('./x.js')`. A `const` URL, which
+    /// has no `url_span`, keeps its own `default` edge, because other code can
+    /// read the binding.
+    fn claim_module_url(&mut self, path: String, url_span: Option<Span>, span: Span) {
+        if let Some(url_span) = url_span {
+            self.new_url_context.registered_spans.insert(url_span);
+        }
+        if url_span.is_none() || std::path::Path::new(&path).extension().is_none() {
+            self.new_url_context
+                .silent_import_sources
+                .entry(span)
+                .or_default()
+                .push(path);
+        }
+    }
+
+    /// Mark the loads of [`NewUrlContext::silent_import_sources`] as
+    /// speculative, after the walk recorded each load.
+    pub(super) fn finish_module_url_imports(&mut self) {
+        let silent = &self.new_url_context.silent_import_sources;
+        if silent.is_empty() {
+            return;
+        }
+        for import in &mut self.dynamic_imports {
+            if silent
+                .get(&import.span)
+                .is_some_and(|sources| sources.contains(&import.source))
+            {
+                import.is_speculative = true;
+            }
         }
     }
 
@@ -410,7 +493,8 @@ impl<'a> ModuleInfoExtractor {
     /// Collect the static specifiers of a dynamic import source, including
     /// `const` identifiers in top-level, conditional, or logical branches:
     /// `const pkg = 'pkg'; await import(pkg)` loads `pkg`, and
-    /// `import(flag ? './a.js' : pkg)` loads both `./a.js` and `pkg`.
+    /// `import(flag ? './a.js' : pkg)` loads both `./a.js` and `pkg`. A module
+    /// URL gives its path, see [`inline_module_url`].
     pub(in crate::visitor) fn collect_dynamic_import_specifiers(
         &self,
         source: &Expression<'_>,
@@ -427,14 +511,19 @@ impl<'a> ModuleInfoExtractor {
                 }
                 self.collect_dynamic_import_specifiers(&logical.right, sources);
             }
-            Expression::Identifier(ident) => {
-                if let Some(value) = self.const_import_specifier(ident.name.as_str())
-                    && !sources.iter().any(|existing| existing == value)
-                {
-                    sources.push(value.to_string());
+            inner => {
+                let held = match inner {
+                    Expression::Identifier(ident) => self
+                        .const_import_specifier(ident.name.as_str())
+                        .map(str::to_string),
+                    _ => None,
+                };
+                match held.or_else(|| self.module_url(inner).map(|(path, _)| path)) {
+                    Some(value) if !sources.contains(&value) => sources.push(value),
+                    Some(_) => {}
+                    None => collect_static_import_specifiers(inner, sources),
                 }
             }
-            inner => collect_static_import_specifiers(inner, sources),
         }
     }
 
@@ -567,7 +656,10 @@ impl<'a> ModuleInfoExtractor {
             }
             leaf => {
                 let mut sources = Vec::new();
-                self.collect_dynamic_import_specifiers(leaf, &mut sources);
+                // The `new URL()` edge of a module URL already runs the worker.
+                if self.module_url(leaf).is_none() {
+                    self.collect_dynamic_import_specifiers(leaf, &mut sources);
+                }
                 urls.append(&mut sources);
                 urls.extend(base_url_path(leaf));
                 if let Expression::Identifier(ident) = leaf
@@ -1377,7 +1469,8 @@ impl<'a> ModuleInfoExtractor {
 
     /// Record the pattern of each branch of a conditional or logical
     /// `import()` source that has no static specifier, such as `name` in
-    /// `import(flag ? './a' : name)`. The static branches give the edges.
+    /// `import(flag ? './a' : name)`. The static branches give the edges, and a
+    /// module URL branch gives its edge to the `import()`.
     pub(super) fn record_dynamic_import_branch_patterns(
         &mut self,
         source: &Expression<'a>,
@@ -1399,23 +1492,20 @@ impl<'a> ModuleInfoExtractor {
             Expression::Identifier(ident)
                 if self.const_import_specifier(ident.name.as_str()).is_some() => {}
             branch if cache_busted_path(branch).is_some() => {}
-            branch => self.record_dynamic_import_pattern(branch, span),
+            branch => match self.module_url(branch) {
+                Some((path, url_span)) => self.claim_module_url(path, url_span, span),
+                None => self.record_dynamic_import_pattern(branch, span),
+            },
         }
     }
 
     /// Record the pattern of an `import()` source that has no static
     /// specifier: a substitution template or a `'./x/' + y` concatenation.
-    /// Any other source can name any module, so it marks the module. A
-    /// `new URL('./x', import.meta.url)` source has its own edge, and a data
+    /// Any other source can name any module, so it marks the module. A data
     /// file cannot hold a function.
     pub(super) fn record_dynamic_import_pattern(&mut self, source: &Expression<'a>, span: Span) {
         self.record_import_of_module_path(source);
         match source.get_inner_expression() {
-            Expression::NewExpression(new_expr) if new_url_import_source(new_expr).is_some() => {}
-            Expression::StaticMemberExpression(member)
-                if member.property.name == "href"
-                    && matches!(member.object.get_inner_expression(), Expression::NewExpression(new_expr) if new_url_import_source(new_expr).is_some()) =>
-                {}
             Expression::TemplateLiteral(tpl)
                 if !tpl.quasis.is_empty() && !tpl.expressions.is_empty() =>
             {

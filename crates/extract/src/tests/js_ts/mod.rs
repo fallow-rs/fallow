@@ -25,6 +25,7 @@ mod member_access;
 mod migration_folders;
 mod module_augmentation;
 mod module_dir_path_references;
+mod module_url_imports;
 mod new_url_node_modules;
 mod outer_client_writes;
 mod postcss_mixins;
