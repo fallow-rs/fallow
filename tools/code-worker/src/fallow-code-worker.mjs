@@ -973,8 +973,11 @@ function normalizeRuleFinding(rule, raw, canonicalRoot) {
 }
 
 async function handleEvalConfig(req, runtimeInfo) {
-  const canonicalRoot = fs.realpathSync(req.root);
-  const canonicalConfig = fs.realpathSync(req.config_path);
+  // The root check of `ctx.fs` compares these paths with `fsp.realpath` results.
+  // Plain `fs.realpathSync` keeps Windows short names (`RUNNER~1`) and `\\?\`
+  // prefixes that the native call resolves, so files in the root look outside it.
+  const canonicalRoot = fs.realpathSync.native(req.root);
+  const canonicalConfig = fs.realpathSync.native(req.config_path);
   const configRelPath = normalizePosix(path.relative(canonicalRoot, canonicalConfig));
 
   trackedModules.clear();
