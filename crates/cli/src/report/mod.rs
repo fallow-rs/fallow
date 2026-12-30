@@ -892,6 +892,7 @@ pub(crate) fn print_duplication_report(
                 include_fragments: ctx.flags.contains(ReportContextFlags::INCLUDE_FRAGMENTS),
                 baseline_staleness: ctx.baseline_staleness,
                 gate_outcomes: ctx.gate_outcomes.clone(),
+                request_outcomes: crate::requests::request_outcomes(),
             },
             ctx.workspace_diagnostics,
             ctx.json_style,
@@ -933,6 +934,7 @@ fn print_duplication_github_format(
             include_fragments: ctx.flags.contains(ReportContextFlags::INCLUDE_FRAGMENTS),
             baseline_staleness: ctx.baseline_staleness,
             gate_outcomes: ctx.gate_outcomes.clone(),
+            request_outcomes: crate::requests::request_outcomes(),
         },
         ctx.workspace_diagnostics,
     ) {
@@ -1024,6 +1026,7 @@ fn print_grouped_duplication_report(
                 include_fragments: ctx.flags.contains(ReportContextFlags::INCLUDE_FRAGMENTS),
                 baseline_staleness: ctx.baseline_staleness,
                 gate_outcomes: ctx.gate_outcomes.clone(),
+                request_outcomes: crate::requests::request_outcomes(),
             },
             ctx.workspace_diagnostics,
             ctx.json_style,
@@ -1630,11 +1633,3 @@ pub(crate) use sarif::{
 #[cfg(test)]
 #[path = "mod_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-pub(crate) fn sink_test_guard() -> std::sync::MutexGuard<'static, ()> {
-    static GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    GUARD
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}

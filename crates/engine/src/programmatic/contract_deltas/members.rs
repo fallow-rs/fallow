@@ -645,6 +645,8 @@ impl<'a> ExtractCtx<'a> {
                 Some(TSAccessibility::Public) => prefix.push_str("public "),
                 Some(TSAccessibility::Protected) => prefix.push_str("protected "),
                 Some(TSAccessibility::Private) => prefix.push_str("private "),
+                // `override` alone declares a public property.
+                None if param.r#override && !param.readonly => prefix.push_str("public "),
                 None => {}
             }
             if param.readonly {

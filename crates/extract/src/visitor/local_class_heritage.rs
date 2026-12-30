@@ -4,7 +4,7 @@
 use fallow_types::extract::{ClassHeritageInfo, ExportName, MemberAccess, SemanticFact};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::{LocalClassExportInfo, ModuleInfoExtractor};
+use super::{LocalClassExportInfo, ModuleInfoExtractor, TypedPropertyExpansion};
 
 /// The most exports of one local class that get a copy of its members and
 /// heritage.
@@ -22,6 +22,7 @@ impl ModuleInfoExtractor {
         self.enrich_local_class_exports();
         self.lift_unexported_local_base_classes();
         self.record_unexported_subclass_this_accesses();
+        self.resolve_pending_static_super_accesses();
     }
 
     fn enrich_local_class_exports(&mut self) {
@@ -85,7 +86,8 @@ impl ModuleInfoExtractor {
             if !heritage_names.contains(&export_name)
                 && (local_class.super_class.is_some()
                     || !local_class.implemented_interfaces.is_empty()
-                    || !local_class.instance_bindings.is_empty())
+                    || !local_class.instance_bindings.is_empty()
+                    || !local_class.generic_instance_bindings.is_empty())
             {
                 heritage_names.insert(export_name.clone());
                 self.class_heritage.push(ClassHeritageInfo {
@@ -253,6 +255,145 @@ impl ModuleInfoExtractor {
                 return Some(base.to_string());
             }
             current = base;
+        }
+    }
+
+    /// Resolve static `this.<path>` reads recorded by `record_class_this_facts`
+    /// for subclasses whose own instance member shares the root name. Walks
+    /// through unexported local base classes to resolve bindings declared on
+    /// them directly, or emits `<base>.<path>` against the first exported or
+    /// imported base class.
+    fn resolve_pending_static_super_accesses(&mut self) {
+        let pending_members = std::mem::take(&mut self.pending_static_super_member_accesses);
+        let pending_whole = std::mem::take(&mut self.pending_static_super_whole_object_uses);
+        if pending_members.is_empty() && pending_whole.is_empty() {
+            return;
+        }
+        let exported_locals: FxHashSet<String> = self
+            .exports
+            .iter()
+            .filter_map(|export| export.local_name().map(str::to_string))
+            .collect();
+        let imported_locals: FxHashSet<String> = self
+            .imports
+            .iter()
+            .map(|import| import.local_name().to_string())
+            .collect();
+
+        let mut additional_accesses = Vec::new();
+        let mut additional_typed_property_facts = Vec::new();
+        for (super_local, path, member) in pending_members {
+            for target in self.resolve_static_super_targets(
+                &super_local,
+                &path,
+                &exported_locals,
+                &imported_locals,
+            ) {
+                match self.expand_typed_property_compound(&target, None) {
+                    TypedPropertyExpansion::Resolved(terminal, _, _) => {
+                        additional_accesses.push(MemberAccess {
+                            object: terminal,
+                            member: member.clone(),
+                        });
+                    }
+                    TypedPropertyExpansion::CrossModule {
+                        type_name,
+                        property_path,
+                        ..
+                    } => {
+                        additional_typed_property_facts.push((
+                            type_name,
+                            property_path,
+                            member.clone(),
+                        ));
+                    }
+                    TypedPropertyExpansion::Opaque => {}
+                }
+                additional_accesses.push(MemberAccess {
+                    object: target,
+                    member: member.clone(),
+                });
+            }
+        }
+        self.member_accesses.extend(additional_accesses);
+        for (type_name, property_path, member) in additional_typed_property_facts {
+            self.record_typed_property_member_fact(type_name, property_path, member);
+        }
+
+        let mut additional_whole = Vec::new();
+        for (super_local, path) in pending_whole {
+            for target in self.resolve_static_super_targets(
+                &super_local,
+                &path,
+                &exported_locals,
+                &imported_locals,
+            ) {
+                if let TypedPropertyExpansion::Resolved(terminal, _, _) =
+                    self.expand_typed_property_compound(&target, None)
+                {
+                    additional_whole.push(terminal);
+                }
+                additional_whole.push(target);
+            }
+        }
+        self.whole_object_uses.extend(additional_whole);
+    }
+
+    /// Resolve `(super_local, path)` by walking unexported local base classes
+    /// until either a local base binds the leading segment of `path` or an
+    /// exported/imported base is reached.
+    fn resolve_static_super_targets(
+        &self,
+        super_local: &str,
+        path: &str,
+        exported_locals: &FxHashSet<String>,
+        imported_locals: &FxHashSet<String>,
+    ) -> Vec<String> {
+        let (first, rest) = path
+            .split_once('.')
+            .map_or((path, None), |(first, rest)| (first, Some(rest)));
+        let mut root = first;
+        while let Some(stripped) = root.strip_suffix("()").or_else(|| root.strip_suffix("[]")) {
+            root = stripped;
+        }
+        let mut visited: FxHashSet<&str> = FxHashSet::default();
+        let mut current = super_local;
+        loop {
+            if current.contains('.') || !visited.insert(current) {
+                return Vec::new();
+            }
+            if exported_locals.contains(current)
+                || imported_locals.contains(current)
+                || !self.local_class_exports.contains_key(current)
+            {
+                return vec![format!("{current}.{path}")];
+            }
+            let Some(base) = self.local_class_exports.get(current) else {
+                return Vec::new();
+            };
+            let matched: Vec<String> = base
+                .instance_bindings
+                .iter()
+                .filter(|(name, _)| name == first)
+                .map(|(_, bound_type)| match rest {
+                    Some(rest) => format!("{bound_type}.{rest}"),
+                    None => bound_type.clone(),
+                })
+                .collect();
+            if !matched.is_empty() {
+                return matched;
+            }
+            if base
+                .members
+                .iter()
+                .any(|declared| declared.is_static && declared.name == root)
+            {
+                return Vec::new();
+            }
+            let Some(next) = base.super_class.as_deref() else {
+                return Vec::new();
+            };
+            current = next;
         }
     }
 }

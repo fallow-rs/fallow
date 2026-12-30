@@ -13,6 +13,8 @@ pub(in crate::visitor) mod heritage_names;
 mod heritage_root;
 #[path = "helpers_host_refs.rs"]
 mod host_refs;
+#[path = "helpers_parameter_properties.rs"]
+mod parameter_properties;
 #[path = "helpers_return_bindings.rs"]
 mod return_bindings;
 #[path = "helpers_singleton_return.rs"]
@@ -28,6 +30,8 @@ pub(super) use heritage_root::is_object_literal_initializer;
 use host_refs::extract_host_member_refs;
 #[cfg(test)]
 use host_refs::extract_identifiers_from_host_expr;
+pub(super) use parameter_properties::parameter_default_class;
+use parameter_properties::{collect_constructor_param_bindings, is_exposed_parameter_property};
 use return_bindings::{
     collect_getter_binding, collect_method_return_binding, is_self_returning_instance_method,
     mark_builder_chain_statics, push_array_element_binding, returns_named_class_type,
@@ -1484,10 +1488,7 @@ pub fn extract_class_generic_instance_bindings(class: &Class<'_>) -> Vec<(String
             ClassElement::MethodDefinition(method) => {
                 if matches!(method.kind, MethodDefinitionKind::Constructor) {
                     for param in &method.value.params.items {
-                        let Some(accessibility) = param.accessibility else {
-                            continue;
-                        };
-                        if matches!(accessibility, TSAccessibility::Private) {
+                        if !is_exposed_parameter_property(param) {
                             continue;
                         }
                         let BindingPattern::BindingIdentifier(id) = &param.pattern else {
@@ -1565,41 +1566,6 @@ fn class_type_param_indices(class: &Class<'_>) -> FxHashMap<String, usize> {
         map.insert(param.name.name.to_string(), index);
     }
     map
-}
-
-/// Push instance bindings for each non-private typed constructor parameter.
-fn collect_constructor_param_bindings(
-    method: &oxc_ast::ast::MethodDefinition<'_>,
-    resolve: &impl Fn(String) -> Option<String>,
-    resolve_origin: &impl Fn(&TSType<'_>) -> Option<Span>,
-    bindings: &mut Vec<(String, String)>,
-    origins: &mut FxHashMap<String, Span>,
-) {
-    for param in &method.value.params.items {
-        let Some(accessibility) = param.accessibility else {
-            continue;
-        };
-        if matches!(accessibility, TSAccessibility::Private) {
-            continue;
-        }
-        let BindingPattern::BindingIdentifier(id) = &param.pattern else {
-            continue;
-        };
-        let Some(type_annotation) = param.type_annotation.as_deref() else {
-            continue;
-        };
-        push_array_element_binding(id.name.as_str(), type_annotation, resolve, bindings);
-        let Some(type_name) = extract_type_annotation_name(type_annotation) else {
-            continue;
-        };
-        let Some(resolved) = resolve(type_name) else {
-            continue;
-        };
-        if let Some(origin) = resolve_origin(&type_annotation.type_annotation) {
-            origins.insert(id.name.to_string(), origin);
-        }
-        bindings.push((id.name.to_string(), resolved));
-    }
 }
 
 /// Push an instance binding for a non-private property: typed annotation first,

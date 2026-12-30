@@ -1,0 +1,6 @@
+{
+  "name": "class-member-parameter-property-modifiers",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts"
+}

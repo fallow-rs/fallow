@@ -10,12 +10,10 @@ use fallow_output::output_contracts::{CombinedOutput, FallowOutput};
 #[cfg(test)]
 fn serialize_root_output(
     output: FallowOutput<EngineCloneMetadata>,
+    telemetry_run_id: Option<&str>,
 ) -> Result<serde_json::Value, serde_json::Error> {
     let mut value = serde_json::to_value(output)?;
-    fallow_output::attach_telemetry_meta(
-        &mut value,
-        crate::output_runtime::telemetry_analysis_run_id().as_deref(),
-    );
+    fallow_output::attach_telemetry_meta(&mut value, telemetry_run_id);
     Ok(value)
 }
 #[cfg(test)]
@@ -24,28 +22,6 @@ mod tests {
     use fallow_types::envelope::{ElapsedMs, Meta, SchemaVersion, ToolVersion};
 
     use super::*;
-
-    static TEST_TELEMETRY_RUN_ID_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    struct TelemetryRunIdGuard {
-        _lock: std::sync::MutexGuard<'static, ()>,
-    }
-
-    impl TelemetryRunIdGuard {
-        fn set(run_id: Option<&str>) -> Self {
-            let lock = TEST_TELEMETRY_RUN_ID_LOCK
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            crate::output_runtime::set_telemetry_analysis_run_id(run_id.map(str::to_owned));
-            Self { _lock: lock }
-        }
-    }
-
-    impl Drop for TelemetryRunIdGuard {
-        fn drop(&mut self) {
-            crate::output_runtime::set_telemetry_analysis_run_id(None);
-        }
-    }
 
     fn combined_output() -> CombinedOutput<EngineCloneMetadata> {
         CombinedOutput {
@@ -68,8 +44,7 @@ mod tests {
 
     #[test]
     fn root_output_serializes_kind_by_default() {
-        let _guard = TelemetryRunIdGuard::set(None);
-        let value = serialize_root_output(FallowOutput::Combined(combined_output()))
+        let value = serialize_root_output(FallowOutput::Combined(combined_output()), None)
             .expect("combined root should serialize");
 
         assert_eq!(value["kind"], serde_json::Value::String("combined".into()));
@@ -78,9 +53,11 @@ mod tests {
 
     #[test]
     fn root_output_attaches_telemetry_meta() {
-        let _guard = TelemetryRunIdGuard::set(Some("run_test123"));
-        let value = serialize_root_output(FallowOutput::Combined(combined_output()))
-            .expect("combined root should serialize");
+        let value = serialize_root_output(
+            FallowOutput::Combined(combined_output()),
+            Some("run_test123"),
+        )
+        .expect("combined root should serialize");
 
         assert_eq!(
             value["_meta"]["telemetry"]["analysis_run_id"].as_str(),
@@ -101,8 +78,7 @@ mod tests {
             telemetry: None,
         });
 
-        let _guard = TelemetryRunIdGuard::set(Some("run_test123"));
-        let value = serialize_root_output(FallowOutput::Combined(output))
+        let value = serialize_root_output(FallowOutput::Combined(output), Some("run_test123"))
             .expect("combined root should serialize");
 
         assert_eq!(

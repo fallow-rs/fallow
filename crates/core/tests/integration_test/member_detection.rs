@@ -1637,3 +1637,298 @@ export function run() {
         "namespace factory calls must credit returned class members directly and through barrels without crediting unrelated plain object methods"
     );
 }
+
+fn run_temp_unused_class_members(files: &[(&str, &str)]) -> Vec<String> {
+    let project = tempfile::tempdir().expect("create project");
+    std::fs::write(
+        project.path().join("package.json"),
+        r#"{"name":"static-this-scope-test","private":true,"main":"src/index.ts"}"#,
+    )
+    .expect("write package.json");
+    std::fs::create_dir_all(project.path().join("src")).expect("create src");
+    for (relative_path, content) in files {
+        std::fs::write(project.path().join(relative_path), content).expect("write fixture file");
+    }
+    let mut config = create_config(project.path().to_path_buf());
+    config.rules.unused_class_members = fallow_config::Severity::Error;
+    let results = crate::run(&config).expect("analysis should succeed");
+    let mut unused: Vec<String> = results
+        .unused_class_members
+        .iter()
+        .map(|m| format!("{}.{}", m.member.parent_name, m.member.member_name))
+        .collect();
+    unused.sort();
+    unused
+}
+
+/// Issue #7995: static `this` reads do not credit same-named instance member
+/// types, while static getters, static arrays, and static methods still credit
+/// their declared types even when an instance member shares the same name.
+#[test]
+fn static_this_scopes_instance_members_and_preserves_static_getters() {
+    let unused = run_temp_unused_class_members(&[
+        (
+            "src/repos.ts",
+            r"
+export class InstanceOnlyRepo { save() {} wholeOnly() {} }
+export class InstanceArrayRepo { save() {} }
+export class InstanceParamRepo { save() {} }
+export class NamedGetterRepo { save() {} unused() {} }
+export class DefaultGetterRepo { save() {} unused() {} }
+export class ShadowedInstanceRepo { save() {} wholeOnly() {} }
+export class StaticOverInstanceRepo { save() {} wholeOnly() {} }
+export class PrivateStaticRepo { save() {} unused() {} }
+export class StaticArrayRepo { save() {} fromGetter() {} unused() {} }
+export class StaticMethodRepo { direct() {} viaAlias() {} unused() {} }
+",
+        ),
+        (
+            "src/default-service.ts",
+            r"
+import { DefaultGetterRepo } from './repos';
+export default class {
+  static get repo(): DefaultGetterRepo { return null!; }
+  static run() { this.repo.save(); }
+}
+",
+        ),
+        (
+            "src/index.ts",
+            r"
+import DefaultService from './default-service';
+import {
+  InstanceArrayRepo, InstanceOnlyRepo, InstanceParamRepo, NamedGetterRepo,
+  PrivateStaticRepo, ShadowedInstanceRepo, StaticArrayRepo, StaticMethodRepo,
+  StaticOverInstanceRepo,
+} from './repos';
+
+export class Issue7995Service {
+  repo: InstanceOnlyRepo = null!;
+  repos: InstanceArrayRepo[] = [];
+  constructor(public paramRepo: InstanceParamRepo) {}
+  static get repo() { return { save() {} }; }
+  static get repos() { return [{ save() {} }]; }
+  static get paramRepo() { return { save() {} }; }
+  static run() {
+    this.repo.save();
+    Object.keys(this.repo);
+    this.repos[0].save();
+    this.paramRepo.save();
+  }
+}
+
+export class NamedStaticGetterService {
+  static get repo(): NamedGetterRepo { return null!; }
+  static get #priv(): PrivateStaticRepo { return null!; }
+  static run() { this.repo.save(); this.#priv.save(); }
+}
+
+export class BothStaticAndInstanceService {
+  repo: ShadowedInstanceRepo = null!;
+  repos: ShadowedInstanceRepo[] = [];
+  get getterRepos() { return BothStaticAndInstanceService.getterRepos; }
+  getRepo(): ShadowedInstanceRepo { return null!; }
+  static get repo(): StaticOverInstanceRepo { return null!; }
+  static repos: StaticArrayRepo[] = [];
+  static get getterRepos(): StaticArrayRepo[] { return []; }
+  static getRepo(): StaticMethodRepo { return null!; }
+  static run() {
+    this.repo.save();
+    Object.keys(this.repo);
+    this.repos[0].save();
+    this.getterRepos[0].fromGetter();
+    this.getRepo().direct();
+    const r = this.getRepo();
+    r.viaAlias();
+  }
+}
+
+export function boot() {
+  Issue7995Service.run();
+  NamedStaticGetterService.run();
+  BothStaticAndInstanceService.run();
+  DefaultService.run();
+}
+",
+        ),
+    ]);
+    assert_eq!(
+        unused,
+        vec![
+            "DefaultGetterRepo.unused",
+            "InstanceArrayRepo.save",
+            "InstanceOnlyRepo.save",
+            "InstanceOnlyRepo.wholeOnly",
+            "InstanceParamRepo.save",
+            "NamedGetterRepo.unused",
+            "PrivateStaticRepo.unused",
+            "ShadowedInstanceRepo.save",
+            "ShadowedInstanceRepo.wholeOnly",
+            "StaticArrayRepo.unused",
+            "StaticMethodRepo.unused",
+        ],
+        "static `this` must not credit same-named instance member types while keeping static getters, arrays, and methods credited"
+    );
+}
+
+/// Static `this` reads of inherited static fields, getters, and methods credit
+/// their declared types in exported subclasses, unexported subclasses,
+/// whole-object calls, static blocks, and subclasses that declare a same-named
+/// instance member.
+#[test]
+fn static_this_preserves_inherited_static_member_credits() {
+    let unused = run_temp_unused_class_members(&[
+        (
+            "src/repos.ts",
+            r"
+export class InheritedFieldRepo { save() {} shadowedRead() {} unused() {} }
+export class InheritedWholeRepo { wholeOnly() {} }
+export class InheritedGetterRepo { save() {} shadowedRead() {} unused() {} }
+export class InheritedBlockRepo { init() {} unused() {} }
+export class InheritedMethodRepo { direct() {} viaAlias() {} unused() {} }
+export class LocalSubRepo { save() {} unused() {} }
+export class SubInstanceOtherRepo { shadowedRead() {} }
+",
+        ),
+        (
+            "src/base.ts",
+            r"
+import {
+  InheritedBlockRepo, InheritedFieldRepo, InheritedGetterRepo,
+  InheritedMethodRepo, InheritedWholeRepo, LocalSubRepo,
+} from './repos';
+
+export class BaseService {
+  static repo: InheritedFieldRepo = null!;
+  static wholeRepo: InheritedWholeRepo = null!;
+  static blockRepo: InheritedBlockRepo = null!;
+  static localRepo: LocalSubRepo = null!;
+  static get getterRepo(): InheritedGetterRepo { return null!; }
+  getMethodRepo(): InheritedMethodRepo { return null!; }
+  static getMethodRepo(): InheritedMethodRepo { return null!; }
+}
+",
+        ),
+        (
+            "src/index.ts",
+            r"
+import { BaseService } from './base';
+import { SubInstanceOtherRepo } from './repos';
+
+export class ExportedSubService extends BaseService {
+  static run() {
+    this.repo.save();
+    this.getterRepo.save();
+    this.getMethodRepo().direct();
+    const m = this.getMethodRepo();
+    m.viaAlias();
+  }
+  static { this.blockRepo.init(); }
+}
+
+export class ShadowedInstanceSubService extends BaseService {
+  repo: SubInstanceOtherRepo = null!;
+  constructor(public wholeRepo: string) { super(); }
+  get getterRepo() { return ShadowedInstanceSubService.getterRepo; }
+  static run() {
+    this.repo.shadowedRead();
+    Object.keys(this.wholeRepo);
+    this.getterRepo.shadowedRead();
+  }
+}
+
+class LocalSubService extends BaseService {
+  static run() { this.localRepo.save(); }
+}
+
+export function boot() {
+  ExportedSubService.run();
+  ShadowedInstanceSubService.run();
+  LocalSubService.run();
+  return BaseService;
+}
+",
+        ),
+    ]);
+    assert_eq!(
+        unused,
+        vec![
+            "InheritedBlockRepo.unused",
+            "InheritedFieldRepo.unused",
+            "InheritedGetterRepo.unused",
+            "InheritedMethodRepo.unused",
+            "LocalSubRepo.unused",
+            "SubInstanceOtherRepo.shadowedRead",
+        ],
+        "inherited static fields, getters, and methods must remain credited through static `this`"
+    );
+}
+
+/// Static `this` reads through an unexported same-file base class (directly or
+/// across multiple unexported local bases) keep their credits when the subclass
+/// declares a same-named instance member, without crediting the instance type.
+#[test]
+fn static_this_preserves_unexported_local_base_credits_under_instance_shadowing() {
+    let unused = run_temp_unused_class_members(&[
+        (
+            "src/repos.ts",
+            r"
+export class LocalBaseRepo { save() {} viaMid() {} viaArray() {} viaChain() {} unused() {} }
+export class LocalBaseWhole { wholeOnly() {} }
+export class Holder { repo: LocalBaseRepo = null!; }
+export class ShadowedOther { save() {} viaMid() {} viaArray() {} }
+",
+        ),
+        (
+            "src/index.ts",
+            r"
+import { Holder, LocalBaseRepo, LocalBaseWhole, ShadowedOther } from './repos';
+
+class LocalBase {
+  static repo: LocalBaseRepo = null!;
+  static get getterRepo(): LocalBaseRepo { return null!; }
+  static repos: LocalBaseRepo[] = [];
+  static holder: Holder = null!;
+  static wholeRepo: LocalBaseWhole = null!;
+}
+
+class LocalMid extends LocalBase {}
+
+export class DirectSub extends LocalBase {
+  get repo() { return DirectSub.repo; }
+  repos: ShadowedOther[] = [];
+  holder = 1;
+  constructor(public wholeRepo: string) { super(); }
+  static run() {
+    this.repo.save();
+    this.repos[0].viaArray();
+    this.holder.repo.viaChain();
+    Object.keys(this.wholeRepo);
+  }
+}
+
+export class DeepSub extends LocalMid {
+  getterRepo: ShadowedOther = null!;
+  static run() {
+    this.getterRepo.viaMid();
+  }
+}
+
+export function boot() {
+  DirectSub.run();
+  DeepSub.run();
+}
+",
+        ),
+    ]);
+    assert_eq!(
+        unused,
+        vec![
+            "LocalBaseRepo.unused",
+            "ShadowedOther.save",
+            "ShadowedOther.viaArray",
+            "ShadowedOther.viaMid",
+        ],
+        "unexported local base static bindings must remain credited when subclasses declare same-named instance members"
+    );
+}
