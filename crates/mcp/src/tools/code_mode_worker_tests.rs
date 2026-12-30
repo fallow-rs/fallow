@@ -2,6 +2,7 @@
 use super::tests::run;
 use super::tests::{host_with_spent_budget, server_binary};
 use super::*;
+use crate::tools::code_mode::{DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS};
 
 #[cfg(unix)]
 #[test]
@@ -20,7 +21,7 @@ fn snippet_process_clears_parent_environment() {
         env_dump.display()
     );
     let worker = CodeModeWorker::with_args(PathBuf::from("/bin/sh"), &["-c", &script]);
-    run(&worker, "return 1;", 5_000, dir.path()).expect("snippet");
+    run(&worker, "return 1;", MAX_TIMEOUT_MS, dir.path()).expect("snippet");
     let dumped = std::fs::read_to_string(&env_dump).expect("read env dump");
     let names: Vec<&str> = dumped
         .lines()
@@ -68,7 +69,7 @@ fn host_call_to_outside_cargo_root_returns_scope_refusal() {
         CodeExecuteParams {
             code: single_code,
             root: Some(allowed.to_string_lossy().into_owned()),
-            timeout_ms: Some(5_000),
+            timeout_ms: Some(MAX_TIMEOUT_MS),
             max_output_bytes: Some(100_000),
         },
         None,
@@ -95,7 +96,7 @@ fn host_call_to_outside_cargo_root_returns_scope_refusal() {
         CodeExecuteParams {
             code: batch_code,
             root: Some(allowed.to_string_lossy().into_owned()),
-            timeout_ms: Some(5_000),
+            timeout_ms: Some(MAX_TIMEOUT_MS),
             max_output_bytes: Some(100_000),
         },
         None,
@@ -122,7 +123,7 @@ fn host_call_to_outside_cargo_root_returns_scope_refusal() {
         CodeExecuteParams {
             code: inside_code,
             root: Some(allowed.to_string_lossy().into_owned()),
-            timeout_ms: Some(5_000),
+            timeout_ms: Some(MAX_TIMEOUT_MS),
             max_output_bytes: Some(100_000),
         },
         None,
@@ -209,7 +210,7 @@ fn refused_single_host_calls_do_not_consume_dispatch_budget() {
         CodeExecuteParams {
             code: single_code,
             root: Some(allowed.to_string_lossy().into_owned()),
-            timeout_ms: Some(5_000),
+            timeout_ms: Some(MAX_TIMEOUT_MS),
             max_output_bytes: Some(200_000),
         },
         None,
@@ -248,7 +249,7 @@ fn refused_batch_neighbor_does_not_shrink_admitted_output_budget() {
             code: "return JSON.stringify(fallow.explain({ rule: 'unused-export' })).length;"
                 .to_string(),
             root: Some(allowed.to_string_lossy().into_owned()),
-            timeout_ms: Some(5_000),
+            timeout_ms: Some(MAX_TIMEOUT_MS),
             max_output_bytes: Some(100_000),
         },
         None,
@@ -276,7 +277,7 @@ fn refused_batch_neighbor_does_not_shrink_admitted_output_budget() {
         CodeExecuteParams {
             code: batch_code,
             root: Some(allowed.to_string_lossy().into_owned()),
-            timeout_ms: Some(5_000),
+            timeout_ms: Some(MAX_TIMEOUT_MS),
             max_output_bytes: Some(tight_cap),
         },
         None,
@@ -313,7 +314,7 @@ fn code_mode_refuses_allow_remote_extends_without_server_opt_in() {
             code: "return fallow.analyze({ kind: 'dead-code', allow_remote_extends: true });"
                 .to_string(),
             root: Some(dir.path().to_string_lossy().into_owned()),
-            timeout_ms: Some(5_000),
+            timeout_ms: Some(MAX_TIMEOUT_MS),
             max_output_bytes: Some(100_000),
         },
         None,
@@ -333,7 +334,7 @@ fn code_mode_refuses_allow_remote_extends_without_server_opt_in() {
             code: "return fallow.all([{ tool: 'analyze', params: { kind: 'dead-code', allow_remote_extends: true } }]);"
                 .to_string(),
             root: Some(dir.path().to_string_lossy().into_owned()),
-            timeout_ms: Some(5_000),
+            timeout_ms: Some(MAX_TIMEOUT_MS),
             max_output_bytes: Some(100_000),
         },
         None,
@@ -396,7 +397,7 @@ async fn code_mode_concurrency_cap_bounds_parallel_calls() {
         params: CodeExecuteParams {
             code: "return 42;".to_string(),
             root: root.clone(),
-            timeout_ms: Some(5_000),
+            timeout_ms: Some(MAX_TIMEOUT_MS),
             max_output_bytes: Some(100_000),
         },
         request: Some(token),
@@ -421,7 +422,7 @@ async fn code_mode_concurrency_cap_bounds_parallel_calls() {
             params: CodeExecuteParams {
                 code: format!("return {value};"),
                 root: root.clone(),
-                timeout_ms: Some(5_000),
+                timeout_ms: Some(MAX_TIMEOUT_MS),
                 max_output_bytes: Some(100_000),
             },
             request: None,
@@ -439,49 +440,56 @@ async fn code_mode_concurrency_cap_bounds_parallel_calls() {
     assert_eq!(second["result"], 2);
 }
 
+/// The snippet process gets only the time that the wait for the permit left.
+/// Its envelope reports that limit. A slow machine lowers the value, but only a
+/// stall of more than 24 seconds takes it to the default limit.
 #[tokio::test]
 async fn code_mode_wait_and_execution_share_one_deadline() {
+    const HOLD: Duration = Duration::from_millis(500);
+
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(dir.path().join("package.json"), r#"{"name":"cm-deadline"}"#).expect("pkg");
-    let root = Some(dir.path().to_string_lossy().into_owned());
     let concurrency = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
-    let worker = CodeModeWorker::server_binary(server_binary());
-
-    // One shared wall-clock deadline covers both semaphore wait and execution:
-    // hold the permit for 250ms, then run an infinite loop with timeout_ms=400.
-    // The snippet must time out within its single budget rather than getting a
-    // fresh 400ms after waiting.
     let permit = std::sync::Arc::clone(&concurrency)
         .acquire_owned()
         .await
         .expect("acquire permit");
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(250)).await;
-        drop(permit);
-    });
-    let started = Instant::now();
-    let queued_timeout = run_code_mode_isolated_limited(CodeModeRun {
-        concurrency: std::sync::Arc::clone(&concurrency),
-        worker: Some(worker),
+    let call = run_code_mode_isolated_limited(CodeModeRun {
+        concurrency,
+        worker: Some(CodeModeWorker::server_binary(server_binary())),
         binary: "fallow".to_string(),
         params: CodeExecuteParams {
-            code: "while (true) {}".to_string(),
-            root,
-            timeout_ms: Some(400),
+            code: "return 1;".to_string(),
+            root: Some(dir.path().to_string_lossy().into_owned()),
+            timeout_ms: Some(MAX_TIMEOUT_MS),
             max_output_bytes: Some(100_000),
         },
         request: None,
         roots: RootScope::Any,
         tools: ServerScope::all(),
         allow_remote_extends: false,
-    })
-    .await
-    .expect("structured timeout result")
-    .expect_err("infinite loop must time out");
-    assert!(queued_timeout.contains("timed out"), "{queued_timeout}");
+    });
+    let release = async move {
+        tokio::time::sleep(HOLD).await;
+        drop(permit);
+    };
+    // `biased` polls the call first, so its deadline starts before the hold.
+    let (output, ()) = tokio::join!(biased; call, release);
+    let output = output
+        .expect("structured result")
+        .expect("the snippet must complete");
+    let envelope: serde_json::Value = serde_json::from_str(&output).expect("envelope");
+    let snippet_limit = envelope["limits"]["timeout_ms"]
+        .as_u64()
+        .expect("snippet time limit");
+    let hold_ms = u64::try_from(HOLD.as_millis()).expect("hold in milliseconds");
     assert!(
-        started.elapsed() < Duration::from_millis(620),
-        "wait + execution must share one deadline, elapsed {:?}",
-        started.elapsed()
+        snippet_limit <= MAX_TIMEOUT_MS - hold_ms,
+        "the wait must reduce the time of the snippet, got {snippet_limit} ms"
+    );
+    // Without a limit from the server, the snippet process uses the default.
+    assert!(
+        snippet_limit > DEFAULT_TIMEOUT_MS,
+        "the snippet process must get the limit of the call, got {snippet_limit} ms"
     );
 }

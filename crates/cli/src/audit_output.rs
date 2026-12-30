@@ -16,7 +16,6 @@ use fallow_output::audit_output::{
 use fallow_output::duplication_output::DuplicationReportPayload;
 use fallow_output::{
     AUDIT_SCHEMA_VERSION, AuditDisplayGate, AuditDisplaySeverity, AuditStylingContextLabelInput,
-    PrDecisionConclusion,
 };
 use fallow_types::envelope::{ElapsedMs, SchemaVersion, ToolVersion};
 use fallow_types::results::AnalysisResults;
@@ -24,7 +23,7 @@ use fallow_types::results::AnalysisResults;
 use crate::error::emit_input_error;
 use crate::exit_codes::exit_invalid_input;
 use crate::report::sink::{etextln, outln, textln};
-use crate::report::{self, ci::pr_comment::RunEvidence, plural};
+use crate::report::{self, plural};
 
 use super::keys::{
     annotate_dead_code_json, annotate_domain_demotions_json, annotate_domain_json,
@@ -34,6 +33,8 @@ use super::{AuditResult, AuditSummary, AuditVerdict, DupeDemotionDiffSource};
 use complexity_notes::worsened_note_label;
 use inherited_count::{gate_excluded_inherited, pass_finding_noun};
 
+#[path = "audit_ci_output.rs"]
+mod ci_output;
 #[path = "audit_output_codeclimate.rs"]
 mod codeclimate;
 #[path = "audit_complexity_notes.rs"]
@@ -50,8 +51,11 @@ use parse_error::audit_parse_error_outcome;
 #[path = "audit_quiet.rs"]
 mod quiet;
 #[cfg(test)]
+use ci_output::audit_decision_conclusion;
+use ci_output::{print_audit_pr_comment, print_audit_review};
+#[cfg(test)]
 use codeclimate::build_audit_codeclimate;
-use codeclimate::{audit_gate_policy, build_audit_codeclimate_findings, print_audit_codeclimate};
+use codeclimate::print_audit_codeclimate;
 pub use quiet::print_audit_report;
 
 /// Print audit results and return the appropriate exit code.
@@ -70,7 +74,34 @@ pub fn print_audit_result_with_style(
     explain: bool,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
-    let format_exit = print_audit_format(result, quiet, explain, json_style);
+    let gates_exit_code =
+        fallow_engine::programmatic::gates::exit_code(audit_gate_outcomes(result).as_ref());
+    print_audit_with_exit_code(result, quiet, explain, json_style, gates_exit_code)
+}
+
+/// Print the audit report of `audit --brief` in a format that the brief does
+/// not render itself. The brief is advisory, so a review envelope states the
+/// exit code of the brief and not the exit code of the audit gates.
+pub fn print_audit_result_for_brief(result: &AuditResult, quiet: bool, explain: bool) -> ExitCode {
+    print_audit_with_exit_code(
+        result,
+        quiet,
+        explain,
+        crate::json_style::JsonStyle::Compact,
+        super::type_aware_require_code(result.type_aware_meta()),
+    )
+}
+
+/// Print the report and the gate failures, and return `exit_code`. A review
+/// envelope states the same `exit_code`.
+fn print_audit_with_exit_code(
+    result: &AuditResult,
+    quiet: bool,
+    explain: bool,
+    json_style: crate::json_style::JsonStyle,
+    exit_code: u8,
+) -> ExitCode {
+    let format_exit = print_audit_format(result, quiet, explain, json_style, exit_code);
 
     if format_exit != ExitCode::SUCCESS {
         return format_exit;
@@ -91,9 +122,7 @@ pub fn print_audit_result_with_style(
         super::weakening_gate::print_failure(gate);
     }
 
-    ExitCode::from(fallow_engine::programmatic::gates::exit_code(
-        audit_gate_outcomes(result).as_ref(),
-    ))
+    ExitCode::from(exit_code)
 }
 
 /// The gate status of an audit verdict.
@@ -155,19 +184,12 @@ fn audit_loaded_any_baseline(result: &AuditResult) -> bool {
             .is_some_and(|health| health.report.summary.baseline_staleness.is_some())
 }
 
-fn audit_decision_conclusion(verdict: AuditVerdict) -> PrDecisionConclusion {
-    match verdict {
-        AuditVerdict::Pass => PrDecisionConclusion::Success,
-        AuditVerdict::Warn => PrDecisionConclusion::Neutral,
-        AuditVerdict::Fail => PrDecisionConclusion::Failure,
-    }
-}
-
 fn print_audit_format(
     result: &AuditResult,
     quiet: bool,
     explain: bool,
     json_style: crate::json_style::JsonStyle,
+    exit_code: u8,
 ) -> ExitCode {
     // Human, compact and markdown go through the dead-code printer, which
     // prints its own config pattern notes.
@@ -204,10 +226,10 @@ fn print_audit_format(
             print_audit_pr_comment(result, report::ci::pr_comment::Provider::Gitlab)
         }
         OutputFormat::ReviewGithub => {
-            print_audit_review(result, report::ci::pr_comment::Provider::Github)
+            print_audit_review(result, report::ci::pr_comment::Provider::Github, exit_code)
         }
         OutputFormat::ReviewGitlab => {
-            print_audit_review(result, report::ci::pr_comment::Provider::Gitlab)
+            print_audit_review(result, report::ci::pr_comment::Provider::Gitlab, exit_code)
         }
         OutputFormat::GithubAnnotations | OutputFormat::GithubSummary => {
             print_audit_github_format(result)
@@ -253,144 +275,6 @@ fn audit_render_root(result: &AuditResult) -> std::path::PathBuf {
         .or_else(|| result.duplication.as_ref().map(|r| &r.config.root))
         .cloned()
         .unwrap_or_else(|| std::path::PathBuf::from("."))
-}
-
-/// The status note of the pull request comment and the review envelope.
-fn audit_ci_status_note(
-    result: &AuditResult,
-    incomplete: bool,
-    gates: Option<&fallow_output::GateOutcomes>,
-) -> Option<String> {
-    report::ci_status_note(
-        incomplete.then_some(report::ci::TYPE_AWARE_INCOMPLETE_MESSAGE),
-        audit_baseline_advisory(result).as_deref(),
-        gates,
-        // Audit publishes no `request_outcomes`: it exits 2 rather than widen
-        // when its base ref will not resolve, and it states its own scope
-        // through `base_ref` and `base_description`. It has no `--group-by`
-        // either.
-        None,
-        None,
-    )
-}
-
-fn print_audit_pr_comment(
-    result: &AuditResult,
-    provider: report::ci::pr_comment::Provider,
-) -> ExitCode {
-    let issues = build_audit_codeclimate_findings(result);
-    let incomplete = report::ci::required_type_aware_incomplete(
-        result
-            .check
-            .as_ref()
-            .and_then(|check| check.type_aware_meta.as_ref()),
-    );
-    let conclusion = if incomplete {
-        PrDecisionConclusion::Failure
-    } else {
-        audit_decision_conclusion(result.verdict)
-    };
-    let gates = audit_gate_outcomes(result);
-    let note = audit_ci_status_note(result, incomplete, gates.as_ref());
-    report::ci::pr_comment::print_pr_comment_from_codeclimate_findings(
-        "audit",
-        provider,
-        &issues,
-        Some(conclusion),
-        report::ci::pr_comment::PrCommentStatus {
-            message: note.as_deref(),
-            gates: &report::gate_outcome_text::gate_rows_for_gates(gates.as_ref()),
-            config_patterns: audit_config_patterns(result),
-            audit_gate: Some(audit_gate_policy(result)),
-            evidence: RunEvidence::of_run(result.changed_files_count == 0, 0),
-        },
-    )
-}
-
-fn print_audit_review(
-    result: &AuditResult,
-    provider: report::ci::pr_comment::Provider,
-) -> ExitCode {
-    let issues = build_audit_codeclimate_findings(result);
-    let incomplete = report::ci::required_type_aware_incomplete(
-        result
-            .check
-            .as_ref()
-            .and_then(|check| check.type_aware_meta.as_ref()),
-    );
-    let conclusion = if incomplete {
-        PrDecisionConclusion::Failure
-    } else {
-        audit_decision_conclusion(result.verdict)
-    };
-    let gates = audit_gate_outcomes(result);
-    let note = audit_ci_status_note(result, incomplete, gates.as_ref());
-    report::ci::review::print_review_envelope_from_codeclimate_findings_with_conclusion(
-        "audit",
-        provider,
-        &issues,
-        conclusion,
-        report::ci::review::ReviewSummaryNotes {
-            message: note.as_deref(),
-            config_patterns: audit_config_patterns(result),
-            audit_gate: Some(audit_gate_policy(result)),
-            exit_code: fallow_engine::programmatic::gates::exit_code(gates.as_ref()),
-        },
-    )
-}
-
-/// The dead-code diagnostics of an audit, which hold its unmatched config
-/// patterns. Empty when the dead-code section did not run.
-fn audit_config_patterns(result: &AuditResult) -> &[fallow_config::WorkspaceDiagnostic] {
-    result
-        .check
-        .as_ref()
-        .map_or(&[], |check| check.workspace_diagnostics.as_slice())
-}
-
-/// The advisory for the baselines this audit loaded, rendered off the same
-/// section shape its JSON envelope publishes.
-///
-/// Built as that shape rather than passed object by object, because
-/// `fallow report --from` renders the saved audit envelope through the shared
-/// reader and the two must not each decide how three baselines read. Every
-/// audit narrows to the files that changed against its base, so in practice
-/// all three objects are change-scoped and this stays silent; building the
-/// shape rather than trusting that keeps the two paths identical if one ever
-/// is not.
-fn audit_baseline_advisory(result: &AuditResult) -> Option<String> {
-    let mut sections = serde_json::Map::new();
-    if let Some(staleness) = result
-        .check
-        .as_ref()
-        .and_then(|check| check.baseline_staleness.as_ref())
-    {
-        sections.insert(
-            "dead_code".to_owned(),
-            serde_json::json!({ "baseline_staleness": staleness.to_envelope(0) }),
-        );
-    }
-    if let Some(staleness) = result
-        .duplication
-        .as_ref()
-        .and_then(|duplication| duplication.baseline_staleness.as_ref())
-    {
-        sections.insert(
-            "duplication".to_owned(),
-            serde_json::json!({ "baseline_staleness": staleness.to_envelope(0) }),
-        );
-    }
-    if let Some(staleness) = result
-        .health
-        .as_ref()
-        .and_then(|health| health.report.summary.baseline_staleness.as_ref())
-    {
-        sections.insert(
-            "complexity".to_owned(),
-            serde_json::json!({ "summary": { "baseline_staleness": staleness } }),
-        );
-    }
-    report::baseline_advisory_text::advisory_line(&serde_json::Value::Object(sections))
 }
 
 fn print_audit_human(result: &AuditResult, quiet: bool, explain: bool, output: OutputFormat) {
