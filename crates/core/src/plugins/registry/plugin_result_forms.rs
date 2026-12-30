@@ -290,7 +290,7 @@ mod tests {
         let source = "const make = (o) => ({ ...wrap(o), reactStrictMode: true });
             module.exports = make({ pageExtensions: ['page.js'] });";
         let root = Path::new("/project");
-        let result = NextJsPlugin.resolve_fixture(&root.join("next.config.js"), source, root);
+        let result = NextJsPlugin.resolve_fixture(Path::new("next.config.js"), source, root);
         assert!(result.replace_entry_patterns);
         assert!(result.replace_used_export_rules);
 
