@@ -118,6 +118,14 @@ struct LoaderImport {
     sources: Vec<String>,
 }
 
+/// A local helper function that passes one parameter to `require.resolve` or
+/// `import.meta.resolve`, with the scope depth active at its declaration.
+#[derive(Debug, Clone, Copy)]
+struct PackageResolutionHelper {
+    arg_index: usize,
+    scope_depth: usize,
+}
+
 #[derive(Debug, Clone)]
 struct SubclassDeclaration {
     binding_span: Span,
@@ -1320,7 +1328,7 @@ pub(crate) struct ModuleInfoExtractor {
     static_object_property_values: FxHashMap<String, FxHashMap<String, Vec<String>>>,
     loop_string_bindings: Vec<FxHashMap<String, Vec<String>>>,
     loop_object_property_values: Vec<FxHashMap<String, FxHashMap<String, Vec<String>>>>,
-    package_resolution_function_args: FxHashMap<String, usize>,
+    package_resolution_function_args: FxHashMap<String, PackageResolutionHelper>,
     /// Other local names of `createRequire` from `node:module`.
     create_require_aliases: FxHashSet<String>,
     /// Module-level bindings of `createRequire(<this file>)`.

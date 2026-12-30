@@ -261,13 +261,19 @@ impl<'a> ModuleInfoExtractor {
         if let Some(name) = name {
             direct_roots.insert(name.to_string());
         }
+        let saved_package_resolution_helpers = self.package_resolution_function_args.clone();
         self.push_var_owner_direct_object_binding_scope(direct_roots);
         if let Some(body) = body_statements {
             self.preseed_direct_object_binding_scope_roots(body);
             self.preseed_direct_object_binding_targets(body);
         }
+        if let Some(roots) = self.scoped_direct_object_binding_roots.last() {
+            self.package_resolution_function_args
+                .retain(|name, _| !roots.contains(name));
+        }
         walk_body(self);
         self.pop_direct_object_binding_scope();
+        self.package_resolution_function_args = saved_package_resolution_helpers;
     }
 
     /// Record `<object_name>.<member>` for a static member read whose receiver
@@ -385,6 +391,8 @@ impl<'a> ModuleInfoExtractor {
             self.scoped_array_binding_element_types
                 .push(FxHashMap::default());
             self.preseed_scope_declarations(statements);
+        } else {
+            self.preseed_direct_object_binding_scope_roots(statements);
         }
         self.preseed_direct_object_binding_targets(statements);
         match body {
