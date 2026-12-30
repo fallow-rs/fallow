@@ -1,0 +1,9 @@
+{
+  "name": "import-new-url",
+  "private": true,
+  "type": "module",
+  "main": "src/index.js",
+  "bin": {
+    "launch": "bin/launch.mjs"
+  }
+}

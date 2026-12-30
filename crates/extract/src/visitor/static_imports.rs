@@ -7,6 +7,7 @@ use oxc_ast::ast::{BinaryOperator, LogicalOperator};
 
 use super::*;
 use crate::js_text::JsText;
+use crate::visitor::visit_impl::new_url_import_source;
 
 /// Collect every statically-resolvable module specifier from a dynamic
 /// `import()` source expression, following conditional and logical branches so
@@ -18,7 +19,8 @@ use crate::js_text::JsText;
 /// literals across branches are deduplicated so one call site never yields two
 /// identical edges (and thus duplicate unresolved-import findings). A source
 /// that builds only its query at run time gives its path, see
-/// [`cache_busted_path`].
+/// [`cache_busted_path`], and a module URL gives its path, see
+/// [`inline_module_url`].
 pub(super) fn collect_static_import_specifiers(source: &Expression<'_>, out: &mut Vec<String>) {
     match source {
         Expression::StringLiteral(lit) => {
@@ -50,6 +52,7 @@ pub(super) fn collect_static_import_specifiers(source: &Expression<'_>, out: &mu
         }
         _ => {
             if let Some(path) = cache_busted_path(source)
+                .or_else(|| inline_module_url(source).map(|(path, _)| path))
                 && !out.contains(&path)
             {
                 out.push(path);
@@ -74,8 +77,44 @@ pub(super) fn all_static_import_branches(source: &Expression<'_>) -> bool {
             (logical.operator == LogicalOperator::And || all_static_import_branches(&logical.left))
                 && all_static_import_branches(&logical.right)
         }
-        inner => cache_busted_path(inner).is_some(),
+        inner => cache_busted_path(inner).is_some() || inline_module_url(inner).is_some(),
     }
+}
+
+/// The value that `expr` turns into the text of a URL: `url` for `url.href`,
+/// `url.pathname`, `url.toString()` and `String(url)`, else `expr` itself.
+pub(super) fn module_url_operand<'a, 'b>(expr: &'b Expression<'a>) -> &'b Expression<'a> {
+    let operand = match expr.get_inner_expression() {
+        Expression::StaticMemberExpression(member)
+            if matches!(member.property.name.as_str(), "href" | "pathname") =>
+        {
+            Some(&member.object)
+        }
+        Expression::CallExpression(call) => match &call.callee {
+            Expression::StaticMemberExpression(member)
+                if member.property.name == "toString" && call.arguments.is_empty() =>
+            {
+                Some(&member.object)
+            }
+            Expression::Identifier(callee)
+                if callee.name == "String" && call.arguments.len() == 1 =>
+            {
+                call.arguments[0].as_expression()
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+    operand.map_or_else(|| expr.get_inner_expression(), module_url_operand)
+}
+
+/// The path and the span of the `new URL('./x.js', import.meta.url)` that
+/// `source` is, directly or as text.
+pub(super) fn inline_module_url(source: &Expression<'_>) -> Option<(String, Span)> {
+    let Expression::NewExpression(url) = module_url_operand(source) else {
+        return None;
+    };
+    new_url_import_source(url).map(|path| (path, url.span))
 }
 
 /// Query parameters that make a bundler give something other than the module:

@@ -162,6 +162,7 @@ use visit_factory_returns::{
 pub(super) use visit_factory_returns::{
     collect_return_args_in_statements, count_returns_in_statements,
 };
+pub(super) use visit_helpers::new_url_import_source;
 use visit_helpers::*;
 use visit_object_helpers::*;
 use visit_package_resolution::*;
@@ -281,6 +282,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.record_program_express_bindings(program);
         self.walk_program_and_finish_inert_callees(program);
         self.finish_local_import_loaders();
+        self.finish_module_url_imports();
         self.finish_promise_import_bindings();
         self.finish_register_loader_new_urls();
         self.finish_react_declared_props(program);
@@ -1443,6 +1445,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.invalidate_babel_core_assignment(&expr.left);
         self.invalidate_esbuild_assignment(&expr.left);
         self.record_express_assignment(expr);
+        self.forget_rewritten_module_url(&expr.left);
         self.record_direct_binding_assignment(expr);
     }
 

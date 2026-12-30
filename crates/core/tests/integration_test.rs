@@ -914,6 +914,8 @@ mod external_override_class_members;
 mod flue_plugin;
 #[path = "integration_test/gitignored_workspace_members.rs"]
 mod gitignored_workspace_members;
+#[path = "integration_test/import_new_url.rs"]
+mod import_new_url;
 #[path = "integration_test/issue_2752_nuxt_components_scope.rs"]
 mod issue_2752_nuxt_components_scope;
 #[path = "integration_test/issue_2752_nuxt_local_layers.rs"]

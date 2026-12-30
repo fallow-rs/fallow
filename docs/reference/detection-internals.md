@@ -1238,6 +1238,16 @@ error by suppressing a downstream detector.
   exports). Do not widen the edge to the whole namespace: a config alias
   target (`alias: { pkg: new URL("./mock.ts", import.meta.url).pathname }`)
   must keep its unused named exports reportable.
+- An `import()` of such a URL loads the path, so it follows the rules of
+  `import("./x.ts")`: destructured names, member reads, `.then` callbacks and
+  the whole module for a value that escapes. The URL can be the source itself,
+  its `.href`, its `.pathname`, `.toString()` or `String(...)`, also in a branch
+  of a conditional. An inline URL then has no `default` edge of its own. A
+  `const` that holds the URL or its text keeps the `default` edge, because other
+  code can read the binding, and that edge alone reports a missing file. A path
+  without an extension stays silent when it is missing. After
+  `url.pathname = value` or `url.href = value`, the `import()` can load any
+  module.
 - A string URL of a `Worker` or `SharedWorker` constructor
   (`new Worker("worker.js")`) resolves against the URL of the document, not
   of the script. The same is true for the URL of

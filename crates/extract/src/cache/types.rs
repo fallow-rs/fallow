@@ -48,7 +48,9 @@ use crate::MemberKind;
 /// 4089: record the route loader data reads of a route component's props and of
 /// markup.
 /// 4090: credit each read of an ambiguous local name to its last class too.
-pub const CACHE_VERSION: u32 = 4090;
+/// 4091: an `import()` of a `new URL(..., import.meta.url)` loads the path, as
+/// for a string specifier.
+pub const CACHE_VERSION: u32 = 4091;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the

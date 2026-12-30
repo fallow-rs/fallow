@@ -83,6 +83,7 @@ use worker_env::WorkerEnvBodies;
 mod static_imports;
 use static_imports::{
     all_static_import_branches, cache_busted_path, collect_static_import_specifiers,
+    inline_module_url, module_url_operand,
 };
 
 pub(crate) const ROUTE_LOADER_DATA_OBJECT: &str = "$fallow.routeLoaderData";
