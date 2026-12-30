@@ -23,8 +23,8 @@ use super::multi_config::array_from_config_expression;
 use super::visitors::is_object_assign_call;
 use super::wrapped_config::find_function_declaration;
 use super::{
-    MAX_CONFIG_WRAPPER_DEPTH, find_variable_init_object, is_module_exports_target,
-    resolve_call_config_object, resolve_wrapped_config_object, top_level_variable_declarations,
+    MAX_CONFIG_WRAPPER_DEPTH, is_module_exports_target, resolve_call_config_object,
+    resolve_config_argument, resolve_wrapped_config_object, top_level_variable_declarations,
     with_budget,
 };
 
@@ -554,6 +554,13 @@ impl<'a> ExportRewriter<'_, 'a> {
             if !self.assigns_objects || !can_flatten(&value, true) || self.merges.is_in(&value) {
                 return None;
             }
+            if self.stage == Stage::Config
+                && let Expression::CallExpression(call) = &value
+                && let Some(target) = call.arguments.first().and_then(Argument::as_expression)
+                && self.is_hidden_by_spread(target)
+            {
+                return None;
+            }
             value = flattened_object(self.allocator, &mut value)?;
         }
         match value.get_inner_expression_mut() {
@@ -745,7 +752,13 @@ impl<'a> ExportRewriter<'_, 'a> {
             callee if is_function(callee) && call.arguments.is_empty() => None,
             _ => return None,
         };
-        if self.has_wrapped_name(call) {
+        let arguments = self.flat_arguments(call)?;
+        if self.stage == Stage::Config
+            && (arguments.len() > MAX_ARGUMENT_NAMES
+                || arguments
+                    .iter()
+                    .any(|argument| self.is_hidden_by_spread(argument)))
+        {
             return None;
         }
         let mut function = match name {
@@ -755,7 +768,8 @@ impl<'a> ExportRewriter<'_, 'a> {
         // The readers find the locals of a function when the program has one
         // copy of it.
         let is_only_copy = !needs_literal && name.is_none_or(|name| self.has_one_reference(name));
-        let mut resolved = self.bind_arguments(name, call, &mut function, is_only_copy)?;
+        let mut resolved =
+            self.bind_arguments(name, call, arguments, &mut function, is_only_copy)?;
         let mut result =
             returned_literal(&function).map(|literal| literal.clone_in(self.allocator));
         if result.is_none()
@@ -783,6 +797,30 @@ impl<'a> ExportRewriter<'_, 'a> {
             self.remove_function(name);
         }
         Some(function)
+    }
+
+    /// The arguments of a call, with an object literal in the place of each
+    /// `Object.assign({}, a, { b })`.
+    fn flat_arguments(&mut self, call: &CallExpression<'a>) -> Option<Vec<&'a Expression<'a>>> {
+        let mut arguments = Vec::with_capacity(call.arguments.len());
+        for argument in call.arguments.iter().filter_map(Argument::as_expression) {
+            charge(&mut self.budget, argument)?;
+            let mut argument = argument.clone_in(self.allocator);
+            if self.assigns_objects && can_flatten(argument.get_inner_expression(), false) {
+                ObjectFlattener {
+                    allocator: self.allocator,
+                    stage: Stage::Config,
+                    // The caller checks the later changes of each name.
+                    last_changes: FxHashMap::default(),
+                    merges: Rc::clone(&self.merges),
+                    statement: 0,
+                    wrappers: 0,
+                }
+                .visit_expression(&mut argument);
+            }
+            arguments.push(&*self.allocator.alloc(argument));
+        }
+        Some(arguments)
     }
 
     /// The literal that a function returns after its `const` declarations, with
@@ -882,29 +920,30 @@ impl<'a> ExportRewriter<'_, 'a> {
                 })
     }
 
-    /// Whether the reader of a wrapper call finds a config through a name that
-    /// holds no object literal, as in `const config = wrap(base)`. It finds no
-    /// config in a spread of that name.
-    fn has_wrapped_name(&self, call: &CallExpression<'a>) -> bool {
-        call.arguments.len() > MAX_ARGUMENT_NAMES
-            || call
-                .arguments
-                .iter()
-                .filter_map(Argument::as_expression)
-                .any(|argument| {
-                    let Expression::Identifier(id) = argument.get_inner_expression() else {
-                        return false;
-                    };
-                    let is_literal = self.variable_init(&id.name).is_some_and(|init| {
-                        let init = init.get_inner_expression();
-                        matches!(init, Expression::ObjectExpression(_)) || can_flatten(init, false)
-                    });
-                    !is_literal
-                        && with_budget(|budget| {
-                            find_variable_init_object(self.program, &id.name, budget)
-                        })
-                        .is_some()
-                })
+    /// Whether the readers find a config through `value`, but not in a spread of
+    /// it. They expand a spread of a constant with an object literal that has no
+    /// spread, and follow each other value only as the argument of a call.
+    fn is_hidden_by_spread(&mut self, value: &Expression<'a>) -> bool {
+        let value = value.get_inner_expression();
+        let init = match value {
+            Expression::ObjectExpression(_) => return false,
+            Expression::Identifier(id) if self.stable_names().contains(id.name.as_str()) => self
+                .variable_init(&id.name)
+                .map(Expression::get_inner_expression),
+            _ => None,
+        };
+        let is_expanded = init.is_some_and(|init| match init {
+            Expression::ObjectExpression(object) => {
+                !object.properties.iter().any(ObjectPropertyKind::is_spread)
+            }
+            init => {
+                self.assigns_objects && can_flatten(init, false) && has_only_literal_sources(init)
+            }
+        });
+        !is_expanded
+            && (self.merges.is_in(value)
+                || with_budget(|budget| resolve_config_argument(self.program, value, budget))
+                    .is_some_and(|object| !object.properties.is_empty()))
     }
 
     /// A copy of the only function with the name `name`.
@@ -951,6 +990,7 @@ impl<'a> ExportRewriter<'_, 'a> {
         &mut self,
         name: Option<&str>,
         call: &CallExpression<'a>,
+        arguments: Vec<&'a Expression<'a>>,
         function: &mut Expression<'a>,
         is_only_copy: bool,
     ) -> Option<bool> {
@@ -1005,11 +1045,7 @@ impl<'a> ExportRewriter<'_, 'a> {
             budget: &mut self.budget,
         };
         if binder.resolved {
-            binder.arguments = call
-                .arguments
-                .iter()
-                .filter_map(Argument::as_expression)
-                .collect();
+            binder.arguments = arguments;
             for (index, param) in params.items.iter().enumerate() {
                 binder.bind_parameter(param, index, &names.0);
             }

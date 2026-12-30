@@ -494,10 +494,27 @@ fn a_config_behind_a_name_keeps_the_call() {
         ("mergeConfig(own, { mode: 'x' })", "make(base)"),
         ("mergeConfig(own, { mode: 'x' })", "Object.assign({}, base)"),
         ("{ ...own }", "wrap(wrap(wrap(Object.assign({}, base))))"),
+        ("{ ...own }", "debug(base)"),
+        (
+            "{ ...own }",
+            "Object.assign(base, isDev && { devtool: 'x' })",
+        ),
+        ("0", "debug(isDev ? { ...own, devtool: 'x' } : own)"),
+        (
+            "{ target: 'web' }",
+            "make(Object.assign({ entry: './a' }, base))",
+        ),
+        (
+            "Object.assign({ entry: './a' }, mergeConfig({}, own))",
+            "make(base)",
+        ),
+        ("0; own.devtool = 'x'", "make(own)"),
+        ("0; var old = { entry: './a' }", "make(old)"),
     ] {
         let source = format!(
             "const own = {{ entry: './a' }}; const base = {base};
              function make(o) {{ return Object.assign({{}}, o, {{ mode: 'production' }}); }}
+             function debug(o) {{ return {{ ...o, ...(isDev && {{ devtool: 'x' }}) }}; }}
              module.exports = {exported};"
         );
         assert!(
