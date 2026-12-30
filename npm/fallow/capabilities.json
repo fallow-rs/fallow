@@ -12927,7 +12927,7 @@
     ]
   },
   "plugins": {
-    "count": 183,
+    "count": 184,
     "note": "Built-in framework plugins, auto-activated when their enabler dependency is present; run fallow project info --plugins for the set active in a specific project",
     "names": [
       "nextjs",
@@ -13097,6 +13097,7 @@
       "n8n",
       "opencode",
       "nodemon",
+      "oclif",
       "pm2",
       "dependency-cruiser",
       "dotenv",

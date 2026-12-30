@@ -1718,6 +1718,41 @@ The plugin also credits the members that n8n reads from a class that
 implements `INodeType` or `ICredentialType`. The rule is scoped to the
 implements clause, so other classes keep their findings.
 
+## oclif CLIs
+
+The `oclif` plugin activates on an `@oclif/core` dependency or a `package.json`
+with an `oclif` key. It reads the `oclif` key, and the `.oclifrc`,
+`.oclifrc.{json,js,mjs,cjs}` and `oclif.config.{js,mjs,cjs}` files of a package.
+A config file of a workspace applies to that workspace.
+
+The packages of `plugins` and `devPlugins` are used. A value with glob syntax
+matches dependency names, close to `minimatch` in oclif: `plugins` against
+`dependencies`, and `devPlugins` against `devDependencies` too. Each leading `!`
+negates the pattern. A plain name is credited in every section. The credit of a
+workspace applies to its manifest and the manifests above it. The credit of the
+root manifest applies to every workspace.
+
+The files of the `commands` directory, the `hooks` modules and the `helpClass`
+module are entry points. With the `explicit` or `single` strategy, the `target`
+file of `commands` is the entry. A path that starts with `/` is relative to the
+package. A path below an output directory also covers its source, with and
+without `src`: `dist/commands` gives `src/commands` and `commands`.
+
+Under `includeEntryExports`, a module with an `identifier` other than `default`
+keeps that export. The others keep every export: oclif scans a command file for
+its class, and it takes any function of a hook that has no `default` export.
+
+Limits:
+
+- A `rootDir` or `outDir` with another name, such as `source` or `compiled`, is
+  not mapped. The `tsconfig` files are not read.
+- The methods that oclif calls on a base command class, such as `init`, `catch`
+  and `finally`, can be reported as unused class members.
+- When a package has the key and a config file, Fallow reads the file, as for
+  other tools. oclif reads the key.
+- The `globPatterns` of a `commands` object are not read, and neither is a path
+  that a config file builds at run time.
+
 ## unplugin-icons imports
 
 The `unplugin-icons` plugin activates on an `unplugin-icons` dependency. It

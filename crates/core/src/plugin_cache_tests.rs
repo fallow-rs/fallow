@@ -224,6 +224,44 @@ fn changing_plugin_config_file_invalidates_plugin_cache() {
 }
 
 #[test]
+fn changing_manifest_of_oclif_package_outside_workspaces_invalidates_plugin_cache() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dunce::canonicalize(dir.path()).expect("canonical root");
+    write_file(
+        &root.join("package.json"),
+        r#"{
+            "name": "root",
+            "private": true,
+            "workspaces": ["packages/*"],
+            "dependencies": { "@oclif/core": "^4.0.0", "@oclif/plugin-help": "^6.0.0" }
+        }"#,
+    );
+    write_file(&root.join("packages/a/package.json"), r#"{ "name": "a" }"#);
+    write_file(&root.join("tools/cli/package.json"), r#"{ "name": "cli" }"#);
+    write_file(
+        &root.join("tools/cli/.oclifrc.json"),
+        r#"{ "plugins": ["@oclif/plugin-*"], "commands": "./src/commands" }"#,
+    );
+    write_file(
+        &root.join("tools/cli/src/commands/hello.ts"),
+        "export default class Hello {}\n",
+    );
+
+    let config = resolve_cached_config(&root, FallowConfig::default());
+    let _cold = analyze(config.clone());
+    assert!(try_load_for_project(&config).is_some());
+
+    write_file(
+        &root.join("tools/cli/package.json"),
+        r#"{ "name": "cli", "dependencies": { "@oclif/plugin-help": "^6.0.0" } }"#,
+    );
+    assert!(
+        try_load_for_project(&config).is_none(),
+        "the plugin globs match the dependencies of this manifest"
+    );
+}
+
+#[test]
 fn adding_new_plugin_config_file_invalidates_missed_probe_cache() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dunce::canonicalize(dir.path()).expect("canonical root");

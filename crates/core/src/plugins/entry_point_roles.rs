@@ -57,6 +57,7 @@ pub(super) const RUNTIME_ENTRY_POINT_PLUGINS: &[&str] = &[
     "nuxt",
     "nuxthub",
     "obsidian",
+    "oclif",
     "parcel",
     "qwik",
     "react-native",
