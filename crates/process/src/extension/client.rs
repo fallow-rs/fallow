@@ -71,6 +71,7 @@ impl From<io::Error> for ClientError {
 #[derive(Debug)]
 pub struct ExtensionExit {
     pub status: ExitStatus,
+    /// The extension did not exit in the grace period, and the client terminated it.
     pub forced: bool,
     pub stderr_tail: Vec<u8>,
 }
@@ -297,7 +298,7 @@ impl ExtensionProcess {
             .child
             .wait_timeout(CLEANUP_TIMEOUT)?
             .ok_or(io::ErrorKind::TimedOut)?;
-        Ok((status, forced))
+        Ok((status, forced && ended_by_termination(status)))
     }
 
     fn terminate(&self) -> io::Result<()> {
@@ -305,6 +306,21 @@ impl ExtensionProcess {
             .process_tree_terminator()
             .ok_or_else(missing_pipe)?
             .terminate()
+    }
+}
+
+/// Whether [`ExtensionProcess::terminate`] can have caused this status. The
+/// extension can also exit by itself between the grace period and termination.
+fn ended_by_termination(status: ExitStatus) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt as _;
+        status.signal() == Some(libc::SIGKILL)
+    }
+    // Windows termination sets exit code 1.
+    #[cfg(not(unix))]
+    {
+        status.code() == Some(1)
     }
 }
 

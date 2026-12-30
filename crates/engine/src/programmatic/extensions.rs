@@ -656,8 +656,8 @@ mod tests {
     }
 
     /// Run a shell provider that sends `reply` as its complete output.
-    /// `$REPLY` and `$REQUEST_BYTES` in `script` name the reply file and the
-    /// size of all frames that the host sends before Cancel.
+    /// `$1` and `$2` in `script` are the reply file and the size of all frames
+    /// that the host sends before Cancel.
     #[cfg(unix)]
     fn run_provider(
         reply: &[u8],
@@ -677,28 +677,31 @@ mod tests {
                 payload: serde_json::json!({"capability": capability}),
             },
         ] {
-            writer.write_frame(&Frame::Control(frame)).unwrap();
+            writer
+                .write_frame(&Frame::Control(frame))
+                .map_err(failure)?;
         }
-        stream::send(b"{}", |frame| writer.write_frame(&frame)).unwrap();
-        let dir = tempfile::tempdir().unwrap();
+        stream::send(b"{}", |frame| writer.write_frame(&frame)).map_err(failure)?;
+        let dir = tempfile::tempdir().map_err(failure)?;
         let path = dir.path().join("reply");
-        fs::write(&path, reply).unwrap();
-        let script = format!(
-            "REPLY='{}'; REQUEST_BYTES={}; {script}",
-            path.display(),
-            sent.len()
-        );
+        fs::write(&path, reply).map_err(failure)?;
         let options = ClientOptions {
             handshake_timeout: Duration::from_secs(60),
             cancel_grace,
-            ..coverage_client_options(capability).unwrap()
+            ..coverage_client_options(capability)?
         };
         let client = ExtensionClient::spawn_bundled(
             Path::new("/bin/sh"),
-            &["-c".into(), script.into()],
+            &[
+                "-c".into(),
+                script.into(),
+                "provider".into(),
+                path.into(),
+                sent.len().to_string().into(),
+            ],
             options,
         )
-        .unwrap();
+        .map_err(failure)?;
         streamed_exchange(client, "provider", capability, b"{}", None)
     }
 
@@ -725,7 +728,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_forced_stop_keeps_only_a_complete_response() {
-        const IGNORE_CANCEL: &str = r#"cat "$REPLY"; exec sleep 60 >&-"#;
+        const IGNORE_CANCEL: &str = r#"cat "$1"; exec sleep 60 >&-"#;
         // A provider that exits by itself must not reach the forced stop on a busy machine.
         const EXIT_GRACE: Duration = Duration::from_secs(60);
         let complete = complete_reply(b"document");
@@ -743,13 +746,13 @@ mod tests {
             ),
             (
                 truncated,
-                r#"cat "$REPLY"; head -c "$REQUEST_BYTES" >/dev/null; exit 3"#,
+                r#"cat "$1"; head -c "$2" >/dev/null; exit 3"#,
                 EXIT_GRACE,
                 "Coverage extension stopped before its response was complete (exit status: 3)",
             ),
             (
                 &complete,
-                r#"cat "$REPLY"; head -c "$((REQUEST_BYTES + 1))" >/dev/null; exit 3"#,
+                r#"cat "$1"; head -c "$(($2 + 1))" >/dev/null; exit 3"#,
                 EXIT_GRACE,
                 "Coverage extension failed after a complete response (exit status: 3)",
             ),
