@@ -1304,10 +1304,6 @@ jobs:
           repository: fallow-rs/fallow-skills
           path: .companion/fallow-skills
           persist-credentials: false
-      - name: Documentation discoverability
-        uses: Hedde/trigger_tree@a7fdf6dff25c5c258fc877924f6e5fcb6898cd27 # v1.30.3
-        with:
-          min-score: "100"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 11.25.0

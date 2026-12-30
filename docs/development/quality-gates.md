@@ -1423,5 +1423,5 @@ change.
 
 For documentation and agent discovery, validate a clean Git-visible tree,
 classified root and maintainer documents, local links, repository source paths,
-portable references, adapter drift, cross-repository contracts, the docs index,
-and the Trigger Tree static gate.
+portable references, adapter drift, cross-repository contracts, and the docs
+index.

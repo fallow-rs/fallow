@@ -145,9 +145,3 @@ docs/superpowers/
 
 decisions
 decisions/
-
-# trigger-tree keeps telemetry local while sharing its project configuration.
-.trigger-tree/*
-!.trigger-tree/config.sh
-!.trigger-tree/README.md
-!.trigger-tree/gate.json

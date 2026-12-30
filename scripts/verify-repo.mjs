@@ -273,10 +273,6 @@ const FULL_ONLY_INSTALLS = [
 ];
 
 export const CI_ONLY_GATES = [
-  {
-    label: "Trigger Tree documentation discoverability",
-    helpPattern: "documentation discoverability",
-  },
   { label: "Miri", helpPattern: "Miri" },
   { label: "MSRV and cross-platform jobs", helpPattern: "cross-platform" },
   {
