@@ -18,6 +18,10 @@
 //! never one group. `export *` exports no single binding and is skipped. A
 //! module with CommonJS exports (`export =`, `module.exports`) is skipped,
 //! because its default export is the whole module object.
+//!
+//! A group is not reported when a framework reads each of its names from the
+//! file, for example `export { h as GET, h as POST }` in a Next.js route
+//! handler. The names come from the `used_exports` rules of the plugins.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -31,7 +35,7 @@ use crate::resolve::ResolvedModule;
 use crate::results::{DuplicateExportAlias, DuplicateExportAliasLocation};
 use crate::suppress::{Rule, SuppressionContext};
 
-use super::unused_exports::ignore_matchers_for_module;
+use super::unused_exports::{compile_plugin_matchers, matchers_for_module};
 use super::{LineOffsetsMap, byte_offset_to_line_col};
 
 /// File extensions whose export surface the rule reads. Component files
@@ -81,8 +85,10 @@ pub(super) fn find_duplicate_export_aliases(
     config: &ResolvedConfig,
     suppressions: &SuppressionContext<'_>,
     line_offsets_by_file: &LineOffsetsMap<'_>,
+    plugin_result: Option<&crate::plugins::AggregatedPluginResult>,
     resolved_modules: &[ResolvedModule],
 ) -> Vec<DuplicateExportAlias> {
+    let plugin_matchers = compile_plugin_matchers(plugin_result);
     let mut findings = Vec::new();
     for module in resolved_modules {
         if !is_candidate_module(graph, module) {
@@ -91,10 +97,11 @@ pub(super) fn find_duplicate_export_aliases(
         if suppressions.is_file_suppressed(module.file_id, Rule::DuplicateExportAlias) {
             continue;
         }
-        let matching_ignore = ignore_matchers_for_module(
+        let (matching_ignore, matching_plugin) = matchers_for_module(
             &module.path,
             &config.root,
             config.compiled_ignore_exports.as_slice(),
+            &plugin_matchers,
         );
         if matching_ignore
             .iter()
@@ -107,6 +114,9 @@ pub(super) fn find_duplicate_export_aliases(
             if entries
                 .iter()
                 .any(|entry| is_export_ignored(&entry.export_name, &matching_ignore, &[]))
+                || entries
+                    .iter()
+                    .all(|entry| is_export_ignored(&entry.export_name, &[], &matching_plugin))
             {
                 continue;
             }

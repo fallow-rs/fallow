@@ -103,3 +103,15 @@ fn line_suppression_is_consumed_and_not_stale() {
         "the suppression in suppressed.ts hides a real finding"
     );
 }
+
+/// Next.js reads `GET` and `POST` from a route handler, so neither name is an
+/// alias to remove. A name that no framework reads keeps its finding.
+#[test]
+fn names_that_a_framework_reads_are_not_aliases() {
+    let root = fixture_path("duplicate-export-alias-framework-names");
+    let results = crate::run(&create_config(root)).expect("analysis should succeed");
+    let findings: Vec<_> = (results.duplicate_export_aliases.iter())
+        .map(|finding| finding.alias.export_names.as_slice())
+        .collect();
+    assert_eq!(findings, [["GET", "legacyHandler"]]);
+}
