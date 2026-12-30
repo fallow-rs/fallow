@@ -10,6 +10,7 @@ documentation = "https://fallow.tools/docs/cli/"
 keywords.workspace = true
 categories.workspace = true
 description = "Runtime coverage and cloud inspection for Fallow"
+readme = "../../README.md"
 
 [[bin]]
 name = "fallow-coverage"

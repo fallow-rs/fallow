@@ -10,6 +10,7 @@ documentation = "https://fallow.tools/docs/cli/"
 keywords.workspace = true
 categories.workspace = true
 description = "Network commands and cloud services for Fallow"
+readme = "../../README.md"
 
 [features]
 license = ["dep:fallow-license", "dep:ed25519-dalek"]

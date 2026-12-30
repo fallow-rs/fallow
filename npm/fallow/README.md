@@ -14,7 +14,7 @@ One command catches dead code, duplication, architecture rule violations, import
 npm install --save-dev fallow   # or: pnpm add -D fallow / yarn add -D fallow
 ```
 
-This installs the `fallow` CLI plus the `fallow-lsp` and `fallow-mcp` launchers, so editor and agent integrations resolve the project-local binary instead of whatever happens to be on `PATH`. For one-off use, run `npx fallow` without installing. Other channels (cargo, Docker, prebuilt binaries) are covered in the [installation guide](https://fallow.tools/docs/installation/).
+This installs the `fallow` CLI plus the `fallow-lsp` and `fallow-mcp` launchers, so editor and agent integrations resolve the project-local binary instead of whatever happens to be on `PATH`. The npm launcher requires Node.js 22 or later. Standalone binaries, `cargo install fallow-cli`, and Docker run static analysis with no Node.js runtime and no `tsc` pass. For one-off use, run `npx fallow` without installing. See the [installation guide](https://fallow.tools/docs/installation/).
 
 ## Quick start
 
@@ -73,6 +73,16 @@ cannot prove a result safely, fallow retains the finding and reports why.
 Required interface, abstract, and override members are removed from the
 findings. A class member is automatically fixable only with complete
 closed-world evidence and a matching declaration guard.
+
+## How fallow compares
+
+| Tool | Scope | How it fits with fallow |
+|---|---|---|
+| **Knip** | Dead code and unused dependencies | Fallow combines dead code (`fallow dead-code`), duplication (`fallow duplication`), architecture boundaries, complexity, styling drift, and changed-file PR gates (`fallow audit`) in one Rust binary. Migrate `knip.json` with `npx fallow migrate`. |
+| **Biome and Oxlint** | Single-file linting and formatting | Complementary. Run Biome or Oxlint (and `tsc --noEmit`) for file-level lint, formatting, and types; add fallow for whole-project reachability, duplication, cycles, and boundaries. |
+| **jscpd** | Copy-paste duplication | Fallow runs `fallow duplication` in the same module-graph pass as dead code and health checks, with `npx fallow migrate` support for `.jscpd.json`. |
+| **dependency-cruiser and Sheriff** | Import graphs and boundaries | Fallow checks import cycles and module boundaries (`fallow architecture`) and previews applicable rules before edits with `fallow guard`. |
+| **SonarQube and SonarCloud** | Hosted quality gates | Fallow runs locally and in CI with no server or account. `fallow audit` gates pull requests on newly introduced findings only. |
 
 ## Built for agents
 
