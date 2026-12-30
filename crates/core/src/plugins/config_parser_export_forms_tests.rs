@@ -533,13 +533,28 @@ fn a_config_behind_a_name_keeps_the_call() {
 }
 
 #[test]
+fn a_list_keeps_a_config_that_only_the_call_shows() {
+    let source = "const client = Object.freeze({ entry: './a' });
+        const builds = (o) => [{ ...o, name: 'client' }, { name: 'server', entry: './b' }];
+        module.exports = builds(client);";
+    assert!(entries(source).contains(&Some("./a".to_string())));
+}
+
+#[test]
 fn a_changed_nested_option_keeps_the_other_keys() {
-    let source = "function make(o) { return { ...o, build: { ...o.build, sourcemap: true } }; }
-        module.exports = make({ build: { input: './a' } });";
-    let input = ParsedConfigAst::with(source, Path::new("vite.config.js"), |ast| {
-        ast.string(&["build", "input"])
-    });
-    assert_eq!(input.as_deref(), Some("./a"));
+    for build in [
+        "{ ...o.build, sourcemap: true }",
+        "isDev ? { ...o.build, sourcemap: true } : o.build",
+    ] {
+        let source = format!(
+            "function make(o) {{ return {{ ...o, build: {build} }}; }}
+             module.exports = make({{ build: {{ input: './a' }} }});"
+        );
+        let input = ParsedConfigAst::with(&source, Path::new("vite.config.js"), |ast| {
+            ast.string(&["build", "input"])
+        });
+        assert_eq!(input.as_deref(), Some("./a"), "{source}");
+    }
 }
 
 #[test]

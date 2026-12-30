@@ -1390,12 +1390,23 @@ like a call to a function of another file. Examples:
 The readers follow a name, a call or a condition to a config, but they do not
 expand each spread of such a value. `config_parser_export_check.rs` therefore
 compares the config objects that the readers find before and after the rewrite,
-at each depth. When a spread in the new config can hide a key that the readers
-found before, all exports of the file stay. Examples are `const base =
-wrap(config)` with `{ ...base, mode }`, a source that `mergeConfig` gives, and
-`{ ...(isDev ? devConfig : config) }`. A key that no spread can have, such as an
-option of the config function, is no loss. To support a new form, extend the
-rewrite. Do not add a list of unsafe arguments to it.
+at each depth. All exports of the file stay when the new config can have a key
+that the readers found before, but does not show its value:
+
+- a spread can have the key, as in `const base = wrap(config)` and
+  `{ ...base, mode }`;
+- a new spread comes after the key, because the Playwright reader then takes no
+  value;
+- an object or a list becomes an unknown value, as in
+  `build: isDev ? { ...config.build, sourcemap } : config.build`;
+- a list has more elements that are no object literals;
+- one config becomes a list with a key of that config, because some readers do
+  not read a list.
+
+A key that no spread can have, such as an option of the config function, is no
+loss. The comparison has a limit for the values that it reads. Exports above
+the limit keep their original form. To support a new form, extend the rewrite.
+Do not add a list of unsafe arguments to it.
 
 All exports stay when a write such as `module.exports.entry = value` changes a
 key that an object of the file has. The number of calls, the nodes and the text

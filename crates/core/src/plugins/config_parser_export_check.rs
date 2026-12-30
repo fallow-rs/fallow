@@ -4,44 +4,127 @@
 //! same value. A rewrite that puts such a spread in the config can therefore
 //! hide keys that the readers find in the original program.
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 
 use oxc_ast::ast::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::super::multi_config::find_config_objects;
+use super::super::multi_config::{find_config_objects, find_default_export_array};
 use super::super::wrapped_config::find_function_declaration;
-use super::super::{find_variable_init, top_level_variable_declarations};
+use super::super::{
+    array_element_objects, find_config_merge_arguments, find_merged_config_objects,
+    find_variable_init, object_expression, top_level_variable_declarations,
+};
 use super::MAX_NAME_HOPS;
 use super::arguments::property_name;
 use super::facts::required_module;
 
-/// The most values that one comparison follows. A larger config keeps its
-/// original form.
-const MAX_STEPS: usize = 100_000;
+/// The most values and keys that one comparison reads. A larger config keeps
+/// its original form.
+const MAX_STEPS: usize = 1_000_000;
 
-/// Whether the readers find a key in a config of `original` that a spread in
-/// the configs of `rewritten` can hide. A key that the rewritten config
+/// The most values of one exported list that the comparison looks up. Each
+/// lookup reads the program. A longer list keeps its original form.
+const MAX_LIST_LOOKUPS: usize = 256;
+
+/// Whether the readers find a key in a config of `original` that the configs of
+/// `rewritten` can have, but no longer show. A key that the rewritten config
 /// certainly does not have is no loss, such as an option of a config function.
 pub(super) fn loses_keys(original: &Program<'_>, rewritten: &Program<'_>) -> bool {
-    let before = find_config_objects(original);
-    let after = find_config_objects(rewritten);
     let sources = SpreadSources {
         program: rewritten,
         steps: Cell::new(MAX_STEPS),
     };
-    let has_same_configs = before.len() == after.len();
-    before.iter().enumerate().any(|(index, config)| {
-        if config.properties.is_empty() {
-            return false;
-        }
-        if has_same_configs {
-            return sources.hides_key_of(config, after[index]);
-        }
-        after
+    let before = find_config_objects(original);
+    let after = find_config_objects(rewritten);
+    let has_loss = sources.hide_key_of(&before, &after);
+    let finds_config = before.iter().any(|config| !config.properties.is_empty());
+    if has_loss
+        || (finds_config && unread_elements(rewritten) > unread_elements(original))
+        || moves_to_list(original, rewritten)
+    {
+        return true;
+    }
+    // Some tools merge each argument of an exported call.
+    let arguments = find_config_merge_arguments(original).unwrap_or_default();
+    arguments.iter().enumerate().any(|(index, config)| {
+        let is_open = arguments[index + 1..].iter().any(Option::is_none);
+        config.is_some_and(|config| {
+            !config.properties.is_empty()
+                && (after.is_empty()
+                    || after
+                        .iter()
+                        .any(|rewritten| sources.hides_key_of(config, rewritten, is_open)))
+        })
+    }) || loses_element(&sources, original)
+}
+
+/// Whether the rewrite gives a list with the keys of the one config that the
+/// readers found before. Some readers do not read the configs of a list.
+fn moves_to_list(original: &Program<'_>, rewritten: &Program<'_>) -> bool {
+    let before = find_merged_config_objects(original);
+    if before.is_empty() || !find_merged_config_objects(rewritten).is_empty() {
+        return false;
+    }
+    let names = |configs: Vec<&ObjectExpression<'_>>| -> FxHashSet<String> {
+        configs
+            .into_iter()
+            .flat_map(|config| config.properties.iter().filter_map(property_name))
+            .collect()
+    };
+    !names(before).is_disjoint(&names(find_config_objects(rewritten)))
+}
+
+/// The number of elements in the exported list that are no object literals.
+fn unread_elements(program: &Program<'_>) -> usize {
+    find_default_export_array(program).map_or(0, |list| {
+        list.elements
             .iter()
-            .all(|rewritten| sources.hides_key_of(config, rewritten))
+            .filter(|element| {
+                element
+                    .as_expression()
+                    .and_then(object_expression)
+                    .is_none()
+            })
+            .count()
     })
+}
+
+/// Whether the readers of a list find less in one of its elements. They also
+/// follow the arguments of a call that is an element.
+fn loses_element(sources: &SpreadSources<'_>, original: &Program<'_>) -> bool {
+    let (Some(before), Some(after)) = (
+        find_default_export_array(original),
+        find_default_export_array(sources.program),
+    ) else {
+        return false;
+    };
+    if before.elements.len() != after.elements.len() {
+        return false;
+    }
+    let lookups: usize = [before, after]
+        .iter()
+        .flat_map(|list| &list.elements)
+        .filter_map(ArrayExpressionElement::as_expression)
+        .map(|element| match element.get_inner_expression() {
+            Expression::ObjectExpression(_) => 0,
+            Expression::CallExpression(call) => call.arguments.len(),
+            _ => 1,
+        })
+        .sum();
+    lookups > MAX_LIST_LOOKUPS
+        || before
+            .elements
+            .iter()
+            .zip(&after.elements)
+            .filter_map(|(before, after)| Some((before.as_expression()?, after.as_expression()?)))
+            .any(|(before, after)| {
+                let configs = array_element_objects(original, before);
+                let found = array_element_objects(sources.program, after);
+                configs.is_some_and(|(configs, _)| {
+                    sources.hide_key_of(&configs, &found.unwrap_or_default().0)
+                })
+            })
 }
 
 struct SpreadSources<'p> {
@@ -50,107 +133,182 @@ struct SpreadSources<'p> {
 }
 
 impl SpreadSources<'_> {
-    /// Whether a spread of `rewritten` can give a value to a key of `config`, at
-    /// each depth, but the readers do not see that value.
+    /// Whether `after` hides a key of a config in `before`. The configs match by
+    /// position when both have the same number.
+    fn hide_key_of(
+        &self,
+        before: &[&ObjectExpression<'_>],
+        after: &[&ObjectExpression<'_>],
+    ) -> bool {
+        before.iter().enumerate().any(|(index, config)| {
+            if config.properties.is_empty() {
+                return false;
+            }
+            if before.len() == after.len() {
+                return self.hides_key_of(config, after[index], false);
+            }
+            after.is_empty()
+                || after
+                    .iter()
+                    .any(|rewritten| self.hides_key_of(config, rewritten, false))
+        })
+    }
+
+    /// Whether `rewritten` can have a key of `config`, at each depth, but does
+    /// not show its value like `config`. When `is_open` is true, another value
+    /// can already replace each key of `config`.
     fn hides_key_of(
         &self,
         config: &ObjectExpression<'_>,
         rewritten: &ObjectExpression<'_>,
+        is_open: bool,
     ) -> bool {
         let before = Keys::of(config);
         let after = Keys::of(rewritten);
+        if !self.takes(before.values.len() + after.values.len()) {
+            return true;
+        }
         before.values.iter().any(|(name, &(index, value))| {
-            let found = after.values.get(name);
-            let first = found.map_or(0, |(index, _)| index + 1);
-            let is_hidden = after.has_spread_with(self, name, first)
-                && (found.is_none() || !before.has_spread_with(self, name, index + 1));
-            is_hidden
-                || matches!(
-                    (
-                        value.get_inner_expression(),
-                        found.map(|(_, value)| value.get_inner_expression()),
-                    ),
-                    (
-                        Expression::ObjectExpression(value),
-                        Some(Expression::ObjectExpression(rewritten)),
-                    ) if self.hides_key_of(value, rewritten)
-                )
+            let Some(&(found, rewritten)) = after.values.get(name) else {
+                return after.has_spread_with(self, name);
+            };
+            // Some readers take no value before a spread that they do not know.
+            if !is_open && after.has_spread_after(found) && !before.has_spread_after(index) {
+                return true;
+            }
+            match (
+                value.get_inner_expression(),
+                rewritten.get_inner_expression(),
+            ) {
+                (Expression::ObjectExpression(value), Expression::ObjectExpression(rewritten)) => {
+                    self.hides_key_of(value, rewritten, false)
+                }
+                (Expression::ObjectExpression(_) | Expression::ArrayExpression(_), rewritten) => {
+                    !is_known_value(rewritten)
+                }
+                _ => false,
+            }
         })
     }
 
-    /// Whether an object that `value` gives can have the key `name`.
-    fn can_have(&self, value: &Expression<'_>, name: &str, hops: u8) -> bool {
-        let Some(steps) = self.steps.get().checked_sub(1) else {
-            return true;
-        };
-        self.steps.set(steps);
-        match value.get_inner_expression() {
-            Expression::ObjectExpression(object) => {
-                object.properties.iter().any(|property| match property {
-                    ObjectPropertyKind::SpreadProperty(spread) => {
-                        self.can_have(&spread.argument, name, hops)
-                    }
-                    property => property_name(property).is_none_or(|key| key == name),
-                })
-            }
-            Expression::ConditionalExpression(conditional) => {
-                self.can_have(&conditional.consequent, name, hops)
-                    || self.can_have(&conditional.alternate, name, hops)
-            }
-            Expression::LogicalExpression(logical) => {
-                self.can_have(&logical.right, name, hops)
-                    || (logical.operator != LogicalOperator::And
-                        && self.can_have(&logical.left, name, hops))
-            }
-            Expression::AwaitExpression(awaited) => self.can_have(&awaited.argument, name, hops),
-            Expression::CallExpression(call) if required_module(value).is_none() => call
-                .arguments
-                .iter()
-                .filter_map(Argument::as_expression)
-                .any(|argument| self.can_have(argument, name, hops)),
-            Expression::Identifier(id) => self.can_name_have(&id.name, name, hops),
-            Expression::StaticMemberExpression(member) => self.can_member_have(member, name, hops),
-            Expression::ComputedMemberExpression(member) => {
-                self.can_have(&member.object, name, hops)
-            }
-            _ => false,
-        }
+    /// Whether the comparison can still read `count` more values.
+    fn takes(&self, count: usize) -> bool {
+        let left = self.steps.get().checked_sub(count + 1);
+        self.steps.set(left.unwrap_or_default());
+        left.is_some()
     }
 
-    fn can_name_have(&self, id: &str, name: &str, hops: u8) -> bool {
+    /// Add the keys that an object of `value` can have to `keys`. `None` when it
+    /// can have each key.
+    fn add_keys(
+        &self,
+        value: &Expression<'_>,
+        hops: u8,
+        keys: &mut FxHashSet<String>,
+    ) -> Option<()> {
+        if !self.takes(0) {
+            return None;
+        }
+        match value.get_inner_expression() {
+            Expression::ObjectExpression(object) => {
+                self.takes(object.properties.len()).then_some(())?;
+                for property in &object.properties {
+                    if let ObjectPropertyKind::SpreadProperty(spread) = property {
+                        self.add_keys(&spread.argument, hops, keys)?;
+                    } else {
+                        keys.insert(property_name(property)?);
+                    }
+                }
+            }
+            Expression::ConditionalExpression(conditional) => {
+                self.add_keys(&conditional.consequent, hops, keys)?;
+                self.add_keys(&conditional.alternate, hops, keys)?;
+            }
+            Expression::LogicalExpression(logical) => {
+                self.add_keys(&logical.right, hops, keys)?;
+                if logical.operator != LogicalOperator::And {
+                    self.add_keys(&logical.left, hops, keys)?;
+                }
+            }
+            Expression::AwaitExpression(awaited) => {
+                self.add_keys(&awaited.argument, hops, keys)?;
+            }
+            Expression::CallExpression(call) if required_module(value).is_none() => {
+                for argument in call.arguments.iter().filter_map(Argument::as_expression) {
+                    self.add_keys(argument, hops, keys)?;
+                }
+            }
+            Expression::Identifier(id) => self.add_name_keys(&id.name, hops, keys)?,
+            Expression::StaticMemberExpression(member) => {
+                self.add_member_keys(member, hops, keys)?;
+            }
+            Expression::ComputedMemberExpression(member) => {
+                self.add_keys(&member.object, hops, keys)?;
+            }
+            _ => {}
+        }
+        Some(())
+    }
+
+    fn add_name_keys(&self, id: &str, hops: u8, keys: &mut FxHashSet<String>) -> Option<()> {
         if let Some(init) = find_variable_init(self.program, id) {
-            return hops > 0 && self.can_have(init, name, hops - 1);
+            return self.add_keys(init, hops.checked_sub(1)?, keys);
         }
         // A name of a function in the config can hold each value.
-        id != "undefined"
-            && id != "process"
-            && !is_imported(self.program, id)
-            && find_function_declaration(self.program, id).is_none()
+        (id == "undefined"
+            || id == "process"
+            || is_imported(self.program, id)
+            || find_function_declaration(self.program, id).is_some())
+        .then_some(())
     }
 
     /// `base.build` has the keys of that value, when the file shows it.
-    fn can_member_have(&self, member: &StaticMemberExpression<'_>, name: &str, hops: u8) -> bool {
+    fn add_member_keys(
+        &self,
+        member: &StaticMemberExpression<'_>,
+        hops: u8,
+        keys: &mut FxHashSet<String>,
+    ) -> Option<()> {
         if let Expression::Identifier(id) = member.object.get_inner_expression()
             && let Some(init) = find_variable_init(self.program, &id.name)
         {
             if required_module(init).is_some() {
-                return false;
+                return Some(());
             }
-            if let Expression::ObjectExpression(object) = init.get_inner_expression()
-                && let Some((_, value)) = Keys::of(object).values.get(member.property.name.as_str())
-            {
-                return hops > 0 && self.can_have(value, name, hops - 1);
-            }
-            return true;
+            let Expression::ObjectExpression(object) = init.get_inner_expression() else {
+                return None;
+            };
+            self.takes(object.properties.len()).then_some(())?;
+            let own = Keys::of(object);
+            let (_, value) = own.values.get(member.property.name.as_str())?;
+            return self.add_keys(value, hops.checked_sub(1)?, keys);
         }
-        self.can_have(&member.object, name, hops)
+        self.add_keys(&member.object, hops, keys)
     }
+}
+
+/// Whether a reader sees the full value, or that it is no object and no list.
+fn is_known_value(value: &Expression<'_>) -> bool {
+    matches!(
+        value,
+        Expression::ObjectExpression(_)
+            | Expression::ArrayExpression(_)
+            | Expression::StringLiteral(_)
+            | Expression::NumericLiteral(_)
+            | Expression::BooleanLiteral(_)
+            | Expression::NullLiteral(_)
+            | Expression::RegExpLiteral(_)
+            | Expression::ArrowFunctionExpression(_)
+            | Expression::FunctionExpression(_)
+    ) || matches!(value, Expression::Identifier(id) if id.name == "undefined")
 }
 
 /// The last value of each key of one object, and its spreads.
 struct Keys<'e, 'a> {
     values: FxHashMap<String, (usize, &'e Expression<'a>)>,
     spreads: Vec<(usize, &'e Expression<'a>)>,
+    /// The keys that the spreads can have. `None` when they can have each key.
+    possible: OnceCell<Option<FxHashSet<String>>>,
 }
 
 impl<'e, 'a> Keys<'e, 'a> {
@@ -158,6 +316,7 @@ impl<'e, 'a> Keys<'e, 'a> {
         let mut keys = Self {
             values: FxHashMap::default(),
             spreads: Vec::new(),
+            possible: OnceCell::new(),
         };
         for (index, property) in object.properties.iter().enumerate() {
             match property {
@@ -175,11 +334,20 @@ impl<'e, 'a> Keys<'e, 'a> {
         keys
     }
 
-    /// Whether a spread at `first` or later can have the key `name`.
-    fn has_spread_with(&self, sources: &SpreadSources<'_>, name: &str, first: usize) -> bool {
-        self.spreads
-            .iter()
-            .any(|(index, spread)| *index >= first && sources.can_have(spread, name, MAX_NAME_HOPS))
+    fn has_spread_after(&self, index: usize) -> bool {
+        self.spreads.last().is_some_and(|(last, _)| *last > index)
+    }
+
+    /// Whether a spread can have the key `name`.
+    fn has_spread_with(&self, sources: &SpreadSources<'_>, name: &str) -> bool {
+        let keys = self.possible.get_or_init(|| {
+            let mut keys = FxHashSet::default();
+            for (_, spread) in &self.spreads {
+                sources.add_keys(spread, MAX_NAME_HOPS, &mut keys)?;
+            }
+            Some(keys)
+        });
+        keys.as_ref().is_none_or(|keys| keys.contains(name))
     }
 }
 
