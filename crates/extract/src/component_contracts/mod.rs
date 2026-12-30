@@ -4,6 +4,7 @@
 //! explicit so analysis never interprets an uninspected consumer as an empty call.
 
 mod classes;
+mod requires;
 #[cfg(test)]
 mod spread_tests;
 
@@ -17,7 +18,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use fallow_types::extract::{
     ComponentContractFacts, ComponentFramework, ComponentInvocation, ComponentPropDeclaration,
-    ComponentReference, ImportInfo,
+    ComponentReference, ImportInfo, RequireCallInfo,
 };
 
 use crate::js_text::JsText;
@@ -62,6 +63,7 @@ struct PropShape {
 pub fn collect(
     semantic: &Semantic<'_>,
     imports: &[ImportInfo],
+    require_calls: &[RequireCallInfo],
     exports: &[crate::ExportInfo],
 ) -> ComponentContractFacts {
     let framework = jsx_framework(imports);
@@ -72,12 +74,14 @@ pub fn collect(
         facts: ComponentContractFacts::default(),
         types: FxHashMap::default(),
         aliases: FxHashMap::default(),
+        requires: requires::RequireBindings::default(),
         objects: FxHashMap::default(),
         object_keys_memo: RefCell::default(),
         inspected_references: FxHashSet::default(),
         components: FxHashSet::default(),
     };
     collector.collect_shapes();
+    collector.collect_requires(require_calls);
     collector.collect_alias_bindings();
     collector.collect_spread_bindings();
     collector.collect_declarations();
@@ -110,6 +114,7 @@ struct ContractCollector<'s, 'a> {
     facts: ComponentContractFacts,
     types: FxHashMap<u32, Option<Vec<PropShape>>>,
     aliases: FxHashMap<u32, &'s IdentifierReference<'a>>,
+    requires: requires::RequireBindings,
     objects: FxHashMap<u32, &'s ObjectExpression<'a>>,
     /// Keys of each `objects` entry, so that an object that many spreads
     /// name resolves once.
@@ -156,6 +161,9 @@ impl ContractCollector<'_, '_> {
         if let Some(alias) = self.aliases.get(&span_start) {
             return self.binding_reference(alias, depth + 1);
         }
+        if let Some(target) = self.requires.target(span_start) {
+            return target.clone();
+        }
         let name = scoping.symbol_name(symbol).to_string();
         if scoping.symbol_scope_id(symbol) == scoping.root_scope_id()
             && self.imports.iter().any(|i| i.local_name() == name)
@@ -168,16 +176,34 @@ impl ContractCollector<'_, '_> {
         ComponentReference::Local { name, span_start }
     }
 
+    /// Whether an import reference names a whole module object.
+    fn is_namespace_binding(&self, local: &str, span_start: u32) -> bool {
+        if self.requires.is_load(span_start) {
+            return self.requires.is_module_object(span_start);
+        }
+        self.imports.iter().any(|import| {
+            import.local_name() == local
+                && matches!(
+                    import.imported_name(),
+                    fallow_types::extract::ImportedName::Namespace
+                )
+        })
+    }
+
     fn collect_alias_bindings(&mut self) {
         let scoping = self.semantic.scoping();
         for symbol in scoping.symbol_ids() {
             if scoping.symbol_scope_id(symbol) != scoping.root_scope_id() {
                 continue;
             }
-            let Some(alias) = self.aliases.get(&scoping.symbol_span(symbol).start) else {
+            let span_start = scoping.symbol_span(symbol).start;
+            let target = if let Some(alias) = self.aliases.get(&span_start) {
+                self.binding_reference(alias, 0)
+            } else if let Some(target) = self.requires.target(span_start) {
+                target.clone()
+            } else {
                 continue;
             };
-            let target = self.binding_reference(alias, 0);
             if !matches!(target, ComponentReference::Unknown) {
                 self.facts
                     .aliases
@@ -885,13 +911,7 @@ impl ContractCollector<'_, '_> {
                             member.object,
                             JSXMemberExpressionObject::IdentifierReference(_)
                         ) && let ComponentReference::Import { local, span_start } = &root
-                            && self.imports.iter().any(|import| {
-                                import.local_name() == local
-                                    && matches!(
-                                        import.imported_name(),
-                                        fallow_types::extract::ImportedName::Namespace
-                                    )
-                            })
+                            && self.is_namespace_binding(local, *span_start)
                         {
                             self.inspected_references.insert(id.span.start);
                             ComponentReference::NamespaceMember {
@@ -1130,8 +1150,10 @@ impl ContractCollector<'_, '_> {
             };
             let target = self.binding_reference(id, 0);
             let ComponentReference::Local { span_start, .. } = &target else {
-                if matches!(target, ComponentReference::Import { .. })
-                    && !escaped.contains(&target)
+                if matches!(
+                    target,
+                    ComponentReference::Import { .. } | ComponentReference::NamespaceMember { .. }
+                ) && !escaped.contains(&target)
                     && !self.static_angular_registry(node.id())
                     && !self
                         .safe_reference_parent(self.semantic.nodes().parent_kind(node.id()), span)
@@ -1189,10 +1211,14 @@ impl ContractCollector<'_, '_> {
         };
         let should_escape = match &target {
             ComponentReference::Local { span_start, .. } => self.components.contains(span_start),
-            ComponentReference::Import { local, .. } => self
-                .imports
-                .iter()
-                .any(|import| import.local_name() == local && !import.is_type_only),
+            ComponentReference::Import { local, span_start } => {
+                self.requires.is_load(*span_start)
+                    || self
+                        .imports
+                        .iter()
+                        .any(|import| import.local_name() == local && !import.is_type_only)
+            }
+            ComponentReference::NamespaceMember { .. } => true,
             _ => false,
         };
         if should_escape && escaped.insert(target.clone()) {
@@ -1241,6 +1267,8 @@ impl ContractCollector<'_, '_> {
             let span_start = scoping.symbol_span(symbol).start;
             let target = if let Some(alias) = self.aliases.get(&span_start) {
                 self.binding_reference(alias, 0)
+            } else if let Some(target) = self.requires.target(span_start) {
+                target.clone()
             } else if self
                 .imports
                 .iter()

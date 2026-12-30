@@ -213,6 +213,11 @@ impl ModuleInfoExtractor {
         Self::default()
     }
 
+    /// The `require()` and `import X = require()` loads, in walk order.
+    pub(crate) fn require_calls(&self) -> &[crate::RequireCallInfo] {
+        &self.require_calls
+    }
+
     /// Every non-destructured CommonJS namespace binding, including ordinary
     /// `const X = require()` and TypeScript import-equals declarations.
     pub(crate) fn require_namespace_bindings(&self) -> Vec<String> {

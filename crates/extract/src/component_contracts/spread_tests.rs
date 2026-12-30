@@ -21,7 +21,7 @@ fn collect_counting(source: &str) -> (fallow_types::extract::ComponentContractFa
         .build(&parsed.program)
         .semantic;
     OBJECT_KEY_CALLS.with(|calls| calls.set(0));
-    let facts = super::collect(&semantic, &[], &[]);
+    let facts = super::collect(&semantic, &[], &[], &[]);
     (facts, OBJECT_KEY_CALLS.with(std::cell::Cell::get))
 }
 

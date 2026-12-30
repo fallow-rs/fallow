@@ -1195,7 +1195,12 @@ fn compute_semantic_usage_with_candidates(
         namespace_member_uses,
         unreferenced_import_equals_bindings: import_equals.unreferenced,
         component_contracts: if flags.contains(CandidateFlags::COMPONENT_CONTRACTS) {
-            crate::component_contracts::collect(&semantic, imports, exports)
+            crate::component_contracts::collect(
+                &semantic,
+                imports,
+                candidates.require_calls,
+                exports,
+            )
         } else {
             fallow_types::extract::ComponentContractFacts::default()
         },
@@ -1436,6 +1441,7 @@ pub fn compute_import_binding_usage(
             callback_captures: &rustc_hash::FxHashSet::default(),
             imported_calls: &rustc_hash::FxHashSet::default(),
             opaque_loads: &rustc_hash::FxHashSet::default(),
+            require_calls: &[],
             loaded_bindings: &rustc_hash::FxHashSet::default(),
             sink_callee_roots: &[],
             callee_uses: semantic_attachment::CalleeUseScope {

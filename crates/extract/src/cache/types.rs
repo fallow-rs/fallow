@@ -44,7 +44,8 @@ use crate::MemberKind;
 /// 4086: a constructor parameter with only `readonly` or `override` is a parameter property.
 /// 4087: separate static and instance `this.<member>` binding keys so static
 /// contexts do not credit same-named instance member types.
-pub const CACHE_VERSION: u32 = 4087;
+/// 4088: link component contracts to the targets of `require` bindings.
+pub const CACHE_VERSION: u32 = 4088;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
