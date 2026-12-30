@@ -472,6 +472,12 @@ fn route_loader_data_that_is_handed_on_marks_a_whole_use() {
         "export default function R({ loaderData: d }) { const f = (x = d) => x.used; return f(); }",
         "export default function R({ loaderData: d }) { return (init(), d); }",
         "export default async function R(props) { const d = await props.loaderData; return d.used; }",
+        // The component of another module gets the data there.
+        "export { default } from './page';",
+        "export { Page as default, ErrorBoundary } from './page';",
+        "import Page from './page';\nexport default Page;",
+        "import { Page } from './page';\nexport { Page as default };",
+        "import Page from './page';\nconst Wrapped = memo(Page);\nexport default withAuth(Wrapped);",
     ] {
         assert!(has_route_data_whole_use(&parse_route(body)), "{body}");
     }
@@ -496,6 +502,12 @@ fn same_names_that_do_not_hold_the_loader_data_give_no_credit() {
         "export default function R(props) { return <props.Icon />; }",
         // Only the first argument of a wrapper call is a component.
         "function R() {}\nexport default memo(R, (props) => fmt(props));",
+        // A boundary of another module is often shared and reads no loader data.
+        "export { ErrorBoundary } from './shared';\nexport default function R() { return null; }",
+        "import { Boundary } from './shared';\nexport { Boundary as ErrorBoundary };\nexport default function R() { return null; }",
+        // A type-only default re-export does not render the route.
+        "export type { Props as default } from './page';\nexport default function R() { return null; }",
+        "export { type Props as default } from './page';\nexport default function R() { return null; }",
     ] {
         let info = parse_route(body);
         assert!(!has_route_data_whole_use(&info), "{body}");

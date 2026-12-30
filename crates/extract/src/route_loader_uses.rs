@@ -12,6 +12,10 @@
 //!   key. An unknown form counts as such a use, so an unclear use never leaves
 //!   a live key reported.
 //!
+//! A default component from another module gets the loader data there, so it
+//! also counts as such a use. An `ErrorBoundary` or a `HydrateFallback` from
+//! another module does not: these are often shared and read no loader data.
+//!
 //! `useRouteLoaderData()` names a route by an id and is not read here.
 
 use fallow_types::extract::{ImportInfo, ImportedName};
@@ -62,6 +66,15 @@ enum Value {
     Data,
     /// The props of a route component, which carry `loaderData`.
     Props,
+}
+
+/// Where the function of a route component is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Component {
+    /// In this module, or not found.
+    Local,
+    /// In another module, where this pass cannot see its reads.
+    Imported,
 }
 
 /// Collect what a route module reads from its own loader data.
@@ -117,25 +130,35 @@ impl<'a> Pass<'_, 'a> {
                         self.bind_component(&function.params);
                     }
                     declaration => {
-                        if let Some(expression) = declaration.as_expression() {
-                            self.bind_component_expression(expression, 0);
+                        if let Some(expression) = declaration.as_expression()
+                            && self.bind_component_expression(expression, 0) == Component::Imported
+                        {
+                            self.whole = true;
                         }
                     }
                 },
                 Statement::ExportDeclaration(export) => {
                     self.bind_component_declaration(&export.declaration);
                 }
-                Statement::ExportNamedDeclaration(export) => {
+                Statement::ExportNamedDeclaration(export) if !export.export_kind.is_type() => {
                     for specifier in &export.specifiers {
-                        if is_route_component_export(&specifier.exported)
+                        if !specifier.export_kind.is_type()
+                            && is_route_component_export(&specifier.exported)
                             && let ModuleExportName::IdentifierReference(local) = &specifier.local
                             && let Some(reference) = local.reference_id.get()
                             && let Some(symbol) =
                                 self.semantic.scoping().get_reference(reference).symbol_id()
+                            && self.bind_component_symbol(symbol, 0) == Component::Imported
+                            && specifier.exported.name() == "default"
                         {
-                            self.bind_component_symbol(symbol, 0);
+                            self.whole = true;
                         }
                     }
+                }
+                Statement::ExportFromDeclaration(export) if !export.export_kind.is_type() => {
+                    self.whole |= export.specifiers.iter().any(|specifier| {
+                        !specifier.export_kind.is_type() && specifier.exported.name() == "default"
+                    });
                 }
                 _ => {}
             }
@@ -166,41 +189,55 @@ impl<'a> Pass<'_, 'a> {
         }
     }
 
-    fn bind_component_expression(&mut self, expression: &Expression<'a>, depth: u8) {
+    fn bind_component_expression(&mut self, expression: &Expression<'a>, depth: u8) -> Component {
         if depth > MAX_COMPONENT_DEPTH {
-            return;
+            return Component::Local;
         }
         match expression.get_inner_expression() {
-            Expression::FunctionExpression(function) => self.bind_component(&function.params),
-            Expression::ArrowFunctionExpression(arrow) => self.bind_component(&arrow.params),
+            Expression::FunctionExpression(function) => {
+                self.bind_component(&function.params);
+                Component::Local
+            }
+            Expression::ArrowFunctionExpression(arrow) => {
+                self.bind_component(&arrow.params);
+                Component::Local
+            }
             Expression::Identifier(identifier) => {
                 if let Some(reference) = identifier.reference_id.get()
                     && let Some(symbol) =
                         self.semantic.scoping().get_reference(reference).symbol_id()
                 {
-                    self.bind_component_symbol(symbol, depth + 1);
+                    self.bind_component_symbol(symbol, depth + 1)
+                } else {
+                    Component::Local
                 }
             }
             // `memo(Page, areEqual)`: only the first argument is the component.
             Expression::CallExpression(call) => {
-                if let Some(argument) = call.arguments.first().and_then(Argument::as_expression) {
-                    self.bind_component_expression(argument, depth + 1);
+                match call.arguments.first().and_then(Argument::as_expression) {
+                    Some(argument) => self.bind_component_expression(argument, depth + 1),
+                    None => Component::Local,
                 }
             }
-            _ => {}
+            _ => Component::Local,
         }
     }
 
-    fn bind_component_symbol(&mut self, symbol: SymbolId, depth: u8) {
-        let declaration = self.semantic.scoping().symbol_declaration(symbol);
-        match self.nodes.kind(declaration) {
-            AstKind::Function(function) => self.bind_component(&function.params),
-            AstKind::VariableDeclarator(declarator) => {
-                if let Some(init) = &declarator.init {
-                    self.bind_component_expression(init, depth);
-                }
+    fn bind_component_symbol(&mut self, symbol: SymbolId, depth: u8) -> Component {
+        let scoping = self.semantic.scoping();
+        if scoping.symbol_flags(symbol).is_import() {
+            return Component::Imported;
+        }
+        match self.nodes.kind(scoping.symbol_declaration(symbol)) {
+            AstKind::Function(function) => {
+                self.bind_component(&function.params);
+                Component::Local
             }
-            _ => {}
+            AstKind::VariableDeclarator(declarator) => match &declarator.init {
+                Some(init) => self.bind_component_expression(init, depth),
+                None => Component::Local,
+            },
+            _ => Component::Local,
         }
     }
 

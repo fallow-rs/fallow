@@ -9,7 +9,8 @@
   `<View {...loaderData} />`, `value={data}`, a call argument, an array item, an
   object property, a returned value and `data ?? {}`. A direct condition, such
   as `{data && <View item={data.item} />}`, and the dependency list of a React
-  hook such as `useEffect` hand nothing on. `useRouteLoaderData()`, a renamed or
-  destructured argument of `meta()`, class components, a component that is not
-  the first argument of its wrapper call, and reads in another module are not
-  covered.
+  hook such as `useEffect` hand nothing on. A default component from another
+  module, such as `export { default } from './page'`, also gets the data.
+  `useRouteLoaderData()`, a renamed or destructured argument of `meta()`, class
+  components, a component that is not the first argument of its wrapper call,
+  and other reads in another module are not covered.
