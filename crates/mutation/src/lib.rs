@@ -574,7 +574,12 @@ fn instrument_text(
     let source = input.source;
     let allocator = oxc_allocator::Allocator::default();
     let parsed = parse_input(&allocator, input)?;
-    let mut collected = collect::collect(&parsed.program, source, &options.server_fn_imports);
+    let mut collected = collect::collect(
+        &parsed.program,
+        source,
+        &options.server_fn_imports,
+        input.role.is_some(),
+    );
     let line_starts = line_starts(source);
     let reverts = add_reverts(input, options, &parsed.program, &mut collected);
     let ids = table.assign(input.path, offset, &parsed.program, &collected)?;

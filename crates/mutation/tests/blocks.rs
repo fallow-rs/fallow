@@ -335,3 +335,28 @@ fn identical_blocks_count_occurrences_before_range_selection() {
     assert_ne!(full.mutants[0].id, full.mutants[1].id);
     assert_eq!(selected.mutants, full.mutants[1..]);
 }
+
+#[test]
+fn a_global_proves_no_size_in_a_block_because_another_block_can_hide_it() {
+    let source = "<script>const String = () => ({ length: -1 });</script>\n<script setup lang=\"ts\">\nconst q = String().length > 0;\nconst t = `a${q}`.length > 0;\n</script>\n";
+    let blocks = [
+        block(
+            body(source, "<script>", "</script>"),
+            SourceKind::Js,
+            ScriptRole::VueScript,
+        ),
+        block(
+            body(source, "<script setup", "</script>"),
+            SourceKind::Ts,
+            ScriptRole::VueSetup,
+        ),
+    ];
+    let result = run(source, &blocks, &MutationOptions::default());
+    let swaps: Vec<_> = result
+        .mutants
+        .iter()
+        .filter(|mutant| mutant.replacement == "!=")
+        .map(|mutant| mutant.line)
+        .collect();
+    assert_eq!(swaps, [3]);
+}

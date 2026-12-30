@@ -6,9 +6,10 @@
 //! assigned: the occurrence counter of an id then counts it, so each other
 //! mutant keeps its id.
 //!
-//! Each rule reads syntax only. It never assumes the type or the value of a
-//! name, a call or a property, and it never drops a side effect. See
-//! [`SkipReason`] for the rules.
+//! Each rule reads syntax only. It never drops a side effect. It never assumes
+//! the type or the value of a name, a call or a property, with one exception:
+//! the size comparisons use the proofs of `SizedValues`. See [`SkipReason`]
+//! for the rules.
 
 use std::cmp::Ordering;
 
@@ -24,6 +25,7 @@ use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
 
+use super::sized::SizedValues;
 use super::{Candidate, Site, pair};
 use crate::Operator;
 use crate::logging_only::callee_without_wrappers;
@@ -47,7 +49,9 @@ pub enum SkipReason {
     /// The edit changes a string statement whose value nothing reads.
     BareString,
     /// Both operands of a comparison are primitive literals of one type, and
-    /// the edit keeps the result.
+    /// the edit keeps the result. Or one operand is `0`, the other one is the
+    /// size of a known value, and the edit is a `!=` or `==` swap. See
+    /// `SizedValues`.
     ProvenComparison,
     /// `nullish-fallback` removes a fallback that never runs, because the
     /// syntax of the left operand never gives `null` or `undefined`.
@@ -284,7 +288,8 @@ fn has_module_syntax(program: &Program<'_>) -> bool {
 }
 
 /// The positions where a rule applies, by the span of the expression.
-struct Facts<'a> {
+struct Facts<'a, 's> {
+    sized: &'s SizedValues,
     module: bool,
     /// The number of functions around the current node.
     functions: usize,
@@ -293,6 +298,9 @@ struct Facts<'a> {
     discarded: FxHashSet<Range>,
     bare_strings: FxHashSet<Range>,
     comparisons: FxHashMap<Range, Comparison<'a>>,
+    /// The comparisons `n > 0` and `n <= 0`, or their mirrored forms, where
+    /// `n` is the size of a known value.
+    sizes: FxHashSet<Range>,
     /// The comparison of each literal operand.
     operands: FxHashMap<Range, Range>,
     /// The truth of each constant test, by the region of its
@@ -304,7 +312,7 @@ struct Facts<'a> {
     never_nullish: FxHashSet<Range>,
 }
 
-impl<'a> Facts<'a> {
+impl<'a> Facts<'a, '_> {
     /// Records `expression`, whose value only decides a branch. `region` is
     /// the region of its `negate-condition` mutants.
     fn truth_position(&mut self, expression: &Expression<'a>, region: Range) {
@@ -342,7 +350,10 @@ impl<'a> Facts<'a> {
                 .identities
                 .contains(&site)
                 .then_some(SkipReason::IdentityOperand),
-            Operator::RelationalOperator => self.comparison(site, to),
+            Operator::RelationalOperator => self.comparison(site, to).or_else(|| {
+                (matches!(to, "!=" | "==") && self.sizes.contains(&site))
+                    .then_some(SkipReason::ProvenComparison)
+            }),
             Operator::NegateCondition => self.comparison(region, to).or_else(|| {
                 let truth = *self.constants.get(&region)?;
                 (to == if truth { "true" } else { "false" }).then_some(SkipReason::LiteralTruth)
@@ -402,7 +413,7 @@ fn constant_truth(expression: &Expression<'_>, parts: &mut Vec<Range>) -> Option
     Some(truth)
 }
 
-impl<'a> Visit<'a> for Facts<'a> {
+impl<'a> Visit<'a> for Facts<'a, '_> {
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         self.functions += 1;
         walk::walk_function(self, it, flags);
@@ -465,6 +476,9 @@ impl<'a> Visit<'a> for Facts<'a> {
         {
             self.identities.insert(span);
         }
+        if self.sized.is_size_test(it) {
+            self.sizes.insert(span);
+        }
         if let Some(comparison) = Comparison::of(it) {
             self.operands.insert(comparison.left.0, span);
             self.operands.insert(comparison.right.0, span);
@@ -509,14 +523,16 @@ impl<'a> Visit<'a> for Facts<'a> {
 
 /// Marks each candidate of `sites` that a rule proves equivalent, and gives
 /// each literal edit of a constant test the mutant that it repeats.
-pub(super) fn mark(program: &Program<'_>, sites: &mut [Site]) {
+pub(super) fn mark(program: &Program<'_>, sized: &SizedValues, sites: &mut [Site]) {
     let mut facts = Facts {
+        sized,
         module: has_module_syntax(program),
         functions: 0,
         identities: FxHashSet::default(),
         discarded: FxHashSet::default(),
         bare_strings: FxHashSet::default(),
         comparisons: FxHashMap::default(),
+        sizes: FxHashSet::default(),
         operands: FxHashMap::default(),
         constants: FxHashMap::default(),
         flips: FxHashMap::default(),
