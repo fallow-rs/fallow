@@ -591,24 +591,32 @@ file is not empty.
   that it extends, and each file that a code config reads),
   `base_own_config_unused_code` (`crates/cli/src/audit_dead_code.rs`) runs
   one more syntactic dead-code pass with the config of the base commit and
-  stores its keys in `AuditKeySnapshot::own_config_unused_code`. The pass uses
-  `BaseConfig::BaseUsage`: the base config gives the options that decide which
+  stores its keys in `AuditKeySnapshot::own_config_unused_code`.
+  `resolve_base_own_config_run` resolves the pass: the base config gives the options that decide which
   code is in use (entry points, plugins, ignored paths and the like, see
   `crates/engine/src/resolved_run/base_usage.rs`), and the head config gives
   each other option. Thus both sides run the same checks, and a change of a
   report option or a rule neither introduces an old finding nor hides a new
   one. When you add a config option that decides which code is in use, add it
-  to that file. The key set (`own_config_unused_code_keys` in
+  to that file. The pass always reports unused files and unused exports, and it
+  ignores `ignoreExports`, `ignoreExportsUsedInFile` and `keepExportTags`,
+  because the analysis skips the members of an unused export. The key set (`own_config_unused_code_keys` in
   `crates/engine/src/audit/audit_run/own_config.rs`) also has each finding of
   the base pass with the head config in a file that the base config ignores or
-  reports as an unused file, because the base config cannot prove that such
-  code was in use. A head config file that git ignores starts no such pass. An
+  reports as an unused file, each member of an export that the base config
+  leaves unused, and each class member with a name that a removed
+  `usedClassMembers` rule without `extends` and `implements` covers. The base config cannot prove that such code was in use. A head config file that git ignores starts no such pass. An
   explicit `--config` file that the change added or renamed has no base
   version, so config discovery in the base decides.
   `AuditKeySnapshot::settle_own_config` then makes the base keys agree with
   this set for each head finding. It removes a base key that the set lacks. It
   adds a key that only the set has, for example after a rename of an entry
-  point, because the head config does not reach that code at the base. It
+  point, because the head config does not reach that code at the base. An
+  unused export or type of the set is evidence for a changed file only when the
+  head config does not reach that file at the base, because a change of the
+  source can remove an exemption that the pass ignores. A type or member in
+  code that the set reports as unused is evidence only for an unchanged file.
+  The function
   skips a policy finding, because the pass has no policy, and a finding that
   only type-aware analysis gives. Each merged default-branch commit settles
   with its own set before the primary base absorbs its keys. The

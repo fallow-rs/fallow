@@ -355,11 +355,11 @@ pub(super) fn base_own_config_unused_code(
     let base_check = base_check?;
     // With `--config`, the base config is the base version of that file. A
     // file that the change added has no base version, so discovery decides.
-    let run = runs::own_config_run(head, base_root, opts.flags.contains(AuditFlags::NO_CACHE))?;
-    if !fallow_engine::audit::audit_run::change_touches_config(head, &run, base_root) {
+    let own = runs::own_config_run(head, base_root, opts.flags.contains(AuditFlags::NO_CACHE))?;
+    if !fallow_engine::audit::audit_run::change_touches_config(head, &own.run, base_root) {
         return None;
     }
-    let base_config_path = run.config_file().value().clone();
+    let base_config_path = own.run.config_file().value().clone();
     let own_opts = base_run.options(opts, base_root, &base_config_path, base_cache_dir);
     // The comparison skips the findings that only type-aware analysis gives,
     // so a syntactic pass is enough.
@@ -368,7 +368,7 @@ pub(super) fn base_own_config_unused_code(
         ..AuditTypeAwareOptions::default()
     };
     let pass = CheckPass {
-        run: &run,
+        run: &own.run,
         changed_since: None,
         changed_files: focus,
         retain_modules_for_health: false,
@@ -382,6 +382,8 @@ pub(super) fn base_own_config_unused_code(
         &check.results,
         &check.config,
         &base_check.results,
+        &own.base_used_class_members,
+        &base_check.config.used_class_members,
         &check.config.root,
     );
     keys.extend(check.other_workspace_moves.into_iter().flatten());

@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_config::ResolvedConfig;
+use fallow_config::{ResolvedConfig, UsedClassMemberRule};
 use fallow_types::results::AnalysisResults;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -67,19 +67,27 @@ fn is_git_ignored(root: &Path, path: &Path) -> bool {
 
 /// The keys for [`super::AuditKeySnapshot::own_config_unused_code`].
 ///
-/// `own` holds the results of the base pass under the config of the base
-/// commit, as [`crate::resolved_run::BaseConfig::BaseUsage`] gives it, and
-/// `own_config` is that config. `candidates` holds the results of the base
-/// pass under the head config. The set has each finding of `own`. It also has
-/// each candidate in a file that `own_config` ignores (`ignorePatterns`,
-/// `ignoreWorkspaces`), and each candidate in a file that `own` reports as an
-/// unused file. The base config cannot prove that such code was in use, so a
-/// config change that only shows old unused code does not make it introduced.
+/// `own` holds the results of the base pass that
+/// [`crate::resolved_run::resolve_base_own_config_run`] gives, and
+/// `own_config` is its config. `candidates` holds the results of the base pass
+/// under the head config. The set has each finding of `own`. It also has these
+/// candidates:
+///
+/// - a finding in a file that `own_config` ignores (`ignorePatterns`,
+///   `ignoreWorkspaces`, and `production.ignore` in production mode), or that `own` reports as an unused file;
+/// - a member of an export that `own` reports as unused;
+/// - a class member with a name that a removed `usedClassMembers` rule without
+///   `extends` and `implements` covers.
+///
+/// The base config cannot prove that such code was in use, so a config change
+/// that only shows old unused code does not make it introduced.
 #[must_use]
 pub fn own_config_unused_code_keys(
     own: &AnalysisResults,
     own_config: &ResolvedConfig,
     candidates: &AnalysisResults,
+    base_used_class_members: &[UsedClassMemberRule],
+    head_used_class_members: &[UsedClassMemberRule],
     root: &Path,
 ) -> FxHashSet<String> {
     if !own_config.ignore_workspaces.is_empty()
@@ -92,14 +100,76 @@ pub fn own_config_unused_code_keys(
         .iter()
         .map(|finding| relative(&finding.file.path, root))
         .collect();
+    let production_ignores = production_ignores(own_config);
     let mut unknown = clone_compared_findings(candidates);
     retain_findings_in_files(&mut unknown, root, |path| {
         let path = relative(path, root);
-        unused_files.contains(path) || own_config.is_path_ignored(path)
+        unused_files.contains(path)
+            || own_config.is_path_ignored(path)
+            || production_ignores
+                .as_ref()
+                .is_some_and(|globs| globs.is_match(path))
     });
     let mut keys = dead_code_keys(own, root);
     keys.extend(dead_code_keys(&unknown, root));
+    let unused_parents: FxHashSet<(&Path, &str)> = own
+        .unused_exports
+        .iter()
+        .map(|finding| {
+            (
+                relative(&finding.export.path, root),
+                finding.export.export_name.as_str(),
+            )
+        })
+        .collect();
+    let exempt = crate::core_backend::removed_member_exemptions(
+        base_used_class_members,
+        head_used_class_members,
+    );
+    let mut members = AnalysisResults::default();
+    macro_rules! add_unproven_members {
+        ($($field:ident: $is_class:expr),+) => {$(
+            members.$field.extend(
+                candidates
+                    .$field
+                    .iter()
+                    .filter(|finding| {
+                        let member = &finding.member;
+                        unused_parents
+                            .contains(&(relative(&member.path, root), member.parent_name.as_str()))
+                            || ($is_class && exempt(&member.member_name))
+                    })
+                    .cloned(),
+            );
+        )+};
+    }
+    add_unproven_members!(
+        unused_enum_members: false,
+        unused_class_members: true,
+        unused_protected_class_members: true,
+        unused_namespace_members: false,
+        unused_store_members: false
+    );
+    keys.extend(dead_code_keys(&members, root));
     keys
+}
+
+/// The `production.ignore` globs of a run in production mode. The built-in
+/// production patterns are the same on both sides, so they hide no candidate.
+fn production_ignores(config: &ResolvedConfig) -> Option<globset::GlobSet> {
+    if !config.production() {
+        return None;
+    }
+    let mut builder = globset::GlobSetBuilder::new();
+    for pattern in &config.production_ignore {
+        if let Ok(glob) = globset::GlobBuilder::new(pattern)
+            .literal_separator(true)
+            .build()
+        {
+            builder.add(glob);
+        }
+    }
+    builder.build().ok()
 }
 
 fn relative<'a>(path: &'a Path, root: &Path) -> &'a Path {
@@ -151,6 +221,8 @@ mod tests {
             &AnalysisResults::default(),
             &own_config,
             &candidates,
+            &[],
+            &[],
             root,
         );
         assert_eq!(

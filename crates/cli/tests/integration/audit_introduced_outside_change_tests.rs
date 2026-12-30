@@ -876,6 +876,87 @@ fn a_production_ignore_edit_introduces_the_unused_export() {
     );
 }
 
+/// The base config cannot prove that a file was in use when it hides the file
+/// in production mode.
+#[test]
+fn a_removed_production_ignore_does_not_introduce_an_old_finding() {
+    let config = |ignored: &str| {
+        format!(
+            r#"{{"entry": ["src/index.ts"], "production": {{"deadCode": true, "ignore": [{ignored}]}}, "rules": {{"unused-type": "error"}}}}"#
+        )
+    };
+    let tmp = change(
+        &[
+            (".fallowrc.json", &config(r#""src/lib.ts""#)),
+            ("src/index.ts", USES_LIB),
+            ("src/lib.ts", LIB_WITH_TYPE),
+        ],
+        &[],
+        &[(".fallowrc.json", &config(""))],
+    );
+
+    assert_eq!(audit(tmp.path(), &[]).introduced, Vec::<String>::new());
+}
+
+/// A `usedClassMembers` rule only hides a finding, in the config and in an
+/// inline plugin, so its removal does not introduce an old member. A finding
+/// has no class ancestry, so a removed scoped rule does not hide the member of
+/// an unrelated class that a removed entry point introduces.
+#[test]
+fn a_removed_class_member_rule_does_not_change_which_code_was_in_use() {
+    const RUN: &str = "unused-class-member src/lib.ts run";
+    let config = |entries: &str, options: &str| {
+        format!(r#"{{"entry": [{entries}], "rules": {{"unused-class-member": "error"}}{options}}}"#)
+    };
+    let edit = |base: &str, head: &str| {
+        let tmp = change(
+            &[
+                (
+                    "package.json",
+                    r#"{"name": "app", "private": true, "devDependencies": {"sample": "1.0.0"}}"#,
+                ),
+                (".fallowrc.json", base),
+                (
+                    "src/index.ts",
+                    "import { Worker } from \"./lib\";\nnew Worker();\n",
+                ),
+                ("src/lib.ts", "export class Worker { run() {} }\n"),
+            ],
+            &[],
+            &[(".fallowrc.json", head)],
+        );
+        audit(tmp.path(), &["--no-cache"]).introduced
+    };
+    let both = r#""src/index.ts", "src/lib.ts""#;
+    let one = r#""src/index.ts""#;
+    let plugin = |rule: &str| {
+        format!(r#", "framework": [{{"name": "sample", "enablers": ["sample"]{rule}}}]"#)
+    };
+    let member_rule = r#", "usedClassMembers": ["run"]"#;
+    let scoped_rule = r#", "usedClassMembers": [{"extends": "Framework", "members": ["run"]}]"#;
+
+    for (base_option, head_option) in [
+        (member_rule.to_owned(), String::new()),
+        (plugin(member_rule), plugin("")),
+    ] {
+        assert_eq!(
+            edit(&config(one, &base_option), &config(one, &head_option)),
+            Vec::<String>::new(),
+            "{base_option}"
+        );
+    }
+    for (base_option, head_option) in [
+        (scoped_rule.to_owned(), String::new()),
+        (plugin(member_rule), plugin("")),
+    ] {
+        assert_eq!(
+            edit(&config(both, &base_option), &config(one, &head_option)),
+            [RUN],
+            "{base_option}"
+        );
+    }
+}
+
 /// The head config does not reach the library at the base, because the entry
 /// point has its old name there. The base config already gave the finding.
 #[test]
@@ -883,17 +964,23 @@ fn a_renamed_entry_point_does_not_introduce_an_old_finding() {
     let config = |entry: &str| {
         format!(r#"{{"entry": ["src/{entry}.ts"], "rules": {{"unused-type": "error"}}}}"#)
     };
-    let tmp = change(
-        &[
-            (".fallowrc.json", &config("boot")),
-            ("src/boot.ts", USES_LIB),
-            ("src/lib.ts", LIB_WITH_TYPE),
-        ],
-        &[("src/boot.ts", "src/launch.ts")],
-        &[(".fallowrc.json", &config("launch"))],
-    );
+    let edited = format!("{LIB_WITH_TYPE}console.log(used);\n");
+    for library in [LIB_WITH_TYPE, &edited] {
+        let tmp = change(
+            &[
+                (".fallowrc.json", &config("boot")),
+                ("src/boot.ts", USES_LIB),
+                ("src/lib.ts", LIB_WITH_TYPE),
+            ],
+            &[("src/boot.ts", "src/launch.ts")],
+            &[
+                (".fallowrc.json", &config("launch")),
+                ("src/lib.ts", library),
+            ],
+        );
 
-    assert_eq!(audit(tmp.path(), &[]).introduced, Vec::<String>::new());
+        assert_eq!(audit(tmp.path(), &[]).introduced, Vec::<String>::new());
+    }
 }
 
 /// Git ignores the config, which is a symlink to a tracked file. The commit

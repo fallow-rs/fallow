@@ -98,6 +98,7 @@ test("the pre-push hook checks JavaScript files without a staged file", () => {
   try {
     mkdirSync(join(dir, "node_modules"));
     mkdirSync(join(dir, "bin"));
+    const marker = join(dir, "not-run");
     const calls = join(dir, "calls");
     const stub = join(dir, "bin", "node");
     writeFileSync(
@@ -114,6 +115,7 @@ test("the pre-push hook checks JavaScript files without a staged file", () => {
         env: {
           ...env,
           FAILS: fails,
+          GATE_NOT_RUN: marker,
           PATH: `${join(dir, "bin")}:${process.env.PATH}`,
           TMPDIR: dir,
         },
@@ -139,6 +141,7 @@ test("the pre-push hook checks JavaScript files without a staged file", () => {
     assert.equal(spawnSync("git", ["init", "--quiet"], { cwd: dir, env }).status, 0);
     const unstaged = run([]);
     assert.equal(unstaged.status, 0, unstaged.stderr);
+    assert.ok(existsSync(marker), "the skipped hook records the skip in its fixture");
     assert.equal(existsSync(calls), false, "without --all, no staged file means no check");
   } finally {
     rmSync(dir, { recursive: true, force: true });

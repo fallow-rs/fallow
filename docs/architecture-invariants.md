@@ -145,8 +145,10 @@ package parity.
   `fallow_engine::resolved_run::resolve_base_run`: the inputs of the head run
   on the base root, with the config file of a `BaseConfig` rule. `Head` reuses
   the head config file; `BaseCopy` reads the copy of that file in the base
-  checkout, else discovery from the base root. `fallow security` and the
-  own-config pass of `fallow audit` use `BaseCopy`.
+  checkout, else discovery from the base root. `fallow security` uses
+  `BaseCopy`. The base passes of `fallow audit` use `HeadOnly`, and its
+  own-config pass resolves through `resolve_base_own_config_run` with
+  `BaseUsage`.
 - Output formatting should work from typed evidence already passed to it. It
   must not crawl arbitrary project files to complete a report.
 - Cache expansion needs invalidation tests and visible fallback behavior before

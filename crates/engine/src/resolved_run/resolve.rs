@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use fallow_config::{
     AnalysisRequest, AnalysisSelection, AnalysisSnapshot, CodeConfigTrust, CommandKind,
     ConfigFallback, EnvProblem, EnvSnapshot, EnvVar, FallowConfig, PlannedAnalysis, RunCommand,
-    RunInputs, RunPlan, RunRequest, SelectionInput, Surface, parse_code_config_trust_value,
+    RunInputs, RunPlan, RunRequest, SelectionInput, Severity, Surface, UsedClassMemberRule,
+    parse_code_config_trust_value,
 };
 use fallow_types::sourced::{Given, Origin, Scope, Source, Sourced};
 
@@ -193,10 +194,10 @@ pub enum BaseConfig {
     /// discovery from the base root. An explicit file outside the head root
     /// has no base copy, so the base side reads that file.
     BaseCopy,
-    /// The options of the base config that decide which code is in use, with
-    /// each other option of the head run. The file is the one of
-    /// [`Self::BaseCopy`]. An explicit config file above the head root but in
-    /// the same repository has a base copy too.
+    /// The config file of [`Self::BaseCopy`]. An explicit config file above the
+    /// head root but in the same repository has a base copy too. The
+    /// own-config pass of an audit uses it (see
+    /// [`resolve_base_own_config_run`]).
     BaseUsage,
 }
 
@@ -261,10 +262,76 @@ pub fn resolve_base_run_with_head_decisions(
     resolve_base_side(head, base, true)
 }
 
+/// The own-config run of an audit, and the `usedClassMembers` rules that the
+/// head options replace in it.
+#[derive(Debug)]
+pub struct OwnConfigBaseRun {
+    /// The resolved base run.
+    pub run: ResolvedRun,
+    /// The `usedClassMembers` rules of the base commit's config.
+    pub base_used_class_members: Vec<UsedClassMemberRule>,
+}
+
+/// Resolve the own-config pass of an audit: the options of the base config
+/// that decide which code is in use, with each other option of the head run.
+///
+/// The pass reports each finding that was old on the base commit under the
+/// report options of the head run. It also reports the unused files and the
+/// unused exports that an option of the head run hides, because the analysis
+/// skips the members of such code (see `base_usage.rs`).
+///
+/// # Errors
+///
+/// Returns a [`ResolveError`] when the base config does not load or validate.
+pub fn resolve_base_own_config_run(
+    head: &ResolvedRun,
+    base: BaseSide,
+    head_decisions: bool,
+) -> Result<OwnConfigBaseRun, ResolveError> {
+    let mut base_used_class_members = Vec::new();
+    let run = resolve_base_side_with_overlay(head, base, head_decisions, |config| {
+        base_used_class_members.clone_from(&config.used_class_members);
+        super::base_usage::keep_usage_of(config, &head.file);
+        // The pass is syntactic, but type-aware analysis turns this rule on in
+        // the head run.
+        let type_aware = head
+            .type_aware()
+            .is_ok_and(|settings| *settings.enabled.value());
+        let rules = &mut config.rules;
+        if type_aware
+            && rules.private_type_leaks == Severity::Off
+            && !rules.private_type_leaks_configured
+        {
+            rules.private_type_leaks = Severity::Warn;
+        }
+    })?;
+    Ok(OwnConfigBaseRun {
+        run,
+        base_used_class_members,
+    })
+}
+
 fn resolve_base_side(
     head: &ResolvedRun,
     base: BaseSide,
     head_decisions: bool,
+) -> Result<ResolvedRun, ResolveError> {
+    resolve_base_side_with_overlay(head, base, head_decisions, |_| {})
+}
+
+struct SnapshotLoad<'a> {
+    explicit: Option<(&'a Path, Source)>,
+    snapshot: AnalysisSnapshot,
+    head_root: Option<&'a Path>,
+    install_root: Option<&'a Path>,
+    fallback_roots: Vec<PathBuf>,
+}
+
+fn resolve_base_side_with_overlay(
+    head: &ResolvedRun,
+    base: BaseSide,
+    head_decisions: bool,
+    overlay: impl FnOnce(&mut FallowConfig),
 ) -> Result<ResolvedRun, ResolveError> {
     let BaseSide {
         root,
@@ -283,7 +350,6 @@ fn resolve_base_side(
     } else {
         vec![head.root.value().clone()]
     };
-    let reported_as = matches!(config, BaseConfig::BaseUsage).then_some(&head.file);
     let rule_pack_root = head_root.map(|root| head.config().config_base(root));
     let mut inputs = (*head.inputs).clone();
     if head_decisions {
@@ -303,16 +369,17 @@ fn resolve_base_side(
                 ..ctx.decide(head.file.clone(), head.config_file.clone(), false)?
             });
         }
-        ctx.load_snapshot(
-            file.as_ref()
-                .map(|(path, source)| (path.as_path(), source.clone())),
-            Revision {
+        ctx.load_snapshot_with_overlay(
+            SnapshotLoad {
+                explicit: file
+                    .as_ref()
+                    .map(|(path, source)| (path.as_path(), source.clone())),
                 snapshot,
                 head_root,
                 install_root: Some(head.root.value().as_path()),
                 fallback_roots,
-                reported_as,
             },
+            overlay,
         )
     })
 }
@@ -750,19 +817,6 @@ struct Context<'a> {
     code_config_trust: CodeConfigTrust,
 }
 
-/// The revision that [`Context::load_snapshot`] loads a config for. A head
-/// run uses the default.
-#[derive(Default)]
-struct Revision<'a> {
-    snapshot: AnalysisSnapshot,
-    head_root: Option<&'a Path>,
-    install_root: Option<&'a Path>,
-    fallback_roots: Vec<PathBuf>,
-    /// The config that gives each option that does not decide which code is
-    /// in use, see [`BaseConfig::BaseUsage`].
-    reported_as: Option<&'a FallowConfig>,
-}
-
 /// The result of the steps after the root and the config path.
 struct Loaded {
     snapshot: AnalysisSnapshot,
@@ -837,24 +891,33 @@ impl Context<'_> {
     /// `explicit` is a config file with its source; `None` discovers the
     /// config from the root.
     fn load(&self, explicit: Option<(&Path, Source)>) -> Result<Loaded, ResolveError> {
-        self.load_snapshot(explicit, Revision::default())
+        self.load_snapshot_with_overlay(
+            SnapshotLoad {
+                explicit,
+                snapshot: AnalysisSnapshot::Current,
+                head_root: None,
+                install_root: None,
+                fallback_roots: Vec::new(),
+            },
+            |_| {},
+        )
     }
 
     /// [`Self::load`] for the given revision. The base revision of
     /// `audit --base` skips the validation that needs a folder of the
     /// change, such as the module folder of the `deep-modules` preset.
-    fn load_snapshot(
+    fn load_snapshot_with_overlay(
         &self,
-        explicit: Option<(&Path, Source)>,
-        revision: Revision<'_>,
+        load: SnapshotLoad<'_>,
+        overlay: impl FnOnce(&mut FallowConfig),
     ) -> Result<Loaded, ResolveError> {
-        let Revision {
+        let SnapshotLoad {
+            explicit,
             snapshot,
             head_root,
             install_root,
             fallback_roots,
-            reported_as,
-        } = revision;
+        } = load;
         let cache_dir = self
             .inputs
             .cache_dir
@@ -881,9 +944,7 @@ impl Context<'_> {
             head_root,
         )
         .map_err(ResolveError::ConfigLoad)?;
-        if let Some(head) = reported_as {
-            super::base_usage::keep_usage_of(&mut config, head);
-        }
+        overlay(&mut config);
         steps::validate_command_config(
             self.inputs.command,
             self.root,

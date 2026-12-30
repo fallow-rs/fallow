@@ -167,3 +167,21 @@ fn compile_member_pattern(member: &str) -> Option<PathMatcher> {
         .ok()
         .and_then(|glob| fallow_config::try_compile_matcher(&glob).ok())
 }
+
+/// Match member names that a removed exemption for every class hid in the base.
+///
+/// A finding lacks class ancestry, so a removed rule with `extends` or
+/// `implements` matches no name. Such a match would also hide a member of an
+/// unrelated class.
+pub fn removed_member_exemptions<'a>(
+    base: &'a [UsedClassMemberRule],
+    head: &[UsedClassMemberRule],
+) -> impl Fn(&str) -> bool + use<'a> {
+    let mut removed = ClassMemberAllowlist::default();
+    for rule in base.iter().filter(|rule| !head.contains(rule)) {
+        if let UsedClassMemberRule::Name(name) = rule {
+            removed.insert_global(name);
+        }
+    }
+    move |name| removed.matches(name, None, &[], None)
+}

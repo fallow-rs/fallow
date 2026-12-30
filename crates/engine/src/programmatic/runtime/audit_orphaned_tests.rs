@@ -271,3 +271,59 @@ fn new_only_reports_an_unreachable_file_for_a_config_path_through_a_symlink() {
     assert_eq!(output.verdict, AuditVerdict::Warn);
     assert_eq!(unused_file_paths(&output), ["scripts/extra.ts"]);
 }
+
+#[test]
+fn new_only_reports_removed_entry_types_and_members_with_unused_export_off_and_tightened_options() {
+    let project = tempfile::tempdir().expect("project");
+    let root = project.path();
+    write(
+        root,
+        "package.json",
+        r#"{"name":"prog-audit","type":"module","private":true}"#,
+    );
+    write(
+        root,
+        "src/index.ts",
+        "import { used, Color } from './lib';\nimport { keep } from './local';\nconsole.log(used, Color.Red, keep);\n",
+    );
+    write(
+        root,
+        "src/lib.ts",
+        "export const used = 1;\nexport type Extra = string;\nexport enum Color { Red, Blue }\n",
+    );
+    write(
+        root,
+        "src/local.ts",
+        "export type LocalType = string;\nconst v: LocalType = 'a';\nexport const keep = v;\n",
+    );
+    write(
+        root,
+        ".fallowrc.json",
+        r#"{"entry":["src/index.ts","src/lib.ts"],"ignoreExportsUsedInFile":true,"rules":{"unused-export":"off","unused-type":"error","unused-enum-member":"error"}}"#,
+    );
+    git(root, &["init", "-q"]);
+    commit(root);
+    write(
+        root,
+        ".fallowrc.json",
+        r#"{"entry":["src/index.ts"],"rules":{"unused-export":"off","unused-type":"error","unused-enum-member":"error"}}"#,
+    );
+
+    let output = audit(root, AuditGate::NewOnly);
+    let dead_code = output.dead_code.as_ref().expect("dead code");
+
+    assert_eq!(output.verdict, AuditVerdict::Fail);
+    assert_eq!(output.attribution.dead_code_introduced, 2);
+    assert_eq!(dead_code.output.results.unused_types.len(), 1);
+    assert_eq!(
+        dead_code.output.results.unused_types[0].export.export_name,
+        "Extra"
+    );
+    assert_eq!(dead_code.output.results.unused_enum_members.len(), 1);
+    assert_eq!(
+        dead_code.output.results.unused_enum_members[0]
+            .member
+            .member_name,
+        "Blue"
+    );
+}

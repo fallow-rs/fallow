@@ -1,6 +1,9 @@
 //! The base config as evidence of the code that was in use at the base.
 
-use fallow_config::{FallowConfig, Severity, WorkspaceConfig};
+use fallow_config::{
+    ExternalPluginDef, FallowConfig, IgnoreExportsUsedInFileConfig, KeepExportTags, Severity,
+    WorkspaceConfig,
+};
 
 /// Change the base config `base` into the config `head`, with only the options
 /// of `base` that decide which code is in use.
@@ -17,12 +20,11 @@ pub(super) fn keep_usage_of(base: &mut FallowConfig, head: &FallowConfig) {
     base.ignore_patterns = usage.ignore_patterns;
     base.ignore_workspaces = usage.ignore_workspaces;
     base.ignore_command_entries = usage.ignore_command_entries;
-    base.framework = usage.framework;
+    base.framework = plugins(usage.framework, &head.framework);
     base.plugins = usage.plugins;
     base.auto_imports = usage.auto_imports;
     base.contract_consumers = usage.contract_consumers;
     base.public_packages = usage.public_packages;
-    base.credit_merged_namespaces = usage.credit_merged_namespaces;
     base.resolve = usage.resolve;
     // The run keeps the production modes of the head, so this gives only
     // `production.ignore`.
@@ -35,12 +37,34 @@ pub(super) fn keep_usage_of(base: &mut FallowConfig, head: &FallowConfig) {
     // pass of its own.
     base.rule_packs.clear();
     base.banned_dependencies = fallow_config::BannedDependenciesConfig::default();
-    // Each finding in an unused file counts as unused code, so the run always
-    // needs the unused files.
+    // The analysis skips the declarations in an unused file and the members of
+    // an unused export. The run therefore always reports both, also when a head
+    // option hides them, as evidence that the declarations in them are old.
     base.rules.unused_files = Severity::Warn;
+    base.rules.unused_exports = Severity::Warn;
     for group in &mut base.overrides {
         group.rules.unused_files = None;
+        group.rules.unused_exports = None;
     }
+    base.ignore_exports.clear();
+    base.ignore_exports_used_in_file = IgnoreExportsUsedInFileConfig::Bool(false);
+    base.keep_export_tags = KeepExportTags::from(Vec::new());
+}
+
+/// The inline plugins of `usage`, with the `usedClassMembers` rules of the
+/// plugins of `head` with the same names. Such a rule only hides a finding, as
+/// the `usedClassMembers` option of the config does.
+fn plugins(
+    mut usage: Vec<ExternalPluginDef>,
+    head: &[ExternalPluginDef],
+) -> Vec<ExternalPluginDef> {
+    for plugin in &mut usage {
+        plugin.used_class_members = head
+            .iter()
+            .find(|other| other.name == plugin.name)
+            .map_or_default(|other| other.used_class_members.clone());
+    }
+    usage
 }
 
 /// The workspaces of `usage` with the report settings of `head`.

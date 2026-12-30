@@ -9,7 +9,7 @@ use rustc_hash::FxHashSet;
 use crate::programmatic::AuditOptions;
 use crate::programmatic::{AnalysisOptions, TypeAwareOptions, run};
 use crate::resolved_run::{
-    BaseConfig, BaseSide, ResolvedRun, resolve_base_run_with_head_decisions,
+    BaseConfig, BaseSide, OwnConfigBaseRun, ResolvedRun, resolve_base_own_config_run,
 };
 
 /// The inputs of one base pass under the config of the base commit.
@@ -40,15 +40,15 @@ pub(super) struct BaseOwnConfigInput<'a> {
 pub(super) fn base_own_config_unused_code(
     input: &BaseOwnConfigInput<'_>,
 ) -> Option<FxHashSet<String>> {
-    let run = base_usage_run(input)?;
-    if !crate::audit::audit_run::change_touches_config(input.head_run, &run, input.base_root) {
+    let own = own_config_run(input)?;
+    if !crate::audit::audit_run::change_touches_config(input.head_run, &own.run, input.base_root) {
         return None;
     }
-    let own_config = run::runnable(&run, PlannedAnalysis::DeadCode)
+    let own_config = run::runnable(&own.run, PlannedAnalysis::DeadCode)
         .ok()?
         .config();
     let analysis = AnalysisOptions {
-        config_path: run.config_file().value().clone(),
+        config_path: own.run.config_file().value().clone(),
         // The comparison skips the findings that only type-aware analysis
         // gives, so a syntactic pass is enough.
         type_aware: TypeAwareOptions {
@@ -67,7 +67,12 @@ pub(super) fn base_own_config_unused_code(
         ..input.options.clone()
     };
     let resolved = super::audit_section_context(&analysis).ok()?;
-    let pass = super::AuditPass::new(&options, &run, super::AuditFiles::Base(input.focus), false);
+    let pass = super::AuditPass::new(
+        &options,
+        &own.run,
+        super::AuditFiles::Base(input.focus),
+        false,
+    );
     let subanalyses =
         super::run_audit_subanalyses_in_context(&options, &analysis, &resolved, pass).ok()?;
     let dead_code = subanalyses.dead_code?;
@@ -75,6 +80,8 @@ pub(super) fn base_own_config_unused_code(
         &dead_code.output.results,
         own_config,
         input.base_results,
+        &own.base_used_class_members,
+        &input.head_run.config().used_class_members,
         &dead_code.root,
     );
     let compared = resolved.compared_dead_code.into_inner().unwrap_or_default();
@@ -82,10 +89,10 @@ pub(super) fn base_own_config_unused_code(
     Some(keys)
 }
 
-/// The base run with the base copy of the head config file, by the rule of
-/// [`BaseConfig::BaseUsage`]. `None` when the base config does not resolve.
-fn base_usage_run(input: &BaseOwnConfigInput<'_>) -> Option<ResolvedRun> {
-    resolve_base_run_with_head_decisions(
+/// The base run of [`resolve_base_own_config_run`] in the base checkout.
+/// `None` when the base config does not resolve.
+fn own_config_run(input: &BaseOwnConfigInput<'_>) -> Option<OwnConfigBaseRun> {
+    resolve_base_own_config_run(
         input.head_run,
         BaseSide {
             root: fallow_types::sourced::Given {
@@ -96,6 +103,7 @@ fn base_usage_run(input: &BaseOwnConfigInput<'_>) -> Option<ResolvedRun> {
             cache_dir: None,
             snapshot: fallow_config::AnalysisSnapshot::Base,
         },
+        true,
     )
     .ok()
 }

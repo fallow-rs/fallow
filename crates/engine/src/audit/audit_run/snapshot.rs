@@ -133,14 +133,15 @@ pub struct AuditKeySnapshot {
     /// only when it is introduced against `health` and against each of these.
     pub inherited_health: Vec<ComplexityBaseline>,
     /// Keys of the findings that the base reports with the entry points, the
-    /// plugins and the other options about use of the base commit. The other
-    /// key sets come from a base pass with the head config, so a rule that the
+    /// plugins and the other options about use of the base commit (see
+    /// [`crate::resolved_run::resolve_base_own_config_run`]). The other key
+    /// sets come from a base pass with the head config, so a rule that the
     /// change turns on does not make old findings look new. That pass cannot
     /// see a file that a config change made unreachable, for example a removed
-    /// entry point. The set also holds the findings in code that the base
-    /// config ignores, because that config cannot prove that such code was in
-    /// use. `None` when the change did not touch the config, or when the base
-    /// config does not load.
+    /// entry point. The set also holds the findings that the base config cannot
+    /// prove wrong, for example in code that it ignores (see
+    /// [`super::own_config_unused_code_keys`]). `None` when the change did not
+    /// touch the config, or when the base config does not load.
     pub own_config_unused_code: Option<FxHashSet<String>>,
     /// The match and eager closure of each `--critical-entry` selector on
     /// this side. `None` when the run selected no entry or kept no module
@@ -151,6 +152,42 @@ pub struct AuditKeySnapshot {
     /// store it, because the audit absorbs the inherited bases after the
     /// cache load.
     pub inherited_critical_entries: Vec<Option<crate::critical_entries::CriticalEntrySide>>,
+}
+
+/// The rule token of a dead-code key.
+fn key_rule(key: &str) -> &str {
+    key.split_once(':').map_or(key, |(rule, _)| rule)
+}
+
+/// The path in a dead-code key, as the key spells it.
+fn key_path(key: &str) -> Option<&str> {
+    key.split(':').nth(1)
+}
+
+/// Whether `key` is a type or a member in code that `own` reports as unused:
+/// an unused file, or for a member an unused parent export.
+///
+/// The analysis skips the declarations in such code, so `own` has no key for
+/// them.
+fn in_unused_code(key: &str, own: &FxHashSet<String>) -> bool {
+    let mut parts = key.split(':');
+    let rule = parts.next().unwrap_or_default();
+    let is_member = matches!(
+        rule,
+        "unused-enum-member"
+            | "unused-class-member"
+            | "unused-protected-class-member"
+            | "unused-namespace-member"
+            | "unused-store-member"
+    );
+    if !is_member && rule != "unused-type" {
+        return false;
+    }
+    let (Some(path), Some(name)) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    own.contains(&format!("unused-file:{path}"))
+        || (is_member && own.contains(&format!("unused-export:{path}:{name}")))
 }
 
 impl AuditKeySnapshot {
@@ -394,6 +431,11 @@ impl AuditKeySnapshot {
         };
         let mut results = head.with_hidden().into_owned();
         results.policy_violations.clear();
+        // The pass with the base config is syntactic, so it proves nothing
+        // about a class member that only type-aware analysis reports.
+        results
+            .unused_class_members
+            .retain(|finding| !finding.semantic_only_candidate);
         // A change of the entry points can remove a file from a duplicate.
         let sets = ReportedSets::of(&own);
         for key in dead_code_keys(&results, head.root) {
@@ -408,20 +450,30 @@ impl AuditKeySnapshot {
             let in_own = own.contains(&key) || (in_own_set && key.starts_with("duplicate-export:"));
             if reported && !in_own && !in_own_set {
                 self.forget_dead_code([&key]);
-            } else if !reported && in_own {
-                self.restore_dead_code(key);
+            } else if !reported && (in_own || in_unused_code(&key, &own)) {
+                self.restore_dead_code(key, in_own);
             }
         }
     }
 
-    /// Add the key of a finding that this side reports under its own config.
-    fn restore_dead_code(&mut self, key: String) {
+    /// Add the key of a finding that is old under the config of this side.
+    /// `reported` is true when that config reports the finding itself.
+    fn restore_dead_code(&mut self, key: String, reported: bool) {
         if let Some(syntactic) = self.syntactic_dead_code.as_mut() {
             syntactic.insert(key.clone());
         }
+        // The pass with the base config also reports the exports that a head
+        // option hides. When the pass with the head config reached the file
+        // and gave no finding, such an option hid the export at the base, so a
+        // change of that file can have removed the exemption. Then the key is
+        // evidence only for an unchanged file.
+        let hidden_at_base = matches!(key_rule(&key), "unused-export" | "unused-type")
+            && !key_path(&key)
+                .is_some_and(|path| self.reports_dead_code(&format!("unused-file:{path}")));
+        let exact = reported && !hidden_at_base;
         // Without a use site in the key, an old use outside the change must
         // not hide a new use in it.
-        if !key_omits_use_site(&key) {
+        if exact && !key_omits_use_site(&key) {
             self.dead_code.insert(key.clone());
         }
         self.unscoped_dead_code.insert(key);

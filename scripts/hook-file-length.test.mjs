@@ -24,6 +24,7 @@ const ARGS_FILE = "fallow-args.txt";
 const createRepo = (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "hook-file-length-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
+  const marker = join(root, "not-run");
   const globalConfig = join(root, "gitconfig");
   writeFileSync(
     globalConfig,
@@ -34,7 +35,12 @@ const createRepo = (t) => {
   const stub = join(work, "target/debug/fallow");
   writeFileSync(stub, `#!/bin/sh\nprintf '%s\\n' "$@" > ${ARGS_FILE}\n`);
   chmodSync(stub, 0o755);
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: "1" };
+  const env = {
+    ...process.env,
+    GATE_NOT_RUN: marker,
+    GIT_CONFIG_GLOBAL: globalConfig,
+    GIT_CONFIG_NOSYSTEM: "1",
+  };
   for (const name of [
     "GIT_DIR",
     "GIT_WORK_TREE",
@@ -74,7 +80,7 @@ const createRepo = (t) => {
     );
   };
   const audited = () => existsSync(join(work, ARGS_FILE));
-  return { git, commit, run, auditArgs, installFallow, audited };
+  return { git, commit, run, auditArgs, installFallow, audited, marker };
 };
 
 const baseOf = (args) => args[args.indexOf("--base") + 1];
@@ -146,6 +152,7 @@ for (const [name, versionOutput, shown] of [
 
     assert.equal(result.status, 0, result.stderr);
     assert.equal(repo.audited(), false);
+    assert.ok(existsSync(repo.marker), "the skipped hook records the skip in its fixture");
     assert.ok(result.stderr.includes(`version ${shown}, and this repository needs version 7.x`));
     assert.match(result.stderr, /CI still checks it/u);
   });
