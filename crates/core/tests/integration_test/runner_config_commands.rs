@@ -1,17 +1,23 @@
-//! The files and packages that only a nodemon or a PM2 config starts.
+//! The files and packages that only the config of a command runner starts.
 
-use super::common::create_config;
+use super::common::{create_config, create_production_config};
 
-/// The unused files and the unused development dependencies of a project.
+/// The unused files and the unused dependencies of a project.
 fn unused(files: &[(&str, &str)]) -> Vec<String> {
+    unused_with(files, create_config)
+}
+
+fn unused_with(
+    files: &[(&str, &str)],
+    config: fn(std::path::PathBuf) -> fallow_config::ResolvedConfig,
+) -> Vec<String> {
     let dir = tempfile::tempdir().expect("temp dir");
     for (path, contents) in files {
         let path = dir.path().join(path);
         std::fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
         std::fs::write(path, contents).expect("write file");
     }
-    let results =
-        crate::run(&create_config(dir.path().to_path_buf())).expect("analysis should succeed");
+    let results = crate::run(&config(dir.path().to_path_buf())).expect("analysis should succeed");
     let files = results.unused_files.iter().map(|finding| {
         let path = &finding.file.path;
         path.file_name()
@@ -19,10 +25,10 @@ fn unused(files: &[(&str, &str)]) -> Vec<String> {
             .to_string_lossy()
             .into_owned()
     });
-    let packages = results
-        .unused_dev_dependencies
-        .iter()
-        .map(|finding| finding.dep.package_name.clone());
+    let dependencies = results.unused_dependencies.iter().map(|f| &f.dep);
+    let packages = dependencies
+        .chain(results.unused_dev_dependencies.iter().map(|f| &f.dep))
+        .map(|dep| dep.package_name.clone());
     let mut unused: Vec<String> = files.chain(packages).collect();
     unused.sort();
     unused
@@ -201,4 +207,146 @@ fn prisma_seed_credits_the_runner_and_script() {
         }
         assert_eq!(unused(&files), ["dead.ts", unused_runner]);
     }
+}
+
+#[test]
+fn wireit_commands_credit_the_packages_and_files_that_they_run() {
+    let package = r#"{
+        "name": "app",
+        "main": "index.js",
+        "scripts": {
+            "build": "wireit",
+            "serve": "yarn run -TB wireit",
+            "check": "wireit",
+            "docs": "../../node_modules/.bin/wireit",
+            "lint": "eslint index.js",
+            "note": "cross-env CI=1 wireit"
+        },
+        "wireit": {
+            "build": { "command": "premove dist && node tasks/build.js", "dependencies": ["types"] },
+            "types": { "command": "shx rm -rf types" },
+            "serve": { "command": "http-server public", "service": true },
+            "check": { "dependencies": ["build"], "files": ["tasks/**"] },
+            "docs": { "command": "typedoc" },
+            "lint": { "command": "rollup -c" },
+            "note": { "command": "rimraf dist" }
+        },
+        "devDependencies": {
+            "wireit": "0.15.0",
+            "premove": "4.0.0",
+            "shx": "0.4.0",
+            "http-server": "14.1.1",
+            "eslint": "10.0.0",
+            "rollup": "4.0.0",
+            "rimraf": "6.0.0",
+            "typedoc": "0.28.0",
+            "left-pad": "1.3.0"
+        }
+    }"#;
+    let files = [
+        ("package.json", package),
+        ("index.js", "console.log(1);"),
+        ("tasks/build.js", "console.log(1);"),
+        ("tasks/dead.js", "console.log(1);"),
+    ];
+    // wireit does not accept the scripts of `lint` and `note`, so it never runs
+    // their commands.
+    assert_eq!(unused(&files), ["dead.js", "left-pad", "rimraf", "rollup"]);
+}
+
+#[test]
+fn wireit_commands_of_a_workspace_package_run_from_its_directory() {
+    let root = r#"{ "private": true, "workspaces": ["packages/*"],
+        "devDependencies": { "wireit": "0.15.0", "premove": "4.0.0", "left-pad": "1.3.0" } }"#;
+    let package = r#"{ "name": "@ws/a", "main": "index.js", "scripts": { "build": "wireit" },
+        "wireit": { "build": { "command": "premove dist && node tasks/build.js" } } }"#;
+    let files = [
+        ("package.json", root),
+        ("packages/a/package.json", package),
+        ("packages/a/index.js", "console.log(1);"),
+        ("packages/a/tasks/build.js", "console.log(1);"),
+        ("packages/a/tasks/dead.js", "console.log(1);"),
+    ];
+    assert_eq!(unused(&files), ["dead.js", "left-pad"]);
+}
+
+#[test]
+fn production_mode_treats_a_wireit_command_as_the_same_command_in_scripts() {
+    let wireit = r#""scripts": { "build:app": "wireit", "bench": "wireit" }, "wireit": {
+        "build:app": { "command": "premove dist && node tasks/build.js" },
+        "bench": { "command": "shx ls && node tasks/bench.js" } }"#;
+    let scripts = r#""scripts": {
+        "build:app": "premove dist && node tasks/build.js",
+        "bench": "shx ls && node tasks/bench.js" }"#;
+    for commands in [wireit, scripts] {
+        let package = format!(
+            r#"{{ "name": "app", "main": "index.js", {commands},
+                "dependencies": {{ "premove": "4.0.0", "shx": "0.4.0" }} }}"#
+        );
+        let files = [
+            ("package.json", package.as_str()),
+            ("index.js", "console.log(1);"),
+            ("tasks/build.js", "console.log(1);"),
+            ("tasks/bench.js", "console.log(1);"),
+            ("tasks/dead.js", "console.log(1);"),
+        ];
+        // `bench` is not a production script, so its package does not count.
+        assert_eq!(
+            unused_with(&files, create_production_config),
+            ["dead.js", "shx"],
+            "{commands}"
+        );
+    }
+}
+
+#[test]
+fn a_wireit_command_that_runs_build_output_credits_its_source() {
+    let package = r#"{ "name": "app", "main": "index.js", "scripts": { "build": "wireit" },
+        "wireit": {
+            "build": { "command": "node lib/gen.js", "dependencies": ["check"] },
+            "check": { "command": "node lib/check.js" }
+        } }"#;
+    let files = [
+        ("package.json", package),
+        (
+            "tsconfig.json",
+            r#"{ "compilerOptions": { "rootDir": "src", "outDir": "lib" }, "include": ["src"] }"#,
+        ),
+        ("index.js", "console.log(1);"),
+        ("src/gen.ts", "import './helper';"),
+        ("src/helper.ts", "console.log(1);"),
+        ("src/check.ts", "console.log(1);"),
+        ("src/dead.ts", "console.log(1);"),
+    ];
+    assert_eq!(unused(&files), ["dead.ts"]);
+}
+
+#[test]
+fn a_wireit_command_that_runs_a_file_in_a_hidden_directory_credits_its_packages() {
+    let package = r#"{ "name": "app", "main": "index.js", "scripts": { "build": "wireit" },
+        "wireit": { "build": { "command": "node .scripts/gen.js" } },
+        "devDependencies": { "wireit": "0.15.0", "rimraf": "6.0.0", "left-pad": "1.3.0" } }"#;
+    let files = [
+        ("package.json", package),
+        ("index.js", "console.log(1);"),
+        (".scripts/gen.js", "require('rimraf');"),
+    ];
+    assert_eq!(unused(&files), ["left-pad"]);
+}
+
+#[test]
+fn a_tool_that_only_a_wireit_command_calls_activates_its_plugin_in_a_workspace_package() {
+    let root = r#"{ "private": true, "workspaces": ["packages/*"],
+        "devDependencies": { "wireit": "0.15.0", "mocha": "11.0.0" } }"#;
+    let package = r#"{ "name": "@ws/a", "main": "index.js", "scripts": { "test": "wireit" },
+        "wireit": { "test": { "command": "mocha" } } }"#;
+    let files = [
+        ("package.json", root),
+        ("packages/a/package.json", package),
+        ("packages/a/index.js", "console.log(1);"),
+        ("packages/a/test/a.js", "require('./helper');"),
+        ("packages/a/test/helper.js", "console.log(1);"),
+        ("packages/a/other/dead.js", "console.log(1);"),
+    ];
+    assert_eq!(unused(&files), ["dead.js"]);
 }

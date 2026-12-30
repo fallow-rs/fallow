@@ -1,6 +1,7 @@
 //! Commands that a tool config runs: the Nx `run-commands` targets of
 //! `project.json`, the `run.tasks` of a Vite+ config, the command fields of a
-//! Vercel config, the commands of a nodemon config and the apps of a PM2 config.
+//! Vercel config, the commands of a nodemon config, the apps of a PM2 config and
+//! the commands of the `wireit` key of `package.json`.
 
 #![expect(
     clippy::disallowed_types,
@@ -58,6 +59,11 @@ pub fn config_task_scripts(
         .into_iter()
         .map(prefixed("nx"))
         .chain(seed.map(|command| ("prisma\0seed".to_owned(), command.to_owned())))
+        .chain(
+            keep(wireit_commands(package))
+                .into_iter()
+                .map(prefixed("wireit")),
+        )
         .chain(keep(vp_tasks).into_iter().map(prefixed("vp")))
         .chain(
             vercel_commands::config_commands(config, dir)
@@ -74,6 +80,15 @@ pub fn config_task_scripts(
                 .into_iter()
                 .map(prefixed("pm2")),
         )
+        .collect()
+}
+
+/// The commands of the `wireit` key, each with the name of its entry.
+fn wireit_commands(package: Option<&fallow_config::PackageJson>) -> HashMap<String, String> {
+    package
+        .into_iter()
+        .flat_map(fallow_config::PackageJson::wireit_commands)
+        .map(|(name, command)| (name.to_owned(), command.to_owned()))
         .collect()
 }
 
