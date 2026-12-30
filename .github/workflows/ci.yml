@@ -194,6 +194,7 @@ jobs:
               - 'crates/core/src/plugins/prefix_glob_index.rs'
               - 'crates/core/src/plugins/analog.rs'
               - 'crates/core/src/plugins/commit_and_tag_version.rs'
+              - 'crates/core/src/plugins/config_modules.rs'
               - 'crates/core/src/plugins/jest.rs'
               - 'crates/core/src/plugins/mise.rs'
               - 'crates/core/src/plugins/module_federation.rs'
