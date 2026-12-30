@@ -1378,7 +1378,11 @@ like a call to a function of another file. Examples:
 - an argument reads a name that the function also binds;
 - an argument has a call that can wrap a config, as in `make(wrap(base))` or
   `make(wrap(Object.assign({}, base)))`;
-- more than `MAX_CONFIG_WRAPPER_DEPTH` other calls get the result of an
+- an argument is a name for a config that is no object literal, as in
+  `const base = wrap(config)` and `make(base)`. The readers find the config in
+  a call with that name, but not in a spread of it;
+- a source of an `Object.assign` call leads to a `mergeConfig` call;
+- at least `MAX_CONFIG_WRAPPER_DEPTH` other calls get the result of an
   `Object.assign` call. The readers find the name `base` there, but no literal;
 - the function uses a parameter without a known value, except a string such as
   `process.env.ENTRY`;

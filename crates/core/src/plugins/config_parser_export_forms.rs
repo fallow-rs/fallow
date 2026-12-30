@@ -23,8 +23,9 @@ use super::multi_config::array_from_config_expression;
 use super::visitors::is_object_assign_call;
 use super::wrapped_config::find_function_declaration;
 use super::{
-    MAX_CONFIG_WRAPPER_DEPTH, is_module_exports_target, resolve_call_config_object,
-    resolve_wrapped_config_object, top_level_variable_declarations, with_budget,
+    MAX_CONFIG_WRAPPER_DEPTH, find_variable_init_object, is_module_exports_target,
+    resolve_call_config_object, resolve_wrapped_config_object, top_level_variable_declarations,
+    with_budget,
 };
 
 #[path = "config_parser_export_arguments.rs"]
@@ -39,8 +40,9 @@ use arguments::{
 };
 use effects::Effects;
 use facts::{
-    BoundNames, ChangedNames, Declarations, ReferencedNames, adding_call, changed_names_from,
-    changes_object, is_exports_target, last_changes, referenced_names, required_module,
+    BoundNames, ChangedNames, Declarations, MergeNames, ReferencedNames, adding_call,
+    changed_names_from, changes_object, is_exports_target, last_changes, referenced_names,
+    required_module,
 };
 
 /// The maximum number of names that lead from the export to its value, as in
@@ -252,6 +254,7 @@ fn normalize_exported_value<'a>(allocator: &'a Allocator, program: &mut Program<
     let declarations = Rc::new(Declarations::new(program));
     let effects = Effects::new(program, &declarations);
     let last_changes = assigns_objects.then(|| last_changes(program));
+    let merges = Rc::new(MergeNames::new(program));
     let mut rewriter = ExportRewriter {
         allocator,
         budget: CopySize::budget(program.source_text.len()),
@@ -263,6 +266,7 @@ fn normalize_exported_value<'a>(allocator: &'a Allocator, program: &mut Program<
         references: references.0,
         declarations,
         effects,
+        merges: Rc::clone(&merges),
         stable_names: None,
         calls_left: MAX_CALLS,
     };
@@ -293,6 +297,7 @@ fn normalize_exported_value<'a>(allocator: &'a Allocator, program: &mut Program<
             allocator,
             stage,
             last_changes,
+            merges,
             statement: 0,
             wrappers: 0,
         };
@@ -342,6 +347,7 @@ struct ExportRewriter<'p, 'a> {
     references: FxHashMap<String, usize>,
     declarations: Rc<Declarations>,
     effects: Effects,
+    merges: Rc<MergeNames>,
     /// The variables that already have their new value, or that must stay.
     rewritten: FxHashSet<String>,
     /// The result of [`Self::stable_names`] for the current export.
@@ -545,7 +551,7 @@ impl<'a> ExportRewriter<'_, 'a> {
     /// for a key.
     fn complete_literal(&mut self, mut value: Expression<'a>) -> Option<Expression<'a>> {
         if is_object_assign_call(&value) {
-            if !self.assigns_objects || !can_flatten(&value, true) {
+            if !self.assigns_objects || !can_flatten(&value, true) || self.merges.is_in(&value) {
                 return None;
             }
             value = flattened_object(self.allocator, &mut value)?;
@@ -739,6 +745,9 @@ impl<'a> ExportRewriter<'_, 'a> {
             callee if is_function(callee) && call.arguments.is_empty() => None,
             _ => return None,
         };
+        if self.has_wrapped_name(call) {
+            return None;
+        }
         let mut function = match name {
             Some(name) => self.function_copy(name)?,
             None => call.callee.get_inner_expression().clone_in(self.allocator),
@@ -870,6 +879,31 @@ impl<'a> ExportRewriter<'_, 'a> {
                         named.unwrap_or(argument).get_inner_expression(),
                         Expression::ArrayExpression(_)
                     )
+                })
+    }
+
+    /// Whether the reader of a wrapper call finds a config through a name that
+    /// holds no object literal, as in `const config = wrap(base)`. It finds no
+    /// config in a spread of that name.
+    fn has_wrapped_name(&self, call: &CallExpression<'a>) -> bool {
+        call.arguments.len() > MAX_ARGUMENT_NAMES
+            || call
+                .arguments
+                .iter()
+                .filter_map(Argument::as_expression)
+                .any(|argument| {
+                    let Expression::Identifier(id) = argument.get_inner_expression() else {
+                        return false;
+                    };
+                    let is_literal = self.variable_init(&id.name).is_some_and(|init| {
+                        let init = init.get_inner_expression();
+                        matches!(init, Expression::ObjectExpression(_)) || can_flatten(init, false)
+                    });
+                    !is_literal
+                        && with_budget(|budget| {
+                            find_variable_init_object(self.program, &id.name, budget)
+                        })
+                        .is_some()
                 })
     }
 
@@ -1136,9 +1170,10 @@ struct ObjectFlattener<'a> {
     allocator: &'a Allocator,
     stage: Stage,
     last_changes: FxHashMap<String, usize>,
+    merges: Rc<MergeNames>,
     /// The index of the current top-level statement.
     statement: usize,
-    /// How many other calls get the current value as an argument.
+    /// How many calls that stay get the current value as an argument.
     wrappers: u8,
 }
 
@@ -1158,9 +1193,9 @@ impl ObjectFlattener<'_> {
 
 impl<'a> VisitMut<'a> for ObjectFlattener<'a> {
     fn visit_expression(&mut self, value: &mut Expression<'a>) {
-        let is_assign = is_object_assign_call(value);
+        let stays = !can_flatten(value, false);
         if let Expression::CallExpression(call) = value
-            && !is_assign
+            && stays
         {
             self.visit_expression(&mut call.callee);
             let wrappers = self.wrappers;
@@ -1173,8 +1208,9 @@ impl<'a> VisitMut<'a> for ObjectFlattener<'a> {
         walk_mut::walk_expression(self, value);
         // Inside more wrapper calls, the readers find the name in
         // `Object.assign({}, base)`, but not an object literal.
-        if self.wrappers <= MAX_CONFIG_WRAPPER_DEPTH
+        if self.wrappers < MAX_CONFIG_WRAPPER_DEPTH
             && can_flatten(value, false)
+            && !self.merges.is_in(value)
             && (self.stage == Stage::Config || has_only_literal_sources(value))
             && !self.has_changed_source(value)
             && let Some(object) = flattened_object(self.allocator, value)

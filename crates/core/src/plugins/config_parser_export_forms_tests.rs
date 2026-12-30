@@ -487,6 +487,27 @@ fn a_config_inside_a_nested_call_keeps_the_call() {
 }
 
 #[test]
+fn a_config_behind_a_name_keeps_the_call() {
+    for (base, exported) in [
+        ("wrap(own)", "make(base)"),
+        ("own", "make(base)"),
+        ("mergeConfig(own, { mode: 'x' })", "make(base)"),
+        ("mergeConfig(own, { mode: 'x' })", "Object.assign({}, base)"),
+        ("{ ...own }", "wrap(wrap(wrap(Object.assign({}, base))))"),
+    ] {
+        let source = format!(
+            "const own = {{ entry: './a' }}; const base = {base};
+             function make(o) {{ return Object.assign({{}}, o, {{ mode: 'production' }}); }}
+             module.exports = {exported};"
+        );
+        assert!(
+            entries(&source).contains(&Some("./a".to_string())),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn a_key_that_a_call_can_change_selects_no_value() {
     let selects_first = |setup: &str, mode: &str, argument: &str| {
         entries(&format!(
