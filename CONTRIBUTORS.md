@@ -174,6 +174,7 @@ This list includes commit contributors and authors of open and closed issues and
 - [OffCrazyFreak](https://github.com/OffCrazyFreak)
 - [og-response](https://github.com/og-response)
 - [okize](https://github.com/okize)
+- [olksndr08](https://github.com/olksndr08)
 - [OmerGronich](https://github.com/OmerGronich)
 - [OnClickListener2048](https://github.com/OnClickListener2048)
 - [onmax](https://github.com/onmax)
