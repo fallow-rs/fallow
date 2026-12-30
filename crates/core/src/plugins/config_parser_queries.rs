@@ -550,13 +550,101 @@ impl ParsedConfigAst<'_, '_> {
     }
 
     pub(crate) fn vite_plugin_option_dependencies(&self) -> Vec<String> {
-        let readers: Vec<(&VitePluginOptionReader, &str)> = VITE_PLUGIN_OPTION_READERS
+        self.plugin_option_dependencies(VITE_PLUGIN_OPTION_READERS)
+    }
+
+    pub(crate) fn rollup_plugin_option_dependencies(&self) -> Vec<String> {
+        self.plugin_option_dependencies(ROLLUP_PLUGIN_OPTION_READERS)
+    }
+
+    fn plugin_option_dependencies(&self, readers: &[PluginOptionReader]) -> Vec<String> {
+        let readers: Vec<(&PluginOptionReader, &str, &'static str)> = readers
             .iter()
-            .map(|reader| (reader, reader.package))
+            .map(|reader| (reader, reader.package, reader.export))
             .collect();
         vite_plugin_call::extract_vite_plugin_option_deps(self, &readers, |call, active, deps| {
-            read_vite_plugin_call(call, active, 0, deps);
+            read_plugin_option_call(call, active, 0, deps);
         })
+    }
+}
+
+/// A bundler plugin package whose options object names other packages as strings.
+struct PluginOptionReader {
+    package: &'static str,
+    export: &'static str,
+    read: fn(&ObjectExpression<'_>, &mut Vec<String>),
+}
+
+/// The Vite plugins whose options name packages that the plugin loads at
+/// build time. The list is closed so that an unknown plugin option never
+/// credits a package.
+const VITE_PLUGIN_OPTION_READERS: &[PluginOptionReader] = &[
+    PluginOptionReader {
+        package: "@vitejs/plugin-react",
+        export: "default",
+        read: collect_vite_react_babel_dependencies,
+    },
+    PluginOptionReader {
+        package: "@vitejs/plugin-react-swc",
+        export: "default",
+        read: collect_vite_react_swc_dependencies,
+    },
+    PluginOptionReader {
+        package: "@wyw-in-js/vite",
+        export: "default",
+        read: collect_wyw_babel_options_dependencies,
+    },
+];
+
+/// Rollup plugins whose options object names Babel presets or plugins loaded
+/// at build time.
+const ROLLUP_PLUGIN_OPTION_READERS: &[PluginOptionReader] = &[
+    PluginOptionReader {
+        package: "@rollup/plugin-babel",
+        export: "default",
+        read: collect_babel_plugin_and_preset_dependencies,
+    },
+    PluginOptionReader {
+        package: "@rollup/plugin-babel",
+        export: "babel",
+        read: collect_babel_plugin_and_preset_dependencies,
+    },
+    PluginOptionReader {
+        package: "@rollup/plugin-babel",
+        export: "getBabelOutputPlugin",
+        read: collect_babel_plugin_and_preset_dependencies,
+    },
+    PluginOptionReader {
+        package: "rollup-plugin-babel",
+        export: "default",
+        read: collect_babel_plugin_and_preset_dependencies,
+    },
+];
+
+fn read_plugin_option_call(
+    call: &CallExpression<'_>,
+    bindings: &[(PluginImportBindings, &PluginOptionReader)],
+    depth: usize,
+    deps: &mut Vec<String>,
+) {
+    if let Some((_, reader)) = bindings
+        .iter()
+        .find(|(imports, _)| is_plugin_binding_call(call, imports))
+    {
+        if let Some(Expression::ObjectExpression(options)) =
+            call.arguments.first().and_then(Argument::as_expression)
+        {
+            (reader.read)(options, deps);
+        }
+        return;
+    }
+    if depth >= MAX_VITE_PLUGIN_WRAPPER_DEPTH {
+        return;
+    }
+    for argument in &call.arguments {
+        if let Some(Expression::CallExpression(inner)) = argument.as_expression() {
+            read_plugin_option_call(inner, bindings, depth + 1, deps);
+        }
     }
 }
 

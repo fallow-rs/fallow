@@ -42,6 +42,10 @@ define_plugin! {
         }
 
         result
+            .referenced_dependencies
+            .extend(ast.rollup_plugin_option_dependencies());
+
+        result
     }
 }
 
@@ -215,6 +219,73 @@ mod tests {
                 .iter()
                 .any(|pattern| pattern.starts_with("src/app.{")),
             "an extensionless input resolves to the file, got {patterns:?}"
+        );
+    }
+
+    #[test]
+    fn resolve_config_babel_plugin_options() {
+        let source = r"
+            import babel from '@rollup/plugin-babel';
+            import other from 'other-rollup-plugin';
+            export default {
+                input: 'src/index.js',
+                plugins: [
+                    babel({
+                        presets: ['@babel/preset-react', ['@babel/env', { modules: false }]],
+                        plugins: ['transform-runtime', ['@babel/plugin-proposal-decorators', { legacy: true }]],
+                    }),
+                    other({ presets: ['not-babel'] }),
+                ],
+            };
+        ";
+        let result = RollupPlugin.resolve_fixture(
+            Path::new("rollup.config.mjs"),
+            source,
+            Path::new("/project"),
+        );
+        let deps = &result.referenced_dependencies;
+        for expected in [
+            "@rollup/plugin-babel",
+            "@babel/preset-react",
+            "@babel/preset-env",
+            "babel-plugin-transform-runtime",
+            "@babel/plugin-proposal-decorators",
+        ] {
+            assert!(
+                deps.contains(&expected.to_string()),
+                "expected {expected}, got {deps:?}"
+            );
+        }
+        assert!(
+            !deps.contains(&"babel-preset-not-babel".to_string()),
+            "unrelated plugin presets must not be credited, got {deps:?}"
+        );
+
+        let named_source = r"
+            import { babel, getBabelOutputPlugin } from '@rollup/plugin-babel';
+            export default [
+                { input: 'src/a.js', plugins: [babel({ presets: ['@babel/typescript'] })] },
+                { input: 'src/b.js', plugins: [getBabelOutputPlugin({ plugins: ['macros'] })] },
+            ];
+        ";
+        let named_result = RollupPlugin.resolve_fixture(
+            Path::new("rollup.config.mjs"),
+            named_source,
+            Path::new("/project"),
+        );
+        assert!(
+            named_result
+                .referenced_dependencies
+                .contains(&"@babel/preset-typescript".to_string()),
+            "got {:?}",
+            named_result.referenced_dependencies
+        );
+        assert!(
+            named_result
+                .referenced_dependencies
+                .contains(&"babel-plugin-macros".to_string()),
+            "got {:?}",
+            named_result.referenced_dependencies
         );
     }
 }
