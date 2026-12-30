@@ -248,9 +248,11 @@ impl ModuleInfoExtractor {
             extract_class_instance_bindings(class, |local_name, source, imported_name| {
                 self.is_named_import_from(local_name, source, imported_name)
             });
+        let generic_instance_bindings = extract_class_generic_instance_bindings(class);
         if super_class.is_some()
             || !implemented_interfaces.is_empty()
             || !instance_bindings.is_empty()
+            || !generic_instance_bindings.is_empty()
         {
             self.class_heritage.push(ClassHeritageInfo {
                 export_name: id.name.to_string(),
@@ -259,7 +261,7 @@ impl ModuleInfoExtractor {
                 type_parameters: extract_class_type_parameter_names(class),
                 instance_bindings,
                 super_class_type_args: extract_super_class_type_args(class),
-                generic_instance_bindings: extract_class_generic_instance_bindings(class),
+                generic_instance_bindings,
                 binding_super_class: None,
                 extends_root: None,
                 local_base_extends: Vec::new(),

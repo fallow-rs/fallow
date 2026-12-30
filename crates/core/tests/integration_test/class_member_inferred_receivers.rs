@@ -248,3 +248,39 @@ fn durable_object_env_binding_uses_the_nearest_declaration_file() {
         );
     }
 }
+
+#[test]
+fn readonly_and_override_parameter_properties_credit_members() {
+    // `readonly` or `override` alone declares a parameter property. It is
+    // read through `this`, through a typed instance, and through a generic
+    // base class. The type can also come from a default value or from the
+    // overridden base property. A plain parameter declares no property, a
+    // private one is not readable from outside the class, and a parameter can
+    // hide the class that a default value names.
+    let unused = unused_class_members("class-member-parameter-property-modifiers");
+    assert_credited(
+        &unused,
+        &[
+            "ThisRepo.viaThis",
+            "OverrideRepo.viaOverride",
+            "OverrideRepo.viaElement",
+            "ReadRepo.viaInstance",
+            "GenericRepo.viaGeneric",
+            "DefaultRepo.viaDefault",
+            "UnboundedRepo.viaUnbounded",
+            "AliasRepo.viaAlias",
+            "OverriddenBase.store",
+        ],
+        "ThisRepo.unused",
+    );
+    for member in [
+        "PlainRepo.viaPlain",
+        "PrivateRepo.viaPrivate",
+        "HiddenRepo.viaHidden",
+    ] {
+        assert!(
+            unused.contains(&member.to_string()),
+            "{member} is behind no exposed property, found: {unused:?}"
+        );
+    }
+}

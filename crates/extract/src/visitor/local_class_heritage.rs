@@ -85,7 +85,8 @@ impl ModuleInfoExtractor {
             if !heritage_names.contains(&export_name)
                 && (local_class.super_class.is_some()
                     || !local_class.implemented_interfaces.is_empty()
-                    || !local_class.instance_bindings.is_empty())
+                    || !local_class.instance_bindings.is_empty()
+                    || !local_class.generic_instance_bindings.is_empty())
             {
                 heritage_names.insert(export_name.clone());
                 self.class_heritage.push(ClassHeritageInfo {

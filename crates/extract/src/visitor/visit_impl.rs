@@ -314,7 +314,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             {
                 self.record_binding_iteration_proof(id.name.as_str(), &element, origin, false);
             }
-            if param.accessibility.is_some() {
+            if param.has_modifier() {
                 let key = self.this_member_key(id.name.as_str());
                 self.record_typed_binding(key.as_str(), type_annotation);
             }
@@ -935,20 +935,21 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.record_default_export_signature_refs(decl);
         self.react_record_default_export_wrapper(decl);
 
+        let (type_parameters, super_class_type_args, generic_instance_bindings) =
+            if let ExportDefaultDeclarationKind::ClassDeclaration(class) = &decl.declaration {
+                (
+                    extract_class_type_parameter_names(class),
+                    extract_super_class_type_args(class),
+                    extract_class_generic_instance_bindings(class),
+                )
+            } else {
+                (vec![], vec![], vec![])
+            };
         if super_class.is_some()
             || !implemented_interfaces.is_empty()
             || !instance_bindings.is_empty()
+            || !generic_instance_bindings.is_empty()
         {
-            let (type_parameters, super_class_type_args, generic_instance_bindings) =
-                if let ExportDefaultDeclarationKind::ClassDeclaration(class) = &decl.declaration {
-                    (
-                        extract_class_type_parameter_names(class),
-                        extract_super_class_type_args(class),
-                        extract_class_generic_instance_bindings(class),
-                    )
-                } else {
-                    (vec![], vec![], vec![])
-                };
             self.class_heritage.push(ClassHeritageInfo {
                 export_name: "default".to_string(),
                 super_class: super_class.clone(),
