@@ -29,6 +29,9 @@ xit = "xit"
 [default.extend-words]
 # The evalite package, a plugin key in the migration tables
 evalite = "evalite"
+# The allo-font package and its font family
+allo = "allo"
+Allo = "Allo"
 # The cpy command, a file copy tool in package scripts
 cpy = "cpy"
 # The file extension of a Stylus stylesheet
