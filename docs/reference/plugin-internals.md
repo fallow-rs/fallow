@@ -1356,7 +1356,8 @@ exported variable, an element of an exported list, or an argument of
 
 The rewrite runs in two stages. The first stage runs for each parse, also for
 the readers that accept only literal values. Those readers follow no names, so
-the result is an object with all its keys, or the call stays. The second stage
+the result is an object with all its keys, or the call stays. When an exported
+name still holds such a call, the export syntax stays too. The second stage
 runs before the constant inline pass and can give spreads and functions.
 
 A call stays when the file does not show its value. The readers then read it
@@ -1393,8 +1394,8 @@ reader two times, also for the configs that the reader opens itself.
 `PluginResult::add_original` joins the results:
 
 - each file, package and pattern of the original form stays;
-- an alias of the original form stays, and it wins over an alias of the rewritten
-  form with the same prefix;
+- an alias of the original form stays, unless the rewritten form gives its prefix
+  or a shorter one exactly one target. That target then replaces it;
 - the original form decides whether the config replaces the default patterns of
   the plugin;
 - the messages about the config come from the rewritten form.

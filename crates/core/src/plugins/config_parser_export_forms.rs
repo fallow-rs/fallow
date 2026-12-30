@@ -76,6 +76,12 @@ pub(super) fn normalize_exports<'a>(
     let original = program.clone_in(allocator);
     let has_new_syntax = normalize_export_syntax(allocator, program);
     let has_new_value = normalize_exported_value(allocator, program, Stage::Literal);
+    if has_new_syntax && exports_kept_call(program) {
+        // A reader of literals takes the first argument of the call for the
+        // whole config.
+        *program = original;
+        return None;
+    }
     (has_new_syntax || has_new_value).then_some(original)
 }
 
@@ -87,10 +93,56 @@ pub(super) fn expand<'a>(
     source_len: usize,
 ) -> (Program<'a>, bool) {
     let mut expanded = program.clone_in(allocator);
-    let is_changed = !changes_exported_keys(program)
-        && normalize_exported_value(allocator, &mut expanded, Stage::Config);
+    let mut is_changed = false;
+    if !changes_exported_keys(program) {
+        is_changed |= normalize_export_syntax(allocator, &mut expanded);
+        is_changed |= normalize_exported_value(allocator, &mut expanded, Stage::Config);
+    }
     inline_program(allocator, &mut expanded, source_len);
     (expanded, is_changed)
+}
+
+/// Whether an export has the value of an `Object.assign` call, or of a call to
+/// a function of the file, that the first stage did not resolve.
+fn exports_kept_call(program: &Program<'_>) -> bool {
+    let declarations = Declarations::new(program);
+    program
+        .body
+        .iter()
+        .filter_map(exported_value)
+        .any(|value| is_kept_call(program, &declarations, value, MAX_NAME_HOPS))
+}
+
+fn is_kept_call(
+    program: &Program<'_>,
+    declarations: &Declarations,
+    value: &Expression<'_>,
+    hops: u8,
+) -> bool {
+    let Some(hops) = hops.checked_sub(1) else {
+        return false;
+    };
+    let is_kept = |value| is_kept_call(program, declarations, value, hops);
+    match value.get_inner_expression() {
+        Expression::Identifier(id) => declarations.init(program, &id.name).is_some_and(is_kept),
+        Expression::ArrayExpression(array) => array
+            .elements
+            .iter()
+            .filter_map(ArrayExpressionElement::as_expression)
+            .any(is_kept),
+        Expression::CallExpression(call) => {
+            is_object_assign_call(value.get_inner_expression())
+                || matches!(&call.callee, Expression::Identifier(id)
+                    if declarations.is_function(program, &id.name))
+                || ((is_merge_config_callee(&call.callee) || is_define_config_callee(&call.callee))
+                    && call
+                        .arguments
+                        .iter()
+                        .filter_map(Argument::as_expression)
+                        .any(is_kept))
+        }
+        _ => false,
+    }
 }
 
 /// Whether a statement such as `module.exports.entry = value` changes a key
@@ -338,6 +390,19 @@ pub(super) fn exported_value_mut<'p, 'a>(
         Statement::ExpressionStatement(statement) => match &mut statement.expression {
             Expression::AssignmentExpression(assign) if is_module_exports_target(&assign.left) => {
                 Some(&mut assign.right)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn exported_value<'p, 'a>(statement: &'p Statement<'a>) -> Option<&'p Expression<'a>> {
+    match statement {
+        Statement::ExportDefaultDeclaration(export) => export.declaration.as_expression(),
+        Statement::ExpressionStatement(statement) => match &statement.expression {
+            Expression::AssignmentExpression(assign) if is_module_exports_target(&assign.left) => {
+                Some(&assign.right)
             }
             _ => None,
         },

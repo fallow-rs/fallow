@@ -125,7 +125,6 @@ impl<'a> ParsedConfigAst<'_, 'a> {
     /// show.
     pub(crate) fn literal_misses_rewrite(&self) -> bool {
         FORM.get() == Form::Rewritten
-            && self.original.get().is_none()
             && self
                 .expanded
                 .get()

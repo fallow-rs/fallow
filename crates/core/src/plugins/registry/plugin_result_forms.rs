@@ -2,7 +2,7 @@
 
 use std::hash::Hash;
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::super::{config_parser::read_forms, mocha::MochaFiles};
 use super::{EmptyEntryPatterns, PluginResult, push_missing};
@@ -32,6 +32,43 @@ impl PluginResult {
         super::super::config_parser::ParsedConfigAst::with(source, path, |ast| {
             Self::of_forms(|| resolve(ast))
         })
+    }
+
+    /// The rewritten form decides the target of a prefix that has one target in
+    /// it, and of each longer prefix, such as `@app/ui` for `@app`. A list of configs can give a prefix more targets. The original form
+    /// then decides, because only one target has effect.
+    fn add_original_aliases(&mut self, mut aliases: Vec<(String, String)>, checked: Vec<String>) {
+        let mut targets: FxHashMap<&str, Option<&str>> = FxHashMap::default();
+        for (prefix, target) in &self.path_aliases {
+            targets
+                .entry(prefix)
+                .and_modify(|known| *known = known.filter(|known| known == target))
+                .or_insert(Some(target));
+        }
+        let decided: FxHashSet<String> = targets
+            .into_iter()
+            .filter_map(|(prefix, target)| target.map(|_| prefix.to_string()))
+            .collect();
+        // An unresolved import reports only below a checked prefix.
+        self.checked_alias_prefixes.retain(|prefix| {
+            checked.contains(prefix) || !aliases.iter().any(|(name, _)| name == prefix)
+        });
+        let is_decided = |prefix: &str| {
+            decided.contains(prefix)
+                || prefix.match_indices('/').any(|(end, _)| {
+                    decided.contains(&prefix[..end]) || decided.contains(&prefix[..=end])
+                })
+        };
+        let checked = checked
+            .into_iter()
+            .filter(|prefix| !is_decided(prefix))
+            .collect();
+        push_missing(&mut self.checked_alias_prefixes, checked);
+        aliases.retain(|(prefix, _)| !is_decided(prefix));
+        let names: FxHashSet<&str> = aliases.iter().map(|(prefix, _)| &**prefix).collect();
+        self.path_aliases
+            .retain(|(prefix, _)| !names.contains(prefix.as_str()));
+        self.path_aliases.extend(aliases);
     }
 
     /// Add what the plugin finds in the original form of the config. The rewrite
@@ -95,17 +132,7 @@ impl PluginResult {
         );
         push_missing(&mut self.required_dependencies, required_dependencies);
         push_unknown(&mut self.always_used_files, always_used_files);
-        // An unresolved import reports only below a checked prefix.
-        self.checked_alias_prefixes.retain(|prefix| {
-            checked_alias_prefixes.contains(prefix)
-                || !path_aliases.iter().any(|(name, _)| name == prefix)
-        });
-        push_missing(&mut self.checked_alias_prefixes, checked_alias_prefixes);
-        // The last alias of a prefix has effect.
-        let names: FxHashSet<&str> = path_aliases.iter().map(|(name, _)| &**name).collect();
-        self.path_aliases
-            .retain(|(name, _)| !names.contains(name.as_str()));
-        self.path_aliases.extend(path_aliases);
+        self.add_original_aliases(path_aliases, checked_alias_prefixes);
         self.scoped_path_aliases
             .retain(|alias| !scoped_path_aliases.contains(alias));
         self.scoped_path_aliases.extend(scoped_path_aliases);
@@ -216,6 +243,14 @@ mod tests {
         let root = Path::new("/project");
         let path = root.join("webpack.config.js");
         let original = "module.exports = { resolve: { alias: { '@': './node' } } };";
+        let expected = WebpackPlugin.resolve_fixture(&path, original, root);
+        let result = WebpackPlugin.resolve_fixture(&path, source, root);
+        assert_eq!(result.path_aliases, expected.path_aliases);
+
+        // One config shows one target, and it replaces the target of `node`.
+        let source = "const node = { resolve: { alias: { '@': './node' } } };
+            module.exports = Object.assign(node, { resolve: { alias: { '@': './release' } } });";
+        let original = "module.exports = { resolve: { alias: { '@': './release' } } };";
         let expected = WebpackPlugin.resolve_fixture(&path, original, root);
         let result = WebpackPlugin.resolve_fixture(&path, source, root);
         assert_eq!(result.path_aliases, expected.path_aliases);

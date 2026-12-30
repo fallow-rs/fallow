@@ -105,10 +105,11 @@ pub(super) fn visit_settings(root: &Path, mut visit: impl FnMut(&super::AutoImpo
             };
             (local_layer_roots(root, &mut files), files)
         },
-        // The original form of a config decides its settings.
+        // The original form of a config decides its settings, but it does not
+        // reach each layer.
         |(local, files), (original, original_files)| {
             push_missing(local, original);
-            *files = original_files;
+            files.files.extend(original_files.files);
         },
     );
     for dir in std::iter::once(root.to_path_buf()).chain(local) {
