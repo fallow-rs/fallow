@@ -63,11 +63,15 @@ pub fn collect(
                     || (framework == ComponentFramework::Vue
                         && kebab_to_camel_case(name).eq_ignore_ascii_case(import.local_name())))
         });
+        let alias = imported
+            .is_none()
+            .then(|| alias_for_tag(name, aliases, framework))
+            .flatten();
         let Some(target) = target_for_tag(
             name,
             imported,
             imports,
-            aliases,
+            alias,
             framework,
             start as u32 + offset,
         ) else {
@@ -85,14 +89,12 @@ pub fn collect(
         }
         // Template scope and dynamic aliases require the framework's compiler.
         // Retaining caller uncertainty prevents a shadowed tag from proving absence.
-        if imported.is_some()
-            && template_binding_may_shadow(
-                framework,
-                source,
-                imported.map_or("", |import| import.local_name()),
-                &vue_binding_exprs,
-            )
-        {
+        let binding = imported
+            .map(ImportInfo::local_name)
+            .or_else(|| alias.map(|alias| alias.local.as_str()));
+        if binding.is_some_and(|binding| {
+            template_binding_may_shadow(framework, source, binding, &vue_binding_exprs)
+        }) {
             unknown_props = true;
         }
         if framework == ComponentFramework::Svelte && !parsed.self_closing {
@@ -706,11 +708,31 @@ fn named_attribute_supply(
     unknown_props
 }
 
+/// The script alias that a tag renders. Only Vue matches a tag to a binding
+/// with another case. A lowercase tag of the other hosts is an HTML element.
+fn alias_for_tag<'a>(
+    name: &str,
+    aliases: &'a [fallow_types::extract::ComponentAliasBinding],
+    framework: ComponentFramework,
+) -> Option<&'a fallow_types::extract::ComponentAliasBinding> {
+    match framework {
+        ComponentFramework::Vue => aliases.iter().find(|alias| {
+            alias.local == name || kebab_to_camel_case(name).eq_ignore_ascii_case(&alias.local)
+        }),
+        ComponentFramework::Svelte | ComponentFramework::Astro | ComponentFramework::Ember
+            if name.as_bytes().first().is_some_and(u8::is_ascii_uppercase) =>
+        {
+            aliases.iter().find(|alias| alias.local == name)
+        }
+        _ => None,
+    }
+}
+
 fn target_for_tag(
     name: &str,
     imported: Option<&ImportInfo>,
     imports: &[ImportInfo],
-    aliases: &[fallow_types::extract::ComponentAliasBinding],
+    alias: Option<&fallow_types::extract::ComponentAliasBinding>,
     framework: ComponentFramework,
     anchor: u32,
 ) -> Option<ComponentReference> {
@@ -719,11 +741,7 @@ fn target_for_tag(
             local: import.local_name().to_owned(),
             span_start: import.span.start,
         }
-    } else if framework == ComponentFramework::Vue
-        && let Some(alias) = aliases.iter().find(|alias| {
-            alias.local == name || kebab_to_camel_case(name).eq_ignore_ascii_case(&alias.local)
-        })
-    {
+    } else if let Some(alias) = alias {
         alias.target.clone()
     } else if framework == ComponentFramework::Vue
         && let Some((ns, member)) = name.split_once('.')

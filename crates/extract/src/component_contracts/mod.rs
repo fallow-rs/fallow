@@ -899,7 +899,7 @@ impl ContractCollector<'_, '_> {
             let target = match &opening.name {
                 JSXElementName::IdentifierReference(id) if is_component_name(id.name.as_str()) => {
                     self.inspected_references.insert(id.span.start);
-                    self.binding_reference(id, 0)
+                    self.rendered_target(self.binding_reference(id, 0))
                 }
                 JSXElementName::Identifier(id) if id.name.contains('-') => {
                     ComponentReference::Selector(id.name.to_ascii_lowercase())

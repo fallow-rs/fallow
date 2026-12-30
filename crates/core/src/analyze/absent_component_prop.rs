@@ -192,19 +192,38 @@ impl<'a> ContractIndex<'a> {
         }
     }
 
-    fn import(&self, file: FileId, local: &str, span: u32) -> Option<&'a ResolvedImport> {
-        let mut matches = self
-            .resolved
-            .get(&file)?
-            .resolved_imports
-            .iter()
-            .filter(|import| {
+    fn import_rows(
+        &self,
+        file: FileId,
+        local: &str,
+        span: u32,
+    ) -> impl Iterator<Item = &'a ResolvedImport> {
+        self.resolved
+            .get(&file)
+            .into_iter()
+            .flat_map(|module| &module.resolved_imports)
+            .filter(move |import| {
                 import.info.local_name() == local
                     && (import.target.is_synthetic_auto_import()
                         || (import.info.span.start <= span && span < import.info.span.end))
-            });
+            })
+    }
+
+    fn import(&self, file: FileId, local: &str, span: u32) -> Option<&'a ResolvedImport> {
+        let mut matches = self.import_rows(file, local, span);
         let import = matches.next()?;
         matches.next().is_none().then_some(import)
+    }
+
+    /// The target that every row of `local` at `span` has. The pattern
+    /// `{ a: { b }, c: a } = require('./x')` gives two rows with the name `a`,
+    /// so the export is not known, but the module is.
+    fn shared_import_target(&self, file: FileId, local: &str, span: u32) -> Option<Option<FileId>> {
+        let mut targets = self
+            .import_rows(file, local, span)
+            .map(|import| import.target.internal_file_id());
+        let first = targets.next()?;
+        targets.all(|target| target == first).then_some(first)
     }
 
     fn import_binding(
@@ -429,6 +448,10 @@ impl<'a> ContractIndex<'a> {
                         }) {
                             self.block_framework(framework, blocked);
                         }
+                        self.surface(target, blocked);
+                    }
+                } else if let Some(target) = self.shared_import_target(file, local, *span_start) {
+                    if let Some(target) = target {
                         self.surface(target, blocked);
                     }
                 } else if framework == ComponentFramework::Vue

@@ -13,6 +13,7 @@ use fallow_types::extract::{ComponentReference, RequireCallInfo};
 
 use super::ContractCollector;
 use crate::js_text::JsText;
+use crate::visitor::is_this_file_create_require_call;
 
 /// The `require` loads of one program.
 #[derive(Default)]
@@ -93,6 +94,7 @@ impl ContractCollector<'_, '_> {
                     if let Some(call) = calls
                         .get(&expression.span.start)
                         .filter(|call| call.span == expression.span)
+                        .filter(|_| self.is_module_loader(&expression.callee))
                     {
                         self.require_value(node.id(), call);
                     }
@@ -102,6 +104,14 @@ impl ContractCollector<'_, '_> {
                         &decl.module_reference
                         && let Some(call) = calls.get(&reference.span.start)
                     {
+                        // `export import X = require()` has no export record,
+                        // so an importer of `X` has no path to the target.
+                        if matches!(
+                            self.semantic.nodes().parent_kind(node.id()),
+                            AstKind::ExportDeclaration(_)
+                        ) {
+                            self.facts.escapes.push(module_reference(call));
+                        }
                         self.bind_require(node.id(), &decl.id, module_reference(call));
                     }
                 }
@@ -110,15 +120,61 @@ impl ContractCollector<'_, '_> {
         }
     }
 
+    /// Whether a recorded callee is the module loader. The visitor records each
+    /// call of the name `require`. A binding with that name hides the loader,
+    /// except an ambient declaration or `createRequire(<this file>)`. The
+    /// visitor already proves the binding of a callee with another name.
+    fn is_module_loader(&self, callee: &Expression<'_>) -> bool {
+        let Expression::Identifier(id) = callee else {
+            return true;
+        };
+        if id.name != "require" {
+            return true;
+        }
+        let scoping = self.semantic.scoping();
+        let Some(symbol) = id
+            .reference_id
+            .get()
+            .and_then(|reference| scoping.get_reference(reference).symbol_id())
+        else {
+            return true;
+        };
+        let nodes = self.semantic.nodes();
+        let declaration = scoping.symbol_declaration(symbol);
+        match nodes.kind(declaration) {
+            AstKind::Function(function) => function.declare,
+            AstKind::VariableDeclarator(decl) => {
+                matches!(
+                    nodes.parent_kind(declaration),
+                    AstKind::VariableDeclaration(variable) if variable.declare
+                ) || decl
+                    .init
+                    .as_ref()
+                    .is_some_and(|init| is_this_file_create_require_call(init, |_| true))
+            }
+            _ => false,
+        }
+    }
+
     fn require_value(&mut self, node: NodeId, call: &RequireCallInfo) {
         let nodes = self.semantic.nodes();
         let mut value = self.unwrapped_value(node);
         let mut member = None;
-        if let AstKind::StaticMemberExpression(access) = nodes.parent_kind(value) {
-            member = Some(access.property.name.as_str());
+        match nodes.parent_kind(value) {
+            AstKind::StaticMemberExpression(access) => {
+                member = Some(access.property.name.to_string());
+            }
+            AstKind::ComputedMemberExpression(access) => {
+                if let Expression::StringLiteral(key) = &access.expression {
+                    member = Some(key.value.text().into_owned());
+                }
+            }
+            _ => {}
+        }
+        if member.is_some() {
             value = self.unwrapped_value(nodes.parent_id(value));
         }
-        let loaded = match member {
+        let loaded = match &member {
             Some(name) => export_reference(call, name, name),
             None => module_reference(call),
         };
@@ -194,6 +250,23 @@ impl ContractCollector<'_, '_> {
                 self.requires.targets.insert(id.span.start, target);
             }
             _ => self.facts.escapes.push(target),
+        }
+    }
+
+    /// The target of a rendered binding. React can render a module object only
+    /// when the loader gives the default export in its place.
+    pub(super) fn rendered_target(&self, target: ComponentReference) -> ComponentReference {
+        match target {
+            ComponentReference::Import { local, span_start }
+                if self.requires.is_module_object(span_start) =>
+            {
+                ComponentReference::NamespaceMember {
+                    local,
+                    span_start,
+                    member: "default".to_string(),
+                }
+            }
+            target => target,
         }
     }
 
