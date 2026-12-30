@@ -143,7 +143,7 @@ impl<'a> ConfigDirs<'a> {
     /// app, so `~/` keeps its meaning in the other apps. The source directory
     /// can be outside the directory of the config file.
     pub fn scope_app_aliases(&self, result: &mut PluginResult) {
-        if !self.is_nested_app() {
+        if !self.is_nested_app() || self.is_rewritten_layer {
             return;
         }
         let AppDirs { app_dir, src_dir } = &self.own;

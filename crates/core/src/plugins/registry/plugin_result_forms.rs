@@ -34,21 +34,24 @@ impl PluginResult {
         })
     }
 
-    /// The rewritten form decides the target of a prefix that has one target in
-    /// it, and of each longer prefix, such as `@app/ui` for `@app`. A list of configs can give a prefix more targets. The original form
-    /// then decides, because only one target has effect.
+    /// The rewritten form decides the target of a prefix, and of each longer
+    /// prefix, such as `@app/ui` for `@app`. A list of configs can give a prefix
+    /// more targets, but only one has effect. The original form then decides when
+    /// one of the configs still has its target.
     fn add_original_aliases(&mut self, mut aliases: Vec<(String, String)>, checked: Vec<String>) {
-        let mut targets: FxHashMap<&str, Option<&str>> = FxHashMap::default();
+        let mut targets: FxHashMap<&str, FxHashSet<&str>> = FxHashMap::default();
         for (prefix, target) in &self.path_aliases {
-            targets
-                .entry(prefix)
-                .and_modify(|known| *known = known.filter(|known| known == target))
-                .or_insert(Some(target));
+            targets.entry(prefix).or_default().insert(target);
         }
-        let decided: FxHashSet<String> = targets
-            .into_iter()
-            .filter_map(|(prefix, target)| target.map(|_| prefix.to_string()))
-            .collect();
+        for (prefix, target) in &aliases {
+            if let Some(known) = targets.get(prefix.as_str())
+                && known.len() > 1
+                && known.contains(target.as_str())
+            {
+                targets.remove(prefix.as_str());
+            }
+        }
+        let decided: FxHashSet<String> = targets.into_keys().map(str::to_string).collect();
         // An unresolved import reports only below a checked prefix.
         self.checked_alias_prefixes.retain(|prefix| {
             checked.contains(prefix) || !aliases.iter().any(|(name, _)| name == prefix)
@@ -236,21 +239,31 @@ mod tests {
         }
     }
 
-    /// The rewritten form lists the web config first, and the last alias counts.
+    /// The original form shows only the target of `node`.
     #[test]
-    fn the_original_form_decides_the_target_of_an_alias() {
-        let source = "const web = { resolve: { alias: { '@': './web' } } };
-            const node = { resolve: { alias: { '@': './node' } } };
-            const make = (last) => [web, { ...last, resolve: { alias: { '@': './other' } } }];
-            module.exports = make(node);";
+    fn an_alias_of_the_original_form_stays_when_a_config_still_has_it() {
         let root = Path::new("/project");
         let path = root.join("webpack.config.js");
+        let source = "const web = { resolve: { alias: { '@': './web' } } };
+            const node = { resolve: { alias: { '@': './node' } } };
+            const make = (last) => [web, last];
+            module.exports = make(node);";
         let original = "module.exports = { resolve: { alias: { '@': './node' } } };";
         let expected = WebpackPlugin.resolve_fixture(&path, original, root);
         let result = WebpackPlugin.resolve_fixture(&path, source, root);
         assert_eq!(result.path_aliases, expected.path_aliases);
 
-        // One config shows one target, and it replaces the target of `node`.
+        // Each config replaces the target of `node`.
+        let source = "const web = { resolve: { alias: { '@': './web' } } };
+            const node = { resolve: { alias: { '@': './node' } } };
+            const make = (last) => [web, { ...last, resolve: { alias: { '@': './other' } } }];
+            module.exports = make(node);";
+        let original = "module.exports = [{ resolve: { alias: { '@': './web' } } },
+            { resolve: { alias: { '@': './other' } } }];";
+        let expected = WebpackPlugin.resolve_fixture(&path, original, root);
+        let result = WebpackPlugin.resolve_fixture(&path, source, root);
+        assert_eq!(result.path_aliases, expected.path_aliases);
+
         let source = "const node = { resolve: { alias: { '@': './node' } } };
             module.exports = Object.assign(node, { resolve: { alias: { '@': './release' } } });";
         let original = "module.exports = { resolve: { alias: { '@': './release' } } };";

@@ -119,6 +119,7 @@ fn exports_kept_call(program: &Program<'_>) -> bool {
     let check = ExportCheck {
         program,
         declarations: Declarations::new(program),
+        local_names: LocalNames::new(program),
         steps: Cell::new(MAX_CHECK_STEPS),
     };
     !program
@@ -128,9 +129,60 @@ fn exports_kept_call(program: &Program<'_>) -> bool {
         .all(|value| check.is_readable(value))
 }
 
+/// The top-level names that `Declarations` does not record.
+#[derive(Default)]
+struct LocalNames<'e, 'a> {
+    classes: FxHashSet<&'e str>,
+    /// The init of the pattern that binds each name, as in
+    /// `const { withTheme } = require('./theme')`.
+    destructured: FxHashMap<String, &'e Expression<'a>>,
+}
+
+impl<'e, 'a> LocalNames<'e, 'a> {
+    fn new(program: &'e Program<'a>) -> Self {
+        let mut found = Self::default();
+        for statement in &program.body {
+            match statement {
+                Statement::VariableDeclaration(declaration) => found.add_patterns(declaration),
+                Statement::ClassDeclaration(class) => found.add_class(class),
+                Statement::ExportDeclaration(export) => match &export.declaration {
+                    Declaration::VariableDeclaration(declaration) => {
+                        found.add_patterns(declaration);
+                    }
+                    Declaration::ClassDeclaration(class) => found.add_class(class),
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        found
+    }
+
+    fn add_class(&mut self, class: &'e Class<'a>) {
+        self.classes
+            .extend(class.id.as_ref().map(|id| id.name.as_str()));
+    }
+
+    fn add_patterns(&mut self, declaration: &'e VariableDeclaration<'a>) {
+        for declarator in &declaration.declarations {
+            if matches!(declarator.id, BindingPattern::BindingIdentifier(_)) {
+                continue;
+            }
+            let Some(init) = &declarator.init else {
+                continue;
+            };
+            let mut names = BoundNames::default();
+            names.visit_binding_pattern(&declarator.id);
+            self.destructured
+                .extend(names.0.into_iter().map(|name| (name, init)));
+        }
+    }
+}
+
 struct ExportCheck<'e, 'a> {
     program: &'e Program<'a>,
     declarations: Declarations,
+    local_names: LocalNames<'e, 'a>,
     steps: Cell<u16>,
 }
 
@@ -191,17 +243,32 @@ impl ExportCheck<'_, '_> {
                     self.declarations
                         .init(self.program, name)
                         .is_some_and(|init| self.is_external(init))
+                } else if let Some(init) = self.local_names.destructured.get(name) {
+                    !is_object_global(init) && self.is_external(init)
                 } else {
                     !self.declarations.functions.contains(name)
+                        && !self.local_names.classes.contains(name)
                 }
             }
-            Expression::StaticMemberExpression(member) => self.is_external(&member.object),
-            Expression::CallExpression(call) => self.is_external(&call.callee),
+            Expression::StaticMemberExpression(member) => {
+                member.property.name != "assign" && self.is_external(&member.object)
+            }
+            Expression::CallExpression(call) => {
+                // `Object.freeze(tools)` gives the functions of `tools`.
+                let is_object_helper = matches!(call.callee.get_inner_expression(),
+                    Expression::StaticMemberExpression(member)
+                        if is_object_global(&member.object));
+                !is_object_helper && self.is_external(&call.callee)
+            }
             Expression::AwaitExpression(awaited) => self.is_external(&awaited.argument),
             Expression::ImportExpression(_) => true,
             _ => false,
         }
     }
+}
+
+fn is_object_global(value: &Expression<'_>) -> bool {
+    matches!(value.get_inner_expression(), Expression::Identifier(id) if id.name == "Object")
 }
 
 /// Whether a statement such as `module.exports.entry = value` changes a key

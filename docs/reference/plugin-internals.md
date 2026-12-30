@@ -1396,8 +1396,11 @@ reader two times, also for the configs that the reader opens itself.
 `PluginResult::add_original` joins the results:
 
 - each file, package and pattern of the original form stays;
-- an alias of the original form stays, unless the rewritten form gives its prefix
-  or a shorter one exactly one target. That target then replaces it;
+- an alias of the original form gives way when the rewritten form has its prefix
+  or a shorter one. When the rewritten form gives the prefix more targets, and
+  the target of the original form is one of them, the original alias stays;
+- all entry files share these aliases. An entry that only the original form has
+  resolves its imports with the alias of the rewritten form;
 - the original form decides whether the config replaces the default patterns of
   the plugin;
 - the messages about the config come from the rewritten form.
