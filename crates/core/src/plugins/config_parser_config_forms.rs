@@ -7,10 +7,12 @@
 //! [`read_forms`] gets the original form only, because it cannot join.
 
 use std::cell::Cell;
+use std::hash::Hash;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use oxc_allocator::CloneIn;
 use oxc_ast::ast::Program;
+use rustc_hash::FxHashSet;
 
 use super::{ParsedConfigAst, const_inline, export_forms};
 
@@ -54,6 +56,18 @@ pub fn read_forms<R>(mut read: impl FnMut() -> R, join: impl FnOnce(&mut R, R)) 
     FORM.set(outer);
     HAS_TWO_FORMS.set(outer_has_two || has_two);
     result
+}
+
+/// Put the values of `original` before the other values of `result`.
+pub fn join_lists<T: Eq + Hash>(result: &mut Option<Vec<T>>, original: Option<Vec<T>>) {
+    let Some(mut values) = original else {
+        return;
+    };
+    let mut added = result.take().unwrap_or_default();
+    let known: FxHashSet<&T> = values.iter().collect();
+    added.retain(|value| !known.contains(value));
+    values.append(&mut added);
+    *result = Some(values);
 }
 
 /// Carries the selected form to a worker thread, and the use of a program with

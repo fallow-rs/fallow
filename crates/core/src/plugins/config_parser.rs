@@ -14,7 +14,7 @@ mod const_inline;
 use const_inline::holds_one_stable_object;
 #[path = "config_parser_config_forms.rs"]
 mod config_forms;
-pub(crate) use config_forms::read_forms;
+pub(crate) use config_forms::{join_lists, read_forms};
 #[path = "config_parser_export_forms.rs"]
 mod export_forms;
 #[path = "config_parser_local_inline.rs"]
@@ -422,7 +422,7 @@ impl<'a> ParsedConfigAst<'_, 'a> {
 
 /// Entry point for the package script readers. The list has the values of both
 /// forms of the config, those of the original form first.
-pub(crate) fn extract_from_source<T: PartialEq + Send>(
+pub(crate) fn extract_from_source<T: Eq + std::hash::Hash + Send>(
     source: &str,
     path: &Path,
     extractor: impl Fn(&Program) -> Option<Vec<T>> + Send,
@@ -430,14 +430,6 @@ pub(crate) fn extract_from_source<T: PartialEq + Send>(
     ParsedConfigAst::with(source, path, move |ast| {
         read_forms(|| ast.read(&extractor), join_lists)
     })
-}
-
-/// Put the values of `original` before the other values of `result`.
-pub(crate) fn join_lists<T: PartialEq>(result: &mut Option<Vec<T>>, original: Option<Vec<T>>) {
-    if let Some(mut values) = original {
-        super::registry::push_missing(&mut values, result.take().unwrap_or_default());
-        *result = Some(values);
-    }
 }
 
 #[cfg(all(test, unix))]

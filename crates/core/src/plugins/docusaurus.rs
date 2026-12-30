@@ -116,22 +116,13 @@ impl Plugin for DocusaurusPlugin {
         for extension in ["js", "ts", "mjs", "cjs", "mts", "cts"] {
             let path = ctx.root.join(format!("docusaurus.config.{extension}"));
             if let Some(pages) = ctx.with_config_file(&path, |ast| {
-                if matches!(
-                    ast.string(&["markdown", "format"]).as_deref(),
-                    Some("md" | "detect")
-                ) {
-                    return Vec::new();
-                }
-                let result = PluginResult::of_forms(|| self.resolve_config(ast, ctx.root));
-                let patterns = result
-                    .entry_patterns
-                    .iter()
-                    .map(|rule| rule.pattern.as_str());
-                if result.replace_entry_patterns {
-                    markdown_pages(patterns)
-                } else {
-                    markdown_pages(ENTRY_PATTERNS.iter().copied().chain(patterns))
-                }
+                config_parser::read_forms(
+                    || self.markdown_pages_of(ast, ctx.root),
+                    |pages, original| {
+                        pages.retain(|page| original.iter().all(|other| other.glob != page.glob));
+                        pages.extend(original);
+                    },
+                )
             }) {
                 return pages;
             }
@@ -276,6 +267,33 @@ fn can_use_docusaurus(ctx: &PluginContext<'_>) -> bool {
 
 /// Only content roots have a Markdown extension in the entry patterns.
 /// The MDX parser records the exact exports that each page imports.
+impl DocusaurusPlugin {
+    /// The Markdown pages of one form of the site config.
+    fn markdown_pages_of(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> Vec<MarkdownSource> {
+        if matches!(
+            ast.string(&["markdown", "format"]).as_deref(),
+            Some("md" | "detect")
+        ) {
+            return Vec::new();
+        }
+        let result = self.resolve_config(ast, root);
+        if result.replace_entry_patterns {
+            markdown_pages(
+                result
+                    .entry_patterns
+                    .iter()
+                    .map(|rule| rule.pattern.as_str()),
+            )
+        } else {
+            markdown_pages(ENTRY_PATTERNS.iter().copied())
+        }
+    }
+}
+
 fn markdown_pages<'a>(patterns: impl Iterator<Item = &'a str>) -> Vec<MarkdownSource> {
     patterns
         .filter_map(|pattern| {
