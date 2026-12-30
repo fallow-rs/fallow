@@ -892,6 +892,7 @@ pub(crate) fn print_duplication_report(
                 include_fragments: ctx.flags.contains(ReportContextFlags::INCLUDE_FRAGMENTS),
                 baseline_staleness: ctx.baseline_staleness,
                 gate_outcomes: ctx.gate_outcomes.clone(),
+                request_outcomes: crate::requests::request_outcomes(),
             },
             ctx.workspace_diagnostics,
             ctx.json_style,
@@ -933,6 +934,7 @@ fn print_duplication_github_format(
             include_fragments: ctx.flags.contains(ReportContextFlags::INCLUDE_FRAGMENTS),
             baseline_staleness: ctx.baseline_staleness,
             gate_outcomes: ctx.gate_outcomes.clone(),
+            request_outcomes: crate::requests::request_outcomes(),
         },
         ctx.workspace_diagnostics,
     ) {
@@ -1024,6 +1026,7 @@ fn print_grouped_duplication_report(
                 include_fragments: ctx.flags.contains(ReportContextFlags::INCLUDE_FRAGMENTS),
                 baseline_staleness: ctx.baseline_staleness,
                 gate_outcomes: ctx.gate_outcomes.clone(),
+                request_outcomes: crate::requests::request_outcomes(),
             },
             ctx.workspace_diagnostics,
             ctx.json_style,

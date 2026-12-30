@@ -1385,6 +1385,12 @@ fn security_help_lists_all_accepted_output_formats() {
 
 #[test]
 fn live_security_github_formats_match_replay_and_preserve_exit_code() {
+    // Each live run reads the process-wide request record again.
+    if !crate::isolated_test::is_isolated_child(
+        "security::tests::live_security_github_formats_match_replay_and_preserve_exit_code",
+    ) {
+        return;
+    }
     let root = leak_fixture_root();
     let dir = tempfile::tempdir().expect("tempdir");
     let saved = dir.path().join("security.json");
@@ -1498,6 +1504,12 @@ fn print_security_github_matches_replay_for_failed_passed_and_stood_down_gates()
 
 #[test]
 fn live_security_gate_new_emits_verdict_and_exits_eight() {
+    // Each live run reads the process-wide request record again.
+    if !crate::isolated_test::is_isolated_child(
+        "security::tests::live_security_gate_new_emits_verdict_and_exits_eight",
+    ) {
+        return;
+    }
     let dir = tempfile::tempdir().expect("temp git repo");
     let root = dunce::canonicalize(dir.path()).expect("canonical root");
     let git = |args: &[&str]| {
