@@ -277,7 +277,7 @@ fn template_binding_may_shadow(
             .any(|expr| contains_identifier_token(expr, local)),
         ComponentFramework::Svelte => {
             source.contains("{#snippet")
-                || source.contains("{@const")
+                || svelte_const_declares(source, local)
                 || source.contains("#each")
                 || source.contains("#await")
                 || source.contains("let:")
@@ -286,6 +286,20 @@ fn template_binding_may_shadow(
         ComponentFramework::Astro => source.contains("=>") || source.contains("function"),
         _ => false,
     }
+}
+
+/// Whether a `{@const}` tag declares `local`. A destructuring pattern can hold
+/// default values, so the whole tag line counts for it.
+fn svelte_const_declares(source: &str, local: &str) -> bool {
+    source.split("{@const").skip(1).any(|rest| {
+        let line = rest.trim_start().lines().next().unwrap_or_default();
+        let declared = if line.starts_with(['{', '[']) {
+            line
+        } else {
+            line.split('=').next().unwrap_or_default()
+        };
+        contains_identifier_token(declared, local)
+    })
 }
 
 fn is_dynamic_tag(name: &str, attrs: &[ParsedAttr], framework: ComponentFramework) -> bool {

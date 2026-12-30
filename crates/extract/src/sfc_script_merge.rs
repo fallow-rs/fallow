@@ -46,18 +46,21 @@ pub(super) fn order_sfc_scripts(kind: SfcKind, scripts: &[SfcScript]) -> Vec<&Sf
     }
 }
 
-/// Merge the component contracts of one script block. The template reads the
-/// bindings of a Svelte module script, but that script declares no props.
+/// Merge the component contracts of one script block. A Svelte module script
+/// declares no props. The template and the instance script can render or hide
+/// its bindings, so the components that they name are open.
 fn merge_script_component_contracts(
     input: &mut SfcScriptMergeInput<'_>,
     mut contracts: fallow_types::extract::ComponentContractFacts,
 ) {
     if input.kind == SfcKind::Svelte && !is_template_visible_script(input.kind, input.script) {
-        if contracts.aliases.is_empty() {
+        let mut escapes = contracts.escapes;
+        escapes.extend(contracts.aliases.into_iter().map(|alias| alias.target));
+        if escapes.is_empty() {
             return;
         }
         contracts = fallow_types::extract::ComponentContractFacts {
-            aliases: contracts.aliases,
+            escapes,
             ..Default::default()
         };
     }

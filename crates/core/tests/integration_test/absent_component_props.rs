@@ -1695,6 +1695,14 @@ fn svelte_tags_of_commonjs_bindings_supply_props() {
         ("", load, "<B label='x' />", 0),
         ("", load, "<B />", 1),
         (load, "", "<B label='x' />", 0),
+        (load, "", "<B />", 0),
+        (
+            "import { mount } from 'svelte'; const B = require('./Badge.svelte').default; mount(B, { props: { label: 'x' } });",
+            "",
+            "<B />",
+            0,
+        ),
+        ("", "", "{#if true}{@const x = 1}{x}{/if}", 1),
         // `B` in the block is another component, so the callers are not known.
         ("", load, "{#if true}{@const B = Other}<B />{/if}", 0),
     ] {
