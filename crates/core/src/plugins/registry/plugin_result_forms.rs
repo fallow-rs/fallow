@@ -5,7 +5,7 @@ use std::hash::Hash;
 use rustc_hash::FxHashSet;
 
 use super::super::{config_parser::read_forms, mocha::MochaFiles};
-use super::{PluginResult, push_missing};
+use super::{EmptyEntryPatterns, PluginResult, push_missing};
 
 /// Add the values of a list that can be long.
 fn push_unknown<T: Eq + Hash>(target: &mut Vec<T>, incoming: Vec<T>) {
@@ -76,10 +76,14 @@ impl PluginResult {
             web_server_app_dirs,
             production_output_bundling,
         } = original;
-        self.replace_entry_patterns = replace_entry_patterns;
+        // A config without a pattern keeps the defaults, also when the
+        // rewritten form adds a pattern.
+        self.replace_entry_patterns = replace_entry_patterns
+            && (!entry_patterns.is_empty()
+                || empty_entry_patterns == EmptyEntryPatterns::RemoveDefaults);
         self.empty_entry_patterns = empty_entry_patterns;
         self.accumulate_config_entry_patterns |= accumulate_config_entry_patterns;
-        self.replace_used_export_rules = replace_used_export_rules;
+        self.replace_used_export_rules = replace_used_export_rules && !used_exports.is_empty();
         push_unknown(&mut self.entry_patterns, entry_patterns);
         push_missing(&mut self.used_exports, used_exports);
         push_missing(&mut self.entry_export_credits, entry_export_credits);
@@ -141,7 +145,7 @@ mod tests {
 
     use super::super::super::{
         Plugin, docusaurus::DocusaurusPlugin, jest::JestPlugin, nextjs::NextJsPlugin,
-        playwright::PlaywrightPlugin, webpack::WebpackPlugin,
+        playwright::PlaywrightPlugin, rstest::RstestPlugin, webpack::WebpackPlugin,
     };
 
     /// Each function hides `used` from the reader of the rewritten config, and
@@ -238,5 +242,13 @@ mod tests {
         let result = NextJsPlugin.resolve_fixture(&root.join("next.config.js"), source, root);
         assert!(result.replace_entry_patterns);
         assert!(result.replace_used_export_rules);
+
+        // Neither form shows the directory that `path.join` gives.
+        let source =
+            "const make = (o) => ({ projects: [...o.projects, { include: ['smoke.js'] }] });
+            module.exports = make({ projects: [path.join(__dirname, 'ui')] });";
+        let result = RstestPlugin.resolve_fixture(&root.join("rstest.config.js"), source, root);
+        assert!(!result.entry_patterns.is_empty());
+        assert!(!result.replace_entry_patterns);
     }
 }

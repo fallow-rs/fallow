@@ -224,18 +224,18 @@ pub fn task_commands(dir: &Path) -> Vec<(String, String)> {
         let config = config_parser::find_config_object(program)?;
         let tasks = config_parser::property_object(config, "run")
             .and_then(|run| config_parser::property_object(run, "tasks"))?;
-        Some(
-            tasks
-                .properties
-                .iter()
-                .filter_map(|property| property.as_property())
-                .filter_map(|property| {
-                    let name = property.key.static_name()?.text().into_owned();
-                    let command = task_command(&property.value)?;
-                    Some((name, command))
-                })
-                .collect(),
-        )
+        let mut commands: Vec<(String, String)> = Vec::new();
+        for property in tasks.properties.iter().filter_map(|it| it.as_property()) {
+            let (Some(name), Some(command)) =
+                (property.key.static_name(), task_command(&property.value))
+            else {
+                continue;
+            };
+            // The last task of a name has effect.
+            commands.retain(|(other, _)| *other != name.text());
+            commands.push((name.text().into_owned(), command));
+        }
+        Some(commands)
     })
     .unwrap_or_default()
 }
