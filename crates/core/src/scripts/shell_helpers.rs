@@ -658,61 +658,26 @@ fn rewrite_root_variable_paths<'a>(
     let mut in_single = false;
     let mut in_double = false;
     let mut index = 0;
-    while index < segment.len() {
-        let rest = &segment[index..];
-        let Some(ch) = rest.chars().next() else {
-            break;
-        };
-        if ch == '\'' && !in_double {
-            in_single = !in_single;
-            out.push(ch);
-            index += 1;
-            continue;
-        }
-        if ch == '"' && !in_single {
-            in_double = !in_double;
-            out.push(ch);
-            index += 1;
-            continue;
-        }
-        if ch == '$'
-            && !in_single
-            && let Some(var_len) = shell_variable_len(rest)
-        {
-            let after_var = &rest[var_len..];
-            let quoted_var = in_double && out.ends_with('"') && after_var.starts_with("\"/");
-            let slash_offset = if after_var.starts_with('/') {
-                Some(0)
-            } else if quoted_var {
-                Some(1)
-            } else {
-                None
-            };
-            if let Some(offset) = slash_offset {
-                let after_slash = &after_var[offset + 1..];
-                let path_end = after_slash
-                    .find(|c: char| {
-                        c.is_whitespace()
-                            || matches!(
-                                c,
-                                '"' | '\'' | ';' | '&' | '|' | '(' | ')' | '<' | '>' | '`'
-                            )
-                    })
-                    .unwrap_or(after_slash.len());
-                let rel_path = &after_slash[..path_end];
-                if is_safe_root_relative_suffix(rel_path)
-                    && canonical_inside(project_root, &project_root.join(rel_path)).is_some()
+    while let Some(ch) = segment[index..].chars().next() {
+        match ch {
+            '\'' if !in_double => in_single = !in_single,
+            '"' if !in_single => in_double = !in_double,
+            '$' if !in_single => {
+                let opens_quote = in_double && out.ends_with('"');
+                if let Some(prefix) =
+                    root_variable_prefix(&segment[index..], opens_quote, project_root)
                 {
-                    if quoted_var {
+                    if prefix.quoted {
                         out.pop();
                         in_double = false;
                     }
                     out.push_str(&up);
-                    index += var_len + offset;
+                    index += prefix.len;
                     changed = true;
                     continue;
                 }
             }
+            _ => {}
         }
         out.push(ch);
         index += ch.len_utf8();
@@ -722,6 +687,41 @@ fn rewrite_root_variable_paths<'a>(
     } else {
         Cow::Borrowed(segment)
     }
+}
+
+/// A shell variable in front of a path that exists under the project root.
+struct RootVariablePrefix {
+    /// The bytes before the slash of the path.
+    len: usize,
+    /// Whether the quotes hold only the variable, as in `"$ROOT"/path`.
+    quoted: bool,
+}
+
+/// Read the variable at the start of `text`. `opens_quote` tells whether a
+/// double quote opens directly before it.
+fn root_variable_prefix(
+    text: &str,
+    opens_quote: bool,
+    project_root: &Path,
+) -> Option<RootVariablePrefix> {
+    let var_len = shell_variable_len(text)?;
+    let after_var = &text[var_len..];
+    let quoted = opens_quote && after_var.starts_with("\"/");
+    let len = var_len + usize::from(quoted);
+    let path = text[len..].strip_prefix('/')?;
+    let path_end = path.find(ends_shell_path).unwrap_or(path.len());
+    let rel_path = &path[..path_end];
+    (is_safe_root_relative_suffix(rel_path)
+        && canonical_inside(project_root, &project_root.join(rel_path)).is_some())
+    .then_some(RootVariablePrefix { len, quoted })
+}
+
+fn ends_shell_path(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '"' | '\'' | ';' | '&' | '|' | '(' | ')' | '<' | '>' | '`'
+        )
 }
 
 /// Length in bytes of a leading `$VAR` or `${VAR}` shell variable reference.

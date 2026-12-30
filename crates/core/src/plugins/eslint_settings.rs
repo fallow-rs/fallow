@@ -402,8 +402,7 @@ struct ConfigObjectCollector<'a> {
     seen_objects: FxHashSet<usize>,
     inits: Option<FxHashMap<&'a str, &'a Expression<'a>>>,
     functions: Option<FxHashMap<&'a str, LocalCallee<'a>>>,
-    import_plugin_bindings: FxHashSet<&'a str>,
-    import_configs_bindings: FxHashSet<&'a str>,
+    import_bindings: ImportPluginBindings<'a>,
     uses_import_typescript_preset: bool,
     checked_added: FxHashSet<&'a str>,
     walked_vars: FxHashMap<&'a str, (u8, u8)>,
@@ -414,16 +413,13 @@ struct ConfigObjectCollector<'a> {
 
 impl<'a> ConfigObjectCollector<'a> {
     fn new(program: &'a Program<'a>) -> Self {
-        let (import_plugin_bindings, import_configs_bindings) =
-            collect_import_plugin_bindings(program);
         Self {
             program,
             objects: Vec::new(),
             seen_objects: FxHashSet::default(),
             inits: None,
             functions: None,
-            import_plugin_bindings,
-            import_configs_bindings,
+            import_bindings: ImportPluginBindings::collect(program),
             uses_import_typescript_preset: false,
             checked_added: FxHashSet::default(),
             walked_vars: FxHashMap::default(),
@@ -576,17 +572,17 @@ impl<'a> ConfigObjectCollector<'a> {
     }
 
     fn is_import_typescript_preset(&self, expr: &'a Expression<'a>) -> bool {
-        if self.import_plugin_bindings.is_empty() && self.import_configs_bindings.is_empty() {
+        if self.import_bindings.plugin.is_empty() && self.import_bindings.configs.is_empty() {
             return false;
         }
         let Some((root, props)) = extract_member_chain(expr) else {
             return false;
         };
         let props: Vec<&str> = props.iter().map(String::as_str).collect();
-        if self.import_configs_bindings.contains(root) && props.as_slice() == ["typescript"] {
+        if self.import_bindings.configs.contains(root) && props.as_slice() == ["typescript"] {
             return true;
         }
-        self.import_plugin_bindings.contains(root)
+        self.import_bindings.plugin.contains(root)
             && matches!(
                 props.as_slice(),
                 ["flatConfigs" | "configs", "typescript"]
@@ -870,87 +866,89 @@ fn insert_function_callee<'a>(
     }
 }
 
-/// Collect local bindings imported from `eslint-plugin-import-x`, split into
-/// plugin bindings and direct `flatConfigs`/`configs` bindings.
-fn collect_import_plugin_bindings<'a>(
-    program: &'a Program<'a>,
-) -> (FxHashSet<&'a str>, FxHashSet<&'a str>) {
-    let mut plugin_bindings = FxHashSet::default();
-    let mut configs_bindings = FxHashSet::default();
-    for stmt in &program.body {
-        match stmt {
-            Statement::ImportDeclaration(decl)
-                if !decl.import_kind.is_type()
-                    && decl.source.value.as_str() == Some(IMPORT_X_PLUGIN) =>
-            {
-                let Some(specifiers) = &decl.specifiers else {
-                    continue;
-                };
-                for specifier in specifiers {
-                    match specifier {
-                        ImportDeclarationSpecifier::ImportDefaultSpecifier(s) => {
-                            plugin_bindings.insert(s.local.name.as_str());
-                        }
-                        ImportDeclarationSpecifier::ImportNamespaceSpecifier(s) => {
-                            plugin_bindings.insert(s.local.name.as_str());
-                        }
-                        ImportDeclarationSpecifier::ImportSpecifier(s)
-                            if !s.import_kind.is_type() =>
-                        {
-                            match s.imported.name().as_str() {
-                                "importX" | "default" => {
-                                    plugin_bindings.insert(s.local.name.as_str());
-                                }
-                                "flatConfigs" | "configs" => {
-                                    configs_bindings.insert(s.local.name.as_str());
-                                }
-                                _ => {}
-                            }
-                        }
-                        ImportDeclarationSpecifier::ImportSpecifier(_) => {}
+/// The local names that a config binds to exports of `eslint-plugin-import-x`.
+#[derive(Default)]
+struct ImportPluginBindings<'a> {
+    /// Names of the plugin object.
+    plugin: FxHashSet<&'a str>,
+    /// Names of its `flatConfigs` or `configs` object.
+    configs: FxHashSet<&'a str>,
+}
+
+impl<'a> ImportPluginBindings<'a> {
+    fn collect(program: &'a Program<'a>) -> Self {
+        let mut bindings = Self::default();
+        for stmt in &program.body {
+            match stmt {
+                Statement::ImportDeclaration(decl)
+                    if !decl.import_kind.is_type()
+                        && decl.source.value.as_str() == Some(IMPORT_X_PLUGIN) =>
+                {
+                    for specifier in decl.specifiers.iter().flatten() {
+                        bindings.add_specifier(specifier);
                     }
                 }
-            }
-            Statement::VariableDeclaration(decl) => {
-                for declarator in &decl.declarations {
-                    let Some(init) = &declarator.init else {
-                        continue;
-                    };
-                    if !is_import_plugin_require(init) {
-                        continue;
+                Statement::VariableDeclaration(decl) => {
+                    for declarator in &decl.declarations {
+                        if declarator
+                            .init
+                            .as_ref()
+                            .is_some_and(is_import_plugin_require)
+                        {
+                            bindings.add_require(&declarator.id);
+                        }
                     }
-                    match &declarator.id {
-                        BindingPattern::BindingIdentifier(id) => {
-                            plugin_bindings.insert(id.name.as_str());
-                        }
-                        BindingPattern::ObjectPattern(pat) => {
-                            for prop in &pat.properties {
-                                let Some(key) = config_parser::property_key_to_string(&prop.key)
-                                else {
-                                    continue;
-                                };
-                                let BindingPattern::BindingIdentifier(local) = &prop.value else {
-                                    continue;
-                                };
-                                match key.as_str() {
-                                    "importX" | "default" => {
-                                        plugin_bindings.insert(local.name.as_str());
-                                    }
-                                    "flatConfigs" | "configs" => {
-                                        configs_bindings.insert(local.name.as_str());
-                                    }
-                                    _ => {}
-                                }
-                            }
-                        }
-                        _ => {}
+                }
+                _ => {}
+            }
+        }
+        bindings
+    }
+
+    fn add_specifier(&mut self, specifier: &'a ImportDeclarationSpecifier<'a>) {
+        match specifier {
+            ImportDeclarationSpecifier::ImportDefaultSpecifier(s) => {
+                self.plugin.insert(s.local.name.as_str());
+            }
+            ImportDeclarationSpecifier::ImportNamespaceSpecifier(s) => {
+                self.plugin.insert(s.local.name.as_str());
+            }
+            ImportDeclarationSpecifier::ImportSpecifier(s) if !s.import_kind.is_type() => {
+                self.add_export(s.imported.name().as_str(), s.local.name.as_str());
+            }
+            ImportDeclarationSpecifier::ImportSpecifier(_) => {}
+        }
+    }
+
+    fn add_require(&mut self, target: &'a BindingPattern<'a>) {
+        match target {
+            BindingPattern::BindingIdentifier(id) => {
+                self.plugin.insert(id.name.as_str());
+            }
+            BindingPattern::ObjectPattern(pattern) => {
+                for prop in &pattern.properties {
+                    if let Some(key) = config_parser::property_key_to_string(&prop.key)
+                        && let BindingPattern::BindingIdentifier(local) = &prop.value
+                    {
+                        self.add_export(&key, local.name.as_str());
                     }
                 }
             }
             _ => {}
         }
     }
-    (plugin_bindings, configs_bindings)
+
+    fn add_export(&mut self, export: &str, local: &'a str) {
+        match export {
+            "importX" | "default" => {
+                self.plugin.insert(local);
+            }
+            "flatConfigs" | "configs" => {
+                self.configs.insert(local);
+            }
+            _ => {}
+        }
+    }
 }
 
 fn is_import_plugin_require(expr: &Expression<'_>) -> bool {
