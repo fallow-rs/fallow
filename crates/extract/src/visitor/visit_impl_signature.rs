@@ -525,8 +525,13 @@ impl ModuleInfoExtractor {
                     && let Some(element_type) =
                         array_element_type_from_type(&annotation.type_annotation)
                 {
-                    self.iterable_element_types
-                        .insert(self.this_member_key_for(&name, prop.r#static), element_type);
+                    let key = self.this_member_key_for(&name, prop.r#static);
+                    if prop.r#static
+                        && let Some(resolved) = self.resolve_class_type_param(&element_type)
+                    {
+                        self.insert_class_binding_target(format!("{key}[]"), resolved);
+                    }
+                    self.iterable_element_types.insert(key, element_type);
                 }
                 continue;
             }
@@ -600,13 +605,13 @@ impl ModuleInfoExtractor {
             .with_value(VisitorFlags::IN_STATIC_METHOD, previous.in_static_method);
     }
 
-    /// Record a `this` binding for an instance method or getter that declares
-    /// a named return type: `this.<name>()` for a method, `this.<name>` for a
-    /// getter. A chain such as `this.current()?.onDown?.()` inside the class
-    /// then credits `ReturnType.onDown` (issue #3960). The key is scoped to
-    /// the enclosing class, and only code of that class reaches `this`, so a
-    /// private or a `#`-private member also gives a binding. A static member
-    /// gives no binding. A return type that names a type parameter of the
+    /// Record a `this` binding for a method or getter that declares a named
+    /// return type: `this.<name>()` for a method, `this.<name>` for a getter.
+    /// A chain such as `this.current()?.onDown?.()` inside the class then
+    /// credits `ReturnType.onDown` (issue #3960). The key is scoped to the
+    /// enclosing class and to the static or instance receiver, and only code
+    /// of that class reaches `this`, so a private or `#`-private member also
+    /// gives a binding. A return type that names a type parameter of the
     /// method gives no binding, because that name has no meaning outside the
     /// method. The class visit calls this for each method before it walks the
     /// class body. Thus a local such as `const old = this.current()` resolves
@@ -617,7 +622,7 @@ impl ModuleInfoExtractor {
             MethodDefinitionKind::Get => "",
             _ => return,
         };
-        if method.r#static || self.class_scope_stack.is_empty() {
+        if self.class_scope_stack.is_empty() {
             return;
         }
         let Some(type_annotation) = method.value.return_type.as_deref() else {
@@ -630,18 +635,35 @@ impl ModuleInfoExtractor {
                 None => return,
             },
         };
-        let names_method_type_param = extract_type_annotation_name(type_annotation)
-            .zip(method.value.type_parameters.as_deref())
-            .is_some_and(|(type_name, params)| {
-                params
-                    .params
-                    .iter()
-                    .any(|param| param.name.name.as_str() == type_name)
-            });
-        if names_method_type_param {
+        let is_method_type_param = |type_name: &str| {
+            method
+                .value
+                .type_parameters
+                .as_deref()
+                .is_some_and(|params| {
+                    params
+                        .params
+                        .iter()
+                        .any(|param| param.name.name.as_str() == type_name)
+                })
+        };
+        let key = self.this_member_key_for(&format!("{name}{call_suffix}"), method.r#static);
+        if method.r#static
+            && let Some(element_type) =
+                array_element_type_from_type(&type_annotation.type_annotation)
+            && !is_method_type_param(&element_type)
+        {
+            if let Some(resolved) = self.resolve_class_type_param(&element_type) {
+                self.insert_class_binding_target(format!("{key}[]"), resolved);
+            }
+            self.iterable_element_types
+                .insert(key.clone(), element_type);
+        }
+        if extract_type_annotation_name(type_annotation)
+            .is_some_and(|type_name| is_method_type_param(&type_name))
+        {
             return;
         }
-        let key = self.this_member_key_for(&format!("{name}{call_suffix}"), false);
         self.record_typed_binding(&key, type_annotation);
     }
 
@@ -654,8 +676,9 @@ impl ModuleInfoExtractor {
     /// Only a call directly on `this` gives a binding. The arguments do not
     /// change the binding: `this.findBy(1)` binds to the return type of
     /// `findBy`, as the direct `this.findBy(1)?.reset()` does (issue #4199).
-    /// A cast (`as`), a call in a function with its own `this`, and a call in
-    /// a static class context give no binding.
+    /// A cast (`as`) and a call in a function with its own `this` give no
+    /// binding. Static contexts resolve only against static return bindings
+    /// and inherited static method spellings.
     pub(super) fn record_this_method_result_alias(
         &mut self,
         declarator: &VariableDeclarator<'_>,
@@ -672,10 +695,7 @@ impl ModuleInfoExtractor {
             locals.retain(|local| local.frame < frame);
         }
         self.mark_factory_local_rebound(id.name.as_str(), init);
-        if self.class_scope_stack.is_empty()
-            || self.independent_this_depth > 0
-            || self.static_class_member_depth > 0
-        {
+        if self.class_scope_stack.is_empty() || self.independent_this_depth > 0 {
             return;
         }
         let Some(name) = this_method_call_name(init) else {

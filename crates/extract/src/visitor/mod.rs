@@ -1143,14 +1143,23 @@ pub(crate) struct ModuleInfoExtractor {
     /// Depth inside `static` class methods, fields, or static blocks where
     /// `this` refers to the constructor rather than an instance.
     static_class_member_depth: usize,
+    /// Static `this.<path>` reads inside subclasses that also declare an
+    /// instance member with the same root name (issue #7995). Resolved after
+    /// the walk in `finalize_local_class_heritage` so unexported local base
+    /// classes resolve through their own bindings before falling back to an
+    /// exported or imported base class.
+    pending_static_super_member_accesses: Vec<(String, String, String)>,
+    pending_static_super_whole_object_uses: Vec<(String, String)>,
     class_super_stack: Vec<Option<ClassSuperEntry>>,
     /// Monotonic per-module class-scope id source: incremented each time a
     /// class body is entered so every class gets a unique id, paired with
     /// `class_scope_stack`. A `this.<field>` binding key is qualified with the
-    /// enclosing class's id (`this@<id>.<field>`) during the walk so two
-    /// classes declaring a same-named field do not collide in the module-flat
-    /// `binding_target_names` map; the qualifier is stripped back to `this.`
-    /// before ModuleInfo emission. See issue #1821 (Fix B).
+    /// enclosing class's id (`this@<id>.<field>` for instance members and
+    /// `this@<id>:static.<field>` for static members) during the walk so
+    /// sibling classes and static/instance members with the same name do not
+    /// collide in the module-flat `binding_target_names` map; the qualifier is
+    /// stripped back to `this.` before ModuleInfo emission. See issues #1821
+    /// (Fix B) and #7995.
     class_scope_counter: u32,
     /// Stack of active class-scope ids. The top is the enclosing class of the
     /// current walk position; `this.<field>` keys and receiver spellings are

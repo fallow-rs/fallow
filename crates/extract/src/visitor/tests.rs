@@ -16846,6 +16846,7 @@ fn static_this_does_not_credit_instance_member_type() {
            items: Repo[] = [];\n\
            repos: Map<string, Repo> = new Map();\n\
            static run() {\n\
+             this.items[0].save();\n\
              for (const item of this.items) item.save();\n\
              this.items.forEach((item) => item.save());\n\
              this.repos.get('a')?.save();\n\
@@ -16871,7 +16872,8 @@ fn static_this_does_not_credit_instance_member_type() {
                 matches!(
                     fact,
                     SemanticFact::ClassThisMemberAccess(access)
-                        if access.object == "this.repo" && access.member == "save"
+                        if (access.object == "this.repo" || access.object == "this.items[]")
+                            && access.member == "save"
                 ) || matches!(
                     fact,
                     SemanticFact::ClassThisWholeObjectUse(use_fact)
@@ -16972,5 +16974,213 @@ fn static_this_keeps_static_fields_and_nested_class_instance_scope() {
         has_access(&nested_class, "Repo", "touch"),
         "nested class inside static method must preseed instance iterables: {:?}",
         nested_class.member_accesses
+    );
+}
+
+/// A static `this` read credits the declared type of a static getter, static
+/// array, or static method (public, private `#`, or default-exported class)
+/// without crediting a same-named instance field or method.
+#[test]
+fn static_this_credits_typed_static_getters_arrays_and_methods() {
+    let getter = parse(
+        "import { Repo } from './repo';\n\
+         import { Other } from './other';\n\
+         export class Service {\n\
+           repo: Other = null!;\n\
+           repos: Other[] = [];\n\
+           getRepo(): Other { return null!; }\n\
+           static get repo(): Repo { return null!; }\n\
+           static get #priv(): Repo { return null!; }\n\
+           static repos: Repo[] = [];\n\
+           static getRepo(): Repo { return null!; }\n\
+           static run() {\n\
+             this.repo.save();\n\
+             this.#priv.savePrivate();\n\
+             this.repos[0].saveArray();\n\
+             this.getRepo().saveDirect();\n\
+             const r = this.getRepo();\n\
+             r.saveAlias();\n\
+           }\n\
+         }",
+    );
+    for member in [
+        "save",
+        "savePrivate",
+        "saveArray",
+        "saveDirect",
+        "saveAlias",
+    ] {
+        assert!(
+            getter
+                .member_accesses
+                .iter()
+                .any(|access| access.object == "Repo" && access.member == member),
+            "expected Repo.{member} in {:?}",
+            getter.member_accesses
+        );
+    }
+    assert!(
+        !getter
+            .member_accesses
+            .iter()
+            .any(|access| access.object == "Other"),
+        "{:?}",
+        getter.member_accesses
+    );
+    assert!(
+        !getter.semantic_facts.iter().any(|fact| matches!(
+            fact,
+            SemanticFact::ClassThisMemberAccess(access)
+                if access.object == "this.repo" || access.object == "this.repos[]"
+        )),
+        "{:?}",
+        getter.semantic_facts
+    );
+
+    let default_export = parse(
+        "import { Repo } from './repo';\n\
+         export default class {\n\
+           static get repo(): Repo { return null!; }\n\
+           static run() { this.repo.save(); }\n\
+         }",
+    );
+    assert!(
+        default_export
+            .member_accesses
+            .iter()
+            .any(|access| access.object == "Repo" && access.member == "save"),
+        "{:?}",
+        default_export.member_accesses
+    );
+}
+
+/// A static `this` read keeps class `this` facts for inherited static members
+/// (methods, whole-object uses, static blocks, and unexported subclasses), and
+/// forwards directly to the superclass when the subclass declares a same-named
+/// instance member.
+#[test]
+fn static_this_keeps_class_facts_for_inherited_static_members() {
+    let inherited = parse(
+        "import { Base } from './base';\n\
+         export class Service extends Base {\n\
+           static run() { this.repo.save(); Object.keys(this.repo); }\n\
+           static { this.blockRepo.init(); }\n\
+         }\n\
+         export class ShadowedSub extends Base {\n\
+           repo = 1;\n\
+           static run() { this.repo.save(); Object.keys(this.repo); }\n\
+         }\n\
+         class LocalSub extends Base {\n\
+           static run() { this.localRepo.save(); }\n\
+         }",
+    );
+    assert!(
+        inherited.semantic_facts.iter().any(|fact| matches!(
+            fact,
+            SemanticFact::ClassThisMemberAccess(access)
+                if access.class_local_name == "Service"
+                    && access.object == "this.repo"
+                    && access.member == "save"
+        )),
+        "{:?}",
+        inherited.semantic_facts
+    );
+    assert!(
+        inherited.semantic_facts.iter().any(|fact| matches!(
+            fact,
+            SemanticFact::ClassThisMemberAccess(access)
+                if access.class_local_name == "Service"
+                    && access.object == "this.blockRepo"
+                    && access.member == "init"
+        )),
+        "{:?}",
+        inherited.semantic_facts
+    );
+    assert!(
+        inherited.semantic_facts.iter().any(|fact| matches!(
+            fact,
+            SemanticFact::ClassThisWholeObjectUse(whole)
+                if whole.class_local_name == "Service" && whole.object == "this.repo"
+        )),
+        "{:?}",
+        inherited.semantic_facts
+    );
+    assert!(
+        inherited
+            .member_accesses
+            .iter()
+            .any(|access| access.object == "Base.repo" && access.member == "save"),
+        "{:?}",
+        inherited.member_accesses
+    );
+    assert!(
+        inherited
+            .whole_object_uses
+            .iter()
+            .any(|object| object == "Base.repo"),
+        "{:?}",
+        inherited.whole_object_uses
+    );
+    assert!(
+        inherited
+            .member_accesses
+            .iter()
+            .any(|access| access.object == "Base.localRepo" && access.member == "save"),
+        "{:?}",
+        inherited.member_accesses
+    );
+}
+
+/// When an unexported same-file base class (directly or through an unexported
+/// intermediate base) declares a static field or getter and a subclass declares
+/// a same-named instance member, static `this` reads resolve through the local
+/// base chain without crediting the subclass's instance type.
+#[test]
+fn static_this_resolves_unexported_local_base_when_subclass_shadows_instance_name() {
+    let info = parse(
+        "import { Repo, Other, Whole } from './repo';\n\
+         class LocalBase {\n\
+           static repo: Repo = null!;\n\
+           static repos: Repo[] = [];\n\
+           static wholeRepo: Whole = null!;\n\
+         }\n\
+         class LocalMid extends LocalBase {}\n\
+         export class Service extends LocalMid {\n\
+           repo: Other = null!;\n\
+           repos: Other[] = [];\n\
+           constructor(public wholeRepo: string) { super(); }\n\
+           static run() {\n\
+             this.repo.save();\n\
+             this.repos[0].saveArray();\n\
+             Object.keys(this.wholeRepo);\n\
+           }\n\
+         }",
+    );
+    assert!(
+        info.member_accesses
+            .iter()
+            .any(|access| access.object == "Repo" && access.member == "save"),
+        "{:?}",
+        info.member_accesses
+    );
+    assert!(
+        info.member_accesses
+            .iter()
+            .any(|access| access.object == "Repo" && access.member == "saveArray"),
+        "{:?}",
+        info.member_accesses
+    );
+    assert!(
+        info.whole_object_uses.iter().any(|obj| obj == "Whole"),
+        "{:?}",
+        info.whole_object_uses
+    );
+    assert!(
+        !info
+            .member_accesses
+            .iter()
+            .any(|access| access.object == "Other"),
+        "{:?}",
+        info.member_accesses
     );
 }
