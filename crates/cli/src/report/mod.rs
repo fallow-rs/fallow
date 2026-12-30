@@ -1633,11 +1633,3 @@ pub(crate) use sarif::{
 #[cfg(test)]
 #[path = "mod_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-pub(crate) fn sink_test_guard() -> std::sync::MutexGuard<'static, ()> {
-    static GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    GUARD
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}

@@ -1,9 +1,10 @@
 //! Runs a unit test alone in a child process.
 //!
-//! The run records in [`crate::requests`] are process-wide and cannot be
-//! reset. Tests of one binary run in parallel in one process, so a record that
-//! one test sets changes the reports that another test renders. Isolate a test
-//! that sets a record, or that compares the reports of two live runs.
+//! The run records, for example those in [`crate::requests`], are process-wide,
+//! and most cannot be reset. Tests of one binary run in parallel in one
+//! process, so a record that one test sets changes the reports that another
+//! test renders. Isolate a test that sets a record that changes `exit_code`,
+//! that arms `--json-file`, or that compares the reports of two live runs.
 
 use std::process::Command;
 

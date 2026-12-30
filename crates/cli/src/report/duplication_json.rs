@@ -248,8 +248,6 @@ mod tests {
 
     #[test]
     fn streamed_duplication_json_matches_dom_document_byte_for_byte() {
-        // JSON file tests temporarily set the process-wide telemetry run ID.
-        let _guard = crate::report::sink_test_guard();
         let root = Path::new("/project");
         let report = sample_report(root);
         let mut request_outcomes = RequestOutcomes::new();
