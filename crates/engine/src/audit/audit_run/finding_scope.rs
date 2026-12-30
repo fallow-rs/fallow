@@ -149,7 +149,13 @@ impl<'a> BaseEvidence<'a> {
             return Origin::Inherited;
         }
         let is_duplicate = key.starts_with("duplicate-export:");
-        if self.reported().contains(key) || base.unused_owner_dead_code.contains(key) {
+        // Type-aware analysis can give a finding that the syntactic keys lack,
+        // for example a stale suppression. The refined keys of the whole base
+        // then still show that the finding is old.
+        if self.reported().contains(key)
+            || base.unscoped_dead_code.contains(key)
+            || base.unused_owner_dead_code.contains(key)
+        {
             // The base keys in the change name only the changed files of a
             // duplicate, so the key of the whole duplicate decides.
             return if is_duplicate {
@@ -395,5 +401,36 @@ impl ResultScope for ChangedPathScope<'_> {
 
     fn component_rule(&self) -> ComponentRule {
         ComponentRule::All
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The syntactic head has a stale suppression that the syntactic base
+    /// lacks. The refined base reports it, so it is old outside the change, and
+    /// only the keys in the change decide for a changed file.
+    #[test]
+    fn a_degraded_comparison_reads_the_refined_keys_of_the_whole_base() {
+        const OLD: &str = "stale-suppression:src/box.ts:comment:unused-class-member";
+        const NEW: &str = "stale-suppression:src/new.ts:comment:unused-class-member";
+        let base = AuditKeySnapshot {
+            syntactic_dead_code: Some(FxHashSet::default()),
+            unscoped_dead_code: std::iter::once(OLD.to_owned()).collect(),
+            ..AuditKeySnapshot::default()
+        };
+        let head = [OLD, NEW].map(str::to_owned).into_iter().collect();
+        let evidence = BaseEvidence::new(&base, true, Some(head));
+
+        assert!(matches!(
+            evidence.origin("stale_suppressions", OLD),
+            Origin::ComparesInChange
+        ));
+        assert!(!evidence.reports_in_change(OLD));
+        assert!(matches!(
+            evidence.origin("stale_suppressions", NEW),
+            Origin::Introduced
+        ));
     }
 }
