@@ -1134,17 +1134,25 @@ mod tests {
             Some(FileId(0)),
             "should resolve dist/ within project, not match parent 'build' dir"
         );
-        path_to_id.insert(
-            Path::new("/project/packages/build/src/feature.ts"),
-            FileId(1),
-        );
-        assert_eq!(
-            try_source_fallback(
-                Path::new("/project/packages/build/esm/feature.js"),
-                &path_to_id
+        for (source, output, file_id) in [
+            (
+                "/project/packages/build/src/feature.ts",
+                "/project/packages/build/esm/feature.js",
+                FileId(1),
             ),
-            Some(FileId(1))
-        );
+            (
+                "C:/project/packages/build/src/feature.ts",
+                "C:/project/packages/build/esm/feature.js",
+                FileId(2),
+            ),
+        ] {
+            path_to_id.insert(Path::new(source), file_id);
+            assert_eq!(
+                try_source_fallback(Path::new(output), &path_to_id),
+                Some(file_id),
+                "{output}"
+            );
+        }
     }
 
     #[test]

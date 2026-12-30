@@ -177,6 +177,7 @@ jobs:
               - 'crates/engine/src/programmatic/runtime/fix_commit_tests.rs'
               - 'crates/engine/src/programmatic/runtime/fix_journal.rs'
               - 'crates/mutation-runner/src/runtime/mutation_workers.rs'
+              - 'crates/code-mode/src/worker/**'
               - 'crates/code-mode/src/worker_host.rs'
               - 'crates/code-mode/src/worker_install.rs'
               - 'crates/connect/src/type_aware_setup/archive.rs'
@@ -312,6 +313,7 @@ jobs:
               - 'crates/graph/src/missed_probes.rs'
               - 'crates/graph/src/outside_probes.rs'
               - 'crates/graph/src/resolve/fallbacks.rs'
+              - 'crates/graph/src/resolve/output_entry.rs'
               - 'crates/graph/src/resolve/specifier.rs'
               - 'crates/graph/src/resolve/static_dirs.rs'
               - 'crates/graph/src/resolve/tests.rs'
@@ -988,6 +990,9 @@ jobs:
         with:
           components: clippy
           shared-key: windows-debug
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
       - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: cargo-nextest
@@ -1009,6 +1014,8 @@ jobs:
       # tests that hold Windows-only code: symlinked package sources, drive
       # prefixes, verbatim paths, `.exe` binary names and the missed probes
       # of the resolver file system.
+      # The code config worker tests compare short and verbatim root paths. They
+      # pass without a check when no JavaScript runtime is installed.
       # The process liveness tests also run here: only Windows keeps an ended
       # process while a handle to it is open.
       # The CLI command tree must also fit on a 1 MiB thread on Windows.
@@ -1019,6 +1026,7 @@ jobs:
           -p fallow-engine -p fallow-extract -p fallow-core -p fallow-lsp -p fallow-mcp
           -p fallow-process -p fallow-cli -p fallow-config -p fallow-types -p fallow-io
           -p fallow-graph -p fallow-type-aware -p fallow-similar -p fallow-multicall
+          -p fallow-code-mode
           -E '(package(fallow-engine) & (test(changed_files::tests) | test(churn::tests) | test(repo_refs::tests) | test(write_guard::tests)))
           | (package(fallow-engine) & test(base_worktree_registration::tests))
           | (package(fallow-engine) & test(an_exited_owner_with_an_open_handle_is_dead))
@@ -1036,6 +1044,8 @@ jobs:
           | (package(fallow-graph) & (test(package_source) | test(resolve_honors_) | test(static_dir_relative_path_safety)))
           | (package(fallow-graph) & test(missed_probes::tests))
           | (package(fallow-graph) & test(tsconfig_scope::tests))
+          | (package(fallow-graph) & test(resolve::fallbacks::tests))
+          | (package(fallow-code-mode) & kind(lib))
           | (package(fallow-type-aware) & test(protocol_path_accepts_windows_verbatim_paths_within_root))
           | (package(fallow-similar) & test(discovery_only_accepts_a_sibling_file))
           | (binary_id(fallow-multicall::integration) & test(/^parity::/))'
