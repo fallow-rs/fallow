@@ -1726,6 +1726,19 @@ credits its package and its script file:
   list is one script too. One shell also runs all phases of a Travis CI job, where
   `after_success` and `after_failure` start in the same directory. The rule for a `cd` in a GitHub or GitLab job above
   does not apply.
+- A command that starts in a directory (`dir`, `root`, `working-directory`) can
+  leave it with `cd ..`. The paths of the commands after it then climb from the
+  start directory, and `resolve_in_working_dir` resolves them in the project. A
+  `cd` out of the project gives no file, and the packages still count.
+  A script call in a directory without a `package.json` uses the scripts of the
+  nearest package above it.
+- The `checkout` step of a CircleCI job decides which directory of the machine
+  is the project root (`ci_job_directories.rs`): its `path`, or else the
+  `working_directory` of the job. So `~/repo` is the root. In public
+  configs, `~/project/app` without a `path` is the root in one project and a
+  subdirectory in another, so a step of such a job counts in both. A step path
+  is relative to the directory of its job. An unknown job directory, such as one
+  with a parameter, counts as the project root.
 - A disabled step counts too (`enabled: false`, `skip: true`). It still names its
   script, and the step needs that file when someone enables it again.
 - Each reader has a limit for the nesting, the number of commands and the amount
@@ -1751,7 +1764,8 @@ agree.
 The infrastructure files credit their packages in
 `script_entries::analyze_ci_scripts` and their script files in
 `discover/infrastructure.rs`. The script files that a shell helper of such a
-command runs also come from `analyze_ci_scripts`. The `[env]` and `[build.args]`
+command runs, and the config files that a command names, also come from
+`analyze_ci_scripts`. The `[env]` and `[build.args]`
 sections of a `fly.toml` are data. A shell in an exec form with arguments can take
 a file from them in many ways, so the file references of the words, read as a plain
 command, count too. The here-document of a Dockerfile `RUN <<EOF`

@@ -17,6 +17,8 @@ mod command_files;
 mod command_formats;
 #[path = "ci_composite_actions.rs"]
 mod composite_actions;
+#[path = "ci_job_directories.rs"]
+mod job_directories;
 #[path = "ci_makefile.rs"]
 mod makefile;
 #[path = "ci_references.rs"]
@@ -29,7 +31,8 @@ mod variables;
 use super::ci_action_inputs::StepActionInputs;
 use super::shell_helpers::{HelperBase, is_script_text};
 use super::{
-    IgnoredCommandEntries, ScriptCatalog, analyze_commands_with_context, could_be_file_path,
+    IgnoredCommandEntries, ScriptAnalysis, ScriptCatalog, analyze_commands_with_context,
+    could_be_file_path, is_glob, is_shell_builtin, tool_name,
 };
 pub(super) use command_files::LocatedCommand;
 pub(super) use command_formats::{lefthook_commands, yaml_strings};
@@ -164,7 +167,41 @@ pub fn analyze_ci_files(
     analysis
 }
 
+impl From<ScriptAnalysis> for CiAnalysis {
+    /// The packages and the files of commands. A config file that a command
+    /// names is an entry file too.
+    fn from(analysis: ScriptAnalysis) -> Self {
+        let config_files = analysis
+            .config_files
+            .into_iter()
+            .filter(|file| could_be_file_path(file) && !is_inline_code(file));
+        Self {
+            used_packages: analysis.used_packages,
+            entry_files: config_files.chain(analysis.entry_files).collect(),
+            test_entry_files: analysis.test_entry_files,
+            module_entry_files: analysis.module_entry_files,
+            ..Self::default()
+        }
+    }
+}
+
 impl CiAnalysis {
+    /// The packages and the files of the commands of a Dockerfile, a Procfile
+    /// or a fly.toml file. The `-c` value of a shell utility or a glob is not a
+    /// config file: `grep -c "src/*.js"` counts the lines with that text.
+    pub fn of_infrastructure(mut analysis: ScriptAnalysis) -> Self {
+        let of_tools: FxHashSet<&str> = analysis
+            .binary_config_files
+            .iter()
+            .filter(|config| !is_shell_builtin(tool_name(&config.binary)))
+            .map(|config| config.path.as_str())
+            .collect();
+        analysis
+            .config_files
+            .retain(|file| of_tools.contains(file.as_str()) && !is_glob(file));
+        analysis.into()
+    }
+
     /// Sort each list of files and drop the repeated ones.
     pub(super) fn sort_files(&mut self) {
         for files in [
@@ -318,14 +355,14 @@ fn analyze_command_group(
     analysis: &mut CiAnalysis,
 ) {
     let catalog = working_directory_catalog(context.scripts, dir);
-    let parsed = analyze_commands_with_context(
+    let parsed = CiAnalysis::from(analyze_commands_with_context(
         commands,
         context.root,
         context.bin_map,
         context.declared_packages,
         &catalog,
         context.ignored,
-    );
+    ));
     let resolve = |entry: String| {
         if dir.is_empty() {
             Some(entry)
@@ -334,13 +371,6 @@ fn analyze_command_group(
         }
     };
     analysis.used_packages.extend(parsed.used_packages);
-    analysis.entry_files.extend(
-        parsed
-            .config_files
-            .into_iter()
-            .filter(|s| could_be_file_path(s) && !is_inline_code(s))
-            .filter_map(resolve),
-    );
     analysis
         .entry_files
         .extend(parsed.entry_files.into_iter().filter_map(resolve));
@@ -544,15 +574,17 @@ fn starts_path(after: &str) -> bool {
     after.starts_with('/') || after.starts_with("\"/") || after.starts_with("'/")
 }
 
-/// The catalog that resolves the script calls of commands in `dir`. A
-/// workspace package directory uses the scripts of that package. Another
-/// directory keeps the script names and bodies, but no body resolves file
-/// arguments, because those are relative to the package root.
+/// The catalog that resolves the script calls of commands in `dir`. A command
+/// of a file where Fallow follows a `cd` uses the scripts of the nearest
+/// package. A GitHub or GitLab command uses them only in the directory of a
+/// workspace package. Another directory then keeps the script names and bodies,
+/// but no body resolves file arguments, because those are relative to the
+/// package root.
 fn working_directory_catalog<'a>(
     catalog: &'a ScriptCatalog,
     dir: &[Segment],
 ) -> Cow<'a, ScriptCatalog> {
-    if dir.is_empty() {
+    if dir.is_empty() && catalog.ignores_cd {
         return Cow::Borrowed(catalog);
     }
     let names: Option<Vec<&str>> = dir
@@ -563,6 +595,13 @@ fn working_directory_catalog<'a>(
         })
         .collect();
     let dir = names.map(|names| names.join("/"));
+    if let Some(dir) = &dir
+        && !catalog.ignores_cd
+    {
+        let mut catalog = catalog.in_dir(dir).into_owned();
+        catalog.helper_base = HelperBase::Directory(dir.clone());
+        return Cow::Owned(catalog);
+    }
     if let Some(dir) = &dir
         && let Some(package) = catalog
             .workspaces
@@ -1589,7 +1628,8 @@ jobs:
                 root: Path::new("/nonexistent"),
                 bin_map: &FxHashMap::default(),
                 declared_packages: &empty_set(),
-                scripts,
+                // The production context of a GitHub or GitLab file.
+                scripts: &scripts.clone().without_cd(),
                 ignored: IgnoredCommandEntries::NONE,
             },
             &mut analysis,

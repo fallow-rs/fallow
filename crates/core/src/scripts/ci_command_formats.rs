@@ -13,6 +13,7 @@ use fallow_config::yaml::{self, YamlNode};
 use rustc_hash::FxHashMap;
 
 use super::command_files::{CommandFile, CommandList, LocatedCommand};
+use super::job_directories::JobDirectory;
 use super::variables::{Variables, template_reference};
 use crate::discover::project_read::{read_project_dir, read_project_file};
 use crate::scripts::shell_helpers::{ROOT_ANCHOR, without_shell_comment};
@@ -74,6 +75,9 @@ struct CommandListFormat {
     powershell_keys: &'static [&'static str],
     /// The key next to a command key that sets the directory of the commands.
     dir_key: Option<&'static str>,
+    /// Whether a job sets the directory of its steps, as a path of the machine
+    /// that runs it.
+    has_job_directory: bool,
     /// The spellings of the project root in a path.
     root_forms: &'static [&'static str],
     /// Whether one shell runs all commands of a list, so a `cd` also moves the
@@ -120,6 +124,7 @@ const FORMATS: &[CommandListFormat] = &[
         variable_keys: &[],
         powershell_keys: &[],
         dir_key: Some("working_directory"),
+        has_job_directory: true,
         root_forms: &["~/project"],
         one_shell: true,
         courses: &[],
@@ -134,6 +139,7 @@ const FORMATS: &[CommandListFormat] = &[
         variable_keys: &[],
         powershell_keys: &[],
         dir_key: None,
+        has_job_directory: false,
         root_forms: &["$BITBUCKET_CLONE_DIR", "${BITBUCKET_CLONE_DIR}"],
         one_shell: true,
         courses: &[],
@@ -152,6 +158,7 @@ const FORMATS: &[CommandListFormat] = &[
         variable_keys: &[],
         powershell_keys: &["pwsh", "powershell"],
         dir_key: Some("workingDirectory"),
+        has_job_directory: false,
         root_forms: &[
             "$(Build.SourcesDirectory)",
             "$(System.DefaultWorkingDirectory)",
@@ -169,6 +176,7 @@ const FORMATS: &[CommandListFormat] = &[
         variable_keys: &[],
         powershell_keys: &[],
         dir_key: None,
+        has_job_directory: false,
         root_forms: &[
             "$BUILDKITE_BUILD_CHECKOUT_PATH",
             "${BUILDKITE_BUILD_CHECKOUT_PATH}",
@@ -186,6 +194,7 @@ const FORMATS: &[CommandListFormat] = &[
         variable_keys: &[],
         powershell_keys: &[],
         dir_key: None,
+        has_job_directory: false,
         root_forms: &["$DRONE_WORKSPACE", "${DRONE_WORKSPACE}"],
         one_shell: true,
         courses: &[],
@@ -200,6 +209,7 @@ const FORMATS: &[CommandListFormat] = &[
         variable_keys: &[],
         powershell_keys: &[],
         dir_key: Some("directory"),
+        has_job_directory: false,
         root_forms: &["$CI_WORKSPACE", "${CI_WORKSPACE}"],
         one_shell: true,
         courses: &[],
@@ -225,6 +235,7 @@ const FORMATS: &[CommandListFormat] = &[
         variable_keys: &[],
         powershell_keys: &[],
         dir_key: None,
+        has_job_directory: false,
         root_forms: &["$TRAVIS_BUILD_DIR", "${TRAVIS_BUILD_DIR}"],
         one_shell: true,
         courses: &[TRAVIS_SUCCESS, TRAVIS_FAILURE],
@@ -246,6 +257,7 @@ const FORMATS: &[CommandListFormat] = &[
         variable_keys: &["vars", "env"],
         powershell_keys: &[],
         dir_key: Some("dir"),
+        has_job_directory: false,
         root_forms: &["{{.ROOT_DIR}}", "{{.TASKFILE_DIR}}"],
         one_shell: false,
         courses: &[],
@@ -299,6 +311,7 @@ pub(in crate::scripts) fn lefthook_commands(content: &str) -> Option<Vec<Located
         variable_keys: &[],
         powershell_keys: &[],
         dir_key: Some("root"),
+        has_job_directory: false,
         root_forms: &[],
         one_shell: false,
         courses: &[],
@@ -364,6 +377,7 @@ impl CommandListFormat {
                 format: self,
                 variables: self.template_variables(document.root()),
                 powershell: false,
+                job: None,
                 templates,
                 root: document.root(),
                 commands: &mut commands,
@@ -408,6 +422,8 @@ struct CommandReader<'a> {
     variables: Variables,
     /// Whether the commands of the current key run in PowerShell.
     powershell: bool,
+    /// The job that holds the current node, when it sets a directory.
+    job: Option<JobDirectory>,
     templates: &'a Templates<'a>,
     /// The top of the file.
     root: YamlNode<'a>,
@@ -515,6 +531,23 @@ impl CommandReader<'_> {
             }
             return;
         }
+        if self.format.has_job_directory && self.job.is_none() {
+            let jobs = JobDirectory::of_job(node);
+            if !jobs.is_empty() {
+                for job in jobs {
+                    let dir = job.path().to_string();
+                    self.job = Some(job);
+                    self.read_mapping(node, Some(&dir), depth);
+                }
+                self.job = None;
+                return;
+            }
+        }
+        self.read_mapping(node, dir, depth);
+    }
+
+    /// Find the commands in and below `node`, which is not a list.
+    fn read_mapping(&mut self, node: YamlNode<'_>, dir: Option<&str>, depth: usize) {
         let Some(mapping) = node.as_mapping() else {
             return;
         };
@@ -529,7 +562,8 @@ impl CommandReader<'_> {
             .dir_key
             .filter(|_| holds_command)
             .and_then(|key| mapping.get(key)?.as_str());
-        let dir = own_dir.or(dir);
+        let job_dir = own_dir.and_then(|dir| self.job.as_ref()?.step_path(dir));
+        let dir = job_dir.as_deref().or(own_dir).or(dir);
         let template = mapping.get(TEMPLATE_KEY).and_then(YamlNode::as_str);
         let has_phases = !self.format.courses.is_empty() && holds_command;
         if has_phases {
@@ -760,13 +794,60 @@ mod tests {
         assert_eq!(
             commands(".circleci/config.yml", config),
             [
-                (None, "node a.js".to_string()),
+                (Some(String::new()), "node a.js".to_string()),
                 (
                     Some("$CI_PROJECT_DIR/web".to_string()),
                     "node b.js".to_string()
                 ),
             ]
         );
+    }
+
+    /// The directory and the checkout path of a job, the directory of its step,
+    /// and the directories in which the step can run.
+    const JOBS: &[(&str, &str, &str, &[&str])] = &[
+        ("~/project/app", "~/project", "", &["app"]),
+        ("~/repo/app", "..", "", &["app"]),
+        ("/home/circleci/project/app", "~/project", "", &["app"]),
+        ("~/project/app", "~/project", "lib", &["app/lib"]),
+        ("~/project/app", "~/project", "~/project/web", &["web"]),
+        ("~/project/app", "", "", &["app", ""]),
+        (
+            "~/project/app",
+            "",
+            "~/project/web",
+            &["web", "$CI_PROJECT_DIR/web"],
+        ),
+        ("~/repo", "", "", &[""]),
+        ("~/repo", "src", "src", &[""]),
+        ("~/repo", "src", "", &[""]),
+        ("C:\\repo\\app", "C:\\repo", "", &["app"]),
+        ("~/project", "", "web", &["web"]),
+        ("~/repo", "", "~/repo/web", &["web"]),
+        ("~/projects", "", "", &[""]),
+        ("~/project/<< parameters.app >>", "", "", &[""]),
+    ];
+
+    #[test]
+    fn the_checkout_of_a_job_decides_where_its_steps_run() {
+        for (working, checkout, step, expected) in JOBS {
+            let checkout = match *checkout {
+                "" => "checkout".to_string(),
+                path => format!("checkout: {{path: {path}}}"),
+            };
+            let step = match *step {
+                "" => String::new(),
+                dir => format!("working_directory: {dir}, "),
+            };
+            let config = format!(
+                "jobs:\n  a:\n    working_directory: {working}\n    steps:\n      - {checkout}\n      - run: {{{step}command: node a.js}}\n"
+            );
+            let dirs: Vec<String> = commands(".circleci/config.yml", &config)
+                .into_iter()
+                .map(|(dir, _)| dir.unwrap_or_default())
+                .collect();
+            assert_eq!(dirs, *expected, "{config}");
+        }
     }
 
     #[test]

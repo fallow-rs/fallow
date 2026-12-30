@@ -117,7 +117,8 @@ pub fn analyze_ci_scripts(
     merge_command_analysis(&config.root, ci_analysis, plugin_result);
 
     // `discover_infrastructure_entry_points` finds the files that these commands
-    // name. The files that a shell helper of a command runs come from here.
+    // name. The config files of a command, and the files that its shell helpers
+    // run, come from here.
     crate::discover::read_infrastructure_commands(&config.root, |commands| {
         let analysis = crate::scripts::analyze_commands_with_context(
             commands,
@@ -127,13 +128,7 @@ pub fn analyze_ci_scripts(
             all_scripts,
             crate::scripts::IgnoredCommandEntries::new(&config.ignore_command_entries),
         );
-        let analysis = crate::scripts::ci::CiAnalysis {
-            used_packages: analysis.used_packages,
-            entry_files: analysis.entry_files,
-            test_entry_files: analysis.test_entry_files,
-            module_entry_files: analysis.module_entry_files,
-            ..Default::default()
-        };
+        let analysis = crate::scripts::ci::CiAnalysis::of_infrastructure(analysis);
         merge_command_analysis(&config.root, analysis, plugin_result);
     });
 }

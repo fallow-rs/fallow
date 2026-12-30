@@ -468,6 +468,85 @@ const COMMAND_CONTEXTS: &[(&str, Files, &[&str])] = &[
         )],
         &[],
     ),
+    (
+        "an infrastructure command keeps the config file of its tool",
+        &[
+            (
+                "Dockerfile",
+                "FROM node:24\nRUN npx eslint --config tools/a.js .\n",
+            ),
+            ("Procfile", "lint: npx eslint --config tools/b.js .\n"),
+            (
+                "fly.toml",
+                "[deploy]\nrelease_command = \"npx eslint -c tools/c.js .\"\n",
+            ),
+            ("tools/a.js", "export default [];\n"),
+            ("tools/b.js", "export default [];\n"),
+            ("tools/c.js", "export default [];\n"),
+        ],
+        &["tools/gen.js"],
+    ),
+    (
+        "`cd ..` leads from the directory of a task or a hook into the project",
+        &[
+            (
+                "Taskfile.yml",
+                "tasks:\n  a:\n    dir: app\n    cmds:\n      - cd .. && node tools/gen.js\n      - |\n        cd ..\n        node tools/lines.js\n",
+            ),
+            (
+                "lefthook.yml",
+                "pre-commit:\n  commands:\n    a:\n      root: app\n      run: cd .. && node tools/hook.js && node_modules/.bin/eslint .\n",
+            ),
+            (
+                "justfile",
+                "[working-directory: 'app/lib']\na:\n    cd ../.. && node tools/just.js\n",
+            ),
+            ("app/lib/x.txt", ""),
+            ("tools/lines.js", "console.log('lines');\n"),
+            ("tools/hook.js", "console.log('hook');\n"),
+            ("tools/just.js", "console.log('just');\n"),
+        ],
+        &[],
+    ),
+    (
+        "a job in a plain directory runs the scripts of the nearest package",
+        &[
+            (
+                "package.json",
+                r#"{"name":"app","private":true,"main":"src/index.js","scripts":{"gen":"node"},"workspaces":["packages/*"],"devDependencies":{"eslint":"9.0.0"}}"#,
+            ),
+            (
+                "packages/api/package.json",
+                r#"{"name":"api","scripts":{"gen":"node"}}"#,
+            ),
+            ("packages/api/seed.js", "console.log('api');\n"),
+            (
+                ".circleci/config.yml",
+                "jobs:\n  a:\n    working_directory: ~/project/web\n    steps:\n      - checkout:\n          path: ~/project\n      - run: npm run gen -- tools/gen.js\n      - run: npm --workspaces run gen -- seed.js && npx eslint .\n",
+            ),
+            ("web/x.txt", ""),
+        ],
+        &[],
+    ),
+    (
+        "the pattern of `grep -c` is not a config file",
+        &[(
+            "Dockerfile",
+            "FROM node:24\nRUN /usr/bin/grep -c \"tools/*.js\" package.json && grep -c tools/gen.js package.json && npx eslint .\n",
+        )],
+        &["tools/gen.js"],
+    ),
+    (
+        "a `cd` out of the project gives no file and keeps the package",
+        &[
+            (
+                "Taskfile.yml",
+                "tasks:\n  a:\n    dir: app\n    cmds:\n      - cd ../.. && node tools/gen.js && npx eslint .\n      - |\n        cd ../..\n        node tools/gen.js\n",
+            ),
+            ("app/tools/gen.js", "console.log('app');\n"),
+        ],
+        &["app/tools/gen.js", "tools/gen.js"],
+    ),
 ];
 
 #[test]
