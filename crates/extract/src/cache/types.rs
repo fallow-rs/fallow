@@ -42,7 +42,9 @@ use crate::MemberKind;
 /// expression and TypeScript namespace components.
 /// 4085: record Node executable paths and direct program argument forwarders.
 /// 4086: a constructor parameter with only `readonly` or `override` is a parameter property.
-pub const CACHE_VERSION: u32 = 4086;
+/// 4087: separate static and instance `this.<member>` binding keys so static
+/// contexts do not credit same-named instance member types.
+pub const CACHE_VERSION: u32 = 4087;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the

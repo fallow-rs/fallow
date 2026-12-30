@@ -352,6 +352,12 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
     }
 
     fn visit_property_definition(&mut self, prop: &PropertyDefinition<'a>) {
+        // Track static context before computing `this_member_key` so static
+        // fields bind under `this@<id>:static.<name>` and do not collide with
+        // same-named instance fields (issue #7995).
+        let delta = usize::from(prop.r#static);
+        self.static_class_member_depth += delta;
+
         // Effective member key: a static name (`dep`) or a `#`-private field
         // (`#dep`, spelled with the leading `#` so the binding key is
         // `this.#dep`). Private-field receivers must record the same
@@ -427,9 +433,14 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         }
         self.record_this_bound_function(prop.value.as_ref());
 
+        walk::walk_property_definition(self, prop);
+        self.static_class_member_depth -= delta;
+    }
+
+    fn visit_accessor_property(&mut self, prop: &AccessorProperty<'a>) {
         let delta = usize::from(prop.r#static);
         self.static_class_member_depth += delta;
-        walk::walk_property_definition(self, prop);
+        walk::walk_accessor_property(self, prop);
         self.static_class_member_depth -= delta;
     }
 
@@ -1822,6 +1833,12 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.class_scope_counter += 1;
         let class_scope_id = self.class_scope_counter;
         self.class_scope_stack.push(class_scope_id);
+        // `this` in the class body is the instance of this class, also when
+        // the class is declared in a function with its own `this` or in a
+        // static member of an enclosing class. Reset both depths before
+        // pre-seeding so the inner class's own bindings stay instance-scoped.
+        let outer_independent_this_depth = std::mem::replace(&mut self.independent_this_depth, 0);
+        let outer_static_member_depth = std::mem::replace(&mut self.static_class_member_depth, 0);
         // Iteration consumers and `this` method results can precede their
         // fields, constructor or method in source order.
         self.preseed_class_bindings(class);
@@ -1830,10 +1847,6 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             .as_ref()
             .map_or_default(|id| FxHashSet::from_iter([id.name.to_string()]));
         self.push_direct_object_binding_scope(direct_scope_roots);
-        // `this` in the class body is the instance of this class, also when
-        // the class is declared in a function with its own `this`.
-        let outer_independent_this_depth = std::mem::replace(&mut self.independent_this_depth, 0);
-        let outer_static_member_depth = std::mem::replace(&mut self.static_class_member_depth, 0);
         walk::walk_class(self, class);
         self.static_class_member_depth = outer_static_member_depth;
         self.independent_this_depth = outer_independent_this_depth;

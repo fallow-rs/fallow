@@ -43,6 +43,83 @@ pub(super) fn collect_class_own_instance_members(class: &Class<'_>) -> FxHashSet
     members
 }
 
+/// Collect the static member names declared directly by `class` (methods,
+/// getters, setters, fields, and accessor properties) so a static `this.<name>`
+/// fallback to a superclass skips members that the subclass itself defines.
+fn collect_class_own_static_members(class: &Class<'_>) -> FxHashSet<String> {
+    let mut members = FxHashSet::default();
+    for element in &class.body.body {
+        match element {
+            ClassElement::MethodDefinition(method) if method.r#static => {
+                if let Some(name) = method.key.static_name() {
+                    members.insert(name.text().into_owned());
+                }
+            }
+            ClassElement::PropertyDefinition(prop) if prop.r#static => {
+                if let Some(name) = prop.key.static_name() {
+                    members.insert(name.text().into_owned());
+                }
+            }
+            ClassElement::AccessorProperty(prop) if prop.r#static => {
+                if let Some(name) = prop.key.static_name() {
+                    members.insert(name.text().into_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+    members
+}
+
+/// Resolution outcome for a `this@<scope>` spelling inside `record_class_this_facts`.
+enum ClassThisFactResolution<'a> {
+    /// Emit `ClassThisMemberAccess` / `ClassThisWholeObjectUse` with `this.<path>`.
+    ClassFact(&'a str),
+    /// The class declares an own instance member with the same root name (so a
+    /// `ClassThis*` fact would resolve to the instance type), does not declare
+    /// an own static member with that name, and extends a superclass: forward
+    /// the access directly to `<super_local>.<path>`.
+    SuperFallback(&'a str),
+    /// Suppress emission to avoid crediting a same-named instance member.
+    Skip,
+}
+
+/// Classify a `this@<scope>` spelling inside `record_class_this_facts`.
+/// The analysis keeps one binding per name for static and instance members, so
+/// a static read of a name that the class declares as an instance member would
+/// resolve to the instance type (issue #7995). When the class extends a base
+/// class and declares no static member with that name, forward the read to the
+/// base class so inherited static members keep their credit.
+fn classify_class_this_spelling<'a>(
+    spelling: &'a str,
+    instance_prefix: &str,
+    static_prefix: &str,
+    has_super_local: bool,
+    own_instance_members: &std::cell::LazyCell<
+        FxHashSet<String>,
+        impl FnOnce() -> FxHashSet<String>,
+    >,
+    own_static_members: &std::cell::LazyCell<FxHashSet<String>, impl FnOnce() -> FxHashSet<String>>,
+) -> ClassThisFactResolution<'a> {
+    if let Some(path) = spelling.strip_prefix(static_prefix) {
+        let mut root = path.split('.').next().unwrap_or(path);
+        while let Some(stripped) = root.strip_suffix("()").or_else(|| root.strip_suffix("[]")) {
+            root = stripped;
+        }
+        if own_instance_members.contains(root) {
+            if has_super_local && !root.starts_with('#') && !own_static_members.contains(root) {
+                return ClassThisFactResolution::SuperFallback(path);
+            }
+            return ClassThisFactResolution::Skip;
+        }
+        ClassThisFactResolution::ClassFact(path)
+    } else if let Some(path) = spelling.strip_prefix(instance_prefix) {
+        ClassThisFactResolution::ClassFact(path)
+    } else {
+        ClassThisFactResolution::Skip
+    }
+}
+
 impl ModuleInfoExtractor {
     /// Credit a `super.<member>` or inherited `this.<member>` read against the
     /// enclosing class's `extends` target. Skips `this.<member>` in static
@@ -86,15 +163,24 @@ impl ModuleInfoExtractor {
     }
 
     /// Build the class-scoped `binding_target_names` key for a `this.<suffix>`
-    /// member. Inside a class body the key is qualified with the enclosing
-    /// class's scope id (`this@<id>.<suffix>`) so two classes in one module that
-    /// declare a same-named field do not collide in the module-flat map: without
-    /// this, last-write-wins credits only the class declared last and falsely
-    /// reports the other class's members unused. Module-level `this` keeps the
-    /// plain `this.<suffix>` spelling. `strip_this_scope_qualifiers` removes the
-    /// qualifier before a spelling reaches `ModuleInfo` (issue #1821, Fix B).
+    /// member in the active receiver context (instance or static). Inside a
+    /// class body, instance members use `this@<id>.<suffix>` and static members
+    /// use `this@<id>:static.<suffix>` so two classes in one module with a
+    /// same-named field do not collide in the module-flat map (issue #1821,
+    /// Fix B) and static `this` does not resolve against same-named instance
+    /// bindings (issue #7995). Module-level `this` keeps the plain
+    /// `this.<suffix>` spelling. `strip_this_scope_qualifiers` removes the
+    /// qualifier before a spelling reaches `ModuleInfo`.
     pub(super) fn this_member_key(&self, suffix: &str) -> String {
+        self.this_member_key_for(suffix, self.static_class_member_depth > 0)
+    }
+
+    /// Build the class-scoped `binding_target_names` key for a `this.<suffix>`
+    /// member with an explicit static flag, for class pre-seeding where
+    /// `static_class_member_depth` does not reflect the member being seeded.
+    pub(super) fn this_member_key_for(&self, suffix: &str, is_static: bool) -> String {
         match self.class_scope_stack.last() {
+            Some(id) if is_static => format!("this@{id}:static.{suffix}"),
             Some(id) => format!("this@{id}.{suffix}"),
             None => format!("this.{suffix}"),
         }
@@ -114,15 +200,23 @@ impl ModuleInfoExtractor {
     /// `INDEPENDENT_THIS_SCOPE_ID`, which no class scope uses. So the access
     /// gives no class `this` fact and resolves through no class binding key
     /// (issue #4351).
+    ///
+    /// Inside a static method, static getter/setter, static field initializer,
+    /// static accessor, or static block, `this` refers to the class itself
+    /// rather than an instance, so the spelling gets the `this@<id>:static.`
+    /// prefix. It resolves only against static bindings of that class.
+    /// `record_class_this_facts` gives no fact when the class declares an
+    /// instance member with the same name (issue #7995).
     pub(super) fn qualify_this_scope(&self, spelling: &str) -> String {
         if let Some(id) = self.class_scope_stack.last()
             && let Some(rest) = spelling.strip_prefix("this.")
         {
-            let id = if self.independent_this_depth > 0 {
-                INDEPENDENT_THIS_SCOPE_ID
-            } else {
-                *id
-            };
+            if self.independent_this_depth > 0 {
+                return format!("this@{INDEPENDENT_THIS_SCOPE_ID}.{rest}");
+            }
+            if self.static_class_member_depth > 0 {
+                return format!("this@{id}:static.{rest}");
+            }
             return format!("this@{id}.{rest}");
         }
         spelling.to_string()
@@ -137,38 +231,83 @@ impl ModuleInfoExtractor {
         member_access_start: usize,
         whole_object_start: usize,
     ) {
-        let prefix = format!("this@{scope_id}.");
+        let instance_prefix = format!("this@{scope_id}.");
+        let static_prefix = format!("this@{scope_id}:static.");
+        let super_local = self
+            .class_super_stack
+            .last()
+            .and_then(|entry| entry.as_ref())
+            .map(|entry| entry.super_local.clone())
+            .filter(|name| !name.contains('.'));
+        let own_instance_members =
+            std::cell::LazyCell::new(|| collect_class_own_instance_members(class));
+        let own_static_members =
+            std::cell::LazyCell::new(|| collect_class_own_static_members(class));
+        let has_super_local = super_local.is_some();
         let class_local_name = class
             .id
             .as_ref()
             .map_or_else(|| "default".to_string(), |id| id.name.to_string());
 
-        let member_facts = self.member_accesses[member_access_start..]
-            .iter()
-            .filter_map(|access| {
-                let rest = access.object.strip_prefix(&prefix)?;
-                Some(SemanticFact::ClassThisMemberAccess(
-                    ClassThisMemberAccessFact {
-                        class_local_name: class_local_name.clone(),
-                        object: format!("this.{rest}"),
-                        member: access.member.clone(),
-                    },
-                ))
-            });
-        self.semantic_facts.extend(member_facts);
+        for access in &self.member_accesses[member_access_start..] {
+            match classify_class_this_spelling(
+                &access.object,
+                &instance_prefix,
+                &static_prefix,
+                has_super_local,
+                &own_instance_members,
+                &own_static_members,
+            ) {
+                ClassThisFactResolution::ClassFact(path) => {
+                    self.semantic_facts
+                        .push(SemanticFact::ClassThisMemberAccess(
+                            ClassThisMemberAccessFact {
+                                class_local_name: class_local_name.clone(),
+                                object: format!("this.{path}"),
+                                member: access.member.clone(),
+                            },
+                        ));
+                }
+                ClassThisFactResolution::SuperFallback(path) => {
+                    if let Some(base) = super_local.as_deref() {
+                        self.pending_static_super_member_accesses.push((
+                            base.to_string(),
+                            path.to_string(),
+                            access.member.clone(),
+                        ));
+                    }
+                }
+                ClassThisFactResolution::Skip => {}
+            }
+        }
 
-        let whole_object_facts = self.whole_object_uses[whole_object_start..]
-            .iter()
-            .filter_map(|object| {
-                let rest = object.strip_prefix(&prefix)?;
-                Some(SemanticFact::ClassThisWholeObjectUse(
-                    ClassThisWholeObjectUseFact {
-                        class_local_name: class_local_name.clone(),
-                        object: format!("this.{rest}"),
-                    },
-                ))
-            });
-        self.semantic_facts.extend(whole_object_facts);
+        for object in &self.whole_object_uses[whole_object_start..] {
+            match classify_class_this_spelling(
+                object,
+                &instance_prefix,
+                &static_prefix,
+                has_super_local,
+                &own_instance_members,
+                &own_static_members,
+            ) {
+                ClassThisFactResolution::ClassFact(path) => {
+                    self.semantic_facts
+                        .push(SemanticFact::ClassThisWholeObjectUse(
+                            ClassThisWholeObjectUseFact {
+                                class_local_name: class_local_name.clone(),
+                                object: format!("this.{path}"),
+                            },
+                        ));
+                }
+                ClassThisFactResolution::SuperFallback(path) => {
+                    if let Some(base) = super_local.as_deref() {
+                        self.pending_static_super_whole_object_uses
+                            .push((base.to_string(), path.to_string()));
+                    }
+                }
+                ClassThisFactResolution::Skip => {}
+            }
+        }
     }
 
     /// Give credit to the held bare `this` reads (issue #4351), then strip the
