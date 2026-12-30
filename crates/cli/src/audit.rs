@@ -1796,7 +1796,7 @@ use impact_record::record_audit_impact;
 pub use output::audit_json_header_input;
 pub use output::{
     insert_audit_dead_code_json, insert_audit_duplication_json, insert_audit_health_json,
-    print_audit_findings, print_audit_result,
+    print_audit_findings, print_audit_result, print_audit_result_for_brief,
 };
 
 /// Run and print one audit with the resolved run `head`. `host_root` is the

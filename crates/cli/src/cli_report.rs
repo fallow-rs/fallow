@@ -523,10 +523,12 @@ fn render_saved_ci_target(
     let audit_gate = (kind == EnvelopeKind::Audit)
         .then(|| crate::report::ci::review::AuditGatePolicy::from_audit_envelope(envelope))
         .flatten();
+    let gates = crate::report::gate_outcome_text::gate_rows(envelope);
     let review_notes = crate::report::ci::review::ReviewSummaryNotes {
         message: status_message,
         config_patterns: &config_patterns,
         audit_gate,
+        gates: &gates,
         exit_code,
     };
     match target {
@@ -538,7 +540,7 @@ fn render_saved_ci_target(
                 conclusion,
                 crate::report::ci::pr_comment::PrCommentStatus {
                     message: status_message,
-                    gates: &crate::report::gate_outcome_text::gate_rows(envelope),
+                    gates: &gates,
                     config_patterns: &config_patterns,
                     audit_gate,
                     evidence: crate::report::ci::pr_comment::RunEvidence::of_run(
@@ -1511,7 +1513,11 @@ fn synthesize_audit_brief_gate_outcomes(
             }
         }
     }
-    if !type_aware_failed && saved_exit_code.is_some_and(|code| code != 0) {
+    // Only an unmet `--type-aware-require` gives a brief this code. An
+    // incomplete run gives 2 and fails no gate.
+    let gate_failed =
+        crate::exit_codes::gate_failed_exit_code(fallow_output::GateName::TypeAwareRequire, true);
+    if !type_aware_failed && saved_exit_code == Some(gate_failed) {
         gates.insert(
             fallow_output::GateName::TypeAwareRequire,
             fallow_output::GateOutcome::new(fallow_output::GateStatus::Fail, true),
@@ -1525,6 +1531,21 @@ fn synthesize_audit_brief_gate_outcomes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_gate_exit_code_adds_a_failed_gate_to_a_saved_brief() {
+        for (exit_code, failed) in [(0, false), (1, true), (2, false)] {
+            let mut envelope = serde_json::json!({ "kind": "audit-brief", "verdict": "pass" });
+            prepare_audit_brief_gate_outcomes(EnvelopeKind::Audit, &mut envelope, Some(exit_code))
+                .expect("a brief without gates is valid");
+            let status = &envelope["gate_outcomes"]["type-aware-require"]["status"];
+            assert_eq!(
+                status == "fail",
+                failed,
+                "exit code {exit_code}: {envelope}"
+            );
+        }
+    }
 
     /// Every command that `fallow report --from` renders parses, and its grouped
     /// kind flattens to the flat kind. Every refused command stays refused.
