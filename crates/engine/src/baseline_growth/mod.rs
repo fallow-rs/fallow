@@ -377,11 +377,23 @@ pub fn read_baseline_at_ref(
         return Err(BaseBaselineError::RefUnavailable);
     }
     let object = format!("{git_ref}:./{name}");
-    let exists = run_git(dir, &["cat-file", "-e", &object])?;
-    if !exists.status.success() {
+    // Use `rev-parse --verify` rather than `cat-file -e` so a missing blob in
+    // a blobless partial clone is recognized as existing and prefetched.
+    let resolved_blob = run_git(dir, &["rev-parse", "--verify", "--quiet", &object])?;
+    if !resolved_blob.status.success() {
         return Ok(None);
     }
-    let shown = run_git(dir, &["show", &object])?;
+    let oid = String::from_utf8_lossy(&resolved_blob.stdout)
+        .trim()
+        .to_owned();
+    let mut shown = run_git(dir, &["show", "--no-ext-diff", "--no-textconv", &object])?;
+    if !shown.status.success()
+        && !oid.is_empty()
+        && crate::churn::prefetch::repo_has_promisor_pack(dir)
+        && crate::churn::prefetch::prefetch_missing_blobs(dir, &[oid])
+    {
+        shown = run_git(dir, &["show", "--no-ext-diff", "--no-textconv", &object])?;
+    }
     if !shown.status.success() {
         return Err(BaseBaselineError::GitFailed(
             String::from_utf8_lossy(&shown.stderr).trim().to_owned(),

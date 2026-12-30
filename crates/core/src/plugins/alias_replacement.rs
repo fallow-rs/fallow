@@ -70,7 +70,7 @@ pub(super) fn credit_package_alias(
     // A bare replacement such as `src/lib` can name a project path.
     let names_project_path = config_path.parent().into_iter().chain([root]).any(|dir| {
         let path = super::module_request::resolve_local_module(dir, replacement);
-        path.exists()
+        crate::discover::project_read::probed_exists_if_cached(&path)
     });
     if names_project_path {
         return false;
@@ -295,7 +295,7 @@ struct TsconfigModuleOptions {
 /// `fallow_config::scope_generation`.
 #[derive(Default)]
 struct TsconfigLookupCache {
-    epoch: (u64, u64),
+    epoch: (u64, u64, u64),
     references: FxHashMap<PathBuf, FxHashMap<PathBuf, Arc<[PathBuf]>>>,
     options: FxHashMap<PathBuf, FxHashMap<PathBuf, Arc<TsconfigModuleOptions>>>,
 }
@@ -314,9 +314,13 @@ pub fn clear_tsconfig_cache(dropped_epoch: u64) {
     }
 }
 
-fn active_cache_epoch() -> Option<(u64, u64)> {
+fn active_cache_epoch() -> Option<(u64, u64, u64)> {
     let listing_epoch = crate::discover::project_read::active_listing_epoch()?;
-    Some((listing_epoch, fallow_config::scope_generation()))
+    Some((
+        listing_epoch,
+        fallow_config::scope_generation(),
+        crate::discover::project_read::active_trace_generation(),
+    ))
 }
 
 fn cached_referenced_tsconfigs(root: &Path, tsconfig: &Path) -> Arc<[PathBuf]> {
@@ -512,7 +516,7 @@ fn tsconfig_wildcard_targets(
     {
         let normalized = super::config_parser::lexical_normalize(&base_url.join(raw_prefix));
         if !is_non_runtime_tsconfig_target(&normalized)
-            && normalized.is_dir()
+            && crate::discover::project_read::is_probed_dir(&normalized)
             && target_stays_inside_project(project_root, &normalized)
         {
             results.push((normalized, raw_prefix.ends_with('/'), raw_suffix.to_owned()));
@@ -614,13 +618,13 @@ fn referenced_tsconfigs(root: &Path, tsconfig: &Path) -> Vec<PathBuf> {
         .filter_map(|reference| reference.get("path")?.as_str())
         .map(|path| {
             let path = dir.join(path);
-            if path.is_dir() {
+            if crate::discover::project_read::is_probed_dir(&path) {
                 path.join("tsconfig.json")
             } else {
                 path
             }
         })
-        .filter(|path| path.is_file())
+        .filter(|path| crate::discover::project_read::is_probed_file(path))
         .collect()
 }
 

@@ -20,13 +20,14 @@ pub(super) fn add_module_runtime_patterns(
     module_dir: &Path,
 ) {
     let package = root.join(module_dir);
-    let runtime_dir = if package.join("src/runtime").is_dir() {
-        "src/runtime"
-    } else if package.join("runtime").is_dir() {
-        "runtime"
-    } else {
-        return;
-    };
+    let runtime_dir =
+        if crate::discover::project_read::is_probed_dir_if_cached(&package.join("src/runtime")) {
+            "src/runtime"
+        } else if crate::discover::project_read::is_probed_dir_if_cached(&package.join("runtime")) {
+            "runtime"
+        } else {
+            return;
+        };
     let runtime_dir = prefix_with_src_dir(module_dir, runtime_dir);
 
     let components = format!("{runtime_dir}/components/**/*.{{{COMPONENT_ENTRY_GLOB}}}");
@@ -44,19 +45,19 @@ pub(super) fn add_module_runtime_patterns(
     result.push_entry_pattern(plugins);
 
     let locale_dir = root.join(&runtime_dir).join("locale");
-    if locale_dir.is_dir() {
+    if crate::discover::project_read::is_probed_dir_if_cached(&locale_dir) {
         let locale = format!("{runtime_dir}/locale/*.{{{SCRIPT_ENTRY_GLOB}}}");
         result.push_entry_pattern(locale);
     }
 
     let types_dir = root.join(&runtime_dir).join("types");
-    if types_dir.is_dir() {
+    if crate::discover::project_read::is_probed_dir_if_cached(&types_dir) {
         let types = format!("{runtime_dir}/types/*.{{{SCRIPT_ENTRY_GLOB}}}");
         result.push_entry_pattern(types);
     }
 
     let vue_dir = root.join(&runtime_dir).join("vue");
-    if vue_dir.is_dir() {
+    if crate::discover::project_read::is_probed_dir_if_cached(&vue_dir) {
         let vue_components = format!("{runtime_dir}/vue/**/*.{{{COMPONENT_ENTRY_GLOB}}}");
         add_default_used_export(result, &vue_components);
         result.push_entry_pattern(vue_components);

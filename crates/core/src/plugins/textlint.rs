@@ -265,7 +265,7 @@ fn declared_packages(config_dir: &Path, root: &Path) -> FxHashSet<String> {
         .ancestors()
         .take_while(|dir| dir.starts_with(root))
         .map(|dir| dir.join("package.json"))
-        .find(|path| path.is_file());
+        .find(|path| crate::discover::project_read::is_probed_file_if_cached(path));
     let Some(manifest) = manifest else {
         return declared;
     };

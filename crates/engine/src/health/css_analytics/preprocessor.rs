@@ -2,7 +2,7 @@ use fallow_extract::css_metrics::{
     MAX_DECLARATION_BLOCKS, MAX_NOTABLE_RULES, MAX_RAW_STYLE_VALUES,
 };
 
-use super::keyframe_hints::{BlockComments, blank_comments};
+use super::keyframe_hints::blank_comments;
 
 /// Upper bound on a compiled (flat) parent selector. Each `&` copies the whole
 /// parent, so repeated `& &` nesting doubles it per level; past this size the
@@ -11,18 +11,27 @@ use super::keyframe_hints::{BlockComments, blank_comments};
 /// pathological input while keeping every resolved selector cheap to copy.
 const MAX_COMPILED_SELECTOR_BYTES: usize = 4096;
 
+/// Lowered virtual stylesheets plus exact source-line `@container` custom
+/// property reads collected before any wrapper replay or empty-body rollback.
+pub(super) struct PreprocessorLowering {
+    pub(super) layers: Vec<String>,
+    pub(super) container_referenced_custom_properties: Vec<String>,
+    pub(super) container_style_property_reads: Vec<(String, u32)>,
+}
+
 /// Lower a Sass/Less source into standard CSS whose rules and declarations sit
 /// on their source lines and columns, so CSS metric positions map straight
 /// back onto the preprocessor file (or the SFC it was padded from).
 ///
-/// Returns one stylesheet per layer, main layer first. A rule whose Sass
+/// Returns one stylesheet per layer, main layer first, alongside exact
+/// source-line `@container` custom property reads. A rule whose Sass
 /// parent-suffix selector (`&__element`, `&--modifier`) resolves against a
 /// known parent is written flat, as Sass compiles it, at the top level of the
 /// next layer: CSS nesting would otherwise prefix it with an implicit
 /// descendant `&`. The layers are analysed separately and merged with
 /// [`merge_css_analytics`].
-pub(super) fn preprocessor_virtual_stylesheets(source: &str) -> Vec<String> {
-    let clean = blank_comments(source, BlockComments::Keep);
+pub(super) fn lower_preprocessor_stylesheet(source: &str) -> PreprocessorLowering {
+    let clean = blank_comments(source);
     let mut out = LayeredWriter::new(&clean);
     let context = RenderContext {
         layer: 0,
@@ -30,11 +39,60 @@ pub(super) fn preprocessor_virtual_stylesheets(source: &str) -> Vec<String> {
         at_rules: Vec::new(),
     };
     render_preprocessor_children(&clean, 0, clean.len(), &context, &mut out);
-    out.layers
+    let layers = out
+        .layers
         .into_iter()
         .map(|layer| layer.output)
         .filter(|output| !output.trim().is_empty())
-        .collect()
+        .collect();
+    let mut container_referenced_custom_properties = out.container_referenced_custom_properties;
+    container_referenced_custom_properties.sort_unstable();
+    container_referenced_custom_properties.dedup();
+    let mut container_style_property_reads = out.container_style_property_reads;
+    container_style_property_reads.sort_unstable();
+    container_style_property_reads.dedup();
+    PreprocessorLowering {
+        layers,
+        container_referenced_custom_properties,
+        container_style_property_reads,
+    }
+}
+
+#[cfg(test)]
+pub(super) fn preprocessor_virtual_stylesheets(source: &str) -> Vec<String> {
+    lower_preprocessor_stylesheet(source).layers
+}
+
+/// Parse a scan item (and any hoisted preprocessor layers) into merged CSS
+/// analytics and stylesheet tokens.
+///
+/// For preprocessor sources, replaces located `@container` style query reads
+/// with the exact source-line reads recorded during lowering so replayed
+/// wrappers around hoisted BEM rules never duplicate or shift consumer lines.
+pub(super) fn parse_css_scan_item_analytics(
+    item: &super::CssScanItem<'_>,
+) -> Option<(
+    fallow_types::extract::CssAnalytics,
+    Vec<fallow_extract::css::StylesheetTokens>,
+)> {
+    let mut analytics = fallow_extract::css_metrics::compute_css_analytics(&item.source)?;
+    let mut stylesheet_tokens = vec![fallow_extract::css::scan_stylesheet_tokens(&item.source)];
+    for layer in &item.layers {
+        if let Some(layer_analytics) = fallow_extract::css_metrics::compute_css_analytics(layer) {
+            merge_css_analytics(&mut analytics, layer_analytics);
+        }
+        stylesheet_tokens.push(fallow_extract::css::scan_stylesheet_tokens(layer));
+    }
+    if item.from_preprocessor {
+        analytics
+            .container_style_property_reads
+            .clone_from(&item.container_style_property_reads);
+        union_sorted(
+            &mut analytics.referenced_custom_properties,
+            item.container_referenced_custom_properties.clone(),
+        );
+    }
+    Some((analytics, stylesheet_tokens))
 }
 
 /// Fold the analytics of another layer of the same stylesheet into `into`.
@@ -58,8 +116,11 @@ pub(super) fn merge_css_analytics(
         line_heights,
         raw_style_values,
         custom_property_definitions,
+        custom_property_locations,
+        advisory_custom_property_reads,
         defined_custom_properties,
         referenced_custom_properties,
+        container_style_property_reads,
         defined_keyframes,
         referenced_keyframes,
         keyframe_reference_lines,
@@ -89,6 +150,12 @@ pub(super) fn merge_css_analytics(
     union_sorted(&mut into.border_radii, border_radii);
     union_sorted(&mut into.line_heights, line_heights);
     merge_raw_style_values(&mut into.raw_style_values, raw_style_values);
+    into.custom_property_locations
+        .extend(custom_property_locations);
+    union_sorted(
+        &mut into.advisory_custom_property_reads,
+        advisory_custom_property_reads,
+    );
     into.custom_property_definitions
         .extend(custom_property_definitions);
     union_sorted(
@@ -98,6 +165,10 @@ pub(super) fn merge_css_analytics(
     union_sorted(
         &mut into.referenced_custom_properties,
         referenced_custom_properties,
+    );
+    merge_located_reads(
+        &mut into.container_style_property_reads,
+        container_style_property_reads,
     );
     union_sorted(&mut into.defined_keyframes, defined_keyframes);
     union_sorted(&mut into.referenced_keyframes, referenced_keyframes);
@@ -147,9 +218,17 @@ fn union_sorted(into: &mut Vec<String>, from: Vec<String>) {
     into.dedup();
 }
 
+fn merge_located_reads(into: &mut Vec<(String, u32)>, from: Vec<(String, u32)>) {
+    into.extend(from);
+    into.sort_unstable();
+    into.dedup();
+}
+
 struct LayeredWriter {
     line_starts: Vec<usize>,
     layers: Vec<LayerOutput>,
+    container_referenced_custom_properties: Vec<String>,
+    container_style_property_reads: Vec<(String, u32)>,
 }
 
 #[derive(Default)]
@@ -172,7 +251,24 @@ impl LayeredWriter {
         Self {
             line_starts,
             layers: Vec::new(),
+            container_referenced_custom_properties: Vec::new(),
+            container_style_property_reads: Vec::new(),
         }
+    }
+
+    /// 1-based source line of `offset`.
+    fn line_of(&self, offset: usize) -> u32 {
+        let line_zero_based = self.line_starts.partition_point(|&start| start <= offset) - 1;
+        u32::try_from(line_zero_based.saturating_add(1)).unwrap_or(u32::MAX)
+    }
+
+    fn record_container_prelude(&mut self, prelude: &str, offset: usize) {
+        let line = self.line_of(offset);
+        let (referenced, located) =
+            fallow_extract::css_metrics::container_style_query_reads(prelude, line);
+        self.container_referenced_custom_properties
+            .extend(referenced);
+        self.container_style_property_reads.extend(located);
     }
 
     fn layer(&mut self, layer: usize) -> &mut LayerOutput {
@@ -267,7 +363,12 @@ fn render_preprocessor_children<'a>(
     let mut statement_start = start;
     let mut i = start;
     while i < end {
-        if bytes[i] == b'{' {
+        if bytes[i] == b'#' && bytes.get(i + 1) == Some(&b'{') {
+            let Some(close) = find_matching_brace(source, i + 1, end) else {
+                return;
+            };
+            i = close + 1;
+        } else if bytes[i] == b'{' {
             let Some(close) = find_matching_brace(source, i, end) else {
                 return;
             };
@@ -303,6 +404,9 @@ fn render_preprocessor_block<'a>(
     out: &mut LayeredWriter,
 ) {
     let prelude = block.prelude;
+    if is_container_at_rule(prelude) {
+        out.record_container_prelude(prelude, block.prelude_offset);
+    }
     if prelude.is_empty()
         || prelude.contains("#{")
         || prelude.starts_with("@mixin")
@@ -317,11 +421,7 @@ fn render_preprocessor_block<'a>(
     }
     let layer = context.layer;
     let checkpoint = out.checkpoint(layer);
-    if prelude.starts_with("@media")
-        || prelude.starts_with("@supports")
-        || prelude.starts_with("@container")
-        || prelude.starts_with("@layer")
-    {
+    if is_grouping_at_rule(prelude) {
         out.write_at(layer, block.prelude_offset, &format!("{prelude} {{"));
         let body_start = out.len(layer);
         let mut at_rules = context.at_rules.clone();
@@ -331,7 +431,11 @@ fn render_preprocessor_block<'a>(
             parent: context.parent.clone(),
             at_rules,
         };
-        render_preprocessor_children(source, block.body_start, block.body_end, &inner, out);
+        if matches!(context.parent, ParentSelector::Root) {
+            render_preprocessor_children(source, block.body_start, block.body_end, &inner, out);
+        } else {
+            render_preprocessor_body(source, block.body_start, block.body_end, &inner, out);
+        }
         if !out.written_since(layer, body_start) {
             out.rollback(layer, checkpoint);
             return;
@@ -377,6 +481,27 @@ fn render_preprocessor_block<'a>(
         return;
     }
     out.write(layer, " }");
+}
+
+fn at_rule_keyword(prelude: &str) -> Option<&str> {
+    let rest = prelude.strip_prefix('@')?;
+    rest.split(|ch: char| ch.is_whitespace() || ch == '(')
+        .next()
+}
+
+fn is_container_at_rule(prelude: &str) -> bool {
+    at_rule_keyword(prelude).is_some_and(|keyword| keyword.eq_ignore_ascii_case("container"))
+}
+
+/// Grouping at-rules that wrap nested CSS rules or declarations while
+/// preserving their prelude for the standard CSS parser.
+fn is_grouping_at_rule(prelude: &str) -> bool {
+    at_rule_keyword(prelude).is_some_and(|keyword| {
+        keyword.eq_ignore_ascii_case("media")
+            || keyword.eq_ignore_ascii_case("supports")
+            || keyword.eq_ignore_ascii_case("container")
+            || keyword.eq_ignore_ascii_case("layer")
+    })
 }
 
 /// At-rules that define a name the CSS analytics read: `@keyframes` (also
@@ -679,6 +804,13 @@ fn render_preprocessor_body<'a>(
     let mut statement_start = body_start;
     let mut i = body_start;
     while i < body_end {
+        if bytes[i] == b'#' && bytes.get(i + 1) == Some(&b'{') {
+            let Some(close) = find_matching_brace(source, i + 1, body_end) else {
+                break;
+            };
+            i = close + 1;
+            continue;
+        }
         match bytes[i] {
             b'{' => {
                 let Some(close) = find_matching_brace(source, i, body_end) else {
@@ -705,6 +837,15 @@ fn render_preprocessor_body<'a>(
                 statement_start = i;
             }
             _ => i += 1,
+        }
+    }
+    if statement_start < body_end {
+        let statement = source[statement_start..body_end].trim();
+        if let Some(declaration) = normalize_preprocessor_declaration(statement) {
+            declarations.push((
+                trimmed_start_offset(source, statement_start, body_end),
+                declaration,
+            ));
         }
     }
     let first_child_offset = children
@@ -754,7 +895,7 @@ fn normalize_preprocessor_declaration(statement: &str) -> Option<String> {
     {
         return None;
     }
-    let (property, value) = statement.split_once(':')?;
+    let (property, value) = split_unescaped_colon(statement)?;
     let property = property.trim();
     let value = value.trim();
     if property.is_empty() || value.is_empty() || property.starts_with('@') {
@@ -764,6 +905,26 @@ fn normalize_preprocessor_declaration(statement: &str) -> Option<String> {
         "{property}: {};",
         normalize_preprocessor_value(value)
     ))
+}
+
+/// Split `property: value` at the first unescaped `:`, so escaped CSS names
+/// such as `--foo\:bar: 1px` stay intact.
+fn split_unescaped_colon(statement: &str) -> Option<(&str, &str)> {
+    let bytes = statement.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => {
+                i += 1;
+                if let Some(ch) = statement[i..].chars().next() {
+                    i += ch.len_utf8();
+                }
+            }
+            b':' => return Some((&statement[..i], &statement[i + 1..])),
+            _ => i += 1,
+        }
+    }
+    None
 }
 
 fn normalize_preprocessor_value(value: &str) -> String {
@@ -853,8 +1014,28 @@ mod tests {
         let source = "/* Don't edit */\n.x { color: red; } // drop me\n/* it's // here */ .y { color: blue; }\n";
         let layer = main_layer(source);
         assert!(!layer.contains("drop me"), "{layer}");
+        assert!(layer.contains("color: red"), "{layer}");
         assert!(layer.contains("color: blue"), "{layer}");
-        assert!(layer.contains("Don't edit"), "{layer}");
+        assert!(!layer.contains("Don't edit"), "{layer}");
+    }
+
+    #[test]
+    fn block_comment_with_semicolons_does_not_corrupt_neighboring_declarations() {
+        let top = "/* a: b; c: d; */\n.a { --live: 1px; }\n";
+        let top_analytics = lowered_analytics(top);
+        assert_eq!(top_analytics.defined_custom_properties, vec!["--live"]);
+
+        let inside =
+            ".a {\n  color: red;\n  /* color: blue; */\n  .b { width: 1px; --q: 1px; }\n}\n";
+        let inside_analytics = lowered_analytics(inside);
+        assert_eq!(inside_analytics.rule_count, 2);
+        assert_eq!(inside_analytics.total_declarations, 3);
+        assert_eq!(inside_analytics.defined_custom_properties, vec!["--q"]);
+
+        let trailing = ".a {\n  color: red;\n  /* width: 1px; --ghost: 2px */\n}\n.b { color: blue; --y: 1px; }\n";
+        let trailing_analytics = lowered_analytics(trailing);
+        assert_eq!(trailing_analytics.total_declarations, 3);
+        assert_eq!(trailing_analytics.defined_custom_properties, vec!["--y"]);
     }
 
     #[test]
@@ -942,13 +1123,21 @@ mod tests {
     }
 
     fn lowered_analytics(source: &str) -> fallow_types::extract::CssAnalytics {
-        let mut layers = preprocessor_virtual_stylesheets(source)
-            .into_iter()
-            .map(|layer| fallow_extract::compute_css_analytics(&layer).unwrap());
-        let mut analytics = layers.next().unwrap();
+        let lowering = lower_preprocessor_stylesheet(source);
+        let mut layers = lowering.layers.into_iter();
+        let main = layers.next().unwrap_or_default();
+        let mut analytics = fallow_extract::compute_css_analytics(&main).unwrap();
         for layer in layers {
-            merge_css_analytics(&mut analytics, layer);
+            merge_css_analytics(
+                &mut analytics,
+                fallow_extract::compute_css_analytics(&layer).unwrap(),
+            );
         }
+        analytics.container_style_property_reads = lowering.container_style_property_reads;
+        union_sorted(
+            &mut analytics.referenced_custom_properties,
+            lowering.container_referenced_custom_properties,
+        );
         analytics
     }
 
@@ -1370,5 +1559,32 @@ mod tests {
         let output = main_layer(source);
         assert_eq!(line_of(&output, ".header"), 2, "{output}");
         assert_eq!(line_of(&output, "color: red"), 3, "{output}");
+    }
+
+    #[test]
+    fn container_style_queries_credit_custom_properties_in_preprocessors() {
+        let source = ":root {\n  --top: red;\n  --upper: 1;\n  --nested: blue;\n  --mixin-only: dark;\n  --interp-val: 1;\n  --unused: green;\n}\n\
+            @container style(--top: red) {\n  .a { color: blue; }\n}\n\
+            @CONTAINER STYLE(--upper: 1) {\n  .b { color: blue; }\n}\n\
+            @container style(--mixin-only: dark) {\n  @include dark-mode;\n}\n\
+            @container style(--interp-val: #{$dark}) {\n  .c { color: red; }\n}\n\
+            @container style(--#{$dyn}: dark) {\n  .d { color: red; }\n}\n\
+            .card {\n  @container style(--nested: blue) {\n    color: white;\n  }\n}\n";
+        let analytics = lowered_analytics(source);
+        assert_eq!(
+            analytics.referenced_custom_properties,
+            vec![
+                "--interp-val".to_owned(),
+                "--mixin-only".to_owned(),
+                "--nested".to_owned(),
+                "--top".to_owned(),
+                "--upper".to_owned(),
+            ]
+        );
+        assert!(
+            analytics
+                .defined_custom_properties
+                .contains(&"--unused".to_owned())
+        );
     }
 }

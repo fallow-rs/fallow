@@ -663,7 +663,7 @@ fn is_shadowed_vite_config(config_path: &Path, project_root: &Path) -> bool {
     let Some(vitest_config) = VITEST_CONFIG_NAMES
         .iter()
         .map(|name| config_dir.join(name))
-        .find(|path| path.is_file())
+        .find(|path| crate::discover::project_read::is_probed_file_if_cached(path))
     else {
         return false;
     };
@@ -1405,7 +1405,7 @@ fn project_config_paths(
         .paths
         .into_iter()
         .filter(|path| {
-            path.is_file()
+            crate::discover::project_read::is_probed_file_if_cached(path)
                 && config_parser::is_inside_root(path, project_root)
                 && !super::project_glob::is_in_node_modules(path, project_root)
         })

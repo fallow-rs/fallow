@@ -84,6 +84,7 @@ impl ExceptionScope {
 pub struct IgnorePatternSet {
     patterns: Arc<GlobSet>,
     exceptions: Arc<GlobSet>,
+    exception_patterns: Arc<[String]>,
     exception_scopes: Arc<[ExceptionScope]>,
     user: Option<Arc<UserPatternUsage>>,
 }
@@ -118,16 +119,19 @@ impl IgnorePatternSet {
     #[must_use]
     pub fn new(patterns: GlobSet, exception_bodies: &[&str]) -> Self {
         let mut builder = GlobSetBuilder::new();
+        let mut exception_patterns = Vec::with_capacity(exception_bodies.len());
         let mut exception_scopes = Vec::with_capacity(exception_bodies.len());
         for body in exception_bodies {
             if let Ok(glob) = super::compile_path_glob(body) {
                 builder.add(glob);
+                exception_patterns.push((*body).to_owned());
                 exception_scopes.push(ExceptionScope::parse(body));
             }
         }
         Self {
             patterns: Arc::new(patterns),
             exceptions: Arc::new(builder.build().unwrap_or_default()),
+            exception_patterns: exception_patterns.into(),
             exception_scopes: exception_scopes.into(),
             user: None,
         }
@@ -164,6 +168,20 @@ impl IgnorePatternSet {
     #[must_use]
     pub fn user_pattern_count(&self) -> usize {
         self.user.as_deref().map_or(0, |user| user.patterns.len())
+    }
+
+    /// Raw user-configured `ignorePatterns` globs, in config order.
+    #[must_use]
+    pub fn user_patterns(&self) -> &[String] {
+        self.user
+            .as_deref()
+            .map_or(&[], |user| user.patterns.as_slice())
+    }
+
+    /// Raw `!` exception globs (without the leading `!`), in config order.
+    #[must_use]
+    pub fn exception_patterns(&self) -> &[String] {
+        &self.exception_patterns
     }
 
     /// Credit the project's own globs among `indices` (from

@@ -203,7 +203,9 @@ fn read_dir_config(
 }
 
 fn layer_roots(ast: &config_parser::ParsedConfigAst<'_, '_>, app_dir: &Path) -> Vec<PathBuf> {
-    if ast.source.contains("extends") || app_dir.join("layers").is_dir() {
+    if ast.source.contains("extends")
+        || crate::discover::project_read::is_probed_dir_if_cached(&app_dir.join("layers"))
+    {
         layers::all_layer_roots(app_dir)
     } else {
         Vec::new()
@@ -228,7 +230,7 @@ pub(super) fn installed_package_dir(entry: &str, app_dir: &Path) -> Option<PathB
     app_dir
         .ancestors()
         .map(|dir| dir.join("node_modules").join(&name))
-        .find(|dir| dir.is_dir())
+        .find(|dir| crate::discover::project_read::is_probed_dir_if_cached(dir))
 }
 
 impl LayerDirs {

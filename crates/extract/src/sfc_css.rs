@@ -334,6 +334,15 @@ pub fn sfc_preprocessor_virtual_stylesheet(source: &str) -> Option<String> {
     virtual_stylesheet(source, has_preprocessor_lang)
 }
 
+/// Return non-CSS style bodies (such as `lang="postcss"` or `lang="stylus"`)
+/// that neither the CSS nor the Sass/Less virtual stylesheet lowers.
+pub fn non_css_style_bodies(source: &str) -> impl Iterator<Item = &str> {
+    style_blocks(source).into_iter().filter_map(|block| {
+        let attrs = &source[block.attrs];
+        (has_non_css_lang(attrs) && !has_preprocessor_lang(attrs)).then(|| &source[block.body])
+    })
+}
+
 /// Build a virtual stylesheet from the `<style>` blocks whose opening-tag
 /// attribute string satisfies `keep`. Each kept body is placed at its real line
 /// in the SFC via blank-line padding, so CSS metric line numbers map straight

@@ -114,9 +114,12 @@ impl Definitions {
         let mut all = Vec::with_capacity(bundled.len() + external.len());
         for plugin in bundled {
             if external.iter().any(|ext| ext.name == plugin.name) {
-                emit_plugin_diagnostics(&[PluginDiagnostic::BundledOverride {
-                    plugin: plugin.name.clone(),
-                }]);
+                emit_plugin_diagnostics(
+                    None,
+                    &[PluginDiagnostic::BundledOverride {
+                        plugin: plugin.name.clone(),
+                    }],
+                );
             } else {
                 all.push(plugin.clone());
             }

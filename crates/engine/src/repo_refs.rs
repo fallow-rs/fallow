@@ -596,16 +596,14 @@ fn materialize_committed_tree(
     materialize_blob_entries(repo_root, destination, &stubs, &blobs, mode)?;
 
     if !symlink_entries.is_empty() {
-        let mut reader = BatchBlobReader::spawn(repo_root)?;
-        let mut symlinks = Vec::with_capacity(symlink_entries.len());
-        for entry in symlink_entries {
-            let target = reader.read_blob(&entry.object_id, &entry.path)?;
-            symlinks.push((&entry.path, target));
-        }
-        reader.finish()?;
-        for (path, target) in symlinks {
-            create_materialized_symlink(&destination.join(path), &target)
-                .map_err(|error| materialization_error(path, error))?;
+        let specs: Vec<(&str, &Path)> = symlink_entries
+            .iter()
+            .map(|entry| (entry.object_id.as_str(), entry.path.as_path()))
+            .collect();
+        let targets = BatchBlobReader::read_all(repo_root, &specs)?;
+        for (entry, target) in symlink_entries.iter().zip(targets) {
+            create_materialized_symlink(&destination.join(&entry.path), &target)
+                .map_err(|error| materialization_error(&entry.path, error))?;
         }
     }
     Ok(())

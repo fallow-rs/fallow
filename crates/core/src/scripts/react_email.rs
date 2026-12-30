@@ -124,7 +124,16 @@ fn installed_manifest(root: &Path) -> Option<fallow_config::PackageJson> {
         .take_while(|dir| dir.starts_with(&scope))
         .find_map(|dir| {
             let manifest = dir.join("node_modules/react-email/package.json");
-            fallow_config::PackageJson::load_in_scope(&scope, &manifest).ok()
+            match fallow_config::PackageJson::load_in_scope(&scope, &manifest) {
+                Ok(pkg) => {
+                    crate::discover::project_read::record_traced_file(&manifest);
+                    Some(pkg)
+                }
+                Err(_) => {
+                    crate::discover::project_read::record_traced_missing(&manifest);
+                    None
+                }
+            }
         })
 }
 
@@ -135,7 +144,12 @@ fn declared_version(root: &Path) -> Option<Version> {
     root.ancestors()
         .take_while(|dir| dir.starts_with(&scope))
         .find_map(|dir| {
-            let manifest = fallow_config::PackageJson::load(&dir.join("package.json")).ok()?;
+            let manifest_path = dir.join("package.json");
+            let Ok(manifest) = fallow_config::PackageJson::load(&manifest_path) else {
+                crate::discover::project_read::record_traced_missing(&manifest_path);
+                return None;
+            };
+            crate::discover::project_read::record_traced_file(&manifest_path);
             [manifest.dependencies, manifest.dev_dependencies]
                 .into_iter()
                 .flatten()

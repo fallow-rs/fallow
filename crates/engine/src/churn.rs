@@ -21,9 +21,9 @@ mod cache_path;
 use cache_path::{path_from_cache_bytes, path_to_cache_bytes};
 #[path = "churn_walk.rs"]
 mod walk;
-pub(crate) use walk::analyze_health_churn;
 pub use walk::{ChurnSpawnHook, set_spawn_hook};
 use walk::{WalkRepo, analyze_churn_events, try_reuse_churn_cache};
+pub(crate) use walk::{analyze_health_churn, prefetch};
 
 /// Number of seconds in one day.
 const SECS_PER_DAY: f64 = 86_400.0;

@@ -117,7 +117,7 @@ fn installed_package(
 
     // The shim can name a store package or a workspace folder instead of
     // the dependency that the script declares.
-    if let Ok(script) = target.canonicalize() {
+    if let Some(script) = trace_canonicalize(&target) {
         let owns_script = |name: &str| {
             is_package_directory_name(name) && package_contains_script(&[root], name, &script)
         };
@@ -138,7 +138,10 @@ fn installed_package(
     command
         .package
         .filter(|name| {
-            is_package_directory_name(name) && root.join("node_modules").join(name).is_dir()
+            is_package_directory_name(name)
+                && crate::discover::project_read::is_probed_dir(
+                    &root.join("node_modules").join(name),
+                )
         })
         .or_else(|| mapped.cloned())
 }
@@ -273,14 +276,18 @@ fn package_bin_field(path: PathBuf, fields: Option<&BinFields>) -> Option<Packag
     if let Some(fields) = fields
         && let Some(hit) = fields.get(&path)
     {
+        crate::discover::project_read::record_traced_file(&path);
         return Some(hit.clone());
     }
 
-    let content = fallow_io::read_guard::read_to_string_bounded(
+    let Ok(content) = fallow_io::read_guard::read_to_string_bounded(
         &path,
         fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
-    )
-    .ok()?;
+    ) else {
+        crate::discover::project_read::record_traced_missing(&path);
+        return None;
+    };
+    crate::discover::project_read::record_traced_file_bytes(&path, content.as_bytes());
     let bin = if content.contains("\"bin\"") {
         serde_json::from_str::<PackageJsonBin>(&content)
             .ok()?
@@ -299,6 +306,7 @@ type NodeModulesDirEntry = (PathBuf, Option<FxHashSet<std::ffi::OsString>>);
 
 fn read_node_modules_dir(root: &Path) -> Option<NodeModulesDirEntry> {
     let nm_dir = root.join("node_modules");
+    crate::discover::project_read::record_traced_dir(&nm_dir);
     match std::fs::read_dir(&nm_dir) {
         Ok(entries) => {
             let names: FxHashSet<std::ffi::OsString> = entries
@@ -420,11 +428,30 @@ pub fn build_bin_to_package_map(
     map
 }
 
+fn trace_canonicalize(path: &Path) -> Option<PathBuf> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            crate::discover::project_read::record_traced_symlink(path);
+        }
+        Ok(meta) if meta.is_dir() => {
+            crate::discover::project_read::record_traced_dir_exists(path);
+        }
+        Ok(meta) if meta.is_file() => {
+            crate::discover::project_read::record_traced_file_exists(path);
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            crate::discover::project_read::record_traced_missing(path);
+        }
+        _ => {}
+    }
+    path.canonicalize().ok()
+}
+
 /// Check the first installed copy of a package in the command search order.
 fn package_contains_script(roots: &[&Path], name: &str, script: &Path) -> bool {
     roots
         .iter()
-        .find_map(|root| root.join("node_modules").join(name).canonicalize().ok())
+        .find_map(|root| trace_canonicalize(&root.join("node_modules").join(name)))
         .is_some_and(|dir| script.starts_with(dir))
 }
 
@@ -433,9 +460,7 @@ fn prefer_bin_owner(roots: &[&Path], binary: &str, candidate: &str, current: &st
     let Some(command) = super::bin_paths::installed_bin(roots, binary) else {
         return candidate > current;
     };
-    let script = command
-        .shim_target
-        .and_then(|path| path.canonicalize().ok());
+    let script = command.shim_target.as_deref().and_then(trace_canonicalize);
     let rank = |name: &str| {
         let owns_script = script
             .as_ref()
@@ -653,11 +678,11 @@ fn scan_project_dep_bins(
         }
         for &idx in &matching_indices {
             let pkg_dir = nm_dirs[idx].0.join(dep_name);
-            if check_symlinks
-                && let Ok(target) = std::fs::read_link(&pkg_dir)
-                && !seen_targets.insert(normalize_link_target(&pkg_dir, &target))
-            {
-                continue;
+            if check_symlinks && let Ok(target) = std::fs::read_link(&pkg_dir) {
+                crate::discover::project_read::record_traced_symlink(&pkg_dir);
+                if !seen_targets.insert(normalize_link_target(&pkg_dir, &target)) {
+                    continue;
+                }
             }
             let bin = package_bin_field(pkg_dir.join("package.json"), fields);
             record_bin_field(&mut map, all_nm_roots, dep_name, bin);
@@ -866,11 +891,19 @@ pub fn resolve_known_dependency_binary(
     }
 
     let bin_link = root.join("node_modules/.bin").join(binary);
-    if let Ok(target) = std::fs::read_link(&bin_link)
-        && let Some(pkg_name) = extract_package_from_bin_path(&target)
-        && declared_packages.contains(&pkg_name)
-    {
-        return Some(pkg_name);
+    match std::fs::read_link(&bin_link) {
+        Ok(target) => {
+            crate::discover::project_read::record_traced_symlink(&bin_link);
+            if let Some(pkg_name) = extract_package_from_bin_path(&target)
+                && declared_packages.contains(&pkg_name)
+            {
+                return Some(pkg_name);
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            crate::discover::project_read::record_traced_missing(&bin_link);
+        }
+        Err(_) => {}
     }
 
     if let Some(pkg_name) = bin_map.get(binary)

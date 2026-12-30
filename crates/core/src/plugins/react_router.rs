@@ -152,7 +152,7 @@ define_plugin! {
             let app_dir = extract_app_directory(ast, root);
             let has_route_config = route_config_candidates(root, &app_dir)
                 .iter()
-                .any(|candidate| candidate.is_file());
+                .any(|candidate| crate::discover::project_read::is_probed_file_if_cached(candidate));
             add_app_dir_patterns(&mut result, &app_dir, !has_route_config);
             add_default_entry_server_dependencies(&mut result, root, &app_dir);
             if !matches!(app_dir.as_str(), "app" | "src") {
@@ -246,9 +246,11 @@ fn add_app_dir_patterns(result: &mut PluginResult, app_dir: &str, include_wide_r
 /// own imports decide which packages are used.
 fn add_default_entry_server_dependencies(result: &mut PluginResult, root: &Path, app_dir: &str) {
     let app_path = root.join(app_dir);
-    let has_authored_entry = ENTRY_SERVER_EXTENSIONS
-        .iter()
-        .any(|ext| app_path.join(format!("entry.server.{ext}")).is_file());
+    let has_authored_entry = ENTRY_SERVER_EXTENSIONS.iter().any(|ext| {
+        crate::discover::project_read::is_probed_file_if_cached(
+            &app_path.join(format!("entry.server.{ext}")),
+        )
+    });
     if has_authored_entry {
         return;
     }
@@ -278,7 +280,7 @@ fn route_config_pattern(app_dir: &str) -> String {
 
 fn collect_route_config_from_disk(result: &mut PluginResult, root: &Path, app_dir: &str) {
     for candidate in route_config_candidates(root, app_dir) {
-        if !candidate.is_file() {
+        if !crate::discover::project_read::is_probed_file_if_cached(&candidate) {
             continue;
         }
         let Some(source) = crate::discover::project_read::read_project_file(root, &candidate)
@@ -606,7 +608,7 @@ fn follow_module_export(
 /// specifier also matches a TypeScript source with the same stem.
 fn resolve_local_module(dir: &Path, specifier: &str) -> Option<PathBuf> {
     let base = config_parser::lexical_normalize(&dir.join(specifier));
-    if base.is_file() {
+    if crate::discover::project_read::is_probed_file_if_cached(&base) {
         return Some(base);
     }
     let with_extension = ROUTE_CONFIG_MODULE_EXTENSIONS.iter().map(|ext| {
@@ -626,7 +628,7 @@ fn resolve_local_module(dir: &Path, specifier: &str) -> Option<PathBuf> {
     with_extension
         .chain(typescript_source)
         .chain(index)
-        .find(|path| path.is_file())
+        .find(|path| crate::discover::project_read::is_probed_file_if_cached(path))
 }
 
 fn find_declarator_init<'s, 'a>(

@@ -237,7 +237,7 @@ fn has_any_remix_or_vite_config(root: &Path) -> bool {
     REMIX_CONFIG_FILES
         .iter()
         .chain(VITE_CONFIG_FILES.iter())
-        .any(|name| root.join(name).is_file())
+        .any(|name| crate::discover::project_read::is_probed_file_if_cached(&root.join(name)))
 }
 
 /// True only when at least one `@remix-run/*` dependency is present and every
@@ -304,7 +304,7 @@ fn has_route_config_file(root: &Path, app_dir: &str) -> bool {
     let dir = root.join(app_dir);
     ROUTE_CONFIG_NAMES
         .iter()
-        .any(|name| dir.join(name).is_file())
+        .any(|name| crate::discover::project_read::is_probed_file_if_cached(&dir.join(name)))
 }
 
 fn object_proves_default_remix_routes(obj: &ObjectExpression<'_>) -> bool {
@@ -465,11 +465,11 @@ fn remix_config_proves_default_v2(
     }
     let remix_config_count = REMIX_CONFIG_FILES
         .iter()
-        .filter(|name| root.join(name).is_file())
+        .filter(|name| crate::discover::project_read::is_probed_file_if_cached(&root.join(name)))
         .count();
     let vite_config_count = VITE_CONFIG_FILES
         .iter()
-        .filter(|name| root.join(name).is_file())
+        .filter(|name| crate::discover::project_read::is_probed_file_if_cached(&root.join(name)))
         .count();
     let Some(program) = ast.literal() else {
         return false;

@@ -20809,6 +20809,13 @@
           "description": "Project-wide CSS aggregates across every analyzed stylesheet.",
           "$ref": "#/definitions/CssAnalyticsSummary"
         },
+        "unreferenced_custom_properties": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/UnreferencedCustomProperty"
+          },
+          "description": "Custom properties with no observed CSS reference, sorted by name.\nDynamic or external consumers can still read them."
+        },
         "scoped_unused": {
           "type": "array",
           "items": {
@@ -56803,6 +56810,53 @@
         "actions"
       ],
       "description": "A returned key needs manual review because its value can have side effects."
+    },
+    "UnreferencedCustomProperty": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Case-sensitive CSS name including the leading dashes."
+        },
+        "declarations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CssPropertyLocation"
+          },
+          "description": "Distinct declaration sites sorted by path and line."
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CssCandidateAction"
+          },
+          "description": "Read-only checks before removing the property."
+        }
+      },
+      "required": [
+        "name",
+        "declarations",
+        "actions"
+      ],
+      "description": "A custom property to review across themes. This does not affect the grade."
+    },
+    "CssPropertyLocation": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Project-relative stylesheet path with forward slashes."
+        },
+        "line": {
+          "type": "integer",
+          "description": "One-based declaration line. Decoded escapes and generated CSS can use the enclosing rule line."
+        }
+      },
+      "required": [
+        "path",
+        "line"
+      ],
+      "description": "A location defining a CSS custom property."
     },
     "FindingLocation": {
       "type": "object",

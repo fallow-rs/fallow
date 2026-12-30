@@ -768,19 +768,19 @@ fn prefix_with_src_dir(src_dir: &Path, path: &str) -> String {
 fn collect_convention_auto_imports(root: &Path, base: &Path, rules: &mut Vec<AutoImportRule>) {
     for dir in COMPONENT_DIRS {
         let components = base.join(dir);
-        if components.is_dir() {
+        if crate::discover::project_read::is_probed_dir_if_cached(&components) {
             collect_component_auto_imports(root, &components, &components, rules);
         }
     }
     for dir in SCRIPT_AUTO_IMPORT_DIRS {
         let scripts = base.join(dir);
-        if scripts.is_dir() {
+        if crate::discover::project_read::is_probed_dir_if_cached(&scripts) {
             collect_script_auto_imports(root, &scripts, false, rules);
         }
     }
     for dir in SCRIPT_AUTO_IMPORT_RECURSIVE_DIRS {
         let scripts = base.join(dir);
-        if scripts.is_dir() {
+        if crate::discover::project_read::is_probed_dir_if_cached(&scripts) {
             collect_script_auto_imports(root, &scripts, true, rules);
         }
     }

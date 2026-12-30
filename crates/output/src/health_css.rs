@@ -6,6 +6,10 @@ pub struct CssAnalyticsReport {
     pub files: Vec<CssFileAnalytics>,
     /// Project-wide CSS aggregates across every analyzed stylesheet.
     pub summary: CssAnalyticsSummary,
+    /// Custom properties with no observed CSS reference, sorted by name.
+    /// Dynamic or external consumers can still read them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unreferenced_custom_properties: Vec<UnreferencedCustomProperty>,
     /// Vue SFCs whose `<style scoped>` defines classes used nowhere else in the
     /// component (cleanup candidates).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -263,6 +267,28 @@ pub struct CssDuplicateBlock {
     /// Read-only guidance step(s), so consumers can iterate `actions`
     /// uniformly across every finding type. Always at least one entry.
     pub actions: Vec<CssCandidateAction>,
+}
+
+/// A custom property to review across themes. This does not affect the grade.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct UnreferencedCustomProperty {
+    /// Case-sensitive CSS name including the leading dashes.
+    pub name: String,
+    /// Distinct declaration sites sorted by path and line.
+    pub declarations: Vec<CssPropertyLocation>,
+    /// Read-only checks before removing the property.
+    pub actions: Vec<CssCandidateAction>,
+}
+
+/// A location defining a CSS custom property.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CssPropertyLocation {
+    /// Project-relative stylesheet path with forward slashes.
+    pub path: String,
+    /// One-based declaration line. Decoded escapes and generated CSS can use the enclosing rule line.
+    pub line: u32,
 }
 
 /// One occurrence of a duplicate declaration block.
@@ -1250,6 +1276,7 @@ mod tests {
             files: Vec::new(),
             summary: CssAnalyticsSummary::default(),
             scoped_unused: Vec::new(),
+            unreferenced_custom_properties: Vec::new(),
             unreferenced_keyframes: Vec::new(),
             undefined_keyframes: Vec::new(),
             duplicate_declaration_blocks: Vec::new(),
@@ -1268,6 +1295,8 @@ mod tests {
             font_size_unit_mix: None,
         };
         let value = serde_json::to_value(&report).unwrap();
+        assert!(value.get("unreferenced_custom_properties").is_none());
+        assert!(serde_json::from_value::<CssAnalyticsReport>(value.clone()).is_ok());
         assert!(
             value.get("token_consumers").is_none(),
             "empty token_consumers must be skipped"
@@ -1280,6 +1309,7 @@ mod tests {
             files: Vec::new(),
             summary: CssAnalyticsSummary::default(),
             scoped_unused: Vec::new(),
+            unreferenced_custom_properties: Vec::new(),
             unreferenced_keyframes: Vec::new(),
             undefined_keyframes: Vec::new(),
             duplicate_declaration_blocks: Vec::new(),

@@ -28,7 +28,7 @@ use super::{AggregatedPluginResult, PluginResult};
 
 /// Whether a plugin's config or manifest shows that the package's production
 /// output is self-contained.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ProductionOutputBundling {
     /// This plugin or config makes no claim about production bundling.
     #[default]

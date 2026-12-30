@@ -426,9 +426,21 @@ impl<'a> ChangedFilesBatch<'a> {
     }
 }
 
-const WORKING_TREE_DIFF_ARGS: &[&str] = &["diff", "--name-only", "-z", "HEAD", "--"];
+const WORKING_TREE_DIFF_ARGS: &[&str] = &[
+    "diff",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--ignore-submodules=dirty",
+    "--name-only",
+    "-z",
+    "HEAD",
+    "--",
+];
 const WORKING_TREE_RENAMES_ARGS: &[&str] = &[
     "diff",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--ignore-submodules=dirty",
     "--name-status",
     "-z",
     "--find-renames",
@@ -482,6 +494,8 @@ fn committed_changed_files_validated(
         toplevel,
         &[
             "diff",
+            "--no-ext-diff",
+            "--no-textconv",
             "--name-only",
             "-z",
             "--end-of-options",
@@ -630,6 +644,9 @@ fn merge_renames_against_tree(
         toplevel,
         &[
             "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--ignore-submodules=dirty",
             "--name-status",
             "-z",
             "--find-renames",
@@ -684,8 +701,7 @@ fn collect_git_name_status(
     toplevel: &Path,
     args: &[&str],
 ) -> Result<NameStatus, ChangedFilesError> {
-    let output = spawn_output(&mut git_command(cwd, args))
-        .map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
+    let output = committed::spawn_diff_with_promisor_retry(cwd, args)?;
 
     if !output.status.success() {
         return Err(changed_files_error_from_output(&output));
@@ -757,7 +773,7 @@ pub fn try_read_merge_base_files(
         // `<commit>:./<path>` resolves the path from the working directory,
         // which is the project root, also below the repository root.
         let object = format!("{merge_base}:./{path}");
-        let output = spawn_output(&mut git_command(root, &["cat-file", "blob", &object]))
+        let mut output = spawn_output(&mut git_command(root, &["cat-file", "blob", &object]))
             .map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
         if !output.status.success() {
             // A path that is not in the merge-base tree is a new file. A path
@@ -770,9 +786,20 @@ pub fn try_read_merge_base_files(
             ))
             .map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
             if listed.status.success() {
-                return Err(changed_files_error_from_output(&output));
+                let oid = String::from_utf8_lossy(&listed.stdout).trim().to_owned();
+                if !oid.is_empty()
+                    && crate::churn::prefetch::repo_has_promisor_pack(root)
+                    && crate::churn::prefetch::prefetch_missing_blobs(root, &[oid])
+                {
+                    output = spawn_output(&mut git_command(root, &["cat-file", "blob", &object]))
+                        .map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
+                }
+                if !output.status.success() {
+                    return Err(changed_files_error_from_output(&output));
+                }
+            } else {
+                continue;
             }
-            continue;
         }
         if let Ok(text) = String::from_utf8(output.stdout) {
             texts.insert(path.clone(), text);
@@ -787,9 +814,10 @@ pub fn try_read_merge_base_files(
 /// `diff.dstPrefix` in a user config otherwise change them. A changed head
 /// prefix drops each file of the diff, and a changed base prefix drops the
 /// base path of a deleted file (#5983).
-const PATCH_DIFF_ARGS: [&str; 4] = [
+const PATCH_DIFF_ARGS: [&str; 5] = [
     "--no-ext-diff",
     "--no-textconv",
+    "--submodule=short",
     "--src-prefix=a/",
     "--dst-prefix=b/",
 ];
@@ -805,13 +833,12 @@ fn changed_diff(
 
     let mut args = vec!["diff"];
     args.extend(PATCH_DIFF_ARGS);
-    args.extend(["--relative", "--unified=0"]);
+    args.extend(["--ignore-submodules=dirty", "--relative", "--unified=0"]);
     if detect_copies {
         args.extend(["-M", "-C"]);
     }
     args.extend(["--end-of-options", &merge_base, "--"]);
-    let output = spawn_output(&mut git_command(root, &args))
-        .map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
+    let output = committed::spawn_diff_with_promisor_retry(root, &args)?;
 
     if !output.status.success() {
         return Err(changed_files_error_from_output(&output));
@@ -906,8 +933,12 @@ fn collect_git_paths(
     toplevel: &Path,
     args: &[&str],
 ) -> Result<FxHashSet<PathBuf>, ChangedFilesError> {
-    let output = spawn_output(&mut git_command(cwd, args))
-        .map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
+    let output = if args.first() == Some(&"diff") {
+        committed::spawn_diff_with_promisor_retry(cwd, args)?
+    } else {
+        spawn_output(&mut git_command(cwd, args))
+            .map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?
+    };
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);

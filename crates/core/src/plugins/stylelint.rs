@@ -173,7 +173,7 @@ fn credit_shared_config_manifest(result: &mut PluginResult, shared: &Path, first
     let Some(manifest) = fallow_io::audit_snapshot::lookup_ancestors(shared)
         .skip(1)
         .map(|dir| dir.join("package.json"))
-        .find(|manifest| manifest.is_file())
+        .find(|manifest| crate::discover::project_read::is_probed_file_if_cached(manifest))
     else {
         return;
     };
@@ -201,7 +201,9 @@ fn resolve_extends_path(config_dir: &Path, specifier: &str) -> PathBuf {
         .map(with_suffix)
         .into_iter()
         .chain(["index.js", "index.json"].map(|index| base.join(index)));
-    candidates.find(|path| path.is_file()).unwrap_or(base)
+    candidates
+        .find(|path| crate::discover::project_read::is_probed_file_if_cached(path))
+        .unwrap_or(base)
 }
 
 /// The file that an `extends` package loads, when the package is a workspace

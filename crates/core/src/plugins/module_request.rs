@@ -89,7 +89,7 @@ pub(super) fn push_local_module(result: &mut PluginResult, dir: &Path, specifier
 /// path is returned.
 pub(super) fn resolve_local_module(config_dir: &Path, specifier: &str) -> PathBuf {
     let base = config_parser::lexical_normalize(&config_dir.join(specifier));
-    if base.is_file() {
+    if crate::discover::project_read::is_probed_file_if_cached(&base) {
         return base;
     }
     let mut candidates = crate::discover::SOURCE_EXTENSIONS
@@ -106,7 +106,8 @@ pub(super) fn resolve_local_module(config_dir: &Path, specifier: &str) -> PathBu
                 .map(|ext| base.join(format!("index.{ext}"))),
         )
         .chain(typescript_sources(&base));
-    let found = candidates.find(|path| path.is_file());
+    let found =
+        candidates.find(|path| crate::discover::project_read::is_probed_file_if_cached(path));
     drop(candidates);
     found.unwrap_or(base)
 }
@@ -128,11 +129,14 @@ fn typescript_sources(path: &Path) -> impl Iterator<Item = PathBuf> {
 /// names. This is the order in which a bundler resolves a path.
 pub(super) fn names_project_file(root: &Path, value: &str) -> bool {
     let base = root.join(value);
-    base.is_file()
+    crate::discover::project_read::is_probed_file_if_cached(&base)
         || crate::discover::SOURCE_EXTENSIONS.iter().any(|extension| {
             let mut candidate = base.clone().into_os_string();
             candidate.push(".");
             candidate.push(extension);
-            Path::new(&candidate).is_file() || base.join(format!("index.{extension}")).is_file()
+            crate::discover::project_read::is_probed_file_if_cached(Path::new(&candidate))
+                || crate::discover::project_read::is_probed_file_if_cached(
+                    &base.join(format!("index.{extension}")),
+                )
         })
 }

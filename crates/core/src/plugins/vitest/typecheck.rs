@@ -160,7 +160,7 @@ fn found_config(dir: &Path) -> Option<PathBuf> {
     VITEST_LOOKUP_CONFIGS
         .iter()
         .map(|name| dir.join(name))
-        .find(|path| path.is_file())
+        .find(|path| crate::discover::project_read::is_probed_file_if_cached(path))
 }
 
 /// Each Vitest command with a type test flag in the scripts of the

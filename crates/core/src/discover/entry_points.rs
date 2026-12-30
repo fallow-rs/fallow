@@ -773,7 +773,7 @@ pub fn discover_root_entry_points(
 
     let relative_paths = relative_paths_for(files, &config.root);
     push_manual_entry_matches(&mut discovery.entries, config, &relative_paths, files);
-    push_support_entry_matches(&mut discovery, config, &relative_paths, files);
+    push_support_entry_matches(&mut discovery, config, root_pkg, &relative_paths, files);
 
     let canonical_root = canonicalize_dir(&config.root).unwrap_or_else(|_| config.root.clone());
     if let Some(pkg) = root_pkg {

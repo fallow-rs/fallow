@@ -267,7 +267,7 @@ enum WorktreeState {
 
 fn worktree_state(root: &Path) -> WorktreeState {
     let mut command = fallow_engine::changed_files::git_command_in(root);
-    command.args(["status", "--porcelain"]);
+    command.args(["status", "--porcelain", "--ignore-submodules=dirty"]);
     let Ok(output) = command.output() else {
         return WorktreeState::Unknown;
     };

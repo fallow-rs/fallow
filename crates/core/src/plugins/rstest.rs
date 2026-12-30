@@ -381,12 +381,12 @@ impl ResolveContext<'_> {
                 if excluded.iter().any(|excluded| excluded.matches_path(&path)) {
                     continue;
                 }
-                if path.is_dir() {
+                if crate::discover::project_read::is_probed_dir_if_cached(&path) {
                     match find_config_file(&path) {
                         Some(file) => self.add_project_file(&file, runner_root, depth),
                         None => self.add_project(&ProjectConfig::default(), &path, runner_root),
                     }
-                } else if path.is_file() {
+                } else if crate::discover::project_read::is_probed_file_if_cached(&path) {
                     self.add_project_file(&path, runner_root, depth);
                 }
             }
@@ -477,7 +477,7 @@ fn find_config_file(dir: &Path) -> Option<PathBuf> {
     CONFIG_EXTENSIONS
         .iter()
         .map(|ext| dir.join(format!("rstest.config.{ext}")))
-        .find(|path| path.is_file())
+        .find(|path| crate::discover::project_read::is_probed_file_if_cached(path))
 }
 
 /// Whether `dir` holds the `package.json` of its package. A directory
@@ -491,7 +491,9 @@ fn is_package_config(dir: &Path, root: &Path) -> bool {
 fn nearest_manifest_dir(dir: &Path, root: &Path) -> Option<PathBuf> {
     dir.ancestors()
         .take_while(|ancestor| ancestor.starts_with(root))
-        .find(|ancestor| ancestor.join("package.json").is_file())
+        .find(|ancestor| {
+            crate::discover::project_read::is_probed_file_if_cached(&ancestor.join("package.json"))
+        })
         .map(Path::to_path_buf)
 }
 

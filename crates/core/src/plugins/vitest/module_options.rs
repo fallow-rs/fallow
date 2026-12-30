@@ -131,7 +131,10 @@ fn credit_values(
             continue;
         }
         let path = resolve_local_module(ctx.vitest_root, &module);
-        if is_local_module_specifier(&module) || (has_source_extension(&module) && path.is_file()) {
+        if is_local_module_specifier(&module)
+            || (has_source_extension(&module)
+                && crate::discover::project_read::is_probed_file_if_cached(&path))
+        {
             if path.starts_with(ctx.root) {
                 push_local_module(result, ctx.vitest_root, &module);
             }

@@ -286,7 +286,7 @@ fn resolve_preset_file(
             return None;
         }
         let file = resolve_local_module_file(project_root, path);
-        return file.is_file().then_some(file);
+        return crate::discover::project_read::is_probed_file_if_cached(&file).then_some(file);
     }
     if !is_package_specifier(source) {
         return None;
@@ -305,7 +305,7 @@ fn resolve_preset_file(
         project_root,
         config_parser::lexical_normalize(&package_dir.join(entry)),
     );
-    file.is_file().then_some(file)
+    crate::discover::project_read::is_probed_file_if_cached(&file).then_some(file)
 }
 
 fn absolute_config_path(config_path: &Path, root: &Path) -> PathBuf {
@@ -551,13 +551,13 @@ fn resolve_local_module_file(root: &Path, path: PathBuf) -> PathBuf {
     if !fallow_config::may_probe_project_path(root, &path) {
         return path;
     }
-    if path.is_file() {
+    if crate::discover::project_read::is_probed_file_if_cached(&path) {
         return path;
     }
     if let Some(file) = with_module_extension(root, &path) {
         return file;
     }
-    if !path.is_dir() {
+    if !crate::discover::project_read::is_probed_dir_if_cached(&path) {
         return path;
     }
     let main_file = package_main(root, &path).and_then(|main| {
@@ -570,7 +570,7 @@ fn resolve_local_module_file(root: &Path, path: PathBuf) -> PathBuf {
         {
             return Some(source);
         }
-        if main_path.is_file() {
+        if crate::discover::project_read::is_probed_file_if_cached(&main_path) {
             return Some(main_path);
         }
         with_module_extension(root, &main_path).or_else(|| index_file(root, &main_path))
@@ -596,7 +596,8 @@ fn with_module_extension(root: &Path, path: &Path) -> Option<PathBuf> {
         .iter()
         .map(|extension| path.with_file_name(format!("{file_name}.{extension}")))
         .find(|candidate| {
-            fallow_config::may_probe_project_path(root, candidate) && candidate.is_file()
+            fallow_config::may_probe_project_path(root, candidate)
+                && crate::discover::project_read::is_probed_file_if_cached(candidate)
         })
 }
 
@@ -605,7 +606,8 @@ fn index_file(root: &Path, dir: &Path) -> Option<PathBuf> {
         .iter()
         .map(|extension| dir.join(format!("index.{extension}")))
         .find(|candidate| {
-            fallow_config::may_probe_project_path(root, candidate) && candidate.is_file()
+            fallow_config::may_probe_project_path(root, candidate)
+                && crate::discover::project_read::is_probed_file_if_cached(candidate)
         })
 }
 

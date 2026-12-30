@@ -152,7 +152,12 @@ fn other_readers<'a>(root: &'a Path, package_dirs: impl Iterator<Item = &'a Path
         |entry| {
             let is_dir = entry.file_type().is_some_and(|kind| kind.is_dir());
             let name = entry.file_name().to_string_lossy();
-            !is_dir || entry.depth() == 0 || (!name.starts_with('.') && name != "node_modules")
+            let allowed =
+                !is_dir || entry.depth() == 0 || (!name.starts_with('.') && name != "node_modules");
+            if is_dir && allowed {
+                crate::discover::project_read::record_traced_walk_dir(entry.path());
+            }
+            allowed
         },
     );
     std::iter::once(root)
@@ -286,7 +291,7 @@ impl Mention {
                 PathExtension::Any => true,
                 PathExtension::Named(extension) => {
                     let named = candidate.with_extension(extension);
-                    named == candidate || !named.is_file()
+                    named == candidate || !crate::discover::project_read::is_probed_file(&named)
                 }
             }
     }

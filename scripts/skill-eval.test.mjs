@@ -239,7 +239,21 @@ test("runner argument builders isolate host config and avoid variadic prompt cap
     mode: "treatment",
     skillPath: "/tmp/sandbox/skills/fallow/SKILL.md",
     skillDir: "/tmp/sandbox/skills/fallow",
+    writableDirs: ["/tmp/sandbox/trace", "/tmp/sandbox/tmp"],
   });
+  for (const [args, allowWrite] of [
+    [claudeBaseline, []],
+    [claudeTreatment, ["/tmp/sandbox/trace", "/tmp/sandbox/tmp"]],
+  ]) {
+    assert.equal(args[args.indexOf("--allowedTools") + 1], "Bash,Read,Glob,Grep");
+    assert.deepEqual(JSON.parse(args[args.indexOf("--settings") + 1]).sandbox, {
+      enabled: true,
+      failIfUnavailable: true,
+      autoAllowBashIfSandboxed: true,
+      allowUnsandboxedCommands: false,
+      filesystem: { allowWrite },
+    });
+  }
   for (const args of [claudeBaseline, claudeTreatment]) {
     assert.ok(args.includes("--setting-sources"));
     assert.equal(args[args.indexOf("--setting-sources") + 1], "project");
@@ -334,6 +348,24 @@ test("compareRuns computes baseline vs treatment deltas and renders markdown", (
   assert.match(
     markdown,
     /\| `case-a` \| `fallow` \| FAIL \(3\/5\) \| pass \(5\/5\) \| improved \|/u,
+  );
+});
+
+test("npx fallow runs the shim", { skip: process.platform === "win32" }, () => {
+  const dir = makeTempDir("fallow-skill-eval-npx-");
+  const tracePath = join(dir, "calls.jsonl");
+  const shim = createFallowShim({ shimDir: join(dir, "bin"), realBin: "/usr/bin/true", tracePath });
+  const run = (command) => spawnSync("sh", ["-c", command], { cwd: dir, env: shim.env });
+
+  assert.equal(run("npx fallow watch").status, 2);
+  assert.equal(run("npx --yes fallow@latest telemetry enable").status, 2);
+  assert.equal(run("npx --version").status, 0, "npx must still run other commands");
+  assert.deepEqual(
+    readTrace(tracePath).map((entry) => [entry.subcommand, entry.blocked]),
+    [
+      ["watch", true],
+      ["telemetry", true],
+    ],
   );
 });
 
@@ -741,7 +773,7 @@ test("MCP runner args, paired binary flags, and multi-trial aggregation work as 
   });
   assert.equal(claudeMcp[claudeMcp.indexOf("--mcp-config") + 1], "/tmp/mcp-config.json");
   const allowedTools = claudeMcp[claudeMcp.indexOf("--allowedTools") + 1];
-  assert.ok(!allowedTools.includes("Bash(fallow"), "MCP arm must not allow Bash(fallow *)");
+  assert.ok(!allowedTools.includes("Bash"), "MCP arm must not allow Bash");
   assert.ok(allowedTools.includes("mcp__fallow__*"));
 
   const codexMcp = buildCodexArgs({

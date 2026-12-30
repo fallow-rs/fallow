@@ -92,7 +92,8 @@ fn add_configured_schema(result: &mut PluginResult, config_path: &Path, root: &P
 }
 
 fn is_schema_file_path(path: &Path) -> bool {
-    path.extension().is_some_and(|ext| ext == "prisma") || path.is_file()
+    path.extension().is_some_and(|ext| ext == "prisma")
+        || crate::discover::project_read::is_probed_file_if_cached(path)
 }
 
 fn read_schema_provider_dependencies(root: &Path, path: &Path) -> Vec<String> {
@@ -118,7 +119,7 @@ fn collect_schema_folder_provider_dependencies(
     };
     for entry in entries.filter_map(Result::ok) {
         let child = entry.path();
-        if child.is_dir() {
+        if crate::discover::project_read::is_probed_dir_if_cached(&child) {
             collect_schema_folder_provider_dependencies(root, &child, providers);
         } else if child.extension().is_some_and(|ext| ext == "prisma") {
             providers.extend(read_schema_provider_dependencies(root, &child));

@@ -90,14 +90,16 @@ pub(super) fn add_installed_package_credits(
 /// Whether the package in `dir` is an Expo native module with no JavaScript
 /// entry: it has an autolinking manifest, no entry key and no index file.
 fn is_native_only(dir: &Path, root: &Path) -> bool {
-    if !dir.join(AUTOLINKING_MANIFEST).is_file() {
+    if !crate::discover::project_read::is_probed_file_if_cached(&dir.join(AUTOLINKING_MANIFEST)) {
         return false;
     }
     let Some(manifest) = read_json(root, &dir.join("package.json")) else {
         return false;
     };
     !ENTRY_KEYS.iter().any(|key| manifest.get(key).is_some())
-        && !INDEX_FILES.iter().any(|file| dir.join(file).is_file())
+        && !INDEX_FILES
+            .iter()
+            .any(|file| crate::discover::project_read::is_probed_file_if_cached(&dir.join(file)))
 }
 
 #[cfg(test)]

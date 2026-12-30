@@ -87,9 +87,9 @@ define_plugin! {
             // `.config`.
             if is_in_dot_config
                 && configured.is_some()
-                && !root.join(&dir).is_dir()
+                && !crate::discover::project_read::is_probed_dir_if_cached(&root.join(&dir))
                 && let Some(sibling) = resolve(&format!("../{path}"))
-                    .filter(|sibling| root.join(sibling).is_dir())
+                    .filter(|sibling| crate::discover::project_read::is_probed_dir_if_cached(&root.join(sibling)))
             {
                 dir = sibling;
             }

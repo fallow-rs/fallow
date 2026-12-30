@@ -4374,7 +4374,7 @@ fn health_css_flag_surfaces_css_analytics() {
     // both structurally notable; a plain class rule is not.
     write_file(
         &root.join("src/styles.css"),
-        ":root { --brand: 4px; --unused-token: 0; }\n\
+        ":root { --brand: 4px;\n  --unused-token: 0; }\n\
          #main { color: red; z-index: 5; }\n\
          .a.b.c.d.e { color: blue; font-size: 12px; }\n\
          .themed { width: var(--brand); }\n\
@@ -4448,6 +4448,14 @@ fn health_css_flag_surfaces_css_analytics() {
         summary["custom_properties_unreferenced"], 1,
         "summary: {summary}"
     );
+    let property = &css["unreferenced_custom_properties"][0];
+    assert_eq!(property["name"], "--unused-token");
+    assert_eq!(
+        property["declarations"],
+        serde_json::json!([{"path":"src/styles.css","line":2}])
+    );
+    assert_eq!(property["actions"][0]["type"], "verify-unused");
+    assert_eq!(property["actions"][0]["auto_fixable"], false);
     assert_eq!(summary["keyframes_defined"], 2, "summary: {summary}");
     assert_eq!(summary["keyframes_unreferenced"], 1, "summary: {summary}");
     assert_eq!(summary["notable_truncated_files"], 0, "summary: {summary}");
@@ -4486,6 +4494,46 @@ fn health_css_flag_surfaces_css_analytics() {
         css.get("undefined_keyframes").is_none(),
         "undefined_keyframes omitted when every animation resolves: {}",
         out.stdout
+    );
+}
+
+#[test]
+fn health_css_counts_container_style_queries_as_custom_property_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_file(
+        &root.join("package.json"),
+        r#"{"name":"css-style-query-repro","private":true}"#,
+    );
+    write_file(&root.join(".fallowrc.json"), r#"{"entry":["src/main.ts"]}"#);
+    write_file(&root.join("src/main.ts"), "import './theme.css';\n");
+    write_file(
+        &root.join("src/theme.css"),
+        ":root { --brand: red; --unused: blue; }\n\
+         @container style(--brand: red) { a { color: blue; } }\n",
+    );
+
+    let out = run_fallow_in_root(
+        "health",
+        root,
+        &[
+            "--css",
+            "--no-cache",
+            "--report-only",
+            "--quiet",
+            "--format",
+            "json",
+        ],
+    );
+    let json = crate::common::parse_analysis(&out);
+    let summary = &json["css_analytics"]["summary"];
+    assert_eq!(
+        summary["custom_properties_defined"], 2,
+        "summary: {summary}"
+    );
+    assert_eq!(
+        summary["custom_properties_unreferenced"], 1,
+        "summary: {summary}"
     );
 }
 
@@ -4739,6 +4787,33 @@ fn health_css_flags_undefined_keyframe_and_var() {
         css.get("undefined_custom_properties").is_none(),
         "undefined custom properties are count-only, never located"
     );
+}
+
+#[test]
+fn health_css_previews_five_unreferenced_custom_properties() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    write_file(
+        &root.join("package.json"),
+        r#"{"name":"css-property-preview","version":"1.0.0"}"#,
+    );
+    write_file(&root.join("src/index.ts"), "export const x = 1;\n");
+    write_file(
+        &root.join("src/styles.css"),
+        ":root { --f: 6; --b: 2; --c: 3; --d: 4; --e: 5; --a: 1; }\n",
+    );
+
+    let out = run_fallow_in_root("health", root, &["--css", "--max-crap", "10000", "--quiet"]);
+    assert!(out.stdout.contains("styles.css:1: --a"), "{}", out.stdout);
+    assert!(out.stdout.contains("styles.css:1: --e"));
+    assert!(!out.stdout.contains("styles.css:1: --f"));
+    assert!(
+        out.stdout
+            .contains("Check markup, JavaScript and external consumers before removal."),
+        "{}",
+        out.stdout
+    );
+    assert!(out.stdout.contains("--format json"));
 }
 
 #[test]

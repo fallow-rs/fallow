@@ -39,9 +39,10 @@ pub(crate) use config_scope::{credit_config_package, scope_tsconfig_import_helpe
 use inline_config::{InlineConfigInput, process_package_json_inline_configs};
 use nested_aliases::NestedConfigAliases;
 #[cfg(test)]
-use plugin_diagnostics::PluginDiagnostic;
+use plugin_diagnostics::{PluginDiagnostic, missing_meta_framework_prerequisites};
 use plugin_diagnostics::{
-    detect_enabler_typos, detect_pattern_collisions, emit_plugin_diagnostics,
+    check_meta_framework_prerequisites, detect_enabler_typos, detect_pattern_collisions,
+    emit_plugin_diagnostics,
 };
 pub(crate) use tooling_evidence::find_config_file;
 pub(crate) use virtual_module::module_specifiers;
@@ -493,7 +494,7 @@ impl PluginToolingDependencies {
 }
 
 /// An alias prefix that points at a directory that a config names.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CheckedAliasPrefix {
     /// The workspace root that the alias applies to, relative to the project
     /// root. It is empty for an alias of the project root, which applies to
@@ -1310,7 +1311,9 @@ impl PluginRegistry {
                 Some(&abs_path),
             ) {
                 for error in errors {
-                    tracing::warn!("{error}");
+                    let message = error.to_string();
+                    project_read::record_traced_warning(Some(&abs_path), None, message.clone());
+                    tracing::warn!("{message}");
                 }
                 continue;
             }
@@ -1564,7 +1567,7 @@ impl PluginRegistry {
         let active_external: Vec<_> = external.iter().filter(is_active).collect();
         let mut diagnostics = detect_pattern_collisions(active, &active_bundled, &active_external);
         diagnostics.extend(detect_enabler_typos(external, all_deps));
-        emit_plugin_diagnostics(&diagnostics);
+        emit_plugin_diagnostics(Some(root), &diagnostics);
     }
 }
 
@@ -1815,66 +1818,10 @@ fn process_resolved_plugin_config(input: ResolvedPluginConfigInput<'_, impl std:
 /// Insert `key` into the dedupe set and return `true` when it was newly
 /// inserted (caller should emit). Returns `true` on a poisoned mutex so
 /// over-warning beats swallowing.
-fn should_warn(key: String) -> bool {
+pub(crate) fn should_warn(key: String) -> bool {
     plugin_warn_dedupe()
         .lock()
         .map_or(true, |mut set| set.insert(key))
-}
-
-/// A missing meta-framework prerequisite: the per-process dedupe key and the
-/// warning message to emit.
-#[derive(Debug)]
-struct MetaFrameworkWarning {
-    dedupe_key: &'static str,
-    message: &'static str,
-}
-
-/// Pure detection: which active meta-frameworks are missing their generated
-/// config/types directory under `root`. Separated from emission so the
-/// detection logic is unit-testable without a tracing subscriber or the
-/// process-wide dedupe set.
-///
-/// When adding a framework here, also extend `MATERIALIZED_CONTEXT_DIRS` in
-/// `fallow-cli`'s `audit.rs` with its generated dir, otherwise `fallow audit`'s
-/// base worktree will not symlink that dir and the broken-tsconfig-chain bug
-/// resurfaces on the base pass for the new framework.
-fn missing_meta_framework_prerequisites(
-    active_plugins: &[&dyn Plugin],
-    root: &Path,
-) -> Vec<MetaFrameworkWarning> {
-    active_plugins
-        .iter()
-        .filter_map(|plugin| match plugin.name() {
-            "nuxt" if !root.join(".nuxt/tsconfig.json").exists() => Some(MetaFrameworkWarning {
-                dedupe_key: "meta-prereq::nuxt",
-                message: "Nuxt project missing .nuxt/tsconfig.json: run `nuxt prepare` \
-                          before fallow for accurate analysis",
-            }),
-            "astro" if !root.join(".astro").exists() => Some(MetaFrameworkWarning {
-                dedupe_key: "meta-prereq::astro",
-                message: "Astro project missing .astro/ types: run `astro sync` \
-                          before fallow for accurate analysis",
-            }),
-            _ => None,
-        })
-        .collect()
-}
-
-/// Warn when meta-frameworks are active but their generated configs are missing.
-///
-/// Meta-frameworks like Nuxt and Astro generate tsconfig/types files during a
-/// "prepare" step. Without these, the tsconfig extends chain breaks and
-/// extensionless imports fail wholesale (e.g. 2000+ unresolved imports).
-///
-/// Deduped per framework so combined-mode (check + duplication + health through one
-/// loader) does not re-warn. The advice is generic and does not name the root,
-/// so one line per process per framework is the right bound (issue #637).
-fn check_meta_framework_prerequisites(active_plugins: &[&dyn Plugin], root: &Path) {
-    for warning in missing_meta_framework_prerequisites(active_plugins, root) {
-        if should_warn(warning.dedupe_key.to_owned()) {
-            tracing::warn!("{}", warning.message);
-        }
-    }
 }
 
 /// The dependency names and script packages that activate plugins for a
@@ -1956,7 +1903,8 @@ fn script_activation_packages(
 
     let mut nm_roots: Vec<&Path> = Vec::new();
     for nm_root in node_modules_roots {
-        if !nm_roots.contains(nm_root) && nm_root.join("node_modules").is_dir() {
+        if !nm_roots.contains(nm_root) && project_read::is_probed_dir(&nm_root.join("node_modules"))
+        {
             nm_roots.push(nm_root);
         }
     }

@@ -138,6 +138,22 @@ fn token_consumer_locations(
     consumers
 }
 
+impl CssTokenSets {
+    pub(super) fn record_container_style_reads(
+        &mut self,
+        analytics: &fallow_types::extract::CssAnalytics,
+        rel: &str,
+    ) {
+        for (name, line) in &analytics.container_style_property_reads {
+            self.css_var_reads_located.push((
+                name.trim_start_matches('-').to_owned(),
+                rel.to_owned(),
+                *line,
+            ));
+        }
+    }
+}
+
 fn append_exact_token_consumers(
     consumers: &mut Vec<fallow_output::TokenConsumerLocation>,
     located: &[(String, String, u32)],

@@ -140,7 +140,7 @@ fn entry_source_file(root: &Path, entry: &str, output_map: &TsconfigOutputMap) -
         return None;
     }
     let declared = root.join(entry);
-    if declared.is_file() {
+    if crate::discover::project_read::is_probed_file_if_cached(&declared) {
         return Some(declared);
     }
     match output_map.resolve_source_for_output_path(&declared, SOURCE_EXTENSIONS) {
@@ -160,7 +160,7 @@ fn source_beside_output_dir(root: &Path, entry: &str) -> Option<PathBuf> {
     SOURCE_EXTENSIONS
         .iter()
         .map(|extension| root.join(format!("{stem}.{extension}")))
-        .find(|candidate| candidate.is_file())
+        .find(|candidate| crate::discover::project_read::is_probed_file_if_cached(candidate))
 }
 
 fn root_relative_pattern(path: &Path, root: &Path, canonical_root: &Path) -> Option<String> {

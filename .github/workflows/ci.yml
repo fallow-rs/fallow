@@ -170,6 +170,8 @@ jobs:
               - 'crates/graph/src/graph/types.rs'
               - 'crates/types/src/path_cmp.rs'
               - 'crates/core/src/discover/walk.rs'
+              - 'crates/core/src/plugin_cache.rs'
+              - 'crates/core/src/plugin_cache_tests.rs'
               - 'crates/engine/src/type_aware_setup.rs'
               - 'crates/engine/src/programmatic/runtime/fix_commit.rs'
               - 'crates/engine/src/programmatic/runtime/fix_commit_tests.rs'

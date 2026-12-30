@@ -156,11 +156,10 @@ impl Plugin for MisePlugin {
         // mise runs exactly this file, so a file with another extension does
         // not count.
         let task_files = std::mem::take(&mut credits.task_files);
-        credits.files.extend(
-            task_files
-                .into_iter()
-                .filter(|file| is_inside_scope(root, file) && file.is_file()),
-        );
+        credits.files.extend(task_files.into_iter().filter(|file| {
+            is_inside_scope(root, file)
+                && crate::discover::project_read::is_probed_file_if_cached(file)
+        }));
         let mut packages: Vec<String> = credits.packages.into_iter().collect();
         packages.sort_unstable();
         let mut result = PluginResult {
@@ -490,6 +489,7 @@ impl TaskWalk<'_> {
 #[cfg(unix)]
 fn is_executable_script(_root: &Path, path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
+    crate::discover::project_read::record_traced_file(path);
     path.metadata()
         .is_ok_and(|metadata| metadata.permissions().mode() & 0o111 != 0)
 }

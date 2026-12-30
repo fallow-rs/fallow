@@ -176,6 +176,9 @@ pub fn inspect_base_files_for_in_memory(
         git_root,
         compare_line_counts,
     };
+    if !changed_files.is_empty() && crate::churn::prefetch::repo_has_promisor_pack(&ctx.git_root) {
+        prefetch_base_blobs_for_partial_clone(&ctx, changed_files);
+    }
     let mut state = BaseInspectState::default();
     for path in changed_files {
         if !inspect_one_base_file(&ctx, path, &mut state) {
@@ -320,6 +323,59 @@ fn read_base_content(
         BaseRead::Content(base) if !base.contains(char::REPLACEMENT_CHARACTER) => Some(base),
         BaseRead::Content(_) | BaseRead::Missing | BaseRead::Error => None,
     }
+}
+
+fn prefetch_base_blobs_for_partial_clone(
+    ctx: &BaseInspectContext<'_>,
+    changed_files: &FxHashSet<PathBuf>,
+) {
+    let mut relatives: Vec<String> = changed_files
+        .iter()
+        .filter_map(|path| {
+            let rel = strip_git_root(path, &ctx.canonical_git_root, &ctx.git_root)?;
+            Some(rel.to_string_lossy().replace('\\', "/"))
+        })
+        .collect();
+    if relatives.is_empty() {
+        return;
+    }
+    relatives.sort_unstable();
+    relatives.dedup();
+    let mut ids = Vec::new();
+    for chunk in relatives.chunks(128) {
+        let mut cmd = crate::changed_files::git_command_in(&ctx.git_root);
+        cmd.args(["ls-tree", "-z", ctx.base_ref, "--"])
+            .args(chunk)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null());
+        let Ok(output) = cmd.output() else {
+            continue;
+        };
+        if !output.status.success() {
+            continue;
+        }
+        for record in output.stdout.split(|&b| b == 0) {
+            if record.is_empty() {
+                continue;
+            }
+            let Some(meta) = record.split(|&b| b == b'\t').next() else {
+                continue;
+            };
+            let mut parts = meta.split(|&b| b == b' ');
+            let _mode = parts.next();
+            let kind = parts.next();
+            let oid = parts.next();
+            if kind == Some(b"blob")
+                && let Some(oid_bytes) = oid
+                && let Ok(oid_str) = std::str::from_utf8(oid_bytes)
+            {
+                ids.push(oid_str.to_owned());
+            }
+        }
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    let _ = crate::churn::prefetch::prefetch_missing_blobs(&ctx.git_root, &ids);
 }
 
 fn all_base_paths_are_regular_files(root: &Path, base_ref: &str, relatives: &[PathBuf]) -> bool {

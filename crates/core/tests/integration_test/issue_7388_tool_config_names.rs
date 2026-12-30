@@ -177,3 +177,42 @@ fn a_config_name_that_the_tool_does_not_read_gives_no_credit() {
         );
     }
 }
+
+#[test]
+fn yarn_constraints_reach_helpers_only_from_the_project_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"packageManager":"yarn@4.17.1"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("yarn.config.cjs"),
+        "module.exports = require('./rules.cjs')",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("rules.cjs"),
+        "module.exports = { constraints() {} }",
+    )
+    .unwrap();
+    std::fs::create_dir(root.join("nested")).unwrap();
+    std::fs::write(root.join("nested/yarn.config.cjs"), "module.exports = {}").unwrap();
+    let results = crate::run(&create_config(root.clone())).unwrap();
+    let unused: Vec<_> = results.unused_files.iter().map(|f| &f.file.path).collect();
+    assert_eq!(unused, [&root.join("nested/yarn.config.cjs")]);
+
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"packageManager":"yarn@1.22.22"}"#,
+    )
+    .unwrap();
+    let classic = crate::run(&create_config(root.clone())).unwrap();
+    assert!(
+        classic
+            .unused_files
+            .iter()
+            .any(|file| file.file.path == root.join("yarn.config.cjs"))
+    );
+}

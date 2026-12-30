@@ -71,7 +71,7 @@ fn relative_preset_file(preset: &str, root_dir: &Path, project_root: &Path) -> O
                 .iter()
                 .map(|ext| with_appended_extension(&target, ext)),
         )
-        .find(|candidate| candidate.is_file())
+        .find(|candidate| crate::discover::project_read::is_probed_file_if_cached(candidate))
         .filter(|candidate| config_parser::is_inside_root(candidate, project_root))
 }
 

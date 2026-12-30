@@ -56,7 +56,7 @@ const SRC_DIR_DEFAULT_EXPORT_PATTERNS: &[&str] = &[
 /// unknown version gets the rule of Nuxt 4.
 pub(super) fn default_nuxt_src_dir(root: &Path) -> PathBuf {
     let app_dir = root.join("app");
-    if !app_dir.is_dir() {
+    if !crate::discover::project_read::is_probed_dir_if_cached(&app_dir) {
         return PathBuf::new();
     }
     let has_sources = |dir: &Path| {

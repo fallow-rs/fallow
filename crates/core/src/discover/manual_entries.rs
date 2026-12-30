@@ -1,4 +1,4 @@
-//! Entry points from the `entry` and `supportEntry` config globs.
+//! Manual entries and project tooling loaded outside the runtime graph.
 
 use fallow_config::ResolvedConfig;
 use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource};
@@ -39,6 +39,39 @@ pub(super) fn push_manual_entry_matches(
     }
 }
 
+fn push_yarn_constraints(
+    discovery: &mut EntryPointDiscovery,
+    config: &ResolvedConfig,
+    root_pkg: Option<&fallow_config::PackageJson>,
+    relative_paths: &[String],
+    files: &[DiscoveredFile],
+) {
+    // Yarn loads constraints from the project root. As a support entry the
+    // config reaches its helpers without displacing the default runtime index.
+    if let Some(version) = root_pkg
+        .and_then(|pkg| pkg.package_manager.as_deref())
+        .and_then(|manager| manager.strip_prefix("yarn@"))
+        && version
+            .split('.')
+            .next()
+            .and_then(|major| major.parse::<u64>().ok())
+            .is_some_and(|major| major >= 4)
+        && let Some(index) = relative_paths
+            .iter()
+            .position(|path| path == "yarn.config.cjs")
+    {
+        let path = files[index].path.clone();
+        if config.production() {
+            discovery.production_excluded.push(path);
+        } else {
+            discovery.support_entries.push(EntryPoint {
+                path,
+                source: EntryPointSource::InfrastructureConfig,
+            });
+        }
+    }
+}
+
 /// Push the files that a `supportEntry` glob matches: support entry points in
 /// default mode, and files that take no part in the analysis in production
 /// mode. A file that another entry source also seeds stays an entry point,
@@ -51,9 +84,12 @@ pub(super) fn push_manual_entry_matches(
 pub(super) fn push_support_entry_matches(
     discovery: &mut EntryPointDiscovery,
     config: &ResolvedConfig,
+    root_pkg: Option<&fallow_config::PackageJson>,
     relative_paths: &[String],
     files: &[DiscoveredFile],
 ) {
+    push_yarn_constraints(discovery, config, root_pkg, relative_paths, files);
+
     if let Some(code) = &config.code {
         for input in &code.inputs.modules {
             if input.path == code.config_path {
