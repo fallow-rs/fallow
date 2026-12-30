@@ -3,7 +3,8 @@
 //! Extracts shell commands from `.gitlab-ci.yml` and `.github/workflows/*.yml`
 //! files, parses them for binary invocations (especially `npx`), and maps
 //! binaries to npm package names. This prevents false "unused dependency"
-//! reports for packages only used in CI pipelines.
+//! reports for packages only used in CI pipelines. Other CI systems, task
+//! runners and project files with commands use the same analysis.
 
 use std::borrow::Cow;
 use std::path::Path;
@@ -12,16 +13,27 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 #[path = "ci_command_files.rs"]
 mod command_files;
+#[path = "ci_command_formats.rs"]
+mod command_formats;
+#[path = "ci_composite_actions.rs"]
+mod composite_actions;
+#[path = "ci_makefile.rs"]
+mod makefile;
 #[path = "ci_references.rs"]
 mod references;
 #[path = "ci_run_scalar.rs"]
 mod run_scalar;
+#[path = "ci_variables.rs"]
+mod variables;
 
 use super::ci_action_inputs::StepActionInputs;
-use super::shell_helpers::HelperBase;
+use super::shell_helpers::{HelperBase, is_script_text};
 use super::{
     IgnoredCommandEntries, ScriptCatalog, analyze_commands_with_context, could_be_file_path,
 };
+pub(super) use command_files::LocatedCommand;
+pub(super) use command_formats::{lefthook_commands, yaml_strings};
+use composite_actions::read_composite_actions;
 use references::{expand_matrix_runs, github_script_files};
 use run_scalar::{
     CommandKeys, MultilineRunState, is_multiline_run_marker, item_with_later_value,
@@ -53,12 +65,12 @@ pub struct CiAnalysis {
 }
 
 /// Inputs shared by every CI file of one analysis.
-struct CiContext<'a> {
-    root: &'a Path,
-    bin_map: &'a FxHashMap<String, String>,
-    declared_packages: &'a FxHashSet<String>,
-    scripts: &'a ScriptCatalog,
-    ignored: IgnoredCommandEntries<'a>,
+pub(super) struct CiContext<'a> {
+    pub(super) root: &'a Path,
+    pub(super) bin_map: &'a FxHashMap<String, String>,
+    pub(super) declared_packages: &'a FxHashSet<String>,
+    pub(super) scripts: &'a ScriptCatalog,
+    pub(super) ignored: IgnoredCommandEntries<'a>,
 }
 
 /// Analyze CI config files for package binary invocations and file references.
@@ -71,8 +83,8 @@ struct CiContext<'a> {
 ///
 /// CI files always live at `.gitlab-ci.yml` or `.github/workflows/*.yml`
 /// relative to the project root, so no workspace-prefix transformation applies.
-/// The lifecycle commands of a development container and the scripts of a
-/// `t3.json` project file run at the project root too, and count the same way.
+/// The commands of the other project files that `ci_command_files.rs` reads
+/// count the same way.
 /// The catalog spans the whole project, so a CI step that resolves to a script
 /// declared only by a workspace package credits that body's dependencies but
 /// contributes none of its file arguments, which are relative to that package.
@@ -131,24 +143,39 @@ pub fn analyze_ci_files(
         }
     }
 
-    for (file, commands) in command_files::read_command_files(root) {
+    let own_shell = CiContext { scripts, ..context };
+    for command_file in command_files::read_command_files(root) {
+        let context = if command_file.own_shell {
+            &own_shell
+        } else {
+            &context
+        };
         let first_new = analysis.entry_files.len();
-        analyze_command_group(&[], &commands, &context, &mut analysis);
+        analyze_located_commands(command_file.commands, None, context, &mut analysis);
         for entry in &analysis.entry_files[first_new..] {
             analysis
                 .entry_file_sources
                 .entry(entry.clone())
-                .or_insert_with(|| file.clone());
+                .or_insert_with(|| command_file.file.clone());
         }
     }
 
-    analysis.entry_files.sort();
-    analysis.entry_files.dedup();
-    analysis.test_entry_files.sort();
-    analysis.test_entry_files.dedup();
-    analysis.module_entry_files.sort();
-    analysis.module_entry_files.dedup();
+    analysis.sort_files();
     analysis
+}
+
+impl CiAnalysis {
+    /// Sort each list of files and drop the repeated ones.
+    pub(super) fn sort_files(&mut self) {
+        for files in [
+            &mut self.entry_files,
+            &mut self.test_entry_files,
+            &mut self.module_entry_files,
+        ] {
+            files.sort();
+            files.dedup();
+        }
+    }
 }
 
 /// The syntax of a CI file.
@@ -240,13 +267,37 @@ fn extract_ci_signals_in(
     action_dir: Option<&str>,
     analysis: &mut CiAnalysis,
 ) {
+    let steps = expand_matrix_runs(content, extract_ci_steps(content, format));
+    let commands = steps.into_iter().map(|step| LocatedCommand {
+        dir: step.working_directory,
+        text: step.text,
+    });
+    analyze_located_commands(commands, action_dir, context, analysis);
+    analysis
+        .entry_files
+        .extend(github_script_files(content, action_dir));
+}
+
+/// Analyze commands that each run in their own directory. `action_dir` is
+/// the directory of a composite action, as in [`extract_ci_signals_in`].
+pub(super) fn analyze_located_commands(
+    commands: impl IntoIterator<Item = LocatedCommand>,
+    action_dir: Option<&str>,
+    context: &CiContext<'_>,
+    analysis: &mut CiAnalysis,
+) {
     let mut groups: Vec<(Vec<Segment>, Vec<String>)> = Vec::new();
-    for step in expand_matrix_runs(content, extract_ci_steps(content, format)) {
-        let dir = step
-            .working_directory
+    for command in commands {
+        let dir = command
+            .dir
             .as_deref()
             .map_or_default(parse_working_directory);
-        let text = rewrite_anchors(&step.text, dir.len(), action_dir).into_owned();
+        // In a script, the path to the root depends on the `cd` before a command.
+        let text = if is_script_text(&command.text, context.scripts) {
+            command.text
+        } else {
+            rewrite_anchors(&command.text, dir.len(), action_dir).into_owned()
+        };
         match groups.iter_mut().find(|(group_dir, _)| *group_dir == dir) {
             Some((_, commands)) => commands.push(text),
             None => groups.push((dir, vec![text])),
@@ -256,9 +307,6 @@ fn extract_ci_signals_in(
     for (dir, commands) in groups {
         analyze_command_group(&dir, &commands, context, analysis);
     }
-    analysis
-        .entry_files
-        .extend(github_script_files(content, action_dir));
 }
 
 /// Analyze the commands that run in the working directory `dir`, and add
@@ -302,69 +350,6 @@ fn analyze_command_group(
     analysis
         .module_entry_files
         .extend(parsed.module_entry_files.into_iter().filter_map(resolve));
-}
-
-/// The run steps of the composite actions in `.github/actions/<name>/` and
-/// `.github/actions/<group>/<name>/`, and of the root `action.yml`, with the
-/// directory of each action relative to the project root.
-fn read_composite_actions(root: &Path) -> Vec<CiFile> {
-    let mut actions = Vec::new();
-    push_action_file(root, "", &mut actions);
-    let Some(entries) =
-        crate::discover::project_read::read_project_dir(root, &root.join(".github/actions"))
-    else {
-        return actions;
-    };
-    let mut dirs: Vec<String> = entries
-        .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .map(|entry| format!(".github/actions/{}", entry.file_name().to_string_lossy()))
-        .collect();
-    dirs.sort();
-    for dir in dirs {
-        if push_action_file(root, &dir, &mut actions) {
-            continue;
-        }
-        let Some(children) =
-            crate::discover::project_read::read_project_dir(root, &root.join(&dir))
-        else {
-            continue;
-        };
-        let mut nested: Vec<String> = children
-            .flatten()
-            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-            .map(|entry| format!("{dir}/{}", entry.file_name().to_string_lossy()))
-            .collect();
-        nested.sort();
-        for child in nested {
-            push_action_file(root, &child, &mut actions);
-        }
-    }
-    actions
-}
-
-/// Read the `action.yml` (or `action.yaml`) in `dir`. Returns whether the
-/// directory holds one.
-fn push_action_file(root: &Path, dir: &str, actions: &mut Vec<CiFile>) -> bool {
-    ["action.yml", "action.yaml"].iter().any(|name| {
-        let Some(content) =
-            crate::discover::project_read::read_project_file(root, &root.join(dir).join(name))
-        else {
-            return false;
-        };
-        let file = if dir.is_empty() {
-            (*name).to_string()
-        } else {
-            format!("{dir}/{name}")
-        };
-        actions.push(CiFile {
-            file,
-            format: CiFormat::GitHub,
-            action_dir: Some(dir.to_string()),
-            content,
-        });
-        true
-    })
 }
 
 /// One segment of a `working-directory`, relative to the project root.
@@ -506,7 +491,11 @@ fn anchor_at(text: &str) -> Option<(AnchorTarget, usize)> {
 /// `"$GITHUB_WORKSPACE"/x`) with the relative path from a working directory
 /// `depth` segments below the root. `action_dir` is the target of
 /// `${{ github.action_path }}`; without it, that anchor stays.
-fn rewrite_anchors<'a>(command: &'a str, depth: usize, action_dir: Option<&str>) -> Cow<'a, str> {
+pub(super) fn rewrite_anchors<'a>(
+    command: &'a str,
+    depth: usize,
+    action_dir: Option<&str>,
+) -> Cow<'a, str> {
     if !command.contains('$') {
         return Cow::Borrowed(command);
     }

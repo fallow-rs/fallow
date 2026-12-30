@@ -6,12 +6,13 @@
 //! `staged` block of a Vite+ config. It also reads the agent hook commands of
 //! the shared `.claude/settings.json` and `.codex/hooks.json`. A hook command
 //! that runs the agent gate that Fallow generates credits the `fallow`
-//! package. A package these
-//! commands invoke is used, the same way a package.json script or a CI
-//! workflow step makes it used.
+//! package.
 //!
-//! The scanner credits packages only. It does not seed entry files, because a
-//! hook argument such as `{staged_files}` is a placeholder, not a path.
+//! A package that these commands invoke is used, and a script file that they
+//! run is an entry point, the same way as for a CI workflow step. Git runs a
+//! husky or Vite+ hook script at the root of the repository. The commands of
+//! a config file run in the directory of that file. The untracked `.git/hooks`
+//! directory is not read, because a local run and a CI run would then differ.
 
 use std::path::Path;
 
@@ -20,7 +21,51 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::discover::project_read::ProjectReader;
 
-use super::{IgnoredCommandEntries, ScriptCatalog, analyze_commands_with_context};
+use super::ci::{
+    CiAnalysis, CiContext, LocatedCommand, analyze_located_commands, lefthook_commands,
+    yaml_strings,
+};
+use super::expansion::ExpansionBudget;
+use super::{IgnoredCommandEntries, ScriptCatalog, quote_word};
+
+#[path = "hook_config_commands.rs"]
+mod config_commands;
+use config_commands::exported_commands;
+
+/// The names of the hooks that Git runs.
+const GIT_HOOKS: &[&str] = &[
+    "applypatch-msg",
+    "commit-msg",
+    "fsmonitor-watchman",
+    "p4-changelist",
+    "p4-post-changelist",
+    "p4-pre-submit",
+    "p4-prepare-changelist",
+    "post-applypatch",
+    "post-checkout",
+    "post-commit",
+    "post-index-change",
+    "post-merge",
+    "post-receive",
+    "post-rewrite",
+    "post-update",
+    "pre-applypatch",
+    "pre-auto-gc",
+    "pre-commit",
+    "pre-merge-commit",
+    "pre-push",
+    "pre-rebase",
+    "pre-receive",
+    "prepare-commit-msg",
+    "proc-receive",
+    "push-to-checkout",
+    "reference-transaction",
+    "sendemail-validate",
+    "update",
+];
+
+/// The longest directory that each line of a script repeats.
+const MAX_DIR_BYTES: usize = 512;
 
 /// The hook script directories: husky, and Vite+ (`vp config`).
 const HOOK_SCRIPT_DIRS: &[&str] = &[".husky", ".vite-hooks"];
@@ -111,36 +156,160 @@ pub struct HookContext<'a> {
     pub ignored: IgnoredCommandEntries<'a>,
 }
 
-/// Return the package names that the git hooks and staged-file commands
-/// under `root` invoke.
-#[must_use]
-pub fn analyze_hook_files(root: &Path, context: &HookContext<'_>) -> FxHashSet<String> {
-    let _span = tracing::info_span!("analyze_hook_files").entered();
-    let reader = ProjectReader::new(root);
-    let mut commands = collect_hook_commands(&reader, root);
-    let agent_commands = collect_agent_hook_commands(&reader, root);
-    let runs_gate = runs_generated_gate(&reader, root, &agent_commands);
-    commands.extend(agent_commands.into_iter().map(|(_, command)| command));
-    if commands.is_empty() {
-        return FxHashSet::default();
-    }
-    let mut used = analyze_commands_with_context(
-        &commands,
-        root,
-        context.bin_map,
-        context.declared_packages,
-        context.scripts,
-        context.ignored,
-    )
-    .used_packages;
-    if runs_gate {
-        used.insert(GENERATED_GATE_PACKAGE.to_string());
-    }
-    used
+/// The commands of one hook file.
+#[derive(Default)]
+struct HookCommands {
+    /// The path of the file from the package directory.
+    file: String,
+    /// Commands that run in the directory of the package.
+    in_package: Vec<LocatedCommand>,
+    /// Commands that run at the project root.
+    at_root: Vec<LocatedCommand>,
+    /// Text that can also be something else than a command, such as a string
+    /// of a JavaScript config. It credits packages and makes no entry point.
+    packages_only: Vec<LocatedCommand>,
 }
 
-/// Analyze git hook, staged-file and agent hook commands for binary
-/// invocations and merge the invoked packages into the script-used set.
+impl HookCommands {
+    /// The commands of a config file that run in its directory.
+    fn new(file: &str, commands: impl IntoIterator<Item = String>) -> Self {
+        Self {
+            file: file.to_string(),
+            in_package: commands
+                .into_iter()
+                .map(|mut text| {
+                    if !text.trim_end().contains('\n') {
+                        text.truncate(super::shell_helpers::without_shell_comment(&text).len());
+                    }
+                    at_start(text)
+                })
+                .collect(),
+            ..Self::default()
+        }
+    }
+}
+
+fn at_start(text: String) -> LocatedCommand {
+    LocatedCommand { dir: None, text }
+}
+
+/// Return the packages that the git hooks and staged-file commands under
+/// `package_root` invoke, and the files that they run. The files are relative
+/// to `root`, the project root.
+#[must_use]
+pub fn analyze_hook_files(
+    root: &Path,
+    package_root: &Path,
+    context: &HookContext<'_>,
+) -> CiAnalysis {
+    let _span = tracing::info_span!("analyze_hook_files").entered();
+    let reader = ProjectReader::new(package_root);
+    let package_dir = package_root
+        .strip_prefix(root)
+        .unwrap_or_else(|_| Path::new(""))
+        .to_string_lossy()
+        .replace('\\', "/");
+    let mut files = collect_hook_commands(&reader, package_root, &package_dir);
+    let agent_commands = collect_agent_hook_commands(&reader, package_root);
+    let runs_gate = runs_generated_gate(&reader, package_root, &agent_commands);
+    files.extend(
+        agent_commands
+            .into_iter()
+            .map(|(file, _, command)| HookCommands::new(file, [command])),
+    );
+
+    let mut analysis = CiAnalysis::default();
+    // The packages run in parallel. A shared budget would give each run another
+    // result when it is spent. The two readings of a hook do not share one
+    // either, so the first cannot hide a package from the second.
+    let own_catalog = || ScriptCatalog {
+        expansion_budget: ExpansionBudget::with_helper_files(),
+        ..context.scripts.clone()
+    };
+    let (scripts, line_scripts) = (own_catalog(), own_catalog());
+    let context = CiContext {
+        root,
+        bin_map: context.bin_map,
+        declared_packages: context.declared_packages,
+        scripts: &scripts,
+        ignored: context.ignored,
+    };
+    let line_context = CiContext {
+        scripts: &line_scripts,
+        ..context
+    };
+    for commands in files {
+        let file = join_dir(&package_dir, &commands.file);
+        let contexts = (&context, &line_context);
+        analyze_hook_commands(commands, &file, &package_dir, contexts, &mut analysis);
+    }
+    if runs_gate {
+        analysis
+            .used_packages
+            .insert(GENERATED_GATE_PACKAGE.to_string());
+    }
+    analysis.sort_files();
+    analysis
+}
+
+/// Add the packages and the files of the commands of `file`, a hook file of
+/// the package in `package_dir`. Both paths are relative to the project root.
+/// The second context is for the text that credits packages only.
+fn analyze_hook_commands(
+    commands: HookCommands,
+    file: &str,
+    package_dir: &str,
+    (context, line_context): (&CiContext<'_>, &CiContext<'_>),
+    analysis: &mut CiAnalysis,
+) {
+    let mut packages_only = commands.packages_only;
+    let mut in_package = Vec::new();
+    for command in commands.in_package {
+        let dir = command.dir.map_or_else(
+            || package_dir.to_string(),
+            |dir| join_dir(package_dir, &dir),
+        );
+        let dir = (!dir.is_empty()).then_some(dir);
+        // The analysis of a script stops at an unknown directory. The package of
+        // a line does not depend on the directory.
+        if command.text.trim_end().contains('\n') {
+            let lines = super::shell_helpers::script_file_commands(&command.text);
+            let line_dir = dir.as_ref().filter(|dir| dir.len() <= MAX_DIR_BYTES);
+            packages_only.extend(lines.into_iter().map(|text| LocatedCommand {
+                dir: line_dir.cloned(),
+                text,
+            }));
+        }
+        in_package.push(LocatedCommand { dir, ..command });
+    }
+    let first_new = analysis.entry_files.len();
+    analyze_located_commands(in_package, None, context, analysis);
+    analyze_located_commands(commands.at_root, None, context, analysis);
+    let new_files = analysis.entry_files.split_off(first_new);
+    // The shell that runs a hook script also names that script.
+    for entry in new_files.into_iter().filter(|entry| entry != file) {
+        analysis
+            .entry_file_sources
+            .entry(entry.clone())
+            .or_insert_with(|| file.to_string());
+        analysis.entry_files.push(entry);
+    }
+
+    let mut lines = CiAnalysis::default();
+    analyze_located_commands(packages_only, None, line_context, &mut lines);
+    analysis.used_packages.extend(lines.used_packages);
+}
+
+fn join_dir(dir: &str, name: &str) -> String {
+    if dir.is_empty() {
+        name.to_string()
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
+/// Analyze git hook, staged-file and agent hook commands, and merge the
+/// invoked packages and the files that the commands run.
 ///
 /// Hooks run on a developer machine, never in production, so production mode
 /// skips them, like the non-production package.json scripts.
@@ -161,21 +330,24 @@ pub fn analyze_hook_scripts(
                 .filter(|root| *root != config.root.as_path()),
         )
         .collect();
-    // Each root probes its own hook files. The result is a set union, so the
-    // roots run in parallel.
+    // Each root probes its own hook files. The results merge in the order of
+    // the roots, so the roots run in parallel.
     let trace = crate::trace_context::TraceContext::current();
-    let used: Vec<FxHashSet<String>> = roots
+    let analyses: Vec<CiAnalysis> = roots
         .par_iter()
-        .map(|root| trace.run(|| analyze_hook_files(root, context)))
+        .map(|root| trace.run(|| analyze_hook_files(&config.root, root, context)))
         .collect();
-    for packages in used {
-        plugin_result.script_used_packages.extend(packages);
+    for analysis in analyses {
+        crate::script_entries::merge_command_analysis(&config.root, analysis, plugin_result);
     }
 }
 
+/// The config file, the harness directory and the text of an agent hook command.
+type AgentCommand = (&'static str, &'static str, String);
+
 /// Gather every `hooks.<Event>[].hooks[].command` string of the agent hook
 /// configs under `root`.
-fn collect_agent_hook_commands(reader: &ProjectReader, root: &Path) -> Vec<(&'static str, String)> {
+fn collect_agent_hook_commands(reader: &ProjectReader, root: &Path) -> Vec<AgentCommand> {
     let mut commands = Vec::new();
     for (file, harness) in AGENT_HOOK_FILES {
         let Some(config) = read_json(reader, &root.join(file)) else {
@@ -192,7 +364,7 @@ fn collect_agent_hook_commands(reader: &ProjectReader, root: &Path) -> Vec<(&'st
             .flatten();
         for entry in entries {
             if let Some(command) = entry.get("command").and_then(serde_json::Value::as_str) {
-                commands.push((*harness, strip_project_dir(command)));
+                commands.push((*file, *harness, strip_project_dir(command)));
             }
         }
     }
@@ -210,8 +382,8 @@ fn strip_project_dir(command: &str) -> String {
 }
 
 /// Whether an agent hook command runs the generated gate of its harness.
-fn runs_generated_gate(reader: &ProjectReader, root: &Path, commands: &[(&str, String)]) -> bool {
-    commands.iter().any(|(harness, command)| {
+fn runs_generated_gate(reader: &ProjectReader, root: &Path, commands: &[AgentCommand]) -> bool {
+    commands.iter().any(|(_, harness, command)| {
         let gate = format!("{harness}/{GENERATED_GATE}");
         command.contains(&gate)
             && reader
@@ -220,17 +392,31 @@ fn runs_generated_gate(reader: &ProjectReader, root: &Path, commands: &[(&str, S
     })
 }
 
-/// Gather every hook and staged-file command string under `root`.
-fn collect_hook_commands(reader: &ProjectReader, root: &Path) -> Vec<String> {
-    let mut commands = Vec::new();
+/// Gather the commands of each hook and staged-file config of the package at
+/// `root`, whose path from the project root is `package_dir`.
+fn collect_hook_commands(
+    reader: &ProjectReader,
+    root: &Path,
+    package_dir: &str,
+) -> Vec<HookCommands> {
+    let mut files = Vec::new();
     for dir in HOOK_SCRIPT_DIRS {
-        collect_hook_script_commands(reader, &root.join(dir), &mut commands);
+        collect_hook_script_commands(reader, root, dir, package_dir, &mut files);
     }
-    commands.extend(super::vite_plus::staged_commands(reader, root));
+    if let Some((name, staged)) = super::vite_plus::staged_commands(reader, root) {
+        files.push(HookCommands::new(&name, staged));
+    }
 
     for name in LEFTHOOK_FILES {
         if let Some(content) = reader.read_file(&root.join(name)) {
-            commands.extend(super::ci::extract_ci_commands(&content));
+            files.push(match lefthook_commands(&content) {
+                Some(in_package) => HookCommands {
+                    file: (*name).to_string(),
+                    in_package,
+                    ..HookCommands::default()
+                },
+                None => HookCommands::new(name, super::ci::extract_ci_commands(&content)),
+            });
         }
     }
 
@@ -246,11 +432,13 @@ fn collect_hook_commands(reader: &ProjectReader, root: &Path) -> Vec<String> {
         })
         .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok());
     if let Some(manifest) = manifest {
-        for key in MANIFEST_COMMAND_KEYS {
-            if let Some(value) = manifest.get(*key) {
-                collect_json_strings(value, &mut commands);
-            }
-        }
+        let values = MANIFEST_COMMAND_KEYS
+            .iter()
+            .filter_map(|key| manifest.get(*key));
+        files.push(HookCommands::new(
+            "package.json",
+            values.flat_map(json_strings),
+        ));
     }
 
     for name in SIMPLE_GIT_HOOKS_JSON_FILES
@@ -258,37 +446,54 @@ fn collect_hook_commands(reader: &ProjectReader, root: &Path) -> Vec<String> {
         .chain(&[".lintstagedrc.json"])
     {
         if let Some(value) = read_json(reader, &root.join(name)) {
-            collect_json_strings(&value, &mut commands);
+            files.push(HookCommands::new(name, json_strings(&value)));
         }
     }
 
     // `.lintstagedrc` is JSON or YAML.
     if let Some(content) = reader.read_file(&root.join(".lintstagedrc")) {
-        match serde_json::from_str::<serde_json::Value>(&content) {
-            Ok(value) => collect_json_strings(&value, &mut commands),
-            Err(_) => commands.extend(yaml_scalar_values(&content)),
-        }
+        files.push(match serde_json::from_str::<serde_json::Value>(&content) {
+            Ok(value) => HookCommands::new(".lintstagedrc", json_strings(&value)),
+            Err(_) => yaml_config_commands(".lintstagedrc", &content),
+        });
     }
     for name in LINT_STAGED_YAML_FILES {
         if let Some(content) = reader.read_file(&root.join(name)) {
-            commands.extend(yaml_scalar_values(&content));
+            files.push(yaml_config_commands(name, &content));
         }
     }
 
     for name in SIMPLE_GIT_HOOKS_JS_FILES.iter().chain(LINT_STAGED_JS_FILES) {
-        if let Some(content) = reader.read_file(&root.join(name)) {
-            commands.extend(js_string_literals(&content));
+        let path = root.join(name);
+        if let Some(content) = reader.read_file(&path) {
+            let mut commands = HookCommands::new(name, exported_commands(&content, &path));
+            commands.packages_only = js_string_literals(&content)
+                .into_iter()
+                .map(at_start)
+                .collect();
+            files.push(commands);
         }
     }
 
-    commands
+    files
 }
 
 /// Read the hook scripts directly inside a hook directory such as `.husky/`.
 /// The `_` directory holds the runtime of the hook manager and is skipped
 /// with every other directory.
-fn collect_hook_script_commands(reader: &ProjectReader, dir: &Path, commands: &mut Vec<String>) {
-    let Some(entries) = reader.read_dir(dir) else {
+///
+/// Git runs a hook as `sh <hook>` at the root of the repository, so the
+/// scanner follows the `cd` commands of the script. Each line of the script also
+/// credits its package. Git runs no other file in the directory, so the text of
+/// such a file credits packages only.
+fn collect_hook_script_commands(
+    reader: &ProjectReader,
+    root: &Path,
+    hook_dir: &str,
+    package_dir: &str,
+    files: &mut Vec<HookCommands>,
+) {
+    let Some(entries) = reader.read_dir(&root.join(hook_dir)) else {
         return;
     };
     let mut paths: Vec<_> = entries
@@ -302,9 +507,23 @@ fn collect_hook_script_commands(reader: &ProjectReader, dir: &Path, commands: &m
         .collect();
     paths.sort();
     for path in paths {
-        if let Some(content) = reader.read_file(&path) {
-            commands.extend(super::shell_helpers::script_file_commands(&content));
+        let name = path
+            .file_name()
+            .map_or_default(|name| name.to_string_lossy().into_owned());
+        let mut commands = HookCommands::new(&format!("{hook_dir}/{name}"), []);
+        if GIT_HOOKS.contains(&name.as_str()) {
+            let hook = quote_word(&join_dir(package_dir, &commands.file));
+            commands.at_root.push(at_start(format!("sh {hook}")));
         }
+        // The walk of a hook stops at an unknown directory and at a depth limit.
+        // The package of a command needs neither.
+        if let Some(content) = reader.read_file(&path) {
+            let lines = super::shell_helpers::script_file_commands(&content);
+            commands
+                .packages_only
+                .extend(lines.into_iter().map(at_start));
+        }
+        files.push(commands);
     }
 }
 
@@ -313,7 +532,13 @@ fn read_json(reader: &ProjectReader, path: &Path) -> Option<serde_json::Value> {
     serde_json::from_str(&content).ok()
 }
 
-/// Collect every string value (not key) of a JSON value.
+/// Every string value (not key) of a JSON value.
+fn json_strings(value: &serde_json::Value) -> Vec<String> {
+    let mut strings = Vec::new();
+    collect_json_strings(value, &mut strings);
+    strings
+}
+
 fn collect_json_strings(value: &serde_json::Value, out: &mut Vec<String>) {
     match value {
         serde_json::Value::String(text) => out.push(text.clone()),
@@ -328,6 +553,21 @@ fn collect_json_strings(value: &serde_json::Value, out: &mut Vec<String>) {
             }
         }
         _ => {}
+    }
+}
+
+/// The commands of a lint-staged YAML config. A file that is not valid YAML
+/// credits packages only.
+fn yaml_config_commands(file: &str, content: &str) -> HookCommands {
+    match yaml_strings(content) {
+        Some(strings) => HookCommands::new(file, strings),
+        None => HookCommands {
+            packages_only: yaml_scalar_values(content)
+                .into_iter()
+                .map(at_start)
+                .collect(),
+            ..HookCommands::new(file, [])
+        },
     }
 }
 
@@ -453,6 +693,7 @@ mod tests {
         let catalog = ScriptCatalog::default();
         let mut packages: Vec<String> = analyze_hook_files(
             root,
+            root,
             &HookContext {
                 bin_map: &FxHashMap::default(),
                 declared_packages: &declared,
@@ -460,6 +701,7 @@ mod tests {
                 ignored: IgnoredCommandEntries::NONE,
             },
         )
+        .used_packages
         .into_iter()
         .filter(|name| declared.contains(name))
         .collect();

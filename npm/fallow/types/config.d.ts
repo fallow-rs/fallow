@@ -487,7 +487,7 @@ export interface FallowConfig {
    */
   ignoreBinaries?: readonly string[];
   /**
-   * Command names whose file arguments fallow should not treat as entry points (default: `[]`). Fallow inspects commands in `package.json` scripts (root and workspaces), GitHub Actions, GitLab CI, Dockerfiles, Procfiles, and `fly.toml` files, normally treating referenced files (like `node scripts/seed.ts`) as entry points.
+   * Command names whose file arguments fallow should not treat as entry points (default: `[]`). Fallow inspects commands in `package.json` scripts (root and workspaces), CI files, task files such as a `Makefile`, Git hooks, Dockerfiles, Procfiles, and `fly.toml` files, normally treating referenced files (like `node scripts/seed.ts`) as entry points.
    *
    * Listed commands still count as used dependencies and still track their `--config` files. Linters and formatters (ESLint, Prettier, Oxlint, Oxfmt, Biome, Stylelint, and similar tools) never turn their target files into entry points and do not need to be listed.
    *

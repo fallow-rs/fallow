@@ -188,7 +188,7 @@ fn check(lines: &[Line], refs: &[String]) -> Result<(), TestCaseError> {
 }
 
 fn dockerfile_refs(content: &str) -> Vec<String> {
-    extract_dockerfile_file_refs(content, CommandRefContext::NONE).paths
+    extract_dockerfile_file_refs(content, CommandRefContext::NONE, CommandRefContext::NONE).paths
 }
 
 fn procfile_refs(content: &str) -> Vec<String> {
@@ -196,7 +196,7 @@ fn procfile_refs(content: &str) -> Vec<String> {
 }
 
 fn fly_toml_refs(content: &str) -> Vec<String> {
-    extract_fly_toml_file_refs(content, CommandRefContext::NONE).paths
+    extract_fly_toml_file_refs(content, CommandRefContext::NONE, CommandRefContext::NONE).paths
 }
 
 proptest! {
