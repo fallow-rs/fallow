@@ -224,7 +224,7 @@ pub fn kill_pid(pid: u32) {
         return;
     }
     // SAFETY: `handle` is a valid process handle opened with PROCESS_TERMINATE.
-    let _ = unsafe { TerminateProcess(handle, 1) };
+    let _ = unsafe { TerminateProcess(handle, crate::process_tree::TERMINATION_EXIT_CODE) };
     // SAFETY: `handle` is valid and this is its only close.
     let _ = unsafe { CloseHandle(handle) };
 }

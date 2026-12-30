@@ -500,7 +500,7 @@ fn streamed_exchange(
         use std::io::Write as _;
         let _ = std::io::stderr().write_all(&exit.stderr_tail);
     }
-    let response = result.map_err(|err| {
+    extension::finish_exchange("Coverage extension", result, exit).map_err(|err| {
         if err.kind() == std::io::ErrorKind::Interrupted
             && cancellation.is_some_and(|flag| flag.load(Ordering::Relaxed))
         {
@@ -514,12 +514,7 @@ fn streamed_exchange(
         } else {
             failure(err)
         }
-    })?;
-    let exit = exit.map_err(failure)?;
-    if exit.forced || !exit.status.success() {
-        return Err(failure("Coverage extension did not exit cleanly"));
-    }
-    Ok(response)
+    })
 }
 
 fn receive(client: &mut ExtensionClient) -> Result<Vec<u8>, ExtensionError> {
@@ -658,5 +653,113 @@ mod tests {
         fs::write(&path, serde_json::to_vec(&manifest)?)?;
         assert!(find_in(&host, &verifier, "fallow-mutation", "mutation").is_err());
         Ok(())
+    }
+
+    /// Run a shell provider that sends `reply` as its complete output.
+    /// `$1` and `$2` in `script` are the reply file and the size of all frames
+    /// that the host sends before Cancel.
+    #[cfg(unix)]
+    fn run_provider(
+        reply: &[u8],
+        script: &str,
+        cancel_grace: Duration,
+    ) -> Result<Vec<u8>, ExtensionError> {
+        use fallow_process::extension::{stream, wire::Wire};
+        let capability = wire::RUNTIME_COVERAGE_CAPABILITY;
+        let protocol_version = PROTOCOL_VERSION;
+        let mut sent = Vec::new();
+        let mut writer = Wire::new(&mut sent, 64);
+        for frame in [
+            ControlFrame::Hello { protocol_version },
+            ControlFrame::Request {
+                protocol_version,
+                request_id: 1,
+                payload: serde_json::json!({"capability": capability}),
+            },
+        ] {
+            writer
+                .write_frame(&Frame::Control(frame))
+                .map_err(failure)?;
+        }
+        stream::send(b"{}", |frame| writer.write_frame(&frame)).map_err(failure)?;
+        let dir = tempfile::tempdir().map_err(failure)?;
+        let path = dir.path().join("reply");
+        fs::write(&path, reply).map_err(failure)?;
+        let options = ClientOptions {
+            handshake_timeout: Duration::from_secs(60),
+            cancel_grace,
+            ..coverage_client_options(capability)?
+        };
+        let client = ExtensionClient::spawn_bundled(
+            Path::new("/bin/sh"),
+            &[
+                "-c".into(),
+                script.into(),
+                "provider".into(),
+                path.into(),
+                sent.len().to_string().into(),
+            ],
+            options,
+        )
+        .map_err(failure)?;
+        streamed_exchange(client, "provider", capability, b"{}", None)
+    }
+
+    #[cfg(unix)]
+    fn complete_reply(document: &[u8]) -> Vec<u8> {
+        use fallow_process::extension::{stream, wire::Wire};
+        let protocol_version = PROTOCOL_VERSION;
+        let mut reply = Vec::new();
+        let mut writer = Wire::new(&mut reply, 64);
+        for frame in [
+            ControlFrame::Ready { protocol_version },
+            ControlFrame::Response {
+                protocol_version,
+                request_id: 1,
+                payload: serde_json::json!({"version": env!("CARGO_PKG_VERSION")}),
+            },
+        ] {
+            writer.write_frame(&Frame::Control(frame)).unwrap();
+        }
+        stream::send(document, |frame| writer.write_frame(&frame)).unwrap();
+        reply
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_forced_stop_keeps_only_a_complete_response() {
+        const IGNORE_CANCEL: &str = r#"cat "$1"; exec sleep 60 >&-"#;
+        // A provider that exits by itself must not reach the forced stop on a busy machine.
+        const EXIT_GRACE: Duration = Duration::from_secs(60);
+        let complete = complete_reply(b"document");
+        let truncated = &complete[..complete.len() - 1];
+
+        let response = run_provider(&complete, IGNORE_CANCEL, extension::CANCEL_GRACE);
+        assert_eq!(response.expect("complete response"), b"document");
+
+        for (reply, script, grace, expected) in [
+            (
+                truncated,
+                IGNORE_CANCEL,
+                extension::CANCEL_GRACE,
+                "Coverage extension stopped before its response was complete (forced stop)",
+            ),
+            (
+                truncated,
+                r#"cat "$1"; head -c "$2" >/dev/null; exit 3"#,
+                EXIT_GRACE,
+                "Coverage extension stopped before its response was complete (exit status: 3)",
+            ),
+            (
+                &complete,
+                r#"cat "$1"; head -c "$(($2 + 1))" >/dev/null; exit 3"#,
+                EXIT_GRACE,
+                "Coverage extension failed after a complete response (exit status: 3)",
+            ),
+        ] {
+            let error = run_provider(reply, script, grace).expect_err(expected);
+            assert_eq!(error.message, expected);
+            assert_eq!(error.code.as_deref(), Some("FALLOW_EXTENSION"));
+        }
     }
 }

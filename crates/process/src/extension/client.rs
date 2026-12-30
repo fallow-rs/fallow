@@ -17,6 +17,8 @@ pub const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(2);
 pub const CANCEL_GRACE: Duration = Duration::from_millis(250);
 pub const STDERR_TAIL_CAP: usize = 64 * 1024;
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(1);
+/// A busy machine can need more than a second to reap a terminated child.
+const REAP_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone)]
 pub struct ClientOptions {
@@ -66,12 +68,57 @@ impl From<io::Error> for ClientError {
     }
 }
 
-/// Status and the last bytes of stderr after cancellation.
+/// Status and the last bytes of stderr after cancellation. The tail is empty
+/// when a descendant outside the process tree keeps stderr open.
 #[derive(Debug)]
 pub struct ExtensionExit {
     pub status: ExitStatus,
+    /// The extension did not exit in the grace period, and the client terminated it.
     pub forced: bool,
     pub stderr_tail: Vec<u8>,
+}
+
+impl fmt::Display for ExtensionExit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.forced {
+            f.write_str("forced stop")
+        } else {
+            self.status.fmt(f)
+        }
+    }
+}
+
+/// Combine the result of a request with the result of [`ExtensionClient::cancel`].
+///
+/// A complete response passed every wire check, so a slow or forced stop does
+/// not discard it. A failure status that the extension returns by itself does,
+/// because a provider also reports a protocol error in this way.
+pub fn finish_exchange<T>(
+    name: &str,
+    response: io::Result<T>,
+    exit: io::Result<ExtensionExit>,
+) -> io::Result<T> {
+    match (response, exit) {
+        (Ok(_), Ok(exit)) if !exit.forced && !exit.status.success() => Err(io::Error::other(
+            format!("{name} failed after a complete response ({exit})"),
+        )),
+        // The exit status is not known, so it can be a failure.
+        (Ok(_), Err(error)) => Err(io::Error::other(format!(
+            "{name} did not stop after a complete response ({error})"
+        ))),
+        (Err(error), Ok(exit))
+            if matches!(
+                error.kind(),
+                io::ErrorKind::UnexpectedEof | io::ErrorKind::BrokenPipe
+            ) =>
+        {
+            Err(io::Error::new(
+                error.kind(),
+                format!("{name} stopped before its response was complete ({exit})"),
+            ))
+        }
+        (response, _) => response,
+    }
 }
 
 /// The client owns the process and the three private pipes.
@@ -219,7 +266,10 @@ impl ExtensionClient {
         }));
         // Release the Windows Job Object before the last stderr read.
         let (status, forced) = self.process.stop()?;
-        let stderr_tail = receive(&self.stderr, CLEANUP_TIMEOUT)?;
+        let stderr_tail = match receive(&self.stderr, CLEANUP_TIMEOUT) {
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => Vec::new(),
+            tail => tail?,
+        };
         Ok(ExtensionExit {
             status,
             forced,
@@ -250,9 +300,9 @@ impl ExtensionProcess {
         self.terminate()?;
         let status = self
             .child
-            .wait_timeout(CLEANUP_TIMEOUT)?
+            .wait_timeout(REAP_TIMEOUT)?
             .ok_or(io::ErrorKind::TimedOut)?;
-        Ok((status, forced))
+        Ok((status, forced && ended_by_termination(status)))
     }
 
     fn terminate(&self) -> io::Result<()> {
@@ -260,6 +310,20 @@ impl ExtensionProcess {
             .process_tree_terminator()
             .ok_or_else(missing_pipe)?
             .terminate()
+    }
+}
+
+/// Whether [`ExtensionProcess::terminate`] can have caused this status. The
+/// extension can also exit by itself between the grace period and termination.
+fn ended_by_termination(status: ExitStatus) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt as _;
+        status.signal() == Some(libc::SIGKILL)
+    }
+    #[cfg(not(unix))]
+    {
+        status.code() == Some(crate::process_tree::TERMINATION_EXIT_CODE.cast_signed())
     }
 }
 
