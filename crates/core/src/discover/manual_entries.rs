@@ -39,6 +39,10 @@ pub(super) fn push_manual_entry_matches(
     }
 }
 
+/// Minimum `__metadata.version` written by Yarn 4 in `yarn.lock`.
+/// Yarn 3.8.0 writes `6`; Yarn 4.0.0 writes `8`; Yarn 4.17.1 writes `10`.
+const YARN_V4_LOCKFILE_METADATA_VERSION: u64 = 8;
+
 fn push_yarn_constraints(
     discovery: &mut EntryPointDiscovery,
     config: &ResolvedConfig,
@@ -48,27 +52,32 @@ fn push_yarn_constraints(
 ) {
     // Yarn loads constraints from the project root. As a support entry the
     // config reaches its helpers without displacing the default runtime index.
-    if let Some(version) = root_pkg
-        .and_then(|pkg| pkg.package_manager.as_deref())
-        .and_then(|manager| manager.strip_prefix("yarn@"))
-        && version
-            .split('.')
-            .next()
+    let Some(index) = relative_paths
+        .iter()
+        .position(|path| path == "yarn.config.cjs")
+    else {
+        return;
+    };
+    let is_yarn_v4 = match root_pkg.and_then(|pkg| pkg.package_manager.as_deref()) {
+        Some(manager) => manager
+            .strip_prefix("yarn@")
+            .and_then(|version| version.split('.').next())
             .and_then(|major| major.parse::<u64>().ok())
-            .is_some_and(|major| major >= 4)
-        && let Some(index) = relative_paths
-            .iter()
-            .position(|path| path == "yarn.config.cjs")
-    {
-        let path = files[index].path.clone();
-        if config.production() {
-            discovery.production_excluded.push(path);
-        } else {
-            discovery.support_entries.push(EntryPoint {
-                path,
-                source: EntryPointSource::InfrastructureConfig,
-            });
-        }
+            .is_some_and(|major| major >= 4),
+        None => fallow_config::PackageManager::yarn_lockfile_metadata_version(&config.root)
+            .is_some_and(|version| version >= YARN_V4_LOCKFILE_METADATA_VERSION),
+    };
+    if !is_yarn_v4 {
+        return;
+    }
+    let path = files[index].path.clone();
+    if config.production() {
+        discovery.production_excluded.push(path);
+    } else {
+        discovery.support_entries.push(EntryPoint {
+            path,
+            source: EntryPointSource::InfrastructureConfig,
+        });
     }
 }
 
