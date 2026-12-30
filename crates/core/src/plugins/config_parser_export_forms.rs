@@ -21,7 +21,6 @@ use super::const_inline::{
     CopySize, binding_counts, clear_program_caches, copy_size, inline_program,
 };
 use super::merge_config::{is_define_config_callee, is_merge_config_callee};
-use super::multi_config::array_from_config_expression;
 use super::visitors::is_object_assign_call;
 use super::wrapped_config::find_function_declaration;
 use super::{
@@ -31,19 +30,13 @@ use super::{
 
 #[path = "config_parser_export_arguments.rs"]
 mod arguments;
-#[path = "config_parser_export_check.rs"]
-mod check;
 #[path = "config_parser_export_effects.rs"]
 mod effects;
 #[path = "config_parser_export_facts.rs"]
 mod facts;
-#[path = "config_parser_export_moves.rs"]
-mod moves;
 use arguments::{
-    ArgumentBinder, KeyReader, OwnObjects, has_known_keys, is_plain_value, keep_last_keys,
-    property_name,
+    ArgumentBinder, KeyReader, OwnObjects, has_known_keys, keep_last_keys, property_name,
 };
-use check::loses_keys;
 use effects::Effects;
 use facts::{
     BoundNames, ChangedNames, Declarations, ReferencedNames, adding_call, changed_names_from,
@@ -82,36 +75,21 @@ pub(super) fn normalize_exports<'a>(
     }
     normalize_export_syntax(allocator, program);
     let original = program.clone_in(allocator);
-    if !normalize_exported_value(allocator, program, Stage::Literal) {
-        return None;
-    }
-    if loses_keys(&original, program) {
-        *program = original.clone_in(allocator);
-    }
-    Some(original)
+    normalize_exported_value(allocator, program, Stage::Literal).then_some(original)
 }
 
-/// The program for the readers that follow names and functions. `original` is
-/// the result of [`normalize_exports`]. The exports stay as they are there when
-/// their rewrite hides a key from the readers.
+/// The program for the readers that follow names and functions, and whether the
+/// exported value changed. `program` is the result of [`normalize_exports`].
 pub(super) fn expand<'a>(
     allocator: &'a Allocator,
     program: &Program<'a>,
-    original: Option<&Program<'a>>,
     source_len: usize,
-) -> Program<'a> {
+) -> (Program<'a>, bool) {
     let mut expanded = program.clone_in(allocator);
     let is_changed = !changes_exported_keys(program)
         && normalize_exported_value(allocator, &mut expanded, Stage::Config);
     inline_program(allocator, &mut expanded, source_len);
-    if !is_changed && original.is_none() {
-        return expanded;
-    }
-    let mut kept = original.unwrap_or(program).clone_in(allocator);
-    inline_program(allocator, &mut kept, source_len);
-    let has_loss = loses_keys(&kept, &expanded);
-    clear_program_caches();
-    if has_loss { kept } else { expanded }
+    (expanded, is_changed)
 }
 
 /// Whether a statement such as `module.exports.entry = value` changes a key
@@ -1015,16 +993,6 @@ impl<'a> ExportRewriter<'_, 'a> {
         if counts.values().any(|count| count.bindings() != bindings) {
             return None;
         }
-        // The readers find the config in `make(wrap([config]))`, but not in each
-        // other place that the function can give to the result of `wrap`.
-        let mut wrapped = WrappedConfig {
-            declarations: &self.declarations,
-            is_found: false,
-        };
-        wrapped.visit_arguments(&call.arguments);
-        if wrapped.is_found {
-            return None;
-        }
         let mut binder = ArgumentBinder {
             allocator: self.allocator,
             keys: KeyReader {
@@ -1151,38 +1119,6 @@ fn function_statements<'e, 'a>(function: &'e Expression<'a>) -> Option<&'e [Stat
         },
         Expression::FunctionExpression(function) => Some(&function.body.as_ref()?.statements),
         _ => None,
-    }
-}
-
-/// Finds a call that can wrap a config in the arguments of another call: it gets
-/// a value that can be an object. `Object.assign` and a call that gives a string
-/// are no such calls, and the keys of an object can have one.
-struct WrappedConfig<'d> {
-    declarations: &'d Declarations,
-    is_found: bool,
-}
-
-impl<'a> Visit<'a> for WrappedConfig<'_> {
-    fn visit_expression(&mut self, value: &Expression<'a>) {
-        let value = value.get_inner_expression();
-        match value {
-            Expression::ObjectExpression(_) | Expression::ArrayExpression(_) => {}
-            value if array_from_config_expression(value).is_some() => self.is_found = true,
-            Expression::CallExpression(call) if self.declarations.gives_string(&call.callee) => {}
-            Expression::CallExpression(call) if !is_object_assign_call(value) => {
-                self.is_found |= call.arguments.iter().any(|argument| {
-                    argument.as_expression().is_none_or(|argument| {
-                        let argument = argument.get_inner_expression();
-                        // The walk checks the arguments of another call.
-                        !is_plain_value(argument)
-                            && (is_object_assign_call(argument)
-                                || !matches!(argument, Expression::CallExpression(_)))
-                    })
-                });
-                walk::walk_call_expression(self, call);
-            }
-            _ => walk::walk_expression(self, value),
-        }
     }
 }
 

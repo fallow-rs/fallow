@@ -442,7 +442,7 @@ impl<'e, 'a> ArgumentBinder<'e, 'a> {
 }
 
 /// Whether `value` is no object, as `process.env.ENTRY`.
-pub(super) fn is_plain_value(value: &Expression<'_>) -> bool {
+fn is_plain_value(value: &Expression<'_>) -> bool {
     let value = value.get_inner_expression();
     matches!(
         value,

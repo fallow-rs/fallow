@@ -122,7 +122,10 @@ impl Plugin for DocusaurusPlugin {
                 ) {
                     return Vec::new();
                 }
-                let result = self.resolve_config(ast, ctx.root);
+                let result = config_parser::read_forms(
+                    || self.resolve_config(ast, ctx.root),
+                    PluginResult::add_original,
+                );
                 if result.replace_entry_patterns {
                     markdown_pages(
                         result

@@ -123,6 +123,26 @@ impl MochaFiles {
         }
     }
 
+    /// The files that one of two configs of the same run selects.
+    pub(super) fn join(files: &Self, other: &Self) -> Self {
+        let mut raw_patterns = files.raw_patterns.clone();
+        let mut ordered = files.ordered.clone();
+        if raw_patterns.is_empty() || other.raw_patterns.is_empty() {
+            // No pattern selects each file.
+            raw_patterns.clear();
+        } else {
+            super::registry::push_missing(&mut raw_patterns, other.raw_patterns.clone());
+        }
+        super::registry::push_missing(&mut ordered, other.ordered.clone());
+        Self::from_parts(
+            files.root.clone(),
+            files.dir.clone(),
+            raw_patterns,
+            ordered,
+            files.exports || other.exports,
+        )
+    }
+
     #[must_use]
     pub(crate) fn root(&self) -> &Path {
         &self.root

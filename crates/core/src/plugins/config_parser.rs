@@ -12,6 +12,9 @@ use oxc_span::SourceType;
 #[path = "config_parser_const_inline.rs"]
 mod const_inline;
 use const_inline::holds_one_stable_object;
+#[path = "config_parser_config_forms.rs"]
+mod config_forms;
+pub(super) use config_forms::read_forms;
 #[path = "config_parser_export_forms.rs"]
 mod export_forms;
 #[path = "config_parser_local_inline.rs"]
@@ -333,7 +336,10 @@ pub struct ParsedConfigAst<'p, 'a> {
     literal: std::cell::OnceCell<Program<'a>>,
     /// The program before a rewrite of its exports, when there was one.
     original: std::cell::OnceCell<Program<'a>>,
-    expanded: std::cell::OnceCell<Program<'a>>,
+    /// The program for the readers that follow names, and whether its exports
+    /// differ from the original ones.
+    expanded: std::cell::OnceCell<(Program<'a>, bool)>,
+    expanded_original: std::cell::OnceCell<Program<'a>>,
     #[cfg(test)]
     count: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -363,6 +369,7 @@ impl<'a> ParsedConfigAst<'_, 'a> {
         let input = wrapped.as_deref().unwrap_or(source);
         #[cfg(test)]
         let count = PARSE_COUNT.with(std::sync::Arc::clone);
+        let form = config_forms::CarriedForm::current();
         let mut run = |enabled: bool| {
             let allocator = enabled.then(oxc_allocator::Allocator::default);
             let ast = ParsedConfigAst {
@@ -374,17 +381,20 @@ impl<'a> ParsedConfigAst<'_, 'a> {
                 literal: std::cell::OnceCell::new(),
                 original: std::cell::OnceCell::new(),
                 expanded: std::cell::OnceCell::new(),
+                expanded_original: std::cell::OnceCell::new(),
                 #[cfg(test)]
                 count: std::sync::Arc::clone(&count),
             };
-            let result = read(&ast);
+            let result = form.run(|| read(&ast));
             const_inline::clear_program_caches();
             result
         };
         // A bounded parse can run on a worker. Keep the config path on its warnings.
         let trace = crate::trace_context::TraceContext::current();
-        fallow_extract::parse_bounded(input, carry_project_root(|| trace.run(|| run(true))))
-            .unwrap_or_else(|| run(false))
+        let result =
+            fallow_extract::parse_bounded(input, carry_project_root(|| trace.run(|| run(true))))
+                .unwrap_or_else(|| run(false));
+        form.finish(result)
     }
 
     fn parse(&self, allocator: &'a oxc_allocator::Allocator) -> Program<'a> {
@@ -405,24 +415,6 @@ impl<'a> ParsedConfigAst<'_, 'a> {
         program
     }
 
-    /// The original syntax for plugins that accept only literal values.
-    pub(crate) fn literal(&self) -> Option<&Program<'a>> {
-        let allocator = self.allocator?;
-        Some(self.literal.get_or_init(|| self.parse(allocator)))
-    }
-
-    fn program(&self) -> Option<&Program<'a>> {
-        let allocator = self.allocator?;
-        let program = self.literal()?;
-        if self.json {
-            return Some(program);
-        }
-        Some(self.expanded.get_or_init(|| {
-            let original = self.original.get();
-            export_forms::expand(allocator, program, original, self.source.len())
-        }))
-    }
-
     pub(crate) fn query<R>(&self, read: impl FnOnce(&Self) -> R) -> Option<R> {
         self.allocator.map(|_| read(self))
     }
@@ -434,7 +426,12 @@ pub(crate) fn extract_from_source<T: Send>(
     path: &Path,
     extractor: impl Fn(&Program) -> Option<T> + Send,
 ) -> Option<T> {
-    ParsedConfigAst::with(source, path, move |ast| ast.read(&extractor))
+    ParsedConfigAst::with(source, path, move |ast| {
+        read_forms(
+            || ast.read(&extractor),
+            |result, original| *result = result.take().or(original),
+        )
+    })
 }
 
 #[cfg(all(test, unix))]

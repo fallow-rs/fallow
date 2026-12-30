@@ -1376,8 +1376,6 @@ like a call to a function of another file. Examples:
   which name holds which object. A plain value, such as the string of `o.name`,
   gives no access to the object;
 - an argument reads a name that the function also binds;
-- an argument has a call that can wrap a config, as in `make(wrap(base))` or
-  `make(wrap(Object.assign({}, base)))`;
 - the function uses a parameter without a known value, except a string such as
   `process.env.ENTRY`;
 - a later statement, or another part of the exported value, changes a name that
@@ -1387,33 +1385,21 @@ like a call to a function of another file. Examples:
 - an object has a getter, a computed key or `__proto__`;
 - the file declares its own `Object`, or writes to `Object`.
 
-The readers follow a name, a call or a condition to a config, but they do not
-expand each spread of such a value. `config_parser_export_check.rs` therefore
-compares the config objects that the readers find before and after the rewrite,
-at each depth. All exports of the file stay when the new config can have a key
-that the readers found before, but does not show its value:
+A reader can miss a value in the rewritten config that it finds in the original
+one. Examples are a value that moves into a condition, or a spread of a config
+that another module changes. So the parser keeps both forms, and a plugin reads
+both when they differ (`config_parser_config_forms.rs`). `read_forms` runs the
+reader two times, also for the configs that the reader opens itself.
+`PluginResult::add_original` joins the results:
 
-- a spread can have the key, as in `const base = wrap(config)` and
-  `{ ...base, mode }`;
-- a new spread comes after the key, because the Playwright reader then takes no
-  value;
-- the value changes to one that the file does not fully show. A condition, a
-  call, a function, a method or a type annotation can hide a value from a
-  reader, as in `build: { ...config.build, sourcemap } satisfies BuildOptions`.
-  A list that still has the old value as an element is no loss;
-- the value goes to another key, but only inside a condition, a function or a
-  call such as `[].concat(config.setupFiles)` (`config_parser_export_moves.rs`);
-- the new config has a `projects`, `testDir`, `testMatch` or `testIgnore` that a
-  reader cannot fully read, because it can hide a pattern that stays the same;
-- a list has more elements that are no object literals, or as many configs as
-  the readers take;
-- one config becomes a list with a key of that config, because some readers do
-  not read a list.
+- each file, package, pattern and alias of the original form stays;
+- the original form decides whether the config replaces the default patterns of
+  the plugin;
+- the messages about the config come from the rewritten form.
 
-A key that no spread can have, such as an option of the config function, is no
-loss. The comparison has a limit for the values that it reads. Exports above
-the limit keep their original form. To support a new form, extend the rewrite.
-Do not add a list of unsafe arguments to it.
+The rewrite can thus only add credit for a file or a package. To support a new
+form, extend the rewrite. Use `read_forms` for a new reader that does not run
+through `resolve_config`.
 
 All exports stay when a write such as `module.exports.entry = value` changes a
 key that an object of the file has. The number of calls, the nodes and the text

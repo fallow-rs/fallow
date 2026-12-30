@@ -1,11 +1,10 @@
 use std::path::Path;
 
-use oxc_ast::ast::ArrayExpression;
+use oxc_ast::ast::{ArrayExpression, Program};
 use oxc_ast_visit::{Visit, walk};
 
 use super::super::{
-    ParsedConfigAst, find_config_merge_arguments, find_config_objects,
-    get_nested_string_from_object,
+    ParsedConfigAst, find_config_objects, get_nested_string_from_object, read_forms,
 };
 
 /// The `entry` of each exported config, in source order.
@@ -21,6 +20,21 @@ fn entries(source: &str) -> Vec<Option<String>> {
         })
     })
     .unwrap_or_default()
+}
+
+/// Whether one of the two forms of the config shows the entry `./a`.
+fn finds_entry(source: &str) -> bool {
+    ParsedConfigAst::with(source, Path::new("webpack.config.ts"), |ast| {
+        let find = |program: &Program<'_>| {
+            find_config_objects(program).into_iter().any(|object| {
+                get_nested_string_from_object(object, &["entry"]).as_deref() == Some("./a")
+            })
+        };
+        read_forms(
+            || ast.read(|program| Some(find(program))) == Some(true),
+            |found, original| *found |= original,
+        )
+    })
 }
 
 /// The source of the first config that the readers find.
@@ -468,18 +482,18 @@ fn an_unknown_string_selects_no_object() {
 }
 
 #[test]
-fn a_config_inside_a_nested_call_keeps_the_call() {
+fn a_config_inside_a_nested_call_stays_visible() {
     for make in [
         "(list = []) => { const all = list; return all; }",
         "(list) => { const all = list; return all; }",
         "(list) => list.map((item) => ({ ...item }))",
         "(list) => [...list]",
     ] {
-        let found = entries(&format!(
+        let source = format!(
             "const wrap = (o) => o; const make = {make};
              module.exports = make(wrap([{{ entry: './a' }}]));"
-        ));
-        assert_eq!(found, [Some("./a".to_string())], "{make}");
+        );
+        assert!(finds_entry(&source), "{make}");
     }
     for exported in [
         "make(wrap(wrap(wrap(base))))",
@@ -493,12 +507,12 @@ fn a_config_inside_a_nested_call_keeps_the_call() {
              function make(o) {{ return wrap(o, 'production'); }}
              module.exports = {exported};"
         );
-        assert_eq!(entries(&named), [Some("./a".to_string())], "{exported}");
+        assert!(finds_entry(&named), "{exported}");
     }
 }
 
 #[test]
-fn a_config_behind_a_name_keeps_the_call() {
+fn a_config_behind_a_name_stays_visible() {
     for (base, exported) in [
         ("wrap(own)", "make(base)"),
         ("own", "make(base)"),
@@ -536,91 +550,7 @@ fn a_config_behind_a_name_keeps_the_call() {
              function choose(o) {{ return {{ ...(isDev ? {{ ...o, devtool: 'x' }} : o) }}; }}
              module.exports = {exported};"
         );
-        assert!(
-            entries(&source).contains(&Some("./a".to_string())),
-            "{source}"
-        );
-    }
-}
-
-#[test]
-fn a_list_keeps_a_config_that_only_the_call_shows() {
-    let source = "const client = Object.freeze({ entry: './a' });
-        const builds = (o) => [{ ...o, name: 'client' }, { name: 'server', entry: './b' }];
-        module.exports = builds(client);";
-    assert!(entries(source).contains(&Some("./a".to_string())));
-}
-
-#[test]
-fn a_changed_nested_option_keeps_the_other_keys() {
-    for build in [
-        "{ ...o.build, sourcemap: true }",
-        "isDev ? { ...o.build, sourcemap: true } : o.build",
-        "{ ...o.build, sourcemap: true } satisfies BuildOptions",
-        "{ ...o.build, input: isDev ? ['./b', o.build.input] : o.build.input }",
-        "{ ...o.build, input() { return [o.build.input, ...scan()]; } }",
-        "{ ...o.build, input: () => [o.build.input, ...scan()] }",
-    ] {
-        let source = format!(
-            "function make(o) {{ return {{ ...o, build: {build} }}; }}
-             export default make({{ build: {{ input: './a' }} }});"
-        );
-        let input = ParsedConfigAst::with(&source, Path::new("vite.config.ts"), |ast| {
-            ast.string(&["build", "input"])
-        });
-        assert_eq!(input.as_deref(), Some("./a"), "{source}");
-    }
-}
-
-/// Only the original call shows the loader, because a reader of a list skips a
-/// condition.
-#[test]
-fn a_condition_in_a_nested_list_keeps_the_call() {
-    let source = "const js = { test: /x/, loader: 'a' };
-        const base = { entry: './a', rules: [js] };
-        module.exports = Object.assign(base, { rules: [isCi ? { ...js, cache: true } : js] });";
-    let calls = ParsedConfigAst::with(source, Path::new("webpack.config.js"), |ast| {
-        ast.read(|program| Some(find_config_merge_arguments(program)?.len()))
-    });
-    assert_eq!(calls, Some(2));
-}
-
-/// The config that a function returns can hide a value of its argument, also
-/// without a change of the same key.
-#[test]
-fn a_value_that_the_result_hides_keeps_the_call() {
-    for (argument, result) in [
-        (
-            "{ setupFiles: ['./a'] }",
-            "{ late: isCi ? o.setupFiles : [], setupFiles: [] }",
-        ),
-        (
-            "{ setupFiles: ['./a'] }",
-            "{ late: isCi ? o.setupFiles : [] }",
-        ),
-        (
-            "{ setupFiles: ['./a'] }",
-            "{ late: [].concat(o.setupFiles) }",
-        ),
-        (
-            "{ entry: { a: './a' } }",
-            "{ entry: { b: isCi ? o.entry.a : x } }",
-        ),
-        (
-            "{ testMatch: /a/ }",
-            "{ ...o, testMatch: isCi ? [/b/, o.testMatch] : o.testMatch }",
-        ),
-        (
-            "{ testMatch: '*.a' }",
-            "{ ...o, projects: [{ name: 'b', ...(isCi && { c: 2 }) }] }",
-        ),
-        (
-            "{ testMatch: '*.a' }",
-            "{ ...o, testDir: isCi ? './b' : '.' }",
-        ),
-    ] {
-        let source = format!("const make = (o) => ({result}); module.exports = make({argument});");
-        assert_eq!(first_config(&source), argument, "{source}");
+        assert!(finds_entry(&source), "{source}");
     }
 }
 
