@@ -55,11 +55,15 @@ impl ModuleInfoExtractor {
 
     /// `items.forEach((item) => item.run())` gives `item` no class. When
     /// declarations bind the name to more than one class, credit the last one.
-    /// Without this credit, Fallow reports used members as unused. A read that
-    /// has a class gets this credit too, because that class can be a guess,
-    /// for example for the result of an imported call.
+    /// Without this credit, Fallow reports used members as unused. A read with
+    /// a class gets this credit too. That class can be a guess, for example
+    /// for the result of an imported call.
     fn record_last_class_read(&mut self, binding: &str, member: Option<&str>) {
         if let Some(class) = self.last_class_bindings.get(binding)
+            && !matches!(
+                self.walk_order_class_bindings.get(binding),
+                Some(WalkOrderClass::Known(known)) if known == class
+            )
             && !self.walk_read_is_shadowed(binding)
         {
             self.last_class_reads.insert((

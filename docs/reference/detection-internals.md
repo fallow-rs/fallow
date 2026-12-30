@@ -505,10 +505,10 @@ error by suppressing a downstream detector.
   Pinia store. A named parameter type can follow the function that uses it.
   Templates and path lookups keep the first class in the module map.
   A read can have no class of its own, for example a callback parameter
-  without a type. When local declarations bind that name to more than one
-  class, each read of the name also credits the last class that made or
-  changed the module map entry before the read. This credit can hide an
-  unused member of that class, but it does not report a used member.
+  without a type. Local declarations can bind that name to more than one
+  class. Each read of the name then also credits the last class that Fallow
+  recorded for the name. This credit can hide an unused member of that class,
+  but it does not report a used member.
 - A member name probe (`"name" in value` or `Reflect.has(value, "name")` with
   a static name) is a `MemberNameProbe` fact. The member pass credits class
   members with that name only in the probe module and in its direct import
