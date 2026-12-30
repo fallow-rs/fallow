@@ -54,7 +54,8 @@ use crate::MemberKind;
 /// namespace-scoped program forwarders.
 /// 4093: record object literals that spread the result of a call, and `typeof` types of functions.
 /// 4094: credit reads and local bindings of destructuring Svelte declaration tags.
-pub const CACHE_VERSION: u32 = 4094;
+/// 4095: handle ternary defaults and nested destructuring defaults in template patterns.
+pub const CACHE_VERSION: u32 = 4095;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the

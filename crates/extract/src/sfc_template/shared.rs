@@ -308,6 +308,12 @@ fn collect_pattern_usage(
         }
     }
 
+    if let Some((lhs, rhs)) = split_default_before_annotation(pattern) {
+        merge_expression_usage(usage, rhs, imported_bindings, locals);
+        collect_pattern_usage(usage, lhs, imported_bindings, locals, bindings);
+        return;
+    }
+
     let pattern = strip_trailing_type_annotation(pattern);
 
     if let Some(inner) = strip_wrapping(pattern, '{', '}') {
@@ -316,13 +322,10 @@ fn collect_pattern_usage(
             if part.is_empty() || part == "..." {
                 continue;
             }
-            if let Some((_, rhs)) = split_top_level_once(part, ':') {
+            if let Some((_, rhs)) = split_top_level_once(part, ':')
+                && split_default_before_annotation(part).is_none()
+            {
                 collect_pattern_usage(usage, rhs, imported_bindings, locals, bindings);
-                continue;
-            }
-            if let Some((lhs, rhs)) = split_top_level_once(part, '=') {
-                merge_expression_usage(usage, rhs, imported_bindings, locals);
-                collect_pattern_usage(usage, lhs, imported_bindings, locals, bindings);
                 continue;
             }
             collect_pattern_usage(usage, part, imported_bindings, locals, bindings);
@@ -363,6 +366,10 @@ pub(super) fn extract_pattern_binding_names(pattern: &str) -> Vec<String> {
                 .flat_map(|part| extract_pattern_binding_names(part.trim()))
                 .collect();
         }
+    }
+
+    if let Some((lhs, _)) = split_default_before_annotation(pattern) {
+        return extract_pattern_binding_names(lhs);
     }
 
     let pattern = strip_trailing_type_annotation(pattern);
@@ -469,6 +476,15 @@ fn strip_wrapping(source: &str, open: char, close: char) -> Option<&str> {
     source
         .strip_prefix(open)
         .and_then(|inner| inner.strip_suffix(close))
+}
+
+/// Separate a default value from its binding when the default precedes any
+/// rename or type annotation. The default itself may contain a ternary colon.
+fn split_default_before_annotation(pattern: &str) -> Option<(&str, &str)> {
+    let (lhs, rhs) = split_top_level_once(pattern, '=')?;
+    split_top_level_once(lhs, ':')
+        .is_none()
+        .then_some((lhs, rhs))
 }
 
 /// Strip a trailing TypeScript type annotation from a single binding pattern.
