@@ -2823,6 +2823,24 @@ A read through `this` protects a key but cannot replace a caller read.
 If a caller invokes a method whose body Fallow cannot inspect, the method can read any key. Fallow skips that object.
 A suppression on the function or the key hides the finding.
 
+A caller can copy the result into a new object: `{ net: 100, ...getTax(100) }`.
+The detector follows a copy that the code reads directly, that a `const` holds, or that a module-scope function returns.
+The function that returns the copy must pass the same caller checks.
+
+- A read of the copy counts as a read of the result, unless a later property in the literal has the same key.
+- Another spread in the literal does not replace a key, because its keys are unknown.
+- A read through `this` in a method of the new literal counts as a caller read.
+- A spread runs each getter of the result, so Fallow does not report a getter of a copied result.
+- Fallow skips the result if a caller invokes a method of the copy that it cannot attribute to one inspected function, such as an inherited method.
+- Fallow skips the result if functions forward copies in a cycle, or if a function returns a copy of a local copy.
+
+A type can require a key that no code reads.
+The detector skips a function with a copied result if the result or the copy has a type annotation, an assertion other than `as const`, or a `satisfies` constraint.
+The same holds for a type on the called function, on `this` in a method, or on a function that the object uses as a method.
+The detector also skips a function with a copied result if a `typeof` type names the function or a function that returns the copy, such as `ReturnType<typeof getTax>`. The same applies to an import alias (`import g = tax.getTax`) and to a function whose name a module augmentation (`declare module`) uses or declares. An augmentation name matches each function in the project that has the name, or that a module exports or re-exports with the name. An augmentation can also declare the receiver of an exported function, so the detector skips the result if a caller invokes such a function as a method of the copy.
+A type-only import, export or re-export also counts as such a type, because it can only serve types.
+These type checks do not apply to a function whose result no caller copies.
+
 ## Framework and analysis regression boundaries
 
 Framework activation needs explicit project evidence. Plugin entries and

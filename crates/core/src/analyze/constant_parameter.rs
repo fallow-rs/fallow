@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 #[path = "unused_return_key.rs"]
 mod unused_return_key;
 use fallow_types::extract::{
-    CallResultReads, CallSite, CallTarget, ExportName, FunctionCalls, FunctionContract,
+    CallResultReads, CallSite, CallTarget, ExportInfo, ExportName, FunctionCalls, FunctionContract,
     FunctionContractFacts, ImportBindingReferenceKind, ImportedName, ModuleInfo, OpaqueLoads,
     ParamFact, ParamKind, VisibilityTag,
 };
@@ -258,6 +258,9 @@ struct Gate<'a> {
     /// Each exported contract by its export name, for a target that does not
     /// resolve to one export.
     by_export_name: FxHashMap<&'a str, Vec<FnId>>,
+    /// The contract of each export, by its file, name and position. A module
+    /// can have thousands of exports, so a search for each one is too slow.
+    by_export: FxHashMap<ExportKey<'a>, u32>,
     /// The class targets of type-aware mode.
     classes: ClassTargets<'a>,
     blocked: FxHashMap<FnId, Abstain>,
@@ -322,8 +325,16 @@ impl<'a> Gate<'a> {
             ClassTargets::default()
         };
         let mut by_export_name: FxHashMap<&str, Vec<FnId>> = FxHashMap::default();
+        let mut by_export = FxHashMap::default();
         for module in input.modules {
-            for (contract, name) in exported_contracts(module, &classes) {
+            for (contract, export) in exported_contracts(module, &classes) {
+                by_export
+                    .entry((module.file_id, &export.name, export.span.start))
+                    .or_insert(contract);
+                let name = match &export.name {
+                    ExportName::Named(name) => name.as_str(),
+                    ExportName::Default => "default",
+                };
                 by_export_name
                     .entry(name)
                     .or_default()
@@ -335,6 +346,7 @@ impl<'a> Gate<'a> {
             modules,
             resolved,
             by_export_name,
+            by_export,
             classes,
             blocked: FxHashMap::default(),
             reasons: FxHashMap::default(),
@@ -554,11 +566,23 @@ impl<'a> Gate<'a> {
     /// Block each function that the value surface of `file` exposes, also
     /// through namespace re-exports.
     fn block_surface(&mut self, file: FileId, reason: Abstain) {
+        let bindings = self
+            .input
+            .graph
+            .unique_export_bindings(file, ExportNamespace::Value);
+        for id in self.surface_functions(bindings) {
+            self.block(id, reason);
+        }
+    }
+
+    /// The functions that `bindings` name, also through a namespace export.
+    fn surface_functions(
+        &self,
+        bindings: impl IntoIterator<Item = EffectiveExportBinding>,
+    ) -> Vec<FnId> {
         let graph = self.input.graph;
-        let mut stack: Vec<_> = graph
-            .unique_export_bindings(file, ExportNamespace::Value)
-            .into_iter()
-            .collect();
+        let mut functions = Vec::new();
+        let mut stack: Vec<_> = bindings.into_iter().collect();
         let mut visited = FxHashSet::default();
         while let Some(binding) = stack.pop() {
             if !visited.insert(binding) {
@@ -567,26 +591,21 @@ impl<'a> Gate<'a> {
             if let Some(source) = binding.namespace_source() {
                 stack.extend(graph.unique_export_bindings(source, ExportNamespace::Value));
             } else if let Some(id) = self.binding_contract(binding) {
-                self.block(id, reason);
+                functions.push(id);
             }
         }
+        functions
     }
 
     /// The function contract that a unique export binding names.
     fn binding_contract(&self, binding: EffectiveExportBinding) -> Option<FnId> {
         let origin = self.input.graph.export_binding_origin(binding)?;
         let file = binding.origin_file();
-        let module = self.modules.get(&file)?;
         let symbol = origin.export();
-        let export = module
-            .exports
-            .iter()
-            .find(|export| export.name == symbol.name && export.span.start == symbol.span.start)?;
-        if export.is_type_only() {
-            return None;
-        }
-        let local = export_local_name(export)?;
-        Some((file, local_target(module, local, &self.classes)?))
+        let contract = self
+            .by_export
+            .get(&(file, &symbol.name, symbol.span.start))?;
+        Some((file, *contract))
     }
 
     /// Block the surfaces that callers outside the facts can reach: package
@@ -1405,7 +1424,7 @@ fn import_export_name(imported: ImportedName<&str>) -> Option<&str> {
 }
 
 /// The local binding that an export names.
-fn export_local_name(export: &fallow_types::extract::ExportInfo) -> Option<&str> {
+fn export_local_name(export: &ExportInfo) -> Option<&str> {
     export.local_name().or(match &export.name {
         ExportName::Named(name) => Some(name.as_str()),
         ExportName::Default => None,
@@ -1415,6 +1434,9 @@ fn export_local_name(export: &fallow_types::extract::ExportInfo) -> Option<&str>
 /// The class targets of each module, by the local name of the class: the
 /// index after the function contracts. Empty without type-aware mode.
 type ClassTargets<'a> = FxHashMap<FileId, FxHashMap<&'a str, u32>>;
+
+/// The file, the name and the position of an export.
+type ExportKey<'a> = (FileId, &'a ExportName, u32);
 
 fn class_targets(modules: &[ModuleInfo]) -> ClassTargets<'_> {
     let mut targets = ClassTargets::default();
@@ -1455,25 +1477,20 @@ fn local_contract(module: &ModuleInfo, local: &str) -> Option<u32> {
     u32::try_from(index).ok()
 }
 
-/// Each exported contract of a module, with its export name. Each class
-/// target counts as a contract too.
+/// Each exported contract of a module, with its export. Each class target
+/// counts as a contract too.
 fn exported_contracts<'m>(
     module: &'m ModuleInfo,
     classes: &ClassTargets<'_>,
-) -> Vec<(u32, &'m str)> {
+) -> impl Iterator<Item = (u32, &'m ExportInfo)> {
     module
         .exports
         .iter()
         .filter(|export| !export.is_type_only())
         .filter_map(|export| {
             let contract = local_target(module, export_local_name(export)?, classes)?;
-            let name = match &export.name {
-                ExportName::Named(name) => name.as_str(),
-                ExportName::Default => "default",
-            };
-            Some((contract, name))
+            Some((contract, export))
         })
-        .collect()
 }
 
 /// The most modules with a parse error that the debug log names.

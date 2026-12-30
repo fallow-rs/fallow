@@ -52,7 +52,8 @@ use crate::MemberKind;
 /// for a string specifier.
 /// 4092: accept imported `node:process` for `process.execPath` and skip
 /// namespace-scoped program forwarders.
-pub const CACHE_VERSION: u32 = 4092;
+/// 4093: record object literals that spread the result of a call, and `typeof` types of functions.
+pub const CACHE_VERSION: u32 = 4093;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
@@ -117,14 +118,16 @@ assert_cached_type_size!(CachedNamespaceObjectAlias, 72);
 // The call facts blob of `CachedModule` encodes these types. A blob that an
 // older shape wrote does not decode, and the entry then parses again on each
 // run that reads call facts, so a shape change needs a `CACHE_VERSION` bump.
-assert_cached_type_size!(fallow_types::extract::FunctionContractFacts, 160);
+assert_cached_type_size!(fallow_types::extract::FunctionContractFacts, 208);
+assert_cached_type_size!(fallow_types::extract::TypeQuery, 24);
 assert_cached_type_size!(fallow_types::extract::FunctionContract, 72);
 assert_cached_type_size!(fallow_types::extract::ReturnKey, 48);
 assert_cached_type_size!(fallow_types::extract::ReturnKeyRead, 32);
-assert_cached_type_size!(fallow_types::extract::ReturnKeyReads, 32);
+assert_cached_type_size!(fallow_types::extract::ReturnKeyReads, 56);
+assert_cached_type_size!(fallow_types::extract::ReturnKeyForward, 40);
 assert_cached_type_size!(fallow_types::extract::ParamFact, 56);
 assert_cached_type_size!(fallow_types::extract::OptionKeyFact, 48);
-assert_cached_type_size!(fallow_types::extract::FunctionCalls, 192);
+assert_cached_type_size!(fallow_types::extract::FunctionCalls, 216);
 assert_cached_type_size!(fallow_types::extract::CallSite, 48);
 assert_cached_type_size!(fallow_types::extract::ArgFact, 32);
 assert_cached_type_size!(fallow_types::extract::BindingArg, 24);

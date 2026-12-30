@@ -471,6 +471,10 @@ Both rules default to `off`. A file override can enable either rule.
 The extractor records each static key of a single returned object literal.
 It tracks reads through `this` separately from caller reads.
 For each callee, one unsupported use invalidates the caller reads for the entire group.
+A spread of the result into an object literal is a supported use when the reads of the new object are visible.
+A `const` copy adds its reads to the group at extraction.
+A copy that a module-scope function returns becomes a `ReturnKeyForward`, because other modules can call that function.
+`SpreadLiteral::reaches` decides for both forms if a read of the copy can read the original key.
 The loader analysis keeps its own rules for result uses.
 
 Other consumers can request call facts without either rule.

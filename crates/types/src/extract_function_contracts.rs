@@ -37,6 +37,22 @@ pub struct FunctionContractFacts {
     /// initializer is a literal, in source order. A call argument that names
     /// one of these bindings through an import has a known identity.
     pub literal_consts: Vec<Box<str>>,
+    /// The functions that a `typeof` type or an import alias names, such as
+    /// `ReturnType<typeof getTax>` or `import alias = tax.getTax`. Such a use
+    /// can require each key of the returned object.
+    pub type_queries: Vec<TypeQuery>,
+    /// The names that a `declare module "./tax"` body uses. A type there can
+    /// name an export of `./tax` without an import.
+    pub augmentation_names: Vec<Box<str>>,
+}
+
+/// A `typeof` type of a local function or of an import binding.
+#[derive(Debug, Clone, PartialEq, Eq, bitcode::Encode, bitcode::Decode)]
+pub struct TypeQuery {
+    /// The binding that the type names.
+    pub target: CallTarget,
+    /// Dot-separated names after the binding, as in `typeof tax.getTax`.
+    pub member_path: Box<str>,
 }
 
 impl FunctionContractFacts {
@@ -60,6 +76,8 @@ impl FunctionContractFacts {
             && !self.direct_eval
             && self.opaque_loads.is_empty()
             && self.literal_consts.is_empty()
+            && self.type_queries.is_empty()
+            && self.augmentation_names.is_empty()
     }
 }
 
@@ -134,6 +152,22 @@ pub struct ReturnKeyRead {
     pub invokes: bool,
 }
 
+crate::flag_set! {
+    /// How the code uses a call result, apart from the keys that it reads.
+    #[derive(bitcode::Encode, bitcode::Decode)]
+    pub struct ResultFlags {
+        /// The code awaits the result or a copy of it. The `await` calls the
+        /// `then` method of the value, if it has one.
+        AWAITED,
+        /// The code spreads the result, which runs each getter.
+        COPIED,
+        /// A type annotation, an assertion or a `satisfies` constraint applies
+        /// to the result, or an expression hides a call of a method. The rule
+        /// accepts this for a direct read, but not for a copy.
+        UNSAFE_COPY,
+    }
+}
+
 /// The static property reads of a call result or a group of results.
 #[derive(Debug, Clone, Default, PartialEq, Eq, bitcode::Encode, bitcode::Decode)]
 pub struct ReturnKeyReads {
@@ -141,6 +175,57 @@ pub struct ReturnKeyReads {
     pub names: Vec<ReturnKeyRead>,
     /// An async function requires an `await` before each read.
     pub requires_sync: bool,
+    /// The other facts of the uses.
+    pub flags: ResultFlags,
+    /// The functions that return a new object with a spread of the result.
+    /// The callers of these functions also read the keys.
+    pub forwards: Vec<ReturnKeyForward>,
+}
+
+/// An object literal that copies the keys of a call result with a spread:
+/// `{ net: 100, ...getTax(100) }`.
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, bitcode::Encode, bitcode::Decode,
+)]
+pub struct SpreadLiteral {
+    /// The static keys after the spread. Each one replaces the copied key.
+    /// `invokes` is `true` when a call of the value can read any key of the
+    /// new object.
+    pub later_keys: Vec<ReturnKeyRead>,
+    /// The literal has another spread, which can add any key.
+    pub other_spreads: bool,
+    /// The literal has a value that can read any key of the new object when
+    /// a method calls it.
+    pub opaque_values: bool,
+}
+
+impl SpreadLiteral {
+    /// `true` when a read of `name` on the new object can read the copied
+    /// key, `false` when a later property replaces the key. `None` when the
+    /// read calls a method that can read any key.
+    #[must_use]
+    pub fn reaches(&self, name: &str, invokes: bool) -> Option<bool> {
+        let later = self.later_keys.iter().find(|key| key.name == name);
+        // Another spread can replace the method, so its body is unknown.
+        let opaque = later.map_or(self.opaque_values, |key| key.invokes);
+        (!(invokes && (self.other_spreads || opaque))).then_some(later.is_none())
+    }
+
+    /// `false` when an `await` of the new object can call a `then` method
+    /// that the literal does not show.
+    #[must_use]
+    pub const fn can_await(&self) -> bool {
+        !self.other_spreads
+    }
+}
+
+/// A function that returns a [`SpreadLiteral`] as its only result.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, bitcode::Encode, bitcode::Decode)]
+pub struct ReturnKeyForward {
+    /// Index into [`FunctionContractFacts::declarations`].
+    pub contract: u32,
+    /// The returned literal.
+    pub literal: SpreadLiteral,
 }
 
 /// How the code uses the results of the calls of one callee, read with the
@@ -167,15 +252,24 @@ impl CallResultReads {
             (Some(current), Some(next)) => {
                 current.names.extend(next.names);
                 current.requires_sync |= next.requires_sync;
+                current.flags.insert(next.flags);
+                current.forwards.extend(next.forwards);
             }
             _ => self.return_keys = None,
         }
     }
 
-    /// Move each loader index past `base`.
-    pub fn shift_loaders(&mut self, base: u32) {
+    /// Move each contract index past `base`.
+    pub fn shift_contracts(&mut self, base: u32) {
         self.value.shift_loaders(base);
         self.promise.shift_loaders(base);
+        for forward in self
+            .return_keys
+            .iter_mut()
+            .flat_map(|reads| &mut reads.forwards)
+        {
+            forward.contract = forward.contract.saturating_add(base);
+        }
     }
 }
 
@@ -190,6 +284,10 @@ pub struct ReturnKey {
     pub read_by_method: bool,
     /// The extractor cannot determine how this value uses its receiver.
     pub opaque_method: bool,
+    /// A copy of the object can need this key in a way that a direct read
+    /// does not: a spread runs a getter, and a method of the copy can type its
+    /// receiver or pass it to an inherited method.
+    pub used_by_copy: bool,
     /// The source token when it differs from the property name.
     pub spelling: Option<Box<str>>,
 }
