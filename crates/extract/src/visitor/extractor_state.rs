@@ -213,6 +213,14 @@ impl ModuleInfoExtractor {
         Self::default()
     }
 
+    /// The module loads and the `createRequire` names of the walk.
+    pub(crate) fn require_input(&self) -> crate::component_contracts::RequireInput<'_> {
+        crate::component_contracts::RequireInput {
+            calls: &self.require_calls,
+            create_require_aliases: &self.create_require_aliases,
+        }
+    }
+
     /// Every non-destructured CommonJS namespace binding, including ordinary
     /// `const X = require()` and TypeScript import-equals declarations.
     pub(crate) fn require_namespace_bindings(&self) -> Vec<String> {

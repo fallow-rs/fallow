@@ -71,7 +71,7 @@ fn is_this_file_base(argument: &Argument<'_>) -> bool {
 /// Whether `expr` is `createRequire(<this file>)`, also through a member such
 /// as `module.createRequire`. `is_alias` answers for another local name of
 /// `createRequire`.
-pub(super) fn is_this_file_create_require_call(
+pub fn is_this_file_create_require_call(
     expr: &Expression<'_>,
     is_alias: impl Fn(&str) -> bool,
 ) -> bool {

@@ -13,6 +13,7 @@ pub(super) struct SemanticReferenceCandidates<'a> {
     pub(super) callback_captures: &'a rustc_hash::FxHashSet<Span>,
     pub(super) imported_calls: &'a rustc_hash::FxHashSet<Span>,
     pub(super) opaque_loads: &'a rustc_hash::FxHashSet<Span>,
+    pub(super) requires: crate::component_contracts::RequireInput<'a>,
     /// The local names that `import()` and `require()` calls bind.
     pub(super) loaded_bindings: &'a rustc_hash::FxHashSet<String>,
     pub(super) sink_callee_roots: &'a [crate::visitor::SinkCalleeRoot],
@@ -62,6 +63,7 @@ pub fn compute_semantic_usage_for_extractor_with_mode(
             callback_captures: &callback_candidates,
             imported_calls: &imported_call_candidates,
             opaque_loads: &opaque_loads,
+            requires: extractor.require_input(),
             loaded_bindings: &loaded_bindings,
             sink_callee_roots: extractor.sink_callee_roots(),
             callee_uses: CalleeUseScope {

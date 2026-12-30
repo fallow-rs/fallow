@@ -21,7 +21,15 @@ fn collect_counting(source: &str) -> (fallow_types::extract::ComponentContractFa
         .build(&parsed.program)
         .semantic;
     OBJECT_KEY_CALLS.with(|calls| calls.set(0));
-    let facts = super::collect(&semantic, &[], &[]);
+    let facts = super::collect(
+        &semantic,
+        &[],
+        super::RequireInput {
+            calls: &[],
+            create_require_aliases: &rustc_hash::FxHashSet::default(),
+        },
+        &[],
+    );
     (facts, OBJECT_KEY_CALLS.with(std::cell::Cell::get))
 }
 

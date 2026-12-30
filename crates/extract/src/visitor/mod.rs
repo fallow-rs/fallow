@@ -36,6 +36,7 @@ mod interface_types;
 pub(crate) mod react;
 mod react_declared_props;
 mod visit_impl;
+pub(crate) use visit_impl::visit_module_require::is_this_file_create_require_call;
 #[path = "visit_impl_worker_env.rs"]
 mod worker_env;
 pub(crate) use proof_sites::{BlockTypeBindings, BlockWrappers, root_value_wrapper_bindings};

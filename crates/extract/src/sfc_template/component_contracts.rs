@@ -57,19 +57,13 @@ pub fn collect(
         if dynamic {
             facts.incomplete_frameworks.push(framework);
         }
-        let imported = imports.iter().find(|import| {
-            !import.local_name().is_empty()
-                && (import.local_name() == name
-                    || (framework == ComponentFramework::Vue
-                        && kebab_to_camel_case(name).eq_ignore_ascii_case(import.local_name())))
-        });
-        let Some(target) = target_for_tag(
+        let Some(TagTarget { target, binding }) = resolve_tag(
             name,
-            imported,
             imports,
             aliases,
             framework,
             start as u32 + offset,
+            &mut facts,
         ) else {
             continue;
         };
@@ -85,14 +79,9 @@ pub fn collect(
         }
         // Template scope and dynamic aliases require the framework's compiler.
         // Retaining caller uncertainty prevents a shadowed tag from proving absence.
-        if imported.is_some()
-            && template_binding_may_shadow(
-                framework,
-                source,
-                imported.map_or("", |import| import.local_name()),
-                &vue_binding_exprs,
-            )
-        {
+        if binding.is_some_and(|binding| {
+            template_binding_may_shadow(framework, source, binding, &vue_binding_exprs)
+        }) {
             unknown_props = true;
         }
         if framework == ComponentFramework::Svelte && !parsed.self_closing {
@@ -288,6 +277,7 @@ fn template_binding_may_shadow(
             .any(|expr| contains_identifier_token(expr, local)),
         ComponentFramework::Svelte => {
             source.contains("{#snippet")
+                || svelte_const_declares(source, local)
                 || source.contains("#each")
                 || source.contains("#await")
                 || source.contains("let:")
@@ -296,6 +286,20 @@ fn template_binding_may_shadow(
         ComponentFramework::Astro => source.contains("=>") || source.contains("function"),
         _ => false,
     }
+}
+
+/// Whether a `{@const}` tag declares `local`. A destructuring pattern can hold
+/// default values, so the whole tag line counts for it.
+fn svelte_const_declares(source: &str, local: &str) -> bool {
+    source.split("{@const").skip(1).any(|rest| {
+        let line = rest.trim_start().lines().next().unwrap_or_default();
+        let declared = if line.starts_with(['{', '[']) {
+            line
+        } else {
+            line.split('=').next().unwrap_or_default()
+        };
+        contains_identifier_token(declared, local)
+    })
 }
 
 fn is_dynamic_tag(name: &str, attrs: &[ParsedAttr], framework: ComponentFramework) -> bool {
@@ -706,11 +710,105 @@ fn named_attribute_supply(
     unknown_props
 }
 
+/// The component that a tag renders, and the script binding that the tag
+/// reads when it has one.
+struct TagTarget<'a> {
+    target: ComponentReference,
+    binding: Option<&'a str>,
+}
+
+/// Resolve a tag through the imports, the script aliases and the selectors. A
+/// dotted tag whose member path has no known export makes its root escape.
+fn resolve_tag<'a>(
+    name: &str,
+    imports: &'a [ImportInfo],
+    aliases: &'a [fallow_types::extract::ComponentAliasBinding],
+    framework: ComponentFramework,
+    anchor: u32,
+    facts: &mut ComponentContractFacts,
+) -> Option<TagTarget<'a>> {
+    let imported = imports.iter().find(|import| {
+        !import.local_name().is_empty()
+            && (import.local_name() == name
+                || (framework == ComponentFramework::Vue
+                    && kebab_to_camel_case(name).eq_ignore_ascii_case(import.local_name())))
+    });
+    if imported.is_none() {
+        if let Some(alias) = alias_for_tag(name, aliases, framework) {
+            return Some(TagTarget {
+                target: alias.target.clone(),
+                binding: Some(&alias.local),
+            });
+        }
+        if let Some((root, member)) = alias_root_for_tag(name, aliases, framework) {
+            let ComponentReference::Import { local, span_start } = &root.target else {
+                facts.escapes.push(root.target.clone());
+                return None;
+            };
+            if member.contains('.') {
+                facts.escapes.push(root.target.clone());
+                return None;
+            }
+            return Some(TagTarget {
+                target: ComponentReference::NamespaceMember {
+                    local: local.clone(),
+                    span_start: *span_start,
+                    member: member.to_string(),
+                },
+                binding: Some(&root.local),
+            });
+        }
+    }
+    Some(TagTarget {
+        target: target_for_tag(name, imported, imports, framework, anchor)?,
+        binding: imported.map(ImportInfo::local_name),
+    })
+}
+
+/// The script alias that a tag renders. Only Vue matches a tag to a binding
+/// with another case. A lowercase tag of the other hosts is an HTML element.
+fn alias_for_tag<'a>(
+    name: &str,
+    aliases: &'a [fallow_types::extract::ComponentAliasBinding],
+    framework: ComponentFramework,
+) -> Option<&'a fallow_types::extract::ComponentAliasBinding> {
+    match framework {
+        ComponentFramework::Vue => aliases.iter().find(|alias| {
+            alias.local == name || kebab_to_camel_case(name).eq_ignore_ascii_case(&alias.local)
+        }),
+        ComponentFramework::Svelte | ComponentFramework::Astro | ComponentFramework::Ember
+            if name.as_bytes().first().is_some_and(u8::is_ascii_uppercase) =>
+        {
+            aliases.iter().find(|alias| alias.local == name)
+        }
+        _ => None,
+    }
+}
+
+/// The script alias that is the root of a dotted tag, and the member path.
+fn alias_root_for_tag<'a, 'n>(
+    name: &'n str,
+    aliases: &'a [fallow_types::extract::ComponentAliasBinding],
+    framework: ComponentFramework,
+) -> Option<(&'a fallow_types::extract::ComponentAliasBinding, &'n str)> {
+    if !matches!(
+        framework,
+        ComponentFramework::Vue
+            | ComponentFramework::Svelte
+            | ComponentFramework::Astro
+            | ComponentFramework::Ember
+    ) {
+        return None;
+    }
+    let (root, member) = name.split_once('.')?;
+    let alias = aliases.iter().find(|alias| alias.local == root)?;
+    Some((alias, member))
+}
+
 fn target_for_tag(
     name: &str,
     imported: Option<&ImportInfo>,
     imports: &[ImportInfo],
-    aliases: &[fallow_types::extract::ComponentAliasBinding],
     framework: ComponentFramework,
     anchor: u32,
 ) -> Option<ComponentReference> {
@@ -719,12 +817,6 @@ fn target_for_tag(
             local: import.local_name().to_owned(),
             span_start: import.span.start,
         }
-    } else if framework == ComponentFramework::Vue
-        && let Some(alias) = aliases.iter().find(|alias| {
-            alias.local == name || kebab_to_camel_case(name).eq_ignore_ascii_case(&alias.local)
-        })
-    {
-        alias.target.clone()
     } else if framework == ComponentFramework::Vue
         && let Some((ns, member)) = name.split_once('.')
         && !member.contains('.')

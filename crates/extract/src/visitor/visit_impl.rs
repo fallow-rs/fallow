@@ -85,7 +85,7 @@ use visit_value_alias::unwrap_static_expr;
 #[path = "visit_impl_type_flow.rs"]
 mod type_flow;
 #[path = "visit_impl_module_require.rs"]
-mod visit_module_require;
+pub mod visit_module_require;
 #[path = "visit_impl_node_runtime.rs"]
 mod visit_node_runtime;
 pub(in crate::visitor) use visit_node_runtime::{

@@ -1515,3 +1515,257 @@ fn namespace_aliases_and_import_equals_abstain_without_hiding_unrelated_findings
         &[("src/main.ts", lit_main), ("src/Card.ts", lit_card)],
     ));
 }
+
+/// The `Badge.tsx` and `other.tsx` pair renders `<Badge />` without `label`, so
+/// only a caller in `main` can hold back the `Badge.label` finding. `Card` has
+/// one ESM caller without `flag` and is the control for unrelated components.
+fn findings_with_commonjs_caller(main: &str, extra: &[(&str, &str)]) -> Vec<String> {
+    let main = format!(
+        "import {{other}} from './other'; import {{Card}} from './Card';\n\
+        export const page = <>{{other}}<Card /></>;\n{main}"
+    );
+    let mut files = vec![
+        ("src/main.tsx", main.as_str()),
+        ("src/Card.tsx", OPTIONAL_CARD),
+        (
+            "src/Badge.tsx",
+            "export const Badge = ({ label }: { label?: string }) => <p>{label}</p>;",
+        ),
+        (
+            "src/other.tsx",
+            "import {Badge} from './Badge'; export const other = <Badge />;",
+        ),
+    ];
+    for file in extra {
+        files.retain(|(path, _)| path != &file.0);
+        files.push(*file);
+    }
+    analyze_project(serde_json::json!({"react":"*"}), "src/main.tsx", &files)
+        .absent_component_props
+        .iter()
+        .map(|f| format!("{}.{}", f.prop.component_name, f.prop.prop_name))
+        .collect()
+}
+
+#[test]
+fn commonjs_callers_that_supply_a_prop_prevent_a_finding() {
+    for main in [
+        "const Parts = require('./Badge'); export const app = <Parts.Badge label='x' />;",
+        "import Parts = require('./Badge'); export const app = <Parts.Badge label='x' />;",
+        "const { Badge } = require('./Badge'); export const app = <Badge label='x' />;",
+        "const { Badge: B } = require('./Badge'); export const app = <B label='x' />;",
+        "const { Badge: B, ...rest } = require('./Badge'); export const app = <B label='x' />;",
+        "const { ...rest } = require('./Badge'); export const app = <rest.Badge label='x' />;",
+        "const { ['Bad' + 'ge']: B } = require('./Badge'); export const app = <B label='x' />;",
+        "const B = require('./Badge').Badge; export const app = <B label='x' />;",
+        "const { Badge: B } = require('./Badge') as typeof import('./Badge'); export const app = <B label='x' />;",
+        "const Parts = require('./Badge'); const UI = Parts; export const app = <UI.Badge label='x' />;",
+        "export const App = () => { const { Badge } = require('./Badge'); return <Badge label='x' />; };",
+        "let Parts; Parts = require('./Badge'); export const app = <Parts.Badge label='x' />;",
+        "let Parts = require('./Card'); Parts = require('./Badge'); export const app = <Parts.Badge label='x' />;",
+        "export const app = render(require('./Badge').Badge, { label: 'x' });",
+        "const Parts = require('./Badge'); export const app = render(Parts.Badge, { label: 'x' });",
+        "declare const require: any; const { Badge } = require('./Badge'); export const app = <Badge label='x' />;",
+        "import { createRequire as make } from 'node:module'; const require = make(import.meta.url); const { Badge } = require('./Badge'); export const app = <Badge label='x' />;",
+        "import { createRequire } from 'node:module'; const load = createRequire(import.meta.url); const { Badge } = load('./Badge'); export const app = <Badge label='x' />;",
+        "const { Badge } = require('node:module').createRequire(__filename)('./Badge'); export const app = <Badge label='x' />;",
+        "const B = require('node:module').createRequire(__filename)('./Badge').Badge; export const app = <B label='x' />;",
+        "namespace UI { export const Parts = require('./Badge'); } export const app = <UI.Parts.Badge label='x' />;",
+    ] {
+        let findings = findings_with_commonjs_caller(main, &[]);
+        assert!(!findings.contains(&"Badge.label".to_string()), "{main}");
+        // `let Parts = require('./Card')` makes `Card` open as well.
+        assert_eq!(
+            findings.contains(&"Card.flag".to_string()),
+            !main.contains("require('./Card')"),
+            "{main}"
+        );
+    }
+}
+
+#[test]
+fn commonjs_default_and_barrel_callers_that_supply_a_prop_prevent_a_finding() {
+    let default_badge =
+        "export default function Badge({ label }: { label?: string }) { return <p>{label}</p>; }";
+    let default_other = "import Badge from './Badge'; export const other = <Badge />;";
+    let files = [
+        ("src/Badge.tsx", default_badge),
+        ("src/other.tsx", default_other),
+    ];
+    for main in [
+        "const Badge = require('./Badge'); export const app = <Badge label='x' />;",
+        "const Badge = require('./Badge')['default']; export const app = <Badge label='x' />;",
+        "const Badge = require('./Badge').default; export const app = <Badge label='x' />;",
+        "const { default: Badge } = require('./Badge'); export const app = <Badge label='x' />;",
+    ] {
+        assert_eq!(
+            findings_with_commonjs_caller(main, &files),
+            ["Card.flag"],
+            "{main}"
+        );
+    }
+    for main in [
+        "",
+        "const Badge = require('./Badge'); export const app = <Badge />;",
+        "const Badge = require('./Badge')['default']; export const app = <Badge />;",
+    ] {
+        assert_eq!(
+            findings_with_commonjs_caller(main, &files),
+            ["Badge.label", "Card.flag"],
+            "the default export reports without a caller that supplies the prop: {main}"
+        );
+    }
+
+    for barrel in [
+        "export import Parts = require('./Badge');",
+        "import Parts = require('./Badge'); export { Parts };",
+        "export const Parts = require('./Badge');",
+    ] {
+        let main =
+            "import { Parts } from './barrel'; export const app = <Parts.Badge label='x' />;";
+        assert_eq!(
+            findings_with_commonjs_caller(main, &[("src/barrel.ts", barrel)]),
+            ["Card.flag"],
+            "{barrel}"
+        );
+    }
+
+    for barrel in [
+        "export { Badge } from './Badge';",
+        "const { Badge } = require('./Badge'); export { Badge };",
+        "export const { Badge } = require('./Badge');",
+        "export const Badge = require('./Badge').Badge;",
+    ] {
+        for main in [
+            "const { Badge } = require('./barrel'); export const app = <Badge label='x' />;",
+            "import { Badge } from './barrel'; export const app = <Badge label='x' />;",
+        ] {
+            assert_eq!(
+                findings_with_commonjs_caller(main, &[("src/barrel.tsx", barrel)]),
+                ["Card.flag"],
+                "{barrel} {main}"
+            );
+        }
+    }
+}
+
+#[test]
+fn template_tags_of_commonjs_bindings_supply_props() {
+    let badge = "export const Badge = ({ label }: { label?: string }) => <p>{label}</p>;";
+    for (loader, tag, expected) in [
+        (
+            "const { Badge: B } = require('./Badge');",
+            "<B label='x' />",
+            0,
+        ),
+        ("const { Badge: B } = require('./Badge');", "<B />", 1),
+        ("const B = Badge;", "<B label='x' />", 0),
+        (
+            "const Parts = require('./Badge');",
+            "<Parts.Badge label='x' />",
+            0,
+        ),
+        ("const Parts = require('./Badge');", "<Parts.Badge />", 1),
+        (
+            "import Parts = require('./Badge');",
+            "<Parts.Badge label='x' />",
+            0,
+        ),
+    ] {
+        let app = format!("---\nimport {{ Badge }} from './Badge';\n{loader}\n---\n<Badge />{tag}");
+        let results = analyze_project(
+            serde_json::json!({"astro":"*","react":"*"}),
+            "src/App.astro",
+            &[("src/App.astro", &app), ("src/Badge.tsx", badge)],
+        );
+        assert_eq!(
+            results.absent_component_props.len(),
+            expected,
+            "{loader} {tag}"
+        );
+    }
+}
+
+#[test]
+fn svelte_tags_of_commonjs_bindings_supply_props() {
+    let badge =
+        "<script lang=\"ts\">let { label }: { label?: string } = $props();</script><p>{label}</p>";
+    let load = "const B = require('./Badge.svelte').default;";
+    for (module, instance, template, expected) in [
+        ("", load, "<B label='x' />", 0),
+        ("", load, "<B />", 1),
+        (load, "", "<B label='x' />", 0),
+        (load, "", "<B />", 0),
+        (
+            "import { mount } from 'svelte'; const B = require('./Badge.svelte').default; mount(B, { props: { label: 'x' } });",
+            "",
+            "<B />",
+            0,
+        ),
+        ("", "", "{#if true}{@const x = 1}{x}{/if}", 1),
+        // `B` in the block is another component, so the callers are not known.
+        ("", load, "{#if true}{@const B = Other}<B />{/if}", 0),
+    ] {
+        let app = format!(
+            "<script module>{module}</script><script>import Badge from './Badge.svelte'; {instance}</script><Badge />{template}"
+        );
+        let results = analyze_project(
+            serde_json::json!({"svelte":"*"}),
+            "src/App.svelte",
+            &[("src/App.svelte", &app), ("src/Badge.svelte", badge)],
+        );
+        assert_eq!(
+            results.absent_component_props.len(),
+            expected,
+            "{module} {instance} {template}"
+        );
+    }
+}
+
+#[test]
+fn a_local_require_function_is_not_a_component_caller() {
+    let main = "function require(name: string) { return makeParts(name); } const Parts = require('./Badge'); export const app = <Parts.Badge />;";
+    // `other` renders nothing, so `main` holds the only possible caller.
+    let extra = [("src/other.tsx", "export const other = null;")];
+    assert_eq!(findings_with_commonjs_caller(main, &extra), ["Card.flag"]);
+    let factory = "const make = (base: string) => (name: string) => makeParts(base, name); const require = make(import.meta.url); const { Badge } = require('./Badge'); export const app = <Badge />;";
+    assert_eq!(
+        findings_with_commonjs_caller(factory, &extra),
+        ["Card.flag"]
+    );
+    let loaded = main.replace("function require", "function load");
+    assert_eq!(
+        findings_with_commonjs_caller(&loaded, &extra),
+        ["Badge.label", "Card.flag"],
+        "the module loader gives a caller"
+    );
+}
+
+#[test]
+fn commonjs_callers_that_do_not_supply_a_prop_keep_the_finding() {
+    for main in [
+        "const Parts = require('./Badge'); export const app = <Parts.Badge />;",
+        "import Parts = require('./Badge'); export const app = <Parts.Badge />;",
+        "const { Badge: B } = require('./Badge'); export const app = <B />;",
+        "const { Badge: B, ...rest } = require('./Badge'); export const app = <B />;",
+        "const B = require('./Badge').Badge; export const app = <B />;",
+        // A load whose value nothing reads is not a caller.
+        "require('./Badge');",
+        // The rendered binding is a parameter, not the loaded component.
+        "const { Badge } = require('./Badge'); export const row = (Badge: any) => <Badge label='x' />;",
+        // `require` is a local binding, not the module loader.
+        "export const load = (require: any) => { const { Badge } = require('./Badge'); return <Badge label='x' />; };",
+        "export const load = () => { const require = makeLoader(); const { Badge } = require('./Badge'); return <Badge label='x' />; };",
+        // A nested pattern key and a renamed binding share the name `config`.
+        "const { config: { version }, default: config } = require('external-settings');",
+        // Loads that do not resolve to a project file.
+        "const { Badge } = require('external-badge'); export const app = <Badge label='x' />;",
+        "const Parts = require('./missing'); export const app = <Parts.Badge label='x' />;",
+    ] {
+        assert_eq!(
+            findings_with_commonjs_caller(main, &[]),
+            ["Badge.label", "Card.flag"],
+            "{main}"
+        );
+    }
+}
