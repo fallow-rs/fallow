@@ -369,6 +369,10 @@ pub fn resolve_git_common_dir_and_toplevel(
 mod committed;
 pub use committed::{committed_changed_files_since, try_get_committed_renamed_files};
 
+#[path = "changed_files_report.rs"]
+mod report;
+pub use report::retain_findings_in_files;
+
 #[path = "changed_files_excluded.rs"]
 mod excluded;
 pub use excluded::{load_excluded_untracked_paths, set_excluded_untracked_paths};
@@ -1021,67 +1025,6 @@ pub fn filter_results_by_changed_files_keeping_compared_findings(
     crate::audit::audit_keys::keeping_compared_findings(results, |results| {
         filter_results_by_changed_files(results, changed_files);
     });
-}
-
-/// Keep the dead-code findings with a file that `in_report` accepts.
-///
-/// A finding with several files stays complete when one of them is accepted.
-/// The file of a dependency finding is its manifest or catalog file, and a
-/// relative file is relative to `root`.
-pub fn retain_findings_in_files(
-    results: &mut AnalysisResults,
-    root: &Path,
-    in_report: impl Fn(&Path) -> bool,
-) {
-    let in_report = |path: &Path| {
-        if path.is_absolute() {
-            in_report(path)
-        } else {
-            in_report(&root.join(path))
-        }
-    };
-    crate::result_scope::retain_in_scope(results, &ReportFiles(&in_report));
-    results
-        .unused_catalog_entries
-        .retain(|finding| in_report(&finding.entry.path));
-}
-
-/// A test of finding files as a result scope that never edits a finding.
-struct ReportFiles<'a, F: Fn(&Path) -> bool>(&'a F);
-
-impl<F: Fn(&Path) -> bool> ResultScope for ReportFiles<'_, F> {
-    fn keeps(&self, anchor: Anchor<'_>) -> bool {
-        match anchor {
-            Anchor::Line { path, .. } | Anchor::File { path } => (self.0)(path),
-        }
-    }
-
-    fn keeps_project_finding(&self, finding: ProjectFinding<'_>) -> bool {
-        match finding {
-            ProjectFinding::ManifestDependency { manifest: path }
-            | ProjectFinding::EmptyCatalogGroup { path }
-            | ProjectFinding::CatalogReference { path }
-            | ProjectFinding::DependencyOverride { path } => (self.0)(path),
-            // The anchor has no path. `retain_findings_in_files` tests it.
-            ProjectFinding::CatalogEntry => true,
-        }
-    }
-
-    fn keeps_security_finding(&self, finding: &SecurityFinding) -> bool {
-        (self.0)(&finding.path)
-    }
-
-    fn site_rule(&self) -> SiteRule {
-        SiteRule::AnySite
-    }
-
-    fn owner_rule(&self) -> OwnerRule {
-        OwnerRule::AnyOwner
-    }
-
-    fn component_rule(&self) -> ComponentRule {
-        ComponentRule::All
-    }
 }
 
 /// Path membership for one resolved result scope. Implementations own path
