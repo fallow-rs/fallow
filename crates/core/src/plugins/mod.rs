@@ -668,11 +668,6 @@ impl PluginResult {
     }
 }
 
-/// Brace list of the extensions a bundler tries for a request that names no
-/// extension. Entry patterns are plain globs with no extension expansion, so a
-/// bare `src/Button` would match no file.
-const REQUEST_EXTENSIONS: &str = "{ts,tsx,mts,cts,gts,js,jsx,mjs,cjs,gjs,vue,svelte,astro,mdx}";
-
 fn normalize_entry_pattern(pattern: String) -> String {
     pattern
         .strip_prefix("./")
@@ -1752,7 +1747,9 @@ mod flue;
 mod jasmine;
 mod manifest;
 mod module_request;
-use module_request::{has_glob_syntax, has_source_extension, module_request, names_project_file};
+use module_request::{
+    REQUEST_EXTENSIONS, has_glob_syntax, has_source_extension, module_request, names_project_file,
+};
 mod compiled_path_rule;
 pub mod manifest_entries;
 pub mod marked_files;
@@ -1906,6 +1903,7 @@ mod nx;
 pub mod nx_target_options;
 mod nyc;
 mod obsidian;
+mod oclif;
 mod openapi_ts;
 mod opencode;
 mod opennext_cloudflare;

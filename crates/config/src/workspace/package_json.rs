@@ -224,6 +224,7 @@ pub const INLINE_TOOL_CONFIG_KEYS: &[&str] = &[
     "ng-update",
     "nodemonConfig",
     "nyc",
+    "oclif",
     "postcss",
     "prettier",
     "prisma",

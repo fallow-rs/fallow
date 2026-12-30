@@ -4,6 +4,12 @@ use std::path::{Path, PathBuf};
 
 use super::{PluginResult, config_parser};
 
+/// Brace list of the extensions a bundler tries for a request that names no
+/// extension. Entry patterns are plain globs with no extension expansion, so a
+/// bare `src/Button` would match no file.
+pub(super) const REQUEST_EXTENSIONS: &str =
+    "{ts,tsx,mts,cts,gts,js,jsx,mjs,cjs,gjs,vue,svelte,astro,mdx}";
+
 /// The module request a config value names, or `None` when the value names a
 /// file or a pattern over project files.
 ///
