@@ -18,9 +18,9 @@ use std::process::ExitCode;
 use fallow_config::{IgnoreExportsUsedInFileConfig, PlannedAnalysis};
 use fallow_engine::audit::audit_run::{
     AuditAnalysesView, AuditKeySnapshot, AuditRunInput, DeadCodeView, DuplicationView,
-    InMemoryBaseFiles, InMemoryBaseOutcome, InMemoryBaseResult, UnscopedKeys, base_focus_files,
+    InMemoryBaseFiles, InMemoryBaseOutcome, InMemoryBaseResult, base_focus_files,
     inspect_base_files_for_in_memory, is_git_ancestor, is_in_memory_base_path_candidate,
-    renamed_files, scope_dependency_findings,
+    renamed_files,
 };
 use fallow_engine::audit_delta::{AuditDeadCodeDeltaSlot, AuditDeadCodeDeltaState};
 use fallow_engine::changed_files::RenamedFile;
@@ -31,7 +31,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::audit_health::{AuditHealthPass, run_audit_health_with_delta};
 use super::cache::AuditBaseSnapshotCacheKey;
-use super::dead_code::{CheckPass, run_audit_check_and_duplication, scope_audit_dead_code};
+use super::dead_code::{CheckPass, run_audit_check_and_duplication};
 use super::{
     AuditArtifacts, AuditOptions, AuditTypeAwareOptions, HeadAnalyses,
     compute_brief_changed_exports, compute_brief_co_change_gaps, compute_brief_diff_evidence,
@@ -714,12 +714,12 @@ fn compute_in_memory_base_snapshot(
     let PreparedBaseDeadCode {
         results: base_results,
         config: base_config,
+        other_workspace_moves,
         public_api: base_public_api,
         public_api_consumers: base_public_api_consumers,
         critical_entries: base_critical_entries,
-        unscoped_keys: base_unscoped_keys,
         shared_parse,
-    } = prepare_base_dead_code(opts, &base_opts, base_dead_code, ws_roots.as_ref(), focus);
+    } = prepare_base_dead_code(opts, base_dead_code, ws_roots.as_ref());
 
     // When caching and base styling are both off, HEAD only reads base
     // complexity, branching, and split facts for files in `focus`.
@@ -745,12 +745,13 @@ fn compute_in_memory_base_snapshot(
             root: &base_config.root,
             type_aware: None,
             syntactic_keys: None,
+            hidden: None,
+            other_workspace_moves: other_workspace_moves.as_ref(),
             public_api: base_public_api.as_ref(),
             public_api_consumers: base_public_api_consumers.as_ref(),
             public_api_signatures: None,
             public_api_signatures_fell_back: false,
             own_config_unused_code: None,
-            unscoped_keys: Some(&base_unscoped_keys),
             critical_entries: base_critical_entries.as_ref(),
         }),
         duplication: base_duplication.as_ref().map(|analysis| DuplicationView {
@@ -764,25 +765,23 @@ fn compute_in_memory_base_snapshot(
         }),
         health: base_health.as_ref().map(HealthResult::audit_view),
     };
-    Ok(Some(AuditKeySnapshot::from_view(&view)))
+    Ok(Some(AuditKeySnapshot::from_base_view(&view, Some(focus))))
 }
 
 struct PreparedBaseDeadCode {
     results: fallow_types::results::AnalysisResults,
     config: fallow_config::ResolvedConfig,
+    other_workspace_moves: Option<FxHashSet<String>>,
     public_api: Option<FxHashSet<String>>,
     public_api_consumers: Option<rustc_hash::FxHashMap<String, Vec<String>>>,
     critical_entries: Option<fallow_engine::critical_entries::CriticalEntrySide>,
-    unscoped_keys: UnscopedKeys,
     shared_parse: Option<fallow_engine::health::HealthSharedParseData>,
 }
 
 fn prepare_base_dead_code(
     opts: &AuditOptions<'_>,
-    base_opts: &AuditOptions<'_>,
     base_dead_code: fallow_engine::audit_delta::BaseDeadCodeDeltaOutput,
     ws_roots: Option<&fallow_engine::workspace_scope::WorkspaceScope>,
-    focus: &FxHashSet<PathBuf>,
 ) -> PreparedBaseDeadCode {
     let mut results = base_dead_code.results;
     let config = base_dead_code.config;
@@ -808,8 +807,9 @@ fn prepare_base_dead_code(
     filters.apply(&mut results);
     crate::check::rules::apply_rules(&mut results, &config);
     filters.architecture_selection.apply(&mut results);
-    let outside_moves =
-        ws_roots.map(|scope| UnscopedKeys::take_outside_moves(&mut results, &config.root, scope));
+    let other_workspace_moves = ws_roots.map(|scope| {
+        fallow_engine::audit::audit_run::take_outside_moves(&mut results, &config.root, scope)
+    });
     let public_api = opts.flags.contains(AuditFlags::BRIEF).then(|| {
         review_deltas::public_export_keys_for(
             &base_dead_code.graph,
@@ -853,17 +853,13 @@ fn prepare_base_dead_code(
             )
         })
         .flatten();
-    let mut unscoped_keys = UnscopedKeys::from_results(&results, &config.root);
-    unscoped_keys.other_workspace_moves = outside_moves.unwrap_or_default();
-    scope_audit_dead_code(base_opts, &mut results, focus, true);
-    scope_dependency_findings(&mut results, &config.root, focus);
     PreparedBaseDeadCode {
         results,
         config,
+        other_workspace_moves,
         public_api,
         public_api_consumers,
         critical_entries,
-        unscoped_keys,
         shared_parse,
     }
 }

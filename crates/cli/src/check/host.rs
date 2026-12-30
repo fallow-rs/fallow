@@ -13,6 +13,7 @@ pub(super) struct CheckHost<'a> {
     pub(super) type_coupling: Option<fallow_types::semantic::TypeCouplingReport>,
     pub(super) public_api_signatures: PublicApiSignatures,
     pub(super) syntactic_dead_code_keys: Option<rustc_hash::FxHashSet<String>>,
+    pub(super) hidden_findings: Option<AnalysisResults>,
     pub(super) baseline_staleness: Option<LoadedBaselineStaleness>,
     pub(super) analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity,
 }
@@ -37,6 +38,7 @@ impl<'a> CheckHost<'a> {
             type_coupling: None,
             public_api_signatures: PublicApiSignatures::Absent,
             syntactic_dead_code_keys: None,
+            hidden_findings: None,
             baseline_staleness: None,
             analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity::default(),
         }
@@ -208,24 +210,34 @@ impl fallow_engine::programmatic::DeadCodeHost for CheckHost<'_> {
             .unwrap_or_default();
         refuse_degraded_baseline_saves(opts, self.type_aware.as_ref())?;
 
-        self.baseline_staleness = handle_baseline(
-            results,
-            &BaselineIo {
-                save_path: opts.save_baseline,
-                load_path: opts.baseline,
-                config_path: opts.config_path.as_deref(),
-                command: opts.surface.command(),
-                config: self.config(),
-                quiet: opts.flags.contains(CheckFlags::QUIET),
-                output: opts.output,
-                analysis_identity: &self.analysis_identity,
-                scope_reasons: baseline_scope_reasons(opts, self.config(), self.change_scope),
-                filters: opts.filters,
-                selectors: &opts.surface.replay_selectors(opts.filters),
-                production: opts.run.production(),
-            },
-        )?;
-
+        let config = self.config();
+        let io = BaselineIo {
+            save_path: opts.save_baseline,
+            load_path: opts.baseline,
+            config_path: opts.config_path.as_deref(),
+            command: opts.surface.command(),
+            config,
+            quiet: opts.flags.contains(CheckFlags::QUIET),
+            output: opts.output,
+            analysis_identity: &self.analysis_identity,
+            scope_reasons: baseline_scope_reasons(opts, config, self.change_scope),
+            filters: opts.filters,
+            selectors: &opts.surface.replay_selectors(opts.filters),
+            production: opts.run.production(),
+        };
+        let compares_with_base = opts.change_scope_owner
+            == fallow_engine::change_scope::ChangeScopeOwner::CallerComparingWithBase;
+        if compares_with_base && opts.baseline.is_some() {
+            let (staleness, hidden) = fallow_engine::audit::audit_keys::hiding_compared_findings(
+                results,
+                &config.root,
+                |results| handle_baseline(results, &io),
+            );
+            self.baseline_staleness = staleness?;
+            self.hidden_findings = Some(hidden);
+        } else {
+            self.baseline_staleness = handle_baseline(results, &io)?;
+        }
         Ok(())
     }
 }

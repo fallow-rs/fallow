@@ -133,6 +133,10 @@ pub trait AuditHost: Sync {
     fn shared_diff(&self) -> Option<SharedDiff<'_>> {
         None
     }
+    /// Diff that narrows the inherited dead-code findings.
+    fn finding_diff(&self) -> Option<&fallow_output::DiffIndex> {
+        self.shared_diff().map(|diff| diff.index)
+    }
     /// Reuse captured artifacts for an edit-only comparison.
     ///
     /// # Errors
@@ -164,6 +168,8 @@ pub struct PreparedAudit<'a, H> {
     pub inherited_base_refs: &'a [String],
     /// Scope after applying host path restrictions.
     pub changed_files: FxHashSet<PathBuf>,
+    /// The changed files before the path restriction, when there is one.
+    pub unscoped_changed_files: Option<FxHashSet<PathBuf>>,
     /// Keep modules for additional reports even when health is disabled.
     pub retain_modules: bool,
     /// Include the merge base SHA in the rendered report.
@@ -187,6 +193,7 @@ impl<H: AuditHost> AuditRequest for PreparedAudit<'_, H> {
             fail_on_findings: self.options.fail_on_findings.unwrap_or(false),
             gate_test_files: self.options.gate_test_files.unwrap_or(false),
             changed_files: std::mem::take(&mut self.changed_files),
+            unscoped_changed_files: self.unscoped_changed_files.take(),
             inherited_base_refs: self.inherited_base_refs,
             compare_line_counts: self.compare_line_counts,
         };
@@ -327,6 +334,9 @@ impl<H: AuditHost> AuditBackend for PreparedAudit<'_, H> {
     }
     fn shared_diff(&self) -> Option<SharedDiff<'_>> {
         self.host.shared_diff()
+    }
+    fn finding_diff(&self) -> Option<&fallow_output::DiffIndex> {
+        self.host.finding_diff()
     }
     fn run_head_with_in_memory_base(
         &self,

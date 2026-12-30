@@ -213,8 +213,8 @@ pub enum Command {
     /// `FALLOW_AUDIT_BASE` if set. By default, only findings introduced by the
     /// changeset affect the verdict; inherited findings are still shown and
     /// marked `introduced: false` in JSON output. The default gate also reports
-    /// unused files and exports outside the changed files if the change removed
-    /// their last use. Pass `--gate all` (or `audit.gate = "all"`) to gate on
+    /// the dead-code findings that the change introduced outside the changed
+    /// files, for example a dependency that lost its last import. Pass `--gate all` (or `audit.gate = "all"`) to gate on
     /// every finding in changed files without running a base snapshot.
     ///
     /// Global `--baseline` and `--save-baseline` are rejected on `audit`; use

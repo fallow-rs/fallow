@@ -6059,7 +6059,7 @@
       "description": "Value of `audit.gate`: which findings determine the `fallow audit` verdict.",
       "oneOf": [
         {
-          "description": "Fail only on findings introduced by the current change, determined by comparing against a base snapshot (default). Unused files or exports outside the changed files still count if the base snapshot did not report them.",
+          "description": "Fail only on findings introduced by the current change, determined by comparing against a base snapshot (default). Dead-code findings outside the changed files still count if the base snapshot did not report them.",
           "type": "string",
           "const": "new-only"
         },

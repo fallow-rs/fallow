@@ -70,6 +70,11 @@ pub struct RunChange<'a> {
     pub shared: Option<SharedDiff<'a>>,
     /// The files that the change touched or deleted.
     pub changed_files: &'a FxHashSet<PathBuf>,
+    /// The changed files before a path scope narrowed them. A dead-code
+    /// finding can move from a file outside the scope into it.
+    unscoped_files: Option<&'a FxHashSet<PathBuf>>,
+    /// Keys of the introduced head findings that are not in the report.
+    pub(super) hidden_introduced: FxHashSet<String>,
     /// The merge-base worktree diff, read by the first phase that needs it.
     /// The inner `None` records that git gave no diff.
     worktree: std::cell::OnceCell<Option<fallow_output::DiffIndex>>,
@@ -89,8 +94,24 @@ impl<'a> RunChange<'a> {
             base_ref,
             shared,
             changed_files,
+            unscoped_files: None,
+            hidden_introduced: FxHashSet::with_hasher(rustc_hash::FxBuildHasher),
             worktree: std::cell::OnceCell::new(),
         }
+    }
+
+    /// Set the changed files before a path scope narrowed them.
+    pub(super) const fn with_unscoped_files(
+        mut self,
+        files: Option<&'a FxHashSet<PathBuf>>,
+    ) -> Self {
+        self.unscoped_files = files;
+        self
+    }
+
+    /// The changed files before a path scope narrowed them.
+    pub(super) fn all_changed_files(&self) -> &'a FxHashSet<PathBuf> {
+        self.unscoped_files.unwrap_or(self.changed_files)
     }
 
     /// The diff of the run: the shared diff when one is active, else the
@@ -98,9 +119,40 @@ impl<'a> RunChange<'a> {
     /// time, and it does not read again after a failed read. `None` when git
     /// gives no diff.
     pub(super) fn diff_index(&self) -> Option<&fallow_output::DiffIndex> {
-        if let Some(shared) = self.shared {
-            return Some(shared.index);
-        }
+        self.shared
+            .map(|shared| shared.index)
+            .or_else(|| self.worktree_diff())
+    }
+
+    /// The diff that has all added lines of the change: the worktree diff, or
+    /// the shared diff when git gives none, for example in a shallow clone. A
+    /// shared diff can cover only a part of the change, so it can show a
+    /// renamed file as a new file.
+    pub(super) fn full_diff(&self) -> Option<&fallow_output::DiffIndex> {
+        self.worktree_diff()
+            .or_else(|| self.shared.map(|shared| shared.index))
+    }
+
+    /// The introduced findings that the surface hides, with their severity.
+    fn hidden_introductions(
+        &self,
+        dead_code: &super::DeadCodeView<'_>,
+    ) -> Vec<(fallow_config::Severity, String)> {
+        let Some(hidden) = dead_code
+            .hidden
+            .filter(|_| !self.hidden_introduced.is_empty())
+        else {
+            return Vec::new();
+        };
+        dead_code_audit_ledger(hidden, dead_code.root, dead_code.config, None)
+            .records()
+            .iter()
+            .filter(|record| self.hidden_introduced.contains(&record.stable_key))
+            .map(|record| (record.effective_severity, record.stable_key.clone()))
+            .collect()
+    }
+
+    fn worktree_diff(&self) -> Option<&fallow_output::DiffIndex> {
         self.worktree
             .get_or_init(|| {
                 crate::changed_files::try_get_changed_diff(self.root, self.base_ref)
@@ -111,19 +163,14 @@ impl<'a> RunChange<'a> {
     }
 }
 
-/// Whether the diff added a line with `symbol` to the head file `path`, a
-/// root-relative key path.
-fn added_line_names(
-    diff: &fallow_output::DiffIndex,
-    root: &Path,
-    path: &str,
-    symbol: &str,
-) -> bool {
+/// Whether the change added a line with `symbol` to the head file `path`, a
+/// key path relative to `root`.
+fn added_line_names(change: &RunChange<'_>, root: &Path, path: &str, symbol: &str) -> bool {
     let file = root.join(path);
-    let Some(added) = diff
-        .key_for(&file, root)
-        .and_then(|key| diff.added_lines_in(&key))
-    else {
+    let Some(added) = change.full_diff().and_then(|diff| {
+        diff.key_for(&file, root)
+            .and_then(|key| diff.added_lines_in(&key))
+    }) else {
         return false;
     };
     let Ok(source) = fallow_io::read_guard::read_to_string_bounded(&file, u64::MAX) else {
@@ -186,15 +233,12 @@ pub fn compare(
                         &ledger,
                         &MovedDeadCode {
                             base: base_keys,
-                            changed: &changed_paths_of(change.changed_files, dead_code.root),
-                            outside_moves: dead_code
-                                .unscoped_keys
-                                .map(|keys| &keys.other_workspace_moves),
+                            changed: &changed_paths_of(change.all_changed_files(), dead_code.root),
+                            outside_moves: dead_code.other_workspace_moves,
                             also_reported: dead_code.syntactic_keys.filter(|_| syntactic_fallback),
+                            hidden: &change.hidden_introductions(dead_code),
                             added_line_names: &|path, symbol| {
-                                change.diff_index().is_some_and(|index| {
-                                    added_line_names(index, dead_code.root, path, symbol)
-                                })
+                                added_line_names(change, dead_code.root, path, symbol)
                             },
                         },
                     );

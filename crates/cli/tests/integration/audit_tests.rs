@@ -2991,12 +2991,10 @@ fn audit_invalid_client_export_is_introduced() {
     );
 }
 
-/// A source edit that makes a dependency unused, with no manifest edit, is
-/// out of audit scope: the audit does not report it and the `new-only` gate
-/// does not fail on it. With a manifest edit, the audit reports it as
-/// introduced.
+/// A source edit that makes a dependency unused introduces the finding, with
+/// and without a manifest edit.
 #[test]
-fn audit_scopes_a_dependency_that_a_source_edit_made_unused_by_its_manifest() {
+fn audit_reports_a_dependency_that_a_source_edit_made_unused() {
     let setup = |edit_manifest: bool| {
         let tmp = TempDir::new().expect("failed to create temp dir");
         let dir = tmp.path();
@@ -3039,28 +3037,19 @@ fn audit_scopes_a_dependency_that_a_source_edit_made_unused_by_its_manifest() {
         ]))
     };
 
-    let tmp = setup(false);
-    let json = audit(tmp.path());
-    assert_eq!(
-        json["dead_code"]["unused_dependencies"]
-            .as_array()
-            .map(Vec::len),
-        Some(0),
-        "{json:#}"
-    );
-    assert_ne!(json["verdict"].as_str(), Some("fail"), "{json:#}");
-
-    let tmp = setup(true);
-    let json = audit(tmp.path());
-    assert_eq!(
-        json["dead_code"]["unused_dependencies"][0]["package_name"], "lodash",
-        "{json:#}"
-    );
-    assert_eq!(
-        json["dead_code"]["unused_dependencies"][0]["introduced"], true,
-        "{json:#}"
-    );
-    assert_eq!(json["verdict"].as_str(), Some("fail"), "{json:#}");
+    for edit_manifest in [false, true] {
+        let tmp = setup(edit_manifest);
+        let json = audit(tmp.path());
+        assert_eq!(
+            json["dead_code"]["unused_dependencies"][0]["package_name"], "lodash",
+            "{json:#}"
+        );
+        assert_eq!(
+            json["dead_code"]["unused_dependencies"][0]["introduced"], true,
+            "{json:#}"
+        );
+        assert_eq!(json["verdict"].as_str(), Some("fail"), "{json:#}");
+    }
 }
 
 /// An audit fixture whose dead-code baseline is saved on `main` and then
@@ -6953,7 +6942,7 @@ fn audit_cache_prune_reports_and_removes_aged_snapshot_files() {
     let root = fixture.path();
     let scan = TempDir::new().expect("scan root should be created");
     // The current `AUDIT_BASE_SNAPSHOT_CACHE_VERSION` directory.
-    let snapshot_dir = root.join(".fallow/cache/audit-base-v4014");
+    let snapshot_dir = root.join(".fallow/cache/audit-base-v4015");
     fs::create_dir_all(&snapshot_dir).unwrap();
     let aged = snapshot_dir.join("00000000000000aa.bin");
     let fresh = snapshot_dir.join("00000000000000bb.bin");

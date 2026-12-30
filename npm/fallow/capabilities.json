@@ -574,7 +574,7 @@
       "type": "string",
       "required": false,
       "description": "Scope the findings to the files changed since this git ref (for example `main` or `HEAD~5`)",
-      "long_description": "Scope the findings to the files changed since this git ref (for example `main` or `HEAD~5`).\n\nProject-level dependency findings and clone groups with one changed instance stay in the report. With the default `new-only` gate, `fallow audit` also keeps an unused file or export that the change made unused.\n\nReplaces any per-package refs configured under `workspaces.changedSince` for this run. On `fallow project info --entry-weight`, compares the eager closure of each runtime entry with this ref instead. On `fallow project info --affected-tests`, selects the tests for the files changed since this ref. An unresolved comparison exits with code 2.",
+      "long_description": "Scope the findings to the files changed since this git ref (for example `main` or `HEAD~5`).\n\nProject-level dependency findings and clone groups with one changed instance stay in the report. With the default `new-only` gate, `fallow audit` also keeps each dead-code finding that the change introduced in another file, and leaves out the old dependency findings of an unchanged manifest.\n\nReplaces any per-package refs configured under `workspaces.changedSince` for this run. On `fallow project info --entry-weight`, compares the eager closure of each runtime entry with this ref instead. On `fallow project info --affected-tests`, selects the tests for the files changed since this ref. An unresolved comparison exits with code 2.",
       "command_support": {
         "default": {
           "status": "rejected",
@@ -6305,7 +6305,7 @@
           "type": "string",
           "required": false,
           "description": "Which findings affect the audit verdict: `new-only` (default, fail only on findings introduced by this change) or `all` (fail on every finding in changed files and skip base-snapshot comparison)",
-          "long_description": "Which findings affect the audit verdict: `new-only` (default, fail only on findings introduced by this change) or `all` (fail on every finding in changed files and skip base-snapshot comparison).\n\nWith `new-only`, fallow also checks unused files and unused exports outside the changed files. Such a finding gates only when the base does not report it.",
+          "long_description": "Which findings affect the audit verdict: `new-only` (default, fail only on findings introduced by this change) or `all` (fail on every finding in changed files and skip base-snapshot comparison).\n\nWith `new-only`, fallow also reports each dead-code finding outside the changed files that the base does not report, and such a finding gates. Examples are a dependency, a type, or a class member that lost its last use.",
           "possible_values": [
             "new-only",
             "all"

@@ -1,7 +1,7 @@
 //! Attribution of `fallow_engine::programmatic::run_audit`, the audit behind the MCP typed
 //! route. It must agree with `fallow audit`: a finding that moved with a
-//! renamed file is inherited, and dependency findings are in scope only when
-//! their manifest changed.
+//! renamed file is inherited, and an old dependency finding is in scope only
+//! when its manifest changed.
 
 #![expect(
     clippy::unwrap_used,
@@ -49,7 +49,9 @@ fn introduced_by_name(report: &Value, kind: &str, field: &str) -> Vec<(String, b
         .map(|item| {
             (
                 item[field].as_str().unwrap_or_default().to_string(),
-                item["introduced"].as_bool().unwrap_or(true),
+                item["introduced"]
+                    .as_bool()
+                    .expect("each finding has an introduced flag"),
             )
         })
         .collect()
@@ -177,11 +179,10 @@ fn used_dependency_repository() -> tempfile::TempDir {
     dir
 }
 
-/// A source edit that makes a dependency unused, with no manifest edit, is
-/// out of audit scope: the audit does not report it and the `new-only` gate
-/// does not fail on it. `fallow dead-code` still reports it.
+/// A source edit that makes a dependency unused introduces the finding, also
+/// with no manifest edit. `fallow dead-code` reports it after the merge.
 #[test]
-fn a_dependency_that_a_source_edit_made_unused_is_out_of_scope() {
+fn a_dependency_that_a_source_edit_made_unused_is_introduced() {
     let dir = used_dependency_repository();
     let root = dir.path().join("project");
     write(&root, "src/a.ts", "console.log(1);\n");
@@ -190,13 +191,58 @@ fn a_dependency_that_a_source_edit_made_unused_is_out_of_scope() {
     let report = audit(&root);
 
     assert_eq!(
-        report["dead_code"]["unused_dependencies"]
-            .as_array()
-            .map(Vec::len),
-        Some(0),
+        introduced_by_name(&report, "unused_dependencies", "package_name"),
+        vec![("lodash".to_string(), true)],
         "{report:#}"
     );
-    assert_ne!(report["verdict"], "fail", "{report:#}");
+    assert_eq!(report["verdict"], "fail", "{report:#}");
+
+    let report = audit_with_gate(&root, AuditGate::All);
+    assert_eq!(
+        introduced_by_name(&report, "unused_dependencies", "package_name"),
+        Vec::<(String, bool)>::new(),
+        "{report:#}"
+    );
+}
+
+/// The typed output counts the findings of the report, not the findings that
+/// the comparison dropped.
+#[test]
+fn the_typed_totals_and_gates_agree_with_the_narrowed_findings() {
+    let dir = repository();
+    let root = dir.path().join("project");
+    write(
+        &root,
+        "package.json",
+        r#"{"name":"totals-fixture","private":true,"main":"src/a.ts","dependencies":{"lodash":"4.17.21"}}"#,
+    );
+    write(&root, "src/a.ts", "console.log(1);\n");
+    commit(&root, "base");
+    write(&root, "src/a.ts", "console.log(2);\n");
+    commit(&root, "edit");
+
+    let output = run_audit(&AuditOptions {
+        analysis: AnalysisOptions {
+            root: Some(root),
+            no_cache: true,
+            ..AnalysisOptions::default()
+        },
+        base: Some("HEAD~1".to_string()),
+        ..AuditOptions::default()
+    })
+    .expect("run the programmatic audit");
+    let dead_code = output.dead_code.expect("the audit ran dead code");
+
+    assert_eq!(dead_code.results().total_findings(), 0);
+    assert_eq!(dead_code.output.total_findings, 0);
+    assert_eq!(dead_code.output.summary.total_findings, 0);
+    assert_eq!(dead_code.exit_code, 0);
+    assert!(
+        dead_code
+            .output
+            .gate_outcomes
+            .is_none_or(|gates| !gates.fails_run())
+    );
 }
 
 #[test]
@@ -426,4 +472,134 @@ fn typed_audit_uses_its_own_workers() {
         .unwrap();
     let report = fallow_engine::programmatic::run_audit(&options).unwrap();
     assert_eq!(report.changed_files_count, 1);
+}
+
+fn audit_options(root: &Path) -> AuditOptions {
+    AuditOptions {
+        analysis: AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            no_cache: true,
+            ..AnalysisOptions::default()
+        },
+        base: Some("HEAD~1".to_string()),
+        ..AuditOptions::default()
+    }
+}
+
+fn audit_report(options: &AuditOptions) -> Value {
+    run_audit(options)
+        .and_then(serialize_audit_programmatic_json)
+        .map(crate::common::analysis)
+        .expect("run the programmatic audit")
+}
+
+/// The workspace setting hid the unused dependency at the base, so its removal
+/// only shows an old finding.
+#[test]
+fn removing_a_workspace_setting_does_not_introduce_an_old_finding() {
+    let dir = repository();
+    let root = dir.path().join("project");
+    write(
+        &root,
+        "package.json",
+        r#"{"name":"root","private":true,"workspaces":["packages/*"]}"#,
+    );
+    write(
+        &root,
+        "packages/a/package.json",
+        r#"{"name":"@org/a","private":true,"main":"index.ts","dependencies":{"left-pad":"1.0.0"}}"#,
+    );
+    write(&root, "packages/a/index.ts", "console.log(1);\n");
+    write(
+        &root,
+        ".fallowrc.json",
+        r#"{"workspaces":{"settings":{"packages/a":{"ignoreDependencies":["left-pad"]}}}}"#,
+    );
+    commit(&root, "base");
+    write(&root, ".fallowrc.json", "{}");
+    commit(&root, "remove the setting");
+
+    let report = audit_report(&audit_options(&root));
+
+    assert_eq!(
+        report["attribution"]["dead_code_introduced"], 0,
+        "{report:#}"
+    );
+    assert_eq!(report["verdict"], "pass");
+}
+
+/// The path of the diff is relative to the head root. The base pass has another
+/// root and does not read the diff.
+#[test]
+fn a_relative_diff_file_works_with_a_base() {
+    let dir = dependency_repository();
+    let root = dir.path().join("project");
+    write(&root, "src/util.ts", "export const value = 2;\n");
+    commit(&root, "change value");
+    git(&root, &["diff", "--output=.git/pr.diff", "HEAD~1", "HEAD"]);
+    let mut options = audit_options(&root);
+    options.analysis.diff_file = Some(".git/pr.diff".into());
+
+    assert_eq!(audit_report(&options)["changed_files_count"], 1);
+}
+
+/// The compiler options of the two sides differ, so their semantic findings do
+/// not compare. A finding that only the semantic pass gives is then inherited.
+#[test]
+fn a_degraded_comparison_does_not_introduce_a_semantic_finding() {
+    use fallow_types::semantic::{
+        SemanticAnalysisIdentity, SemanticAnalysisMode, SemanticCompleteness,
+    };
+    let dir = dependency_repository();
+    let root = dir.path().join("project");
+    write(
+        &root,
+        "src/index.ts",
+        "import { value } from \"./util\";\nconsole.log(value);\n",
+    );
+    write(&root, "src/util.ts", "export const value = 2;\n");
+    write(&root, "semantic", "");
+    commit(&root, "change the project");
+    let mut options = audit_options(&root);
+    options.analysis.type_aware.enabled = Some(true);
+    options.analysis.semantic_refinement = Some(|_, _, session, results| {
+        let head = session.root().join("semantic").exists();
+        if head {
+            results.unused_exports.push(
+                fallow_types::output_dead_code::UnusedExportFinding::with_actions(
+                    fallow_types::results::UnusedExport {
+                        path: session.root().join("src/util.ts"),
+                        export_name: "value".to_string(),
+                        is_type_only: false,
+                        line: 1,
+                        col: 0,
+                        span_start: 0,
+                        is_re_export: false,
+                        deprecated: false,
+                        deprecated_reason: None,
+                    },
+                ),
+            );
+        }
+        Ok(Some(fallow_types::envelope::TypeAwareMeta {
+            identity: Some(SemanticAnalysisIdentity {
+                mode: SemanticAnalysisMode::TypeAware,
+                semantic_schema_version: 1,
+                capabilities: Vec::new(),
+                project_config_hash: format!("head-{head}"),
+                backend_family: "test".to_string(),
+                completeness: SemanticCompleteness::Complete,
+            }),
+            executed: true,
+            ..Default::default()
+        }))
+    });
+
+    let report = audit_report(&options);
+
+    assert_eq!(
+        introduced_by_name(&report, "unused_exports", "export_name"),
+        [("value".to_string(), false)],
+        "{report:#}"
+    );
 }

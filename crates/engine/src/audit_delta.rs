@@ -71,7 +71,7 @@ impl AuditDeadCodeDeltaState {
     /// `base_sources` for the modified files.
     ///
     /// When `head_results` is `Some`, this function turns off each base rule
-    /// whose scoped HEAD collection is empty. Rules that
+    /// whose HEAD collection is empty. Rules that
     /// `prune_base_rules_for_head` does not name stay on.
     ///
     /// Returns `None` when any modified file is absent from discovery, is a
@@ -136,12 +136,9 @@ impl AuditDeadCodeDeltaState {
         let mut base_config = self.config;
         base_config.analysis_snapshot = fallow_config::AnalysisSnapshot::Base;
         base_config.runtime = base_config.runtime.with(ResolvedConfigFlags::NO_CACHE);
-        // Manifest and lockfile detectors only report findings anchored to
-        // package.json / pnpm-workspace.yaml, which cannot be in `base_sources`
-        // (and are dropped by `scope_dependency_findings`). For uncached audits
-        // without overrides or head stale suppressions, also skip rules whose
-        // scoped HEAD collections are empty. Restore `rules` immediately after
-        // detection.
+        // For uncached audits without overrides or head stale suppressions,
+        // skip rules whose HEAD collections are empty. Restore `rules`
+        // immediately after detection.
         let saved_rules = base_config.rules.clone();
         configure_base_delta_rules(&mut base_config, head_results);
         if changes_tables
@@ -246,7 +243,6 @@ fn configure_base_delta_rules(
     base_config: &mut ResolvedConfig,
     head_results: Option<&AnalysisResults>,
 ) {
-    disable_manifest_anchored_rules(&mut base_config.rules);
     if let Some(head) = head_results
         && base_config.overrides.is_empty()
         && head.stale_suppressions.is_empty()
@@ -255,19 +251,39 @@ fn configure_base_delta_rules(
     }
 }
 
-fn disable_manifest_anchored_rules(rules: &mut fallow_config::RulesConfig) {
+/// Disable the rules that read a manifest or a lockfile, one group at a time.
+///
+/// One detector pass classifies a dependency into one of the dependency rules,
+/// and one pass reads the catalogs and the overrides. So a group stays on when
+/// the head has a finding of any rule in it.
+fn prune_manifest_rules_for_head(rules: &mut fallow_config::RulesConfig, head: &AnalysisResults) {
     use fallow_config::Severity::Off;
-    rules.unused_dependencies = Off;
-    rules.unused_dev_dependencies = Off;
-    rules.unused_optional_dependencies = Off;
-    rules.type_only_dependencies = Off;
-    rules.test_only_dependencies = Off;
-    rules.dev_dependencies_in_production = Off;
-    rules.unused_catalog_entries = Off;
-    rules.empty_catalog_groups = Off;
-    rules.unresolved_catalog_references = Off;
-    rules.unused_dependency_overrides = Off;
-    rules.misconfigured_dependency_overrides = Off;
+    if head.unused_dependencies.is_empty()
+        && head.unused_dev_dependencies.is_empty()
+        && head.unused_optional_dependencies.is_empty()
+        && head.type_only_dependencies.is_empty()
+        && head.test_only_dependencies.is_empty()
+        && head.dev_dependencies_in_production.is_empty()
+    {
+        rules.unused_dependencies = Off;
+        rules.unused_dev_dependencies = Off;
+        rules.unused_optional_dependencies = Off;
+        rules.type_only_dependencies = Off;
+        rules.test_only_dependencies = Off;
+        rules.dev_dependencies_in_production = Off;
+    }
+    if head.unused_catalog_entries.is_empty()
+        && head.empty_catalog_groups.is_empty()
+        && head.unresolved_catalog_references.is_empty()
+        && head.unused_dependency_overrides.is_empty()
+        && head.misconfigured_dependency_overrides.is_empty()
+    {
+        rules.unused_catalog_entries = Off;
+        rules.empty_catalog_groups = Off;
+        rules.unresolved_catalog_references = Off;
+        rules.unused_dependency_overrides = Off;
+        rules.misconfigured_dependency_overrides = Off;
+    }
 }
 
 const fn off_if_empty(rule: &mut fallow_config::Severity, empty: bool) {
@@ -276,14 +292,15 @@ const fn off_if_empty(rule: &mut fallow_config::Severity, empty: bool) {
     }
 }
 
-/// Disable base-side dead-code rules whose corresponding scoped HEAD finding
-/// collection is empty.
+/// Disable base-side dead-code rules whose corresponding HEAD finding
+/// collection is empty. HEAD holds the findings of the whole project here.
 ///
 /// Always keeps `unused_files`, `unused_exports`, and `unused_server_actions`
 /// (which reclassifies findings out of `unused_exports`). Callers must ensure
 /// `head.stale_suppressions.is_empty()` and `config.overrides.is_empty()` so
 /// suppression accounting and per-path rule overrides cannot diverge.
 fn prune_base_rules_for_head(rules: &mut fallow_config::RulesConfig, head: &AnalysisResults) {
+    prune_manifest_rules_for_head(rules, head);
     prune_base_core_rules_for_head(rules, head);
     prune_base_framework_rules_for_head(rules, head);
 }

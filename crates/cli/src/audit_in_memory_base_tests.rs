@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use fallow_config::{AuditGate, AuditWorsened, OutputFormat};
 use fallow_engine::audit::audit_run::{
     AuditAnalyses, AuditBackend, AuditKeySnapshot, AuditRunInput, InMemoryBaseOutcome,
-    base_focus_files, cleared_complexity, remap_focus_files, scope_dependency_findings,
+    base_focus_files, cleared_complexity, remap_focus_files,
 };
 use rustc_hash::FxHashSet;
 
@@ -138,24 +138,22 @@ fn run_worktree_snapshot(
 ) -> AuditKeySnapshot {
     let focus = base_focus_files(changed_files, &[]);
     let options = backend.opts.engine_options();
-    let backend = backend.prepared(&options, FxHashSet::default(), base_ref, &[]);
+    let backend = backend.prepared(&options, (FxHashSet::default(), None), base_ref, &[]);
     let checkout = backend
         .create_base_checkout(base_ref, None)
         .expect("base worktree should be created");
     let base_root = dunce::canonicalize(checkout.path()).expect("base root should canonicalize");
     let remapped_focus =
         remap_focus_files(&focus, root, &base_root).expect("remapped focus should succeed");
-    let mut base_analyses = backend
+    let base_analyses = backend
         .run_base(&base_root, Some(&remapped_focus))
         .expect("worktree base analysis should succeed");
-    if let Some(results) = base_analyses.dead_code_results_mut() {
-        scope_dependency_findings(results, &base_root, &remapped_focus);
-    }
-    AuditKeySnapshot::from_view(&base_analyses.view())
+    AuditKeySnapshot::from_base_view(&base_analyses.view(), Some(&remapped_focus))
 }
 
 fn assert_snapshots_equal(in_memory: &AuditKeySnapshot, worktree: &AuditKeySnapshot) {
     assert_eq!(in_memory.dead_code, worktree.dead_code);
+    assert_eq!(in_memory.unscoped_dead_code, worktree.unscoped_dead_code);
     assert_eq!(in_memory.duplication, worktree.duplication);
     assert_eq!(in_memory.dupe_groups, worktree.dupe_groups);
     assert_eq!(
@@ -203,6 +201,7 @@ fn run_in_memory_check(
         base_ref,
         cache_dir: Some(cache_dir),
         changed_files: changed_files.clone(),
+        unscoped_changed_files: None,
         inherited_base_refs: &[],
         compare_line_counts,
     };
@@ -242,6 +241,7 @@ fn in_memory_base_keeps_inspected_sources_and_cache_key_on_the_same_commit() {
         base_ref: backend.base_ref,
         cache_dir: Some(&cache_dir),
         changed_files: std::iter::once(source.clone()).collect(),
+        unscoped_changed_files: None,
         inherited_base_refs: &[],
         compare_line_counts: false,
     };
@@ -272,7 +272,11 @@ fn in_memory_base_matches_worktree_base_snapshot_on_modified_sources_and_markdow
         }\n\
         return total;\n\
     }\n";
-    std::fs::write(root.join("src/dup_a.ts"), clone_body).expect("dup_a should write");
+    std::fs::write(
+        root.join("src/dup_a.ts"),
+        format!("{clone_body}export const dupOld = 0;\n"),
+    )
+    .expect("dup_a should write");
     std::fs::write(root.join("src/dup_b.ts"), clone_body).expect("dup_b should write");
     std::fs::write(
         root.join("src/index.ts"),
@@ -329,6 +333,7 @@ fn in_memory_base_matches_worktree_base_snapshot_on_modified_sources_and_markdow
     };
 
     assert!(!worktree_snapshot.dead_code.is_empty());
+    assert!(worktree_snapshot.unscoped_dead_code.len() > worktree_snapshot.dead_code.len());
     assert!(!worktree_snapshot.duplication.is_empty());
     assert!(!worktree_snapshot.dupe_groups.is_empty());
     assert!(!worktree_snapshot.styling.is_empty());
@@ -431,6 +436,7 @@ fn in_memory_base_falls_back_when_base_file_is_minified_generated_js() {
         base_ref: "HEAD~1",
         cache_dir: Some(&cache_dir),
         changed_files,
+        unscoped_changed_files: None,
         inherited_base_refs: &[],
         compare_line_counts: false,
     };
@@ -497,6 +503,7 @@ fn in_memory_base_falls_back_on_storybook_config_edit() {
         base_ref: "HEAD~1",
         cache_dir: Some(&cache_dir),
         changed_files,
+        unscoped_changed_files: None,
         inherited_base_refs: &[],
         compare_line_counts: false,
     };
@@ -550,6 +557,7 @@ fn in_memory_base_falls_back_on_symlink_alias_and_base_symlink_mode() {
         base_ref: "HEAD~1",
         cache_dir: Some(&cache_dir),
         changed_files,
+        unscoped_changed_files: None,
         inherited_base_refs: &[],
         compare_line_counts: false,
     };
@@ -576,6 +584,7 @@ fn in_memory_base_falls_back_on_symlink_alias_and_base_symlink_mode() {
         base_ref: "HEAD~1",
         cache_dir: Some(&cache_dir),
         changed_files,
+        unscoped_changed_files: None,
         inherited_base_refs: &[],
         compare_line_counts: false,
     };
@@ -632,6 +641,7 @@ fn in_memory_base_falls_back_on_deleted_or_added_imported_doc() {
         base_ref: "HEAD~1",
         cache_dir: Some(&cache_dir),
         changed_files,
+        unscoped_changed_files: None,
         inherited_base_refs: &[],
         compare_line_counts: false,
     };
@@ -663,6 +673,7 @@ fn in_memory_base_falls_back_on_deleted_or_added_imported_doc() {
         base_ref: "HEAD~1",
         cache_dir: Some(&cache_dir),
         changed_files,
+        unscoped_changed_files: None,
         inherited_base_refs: &[],
         compare_line_counts: false,
     };
@@ -836,6 +847,7 @@ fn in_memory_base_declines_diverged_base_and_disallowed_modes_before_head() {
         base_ref: "main",
         cache_dir: Some(&cache_dir),
         changed_files,
+        unscoped_changed_files: None,
         inherited_base_refs: &[],
         compare_line_counts: false,
     };
@@ -897,6 +909,7 @@ fn in_memory_base_declines_scoped_non_source_and_ignore_exports_used_in_file() {
         base_ref: "HEAD",
         cache_dir: Some(&cache_dir),
         changed_files: pkg_changed,
+        unscoped_changed_files: None,
         inherited_base_refs: &[],
         compare_line_counts: false,
     };
@@ -925,6 +938,7 @@ fn in_memory_base_declines_scoped_non_source_and_ignore_exports_used_in_file() {
         base_ref: "HEAD",
         cache_dir: Some(&cache_dir),
         changed_files: src_changed,
+        unscoped_changed_files: None,
         inherited_base_refs: &[],
         compare_line_counts: false,
     };
@@ -998,6 +1012,7 @@ fn no_cache_audit_without_head_styling_findings_matches_worktree_audit() {
         base_ref: "HEAD",
         cache_dir: None,
         changed_files: changed_files.clone(),
+        unscoped_changed_files: None,
         inherited_base_refs: &[],
         compare_line_counts: false,
     };
@@ -1063,6 +1078,7 @@ fn assert_no_cache_in_memory_matches_worktree_attribution(
         base_ref: "HEAD",
         cache_dir: None,
         changed_files: changed_files.clone(),
+        unscoped_changed_files: None,
         inherited_base_refs: &[],
         compare_line_counts,
     };
@@ -1101,7 +1117,9 @@ fn assert_no_cache_in_memory_matches_worktree_attribution(
             },
             renames: &[],
             changed_files,
+            unscoped_changed_files: None,
             shared_diff: super::shared_diff(),
+            finding_diff: None,
         },
     );
     let attr_worktree = fallow_engine::audit::audit_run::attribute(
@@ -1120,7 +1138,9 @@ fn assert_no_cache_in_memory_matches_worktree_attribution(
             },
             renames: &[],
             changed_files,
+            unscoped_changed_files: None,
             shared_diff: super::shared_diff(),
+            finding_diff: None,
         },
     );
     assert_eq!(attr_in_memory.verdict, attr_worktree.verdict);

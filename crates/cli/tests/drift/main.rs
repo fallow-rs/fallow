@@ -1899,8 +1899,9 @@ fn audit_control_model(change_manifest: bool) -> ProjectModel {
     }
 }
 
-/// The finding kinds that the `new-only` audit keeps outside the changed files.
-const KEPT_OUTSIDE_CHANGED_FILES: [&str; 2] = ["unused_files", "unused_exports"];
+/// The finding kinds that the `new-only` audit reports only in the changed
+/// files. It reports an introduced finding of every other kind in any file.
+const ONLY_IN_CHANGED_FILES: [&str; 2] = [keys::DUPLICATION_KIND, keys::COMPLEXITY_KIND];
 
 /// The dead-code kinds of the model whose finding can move with its code to
 /// another file (the movable rules of `fallow_engine::audit::audit_moved`).
@@ -1911,12 +1912,12 @@ const MOVABLE_KINDS: [&str; 2] = ["unused_exports", "unused_types"];
 /// finding with the same identity exists at the base commit.
 ///
 /// - In scope: a key with a path in a changed file. A dependency finding has
-///   its manifest as its path, so it is in scope only when the manifest
-///   changed. A key over several files (a clone group) is in scope when one
-///   of them changed. Outside the changed files, an unused file or an unused
-///   export is in scope only when the base does not have it. The default
-///   `new-only` gate counts unused code that a change creates there, and
-///   leaves out unused code that was already there.
+///   its manifest as its path, so an old one is in scope only when the
+///   manifest changed. A key over several files (a clone group) is in scope when one
+///   of them changed. Outside the changed files, a dead-code finding is in
+///   scope only when the base does not have it. The default `new-only` gate
+///   counts a finding that a change creates there, and leaves out a finding
+///   that was already there.
 /// - The standalone commands are `dead-code`, `architecture`, `duplication`
 ///   and `health`: `audit` runs these four.
 /// - Identity: the kind, the paths, and the symbol, without line numbers. The
@@ -1989,7 +1990,7 @@ fn expected_audit_split(project: &Project) -> AuditKeys {
         let occurrence = *seen;
         *seen += 1;
         let in_changed_file = key.path.split(" -> ").any(|path| changed.contains(path));
-        if !in_changed_file && !KEPT_OUTSIDE_CHANGED_FILES.contains(&key.kind.as_str()) {
+        if !in_changed_file && ONLY_IN_CHANGED_FILES.contains(&key.kind.as_str()) {
             continue;
         }
         let in_base = occurrence < base_counts.get(&key_identity).copied().unwrap_or(0);

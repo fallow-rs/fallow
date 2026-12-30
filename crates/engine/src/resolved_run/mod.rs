@@ -8,6 +8,7 @@
 
 mod adjustments;
 mod audit_base;
+mod base_usage;
 mod config_fingerprint;
 mod env_policy;
 mod notices;
@@ -33,7 +34,9 @@ pub use resolve::{
     ResolveError, resolve_base_own_config_run, resolve_base_run,
     resolve_base_run_with_head_decisions, resolve_run,
 };
-pub(crate) use resolve::{resolve_code_config_trust_for_surface, resolve_policy_run};
+pub(crate) use resolve::{
+    canonical_place, path_in_base, resolve_code_config_trust_for_surface, resolve_policy_run,
+};
 pub use type_aware::{
     TypeAwareConfigInput, TypeAwareSettings, decide_type_aware, validate_project_paths,
 };
@@ -199,6 +202,21 @@ impl ResolvedRun {
     /// The config file. `None` when the run uses the default config.
     pub const fn config_file(&self) -> &Sourced<Option<PathBuf>> {
         &self.config_file
+    }
+
+    /// The local files that give the config: the config file, the files that
+    /// it extends, and the files that a code config reads.
+    pub fn local_config_files(&self) -> impl Iterator<Item = &Path> {
+        let code = self.file.code.as_ref().map(|code| {
+            let inputs = &code.inputs;
+            inputs.modules.iter().chain(&inputs.files)
+        });
+        self.config_file
+            .value()
+            .as_deref()
+            .into_iter()
+            .chain(self.config_snapshot.paths())
+            .chain(code.into_iter().flatten().map(|file| file.path.as_path()))
     }
 
     /// The validated config, before the production mode is flattened.

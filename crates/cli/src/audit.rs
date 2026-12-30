@@ -400,7 +400,7 @@ struct AuditReports {
     /// The HEAD diff evidence of the brief pass, which the brief data reuses.
     brief_diff_evidence: Option<BriefDiffEvidence>,
     /// Unused-code keys of a base side under the config of the base commit.
-    own_config_unused_code: Option<FxHashSet<String>>,
+    own_config_unused_code: Option<fallow_engine::audit::audit_run::OwnConfigKeys>,
 }
 
 impl AuditAnalyses for HeadAnalyses {
@@ -462,12 +462,13 @@ fn analyses_view<'a>(
             root: &check.config.root,
             type_aware: check.type_aware_meta.as_ref(),
             syntactic_keys: check.syntactic_dead_code_keys.as_ref(),
+            hidden: check.hidden_findings.as_ref(),
+            other_workspace_moves: check.other_workspace_moves.as_ref(),
             public_api: check.public_api_keys.as_ref(),
             public_api_consumers: check.public_api_consumers.as_ref(),
             public_api_signatures: check.public_api_signatures.side(),
             public_api_signatures_fell_back: check.public_api_signatures.fell_back(),
             own_config_unused_code: None,
-            unscoped_keys: check.unscoped_base_keys.as_ref(),
             critical_entries: check.critical_entries.as_ref(),
         }),
         duplication: duplication.map(DuplicationResult::audit_view),
@@ -589,7 +590,6 @@ fn run_audit_base_analyses(
         dead_code::base_own_config_unused_code(&dead_code::BaseOwnConfigInput {
             opts,
             head,
-            current_config_path: base_run.config_path.as_deref(),
             base_root,
             base_cache_dir: &base_cache_dir,
             base_run,
@@ -956,9 +956,11 @@ fn execute_audit_for_host(
     {
         changed_files.remove(&walkthrough_file);
     }
-    if let Some(scope) = opts.scope.as_deref() {
+    let unscoped_changed_files = opts.scope.as_deref().map(|scope| {
+        let unscoped = changed_files.clone();
         changed_files.retain(|file| crate::scope_path::scope_covers(scope, file));
-    }
+        unscoped
+    });
     let changed_files_count = changed_files.len();
 
     let staged = (host_root != opts.root)
@@ -970,7 +972,16 @@ fn execute_audit_for_host(
         active_head,
         opts.analyses.architecture,
     );
-    if changed_files.is_empty() {
+    // An edit outside the scope can introduce a dead-code finding inside it.
+    let edits_outside_scope = unscoped_changed_files
+        .as_ref()
+        .is_some_and(|files| !files.is_empty())
+        && matches!(opts.gate, fallow_config::AuditGate::NewOnly)
+        && opts
+            .analyses
+            .flags
+            .contains(AuditAnalysisSelectionFlags::DEAD_CODE);
+    if changed_files.is_empty() && !edits_outside_scope {
         validate_empty_audit_baselines(opts)?;
         return Ok(empty_audit_result(base, opts, skipped, start.elapsed()));
     }
@@ -987,11 +998,14 @@ fn execute_audit_for_host(
     let compare_commit = base.compare_commit(opts.root);
     let audit = fallow_engine::programmatic::run_audit(host.prepared(
         &options,
-        changed_files,
+        (changed_files, unscoped_changed_files),
         &compare_commit,
         &base.inherited_refs,
     ))?;
-    let Some(run) = audit.comparison else {
+    let Some(run) = audit
+        .comparison
+        .filter(|run| changed_files_count > 0 || run.outcome.attribution.dead_code_introduced > 0)
+    else {
         return Ok(empty_audit_result(base, opts, skipped, start.elapsed()));
     };
     Ok(finish_audit_result(
@@ -1222,7 +1236,7 @@ use brief_graph_facts::{
 };
 #[path = "audit_preloaded_run.rs"]
 mod preloaded_run;
-use preloaded_run::{attribute_preloaded_run, scope_benchmark_dependency_findings};
+use preloaded_run::attribute_preloaded_run;
 #[path = "audit_benchmark_options.rs"]
 mod benchmark_options;
 use benchmark_options::*;
@@ -1274,6 +1288,7 @@ pub fn create_audit_review_benchmark_corpus(
     let dead_code_keys = sorted_keys(&base_snapshot.dead_code);
     for key in dead_code_keys.into_iter().step_by(2) {
         base_snapshot.dead_code.remove(&key);
+        base_snapshot.unscoped_dead_code.remove(&key);
     }
     let public_api_keys = sorted_keys(&base_snapshot.public_api);
     for key in public_api_keys.into_iter().step_by(2) {
@@ -1377,13 +1392,8 @@ pub fn benchmark_audit_analyses(
             )
         },
     );
-    let mut head = head?;
-    let mut base = base?;
-    scope_benchmark_dependency_findings(&mut head, &changed_files);
-    if let Some(focus) = base_focus.as_ref() {
-        scope_benchmark_dependency_findings(&mut base, focus);
-    }
-    let base_snapshot = AuditKeySnapshot::from_view(&base.view());
+    let (head, base) = (head?, base?);
+    let base_snapshot = AuditKeySnapshot::from_base_view(&base.view(), base_focus.as_ref());
     let run = attribute_preloaded_run(&opts, head, base_snapshot, changed_files);
     let clone_group_count = run
         .analyses

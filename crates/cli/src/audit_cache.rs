@@ -136,7 +136,10 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// Version 4012 stores the files and package script names using unlisted packages and binaries.
 /// Version 4013 keeps movable findings from other workspaces for move attribution.
 /// Version 4014 keeps unused type and member keys outside the changed files.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4014;
+/// Version 4015 stores the dead-code keys of every kind for the whole base. An
+/// older snapshot holds only the kinds that omit the use site and the unused
+/// code, so another old finding outside the changed files looks new.
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4015;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a
@@ -175,7 +178,7 @@ pub(super) struct CachedAuditKeySnapshot {
     /// syntactic sets on both sides even on a warm cache.
     pub(super) syntactic_dead_code: Option<Vec<String>>,
     pub(super) dead_code: Vec<String>,
-    /// Unscoped dead-code keys whose identity omits the use-site file, sorted.
+    /// Dead-code keys of the whole base, sorted.
     pub(super) unscoped_dead_code: Vec<String>,
     pub(super) unlisted_sites: fallow_engine::audit::audit_run::UnlistedSites,
     /// Dead-code collections that the base could not prove, sorted.
@@ -209,6 +212,8 @@ pub(super) struct CachedAuditKeySnapshot {
     pub(super) accepted_dupe_groups: Vec<CachedAcceptedCloneGroup>,
     /// Unused-code keys of the base under its own config, sorted.
     pub(super) own_config_unused_code: Option<Vec<String>>,
+    /// Keys of the unused files and exports that a report option hides, sorted.
+    pub(super) own_config_hidden_unused_code: Vec<String>,
     /// The match of each `--critical-entry` selector, in selector order.
     /// `None` when the base pass had no selector.
     pub(super) critical_entries: Option<Vec<CachedCriticalEntry>>,
@@ -457,11 +462,15 @@ pub(super) fn snapshot_from_cached(cached: CachedAuditKeySnapshot) -> Option<Aud
             .collect(),
         inherited_health: Vec::new(),
         inherited_public_api_signatures: Vec::new(),
-        own_config_unused_code: cached
-            .own_config_unused_code
-            .map(|keys| keys.into_iter().collect()),
+        own_config_unused_code: cached.own_config_unused_code.map(|findings| {
+            fallow_engine::audit::audit_run::OwnConfigKeys {
+                findings: findings.into_iter().collect(),
+                hidden_unused_code: cached.own_config_hidden_unused_code.into_iter().collect(),
+            }
+        }),
         critical_entries: cached.critical_entries.map(critical_entries_from_cached),
         inherited_critical_entries: Vec::new(),
+        unused_owner_dead_code: FxHashSet::default(),
     })
 }
 
@@ -549,7 +558,14 @@ pub(super) fn cached_from_snapshot(
                 instances: group.instances.iter().map(cached_span).collect(),
             })
             .collect(),
-        own_config_unused_code: snapshot.own_config_unused_code.as_ref().map(sorted_keys),
+        own_config_unused_code: snapshot
+            .own_config_unused_code
+            .as_ref()
+            .map(|own| sorted_keys(&own.findings)),
+        own_config_hidden_unused_code: snapshot
+            .own_config_unused_code
+            .as_ref()
+            .map_or_default(|own| sorted_keys(&own.hidden_unused_code)),
         critical_entries: snapshot
             .critical_entries
             .as_ref()

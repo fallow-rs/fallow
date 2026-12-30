@@ -1,13 +1,22 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use fallow_types::output_dead_code::{UnusedDependencyFinding, UnusedExportFinding};
-use fallow_types::results::{DependencyLocation, UnusedDependency, UnusedExport};
+use fallow_types::output_dead_code::{
+    BoundaryViolationFinding, CircularDependencyFinding, DuplicateExportFinding,
+    UnlistedDependencyFinding, UnresolvedImportFinding, UnusedClassMemberFinding,
+    UnusedDependencyFinding, UnusedExportFinding,
+};
+use fallow_types::results::{
+    BoundaryViolation, BoundaryViolationReason, CircularDependency, DependencyLocation,
+    DuplicateExport, DuplicateLocation, ImportSite, UnlistedDependency, UnresolvedImport,
+    UnusedDependency, UnusedExport, UnusedMember,
+};
 use rustc_hash::FxHashSet;
 
 use super::base_files::{is_analysis_input, is_non_behavioral_doc, js_ts_tokens_equivalent};
 use super::*;
 
+use crate::audit::audit_keys::dead_code_keys;
 use crate::git_fixture::fixture_git as git;
 
 /// A git repository with one commit that holds `README.md` = `seed\n`.
@@ -345,6 +354,19 @@ fn fill_dependency_collections(results: &mut AnalysisResults, changed: &Path, un
     }
 }
 
+/// Narrow `results` to `changed`, as the audit does without a base.
+fn retain_change(results: &mut AnalysisResults, root: &Path, changed: &FxHashSet<PathBuf>) {
+    let config = fallow_config::FallowConfig::default().resolve(
+        root.to_path_buf(),
+        fallow_config::OutputFormat::Json,
+        1,
+        true,
+        true,
+        None,
+    );
+    ChangeFindings::new(root, changed, None, IgnoredFindings::of(&config)).retain(results);
+}
+
 #[test]
 fn dependency_findings_stay_only_for_changed_manifests() {
     let root = PathBuf::from("/repo");
@@ -367,7 +389,7 @@ fn dependency_findings_stay_only_for_changed_manifests() {
         }));
     let changed: FxHashSet<PathBuf> = std::iter::once(changed_manifest).collect();
 
-    scope_dependency_findings(&mut results, &root, &changed);
+    retain_change(&mut results, &root, &changed);
 
     macro_rules! names {
         ($field:ident, $name:expr) => {
@@ -395,11 +417,7 @@ fn dependency_findings_stay_only_for_changed_manifests() {
     for (collection, names) in collections {
         assert_eq!(names, vec!["kept"], "{collection}");
     }
-    assert_eq!(
-        results.unused_exports.len(),
-        1,
-        "the dependency scope leaves source findings to the changed-file filter"
-    );
+    assert!(results.unused_exports.is_empty());
 }
 
 /// A catalog finding carries its file relative to the analysis root.
@@ -424,12 +442,12 @@ fn a_relative_catalog_anchor_resolves_against_the_root() {
         .push(finding("pnpm-workspace.yaml"));
     let changed: FxHashSet<PathBuf> = std::iter::once(root.join("pnpm-workspace.yaml")).collect();
 
-    scope_dependency_findings(&mut results, &root, &changed);
+    retain_change(&mut results, &root, &changed);
     assert_eq!(results.unused_catalog_entries.len(), 1);
 
     let changed: FxHashSet<PathBuf> =
         std::iter::once(root.join("packages/a/package.json")).collect();
-    scope_dependency_findings(&mut results, &root, &changed);
+    retain_change(&mut results, &root, &changed);
     assert!(results.unused_catalog_entries.is_empty());
 }
 
@@ -961,12 +979,13 @@ impl AuditAnalyses for StubAnalyses {
                 root: &self.root,
                 type_aware: None,
                 syntactic_keys: None,
+                hidden: None,
+                other_workspace_moves: None,
                 public_api: None,
                 public_api_consumers: None,
                 public_api_signatures: None,
                 public_api_signatures_fell_back: false,
                 own_config_unused_code: None,
-                unscoped_keys: None,
                 critical_entries: None,
             }),
             ..AuditAnalysesView::default()
@@ -990,6 +1009,44 @@ impl AuditAnalyses for StubAnalyses {
     fn record_type_aware_warning(&mut self, _warning: &str) {}
 
     fn record_dead_code_diagnostic(&mut self, _diagnostic: WorkspaceDiagnostic) {}
+}
+
+/// Only type-aware analysis reports a class member of a framework contract.
+/// The syntactic pass with the base config cannot report it, so a config edit
+/// does not make the old finding look new.
+#[test]
+fn a_config_edit_keeps_an_old_semantic_only_member() {
+    let root = Path::new("/project");
+    let member = |name: &str| {
+        UnusedClassMemberFinding::with_actions(UnusedMember {
+            path: root.join("src/guard.ts"),
+            parent_name: "Guard".to_owned(),
+            member_name: name.to_owned(),
+            kind: fallow_types::extract::MemberKind::ClassMethod,
+            line: 1,
+            col: 0,
+        })
+    };
+    let mut head = StubAnalyses::new(root);
+    head.results.unused_exports.clear();
+    head.results.unused_class_members = vec![
+        member("canActivate").semantic_only_candidate(),
+        member("plain"),
+    ];
+    let keys = dead_code_keys(&head.results, root);
+    let mut base = AuditKeySnapshot {
+        syntactic_dead_code: Some(keys.clone()),
+        dead_code: keys.clone(),
+        unscoped_dead_code: keys,
+        own_config_unused_code: Some(OwnConfigKeys::default()),
+        ..AuditKeySnapshot::default()
+    };
+
+    base.settle_own_config(head.view().dead_code.as_ref().expect("dead code"));
+
+    let kept: Vec<&String> = base.unscoped_dead_code.iter().collect();
+    assert_eq!(kept, ["unused-class-member:src/guard.ts:Guard:canActivate"]);
+    assert_eq!(base.dead_code, base.unscoped_dead_code);
 }
 
 struct StubCheckout(PathBuf);
@@ -1061,6 +1118,7 @@ fn a_declared_markdown_change_needs_a_base_snapshot() {
         base_ref: "HEAD",
         cache_dir: None,
         changed_files,
+        unscoped_changed_files: None,
         inherited_base_refs: &[],
         compare_line_counts: false,
     };
@@ -1108,6 +1166,7 @@ fn a_reused_head_run_keeps_the_head_keys_as_the_base_snapshot() {
             base_ref: "HEAD",
             cache_dir: None,
             changed_files: changed,
+            unscoped_changed_files: None,
             inherited_base_refs: &[],
             compare_line_counts: false,
         },
@@ -1198,6 +1257,7 @@ fn reused_head_scopes_dependency_findings_before_taking_base_snapshot() {
             base_ref: "HEAD",
             cache_dir: None,
             changed_files: changed,
+            unscoped_changed_files: None,
             inherited_base_refs: &[],
             compare_line_counts: false,
         },
@@ -1318,6 +1378,7 @@ fn gate_all_skips_prepare_and_inherited_base_waits_for_primary_checkout_drop() {
             base_ref: "HEAD",
             cache_dir: None,
             changed_files: changed.clone(),
+            unscoped_changed_files: None,
             inherited_base_refs: &[],
             compare_line_counts: false,
         },
@@ -1338,6 +1399,7 @@ fn gate_all_skips_prepare_and_inherited_base_waits_for_primary_checkout_drop() {
             base_ref: "HEAD",
             cache_dir: None,
             changed_files: changed,
+            unscoped_changed_files: None,
             inherited_base_refs: &inherited,
             compare_line_counts: false,
         },
@@ -1440,6 +1502,7 @@ fn early_diff_risk_matches_deferred_diff_risk_on_all_gate_and_reused_head() {
             base_ref: "HEAD",
             cache_dir: None,
             changed_files: changed.clone(),
+            unscoped_changed_files: None,
             inherited_base_refs: &[],
             compare_line_counts: false,
         };
@@ -1694,8 +1757,86 @@ fn a_head_signature_that_differs_from_every_base_is_a_change() {
 }
 
 #[test]
-fn snapshot_prefers_unscoped_boundary_edges_and_cycles_over_filtered_results() {
+fn a_base_snapshot_keeps_the_keys_outside_the_focus_apart() {
     let root = PathBuf::from("/repo");
+    let mut base = StubAnalyses::new(&root);
+    base.results
+        .unused_dependencies
+        .push(unused_dependency("stale-pkg", &root.join("package.json")));
+    base.results
+        .unlisted_dependencies
+        .push(UnlistedDependencyFinding::with_actions(
+            UnlistedDependency {
+                package_name: "left-pad".to_string(),
+                imported_from: vec![ImportSite {
+                    path: root.join("src/unchanged.ts"),
+                    line: 1,
+                    col: 0,
+                }],
+            },
+        ));
+    base.results
+        .boundary_violations
+        .push(BoundaryViolationFinding::with_actions(BoundaryViolation {
+            from_path: root.join("src/domain.ts"),
+            to_path: root.join("src/app.ts"),
+            from_zone: "domain".to_string(),
+            to_zone: "app".to_string(),
+            import_specifier: "./app".to_string(),
+            line: 1,
+            col: 0,
+            reason: BoundaryViolationReason::default(),
+            public_files: Vec::new(),
+            via_path: None,
+        }));
+    base.results
+        .circular_dependencies
+        .push(CircularDependencyFinding::with_actions(
+            CircularDependency {
+                files: vec![root.join("src/x.ts"), root.join("src/y.ts")],
+                length: 2,
+                line: 1,
+                col: 0,
+                edges: Vec::new(),
+                is_cross_package: false,
+            },
+        ));
+    let focus: FxHashSet<PathBuf> = std::iter::once(root.join("src/util.ts")).collect();
+
+    let snapshot = AuditKeySnapshot::from_base_view(&base.view(), Some(&focus));
+
+    let export = "unused-export:src/util.ts:unusedValue".to_string();
+    let dependency = "unused-dependency:package.json:stale-pkg".to_string();
+    assert_eq!(
+        snapshot.dead_code,
+        std::iter::once(export.clone()).collect::<FxHashSet<_>>()
+    );
+    for key in [
+        export,
+        dependency,
+        "unlisted-dependency:left-pad".to_string(),
+    ] {
+        assert!(snapshot.unscoped_dead_code.contains(&key), "{key}");
+    }
+    assert_eq!(
+        snapshot.boundary_edges,
+        std::iter::once("domain->-app".to_string()).collect::<FxHashSet<_>>()
+    );
+    assert_eq!(
+        snapshot.cycles,
+        std::iter::once("src/x.ts|src/y.ts".to_string()).collect::<FxHashSet<_>>()
+    );
+}
+
+/// Narrow `head` against a base that reports `base_keys`, with `src/a.ts` as
+/// the only changed file. Returns the inherited keys of the report.
+fn narrow_against(head: &mut AnalysisResults, base_keys: &[&str]) -> FxHashSet<String> {
+    let root = PathBuf::from("/repo");
+    let changed: FxHashSet<PathBuf> = std::iter::once(root.join("src/a.ts")).collect();
+    let snapshot = AuditKeySnapshot {
+        unscoped_dead_code: base_keys.iter().map(|key| (*key).to_string()).collect(),
+        ..AuditKeySnapshot::default()
+    };
     let config = fallow_config::FallowConfig::default().resolve(
         root.clone(),
         fallow_config::OutputFormat::Json,
@@ -1704,42 +1845,71 @@ fn snapshot_prefers_unscoped_boundary_edges_and_cycles_over_filtered_results() {
         true,
         None,
     );
-    let results = AnalysisResults::default();
-    let boundary_edges: FxHashSet<String> = std::iter::once("domain->-app".to_string()).collect();
-    let cycles: FxHashSet<String> = std::iter::once("src/a.ts|src/b.ts".to_string()).collect();
-    let dead_code: FxHashSet<String> =
-        std::iter::once("unlisted-dependency:left-pad".to_string()).collect();
+    let change = ChangeFindings::new(&root, &changed, None, IgnoredFindings::of(&config));
+    let base = BaseEvidence::new(&snapshot, false, None);
+    scope_head_findings(head, None, &root, &change, Some(&base), &|_, _| false).inherited
+}
 
-    let snapshot = AuditKeySnapshot::from_view(&AuditAnalysesView {
-        dead_code: Some(DeadCodeView {
-            results: &results,
-            config: &config,
-            root: &root,
-            type_aware: None,
-            syntactic_keys: None,
-            public_api: None,
-            public_api_consumers: None,
-            public_api_signatures: None,
-            public_api_signatures_fell_back: false,
-            own_config_unused_code: None,
-            unscoped_keys: Some(&UnscopedKeys {
-                boundary_edges: boundary_edges.clone(),
-                cycles: cycles.clone(),
-                dead_code: dead_code.clone(),
-                ..Default::default()
-            }),
-            critical_entries: None,
-        }),
-        ..AuditAnalysesView::default()
-    });
+fn duplicate_export(files: &[&str]) -> DuplicateExportFinding {
+    DuplicateExportFinding::with_actions(DuplicateExport {
+        export_name: "shared".to_string(),
+        locations: files
+            .iter()
+            .map(|file| DuplicateLocation {
+                path: PathBuf::from("/repo").join(file),
+                line: 1,
+                col: 0,
+            })
+            .collect(),
+    })
+}
 
-    assert_eq!(snapshot.boundary_edges, boundary_edges);
-    assert_eq!(snapshot.cycles, cycles);
-    assert!(
-        snapshot.dead_code.is_empty(),
-        "primary dead_code stays focus-scoped so a new unlisted import site stays introduced"
+/// A duplicate that lost a file is not a new duplicate. A duplicate that the
+/// change made with an untouched file is new, and names both files.
+#[test]
+fn a_duplicate_export_is_introduced_only_with_a_file_the_base_set_does_not_have() {
+    let mut shrunk = AnalysisResults::default();
+    shrunk
+        .duplicate_exports
+        .push(duplicate_export(&["src/b.ts", "src/c.ts"]));
+    let inherited = narrow_against(
+        &mut shrunk,
+        &["duplicate-export:shared:src/a.ts|src/b.ts|src/c.ts"],
     );
-    assert_eq!(snapshot.unscoped_dead_code, dead_code);
+    assert!(shrunk.duplicate_exports.is_empty());
+    assert!(inherited.is_empty());
+
+    let mut created = AnalysisResults::default();
+    created
+        .duplicate_exports
+        .push(duplicate_export(&["src/a.ts", "src/b.ts"]));
+    let inherited = narrow_against(&mut created, &[]);
+    assert_eq!(created.duplicate_exports[0].export.locations.len(), 2);
+    assert!(inherited.is_empty());
+}
+
+/// The base has one of two equal findings outside the change. Only the second
+/// one is in the report, and it stays introduced under the key of the first.
+#[test]
+fn a_second_equal_finding_outside_the_change_stays_introduced() {
+    let unresolved = |line| {
+        UnresolvedImportFinding::with_actions(UnresolvedImport {
+            path: PathBuf::from("/repo/src/b.ts"),
+            specifier: "./gone".to_string(),
+            line,
+            col: 0,
+            specifier_col: 0,
+        })
+    };
+    let mut head = AnalysisResults::default();
+    head.unresolved_imports
+        .extend([unresolved(1), unresolved(5)]);
+
+    let inherited = narrow_against(&mut head, &["unresolved-import:src/b.ts:./gone"]);
+
+    assert_eq!(head.unresolved_imports.len(), 1);
+    assert_eq!(head.unresolved_imports[0].import.line, 5);
+    assert!(inherited.is_empty());
 }
 
 #[test]

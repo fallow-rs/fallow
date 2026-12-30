@@ -45,27 +45,25 @@ macro_rules! movable_rules {
             $(results.$field = $field;)+
         }
 
-        impl super::audit_run::UnscopedKeys {
-            /// Remove movable findings outside the requested workspaces before
-            /// refinement and baseline filtering. Keep their keys to distinguish
-            /// a move from a copy.
-            #[must_use]
-            pub fn take_outside_moves(
-                results: &mut fallow_types::results::AnalysisResults,
-                root: &std::path::Path,
-                scope: &crate::workspace_scope::WorkspaceScope,
-            ) -> FxHashSet<String> {
-                let mut keys = FxHashSet::default();
-                $(
-                    let outside: Vec<_> = results.$field
-                        .extract_if(.., |finding| !scope.contains(&finding.$anchor.path))
-                        .collect();
-                    if !outside.is_empty() {
-                        keys.extend(super::audit_keys::collection_keys(&outside, root));
-                    }
-                )+
-                keys
-            }
+        /// Remove movable findings outside the requested workspaces before
+        /// refinement and baseline filtering. Keep their keys to distinguish
+        /// a move from a copy.
+        #[must_use]
+        pub fn take_outside_moves(
+            results: &mut fallow_types::results::AnalysisResults,
+            root: &std::path::Path,
+            scope: &crate::workspace_scope::WorkspaceScope,
+        ) -> FxHashSet<String> {
+            let mut keys = FxHashSet::default();
+            $(
+                let outside: Vec<_> = results.$field
+                    .extract_if(.., |finding| !scope.contains(&finding.$anchor.path))
+                    .collect();
+                if !outside.is_empty() {
+                    keys.extend(super::audit_keys::collection_keys(&outside, root));
+                }
+            )+
+            keys
         }
     };
 }
@@ -88,6 +86,12 @@ movable_rules! {
     "unused-tagged-error" => unused_tagged_errors.error,
     "unused-server-action" => unused_server_actions.action,
     "unused-load-data-key" => unused_load_data_keys.key,
+}
+
+/// Whether the finding with `key` can move to another file.
+pub fn is_movable(key: &str) -> bool {
+    key.split_once(':')
+        .is_some_and(|(rule, _)| MOVABLE_RULES.contains(&rule))
 }
 
 /// The parts of a movable dead-code key.
@@ -158,6 +162,10 @@ pub struct MovedDeadCode<'a> {
     /// for example the syntactic keys of a degraded type-aware comparison. A
     /// base key in this set is not left behind.
     pub also_reported: Option<&'a FxHashSet<String>>,
+    /// The introduced head findings that are not in the ledger, because a path
+    /// scope keeps them out of the report. They compete for the base keys, so
+    /// the scope does not change which copy of moved code is new.
+    pub hidden: &'a [(Severity, String)],
     /// A finding still in another workspace was copied, not moved.
     pub outside_moves: Option<&'a FxHashSet<String>>,
     /// Whether the change wrote a line with `symbol` in the head file `path`.
@@ -188,18 +196,21 @@ pub fn moved_dead_code_keys(
         .records()
         .iter()
         .filter(|record| record.introduced)
-        .filter_map(|record| {
-            Some((
-                severity_rank(record.effective_severity),
-                record.stable_key.as_str(),
-                movable_key(&record.stable_key, changed)?,
-            ))
+        .map(|record| (record.effective_severity, record.stable_key.as_str()))
+        .chain(
+            input
+                .hidden
+                .iter()
+                .map(|(severity, key)| (*severity, key.as_str())),
+        )
+        .filter_map(|(severity, key)| {
+            Some((severity_rank(severity), key, movable_key(key, changed)?))
         })
         .collect();
     if introduced.is_empty() {
         return moved;
     }
-    introduced.sort_by_key(|(rank, _, _)| *rank);
+    introduced.sort_by(|(rank, _, a), (other, _, b)| (rank, &a.path).cmp(&(other, &b.path)));
     let wanted: FxHashSet<&str> = introduced
         .iter()
         .map(|(_, _, key)| key.pathless.as_str())

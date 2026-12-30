@@ -3,24 +3,6 @@
 
 use super::*;
 
-/// Scope the dependency findings of one side to `files`, under the root that
-/// the dead-code analysis reports, as the production audit does.
-pub(super) fn scope_benchmark_dependency_findings(
-    analyses: &mut HeadAnalyses,
-    files: &FxHashSet<PathBuf>,
-) {
-    let Some(root) = analyses
-        .view()
-        .dead_code
-        .map(|dead_code| dead_code.root.to_path_buf())
-    else {
-        return;
-    };
-    if let Some(results) = analyses.dead_code_results_mut() {
-        fallow_engine::audit::audit_run::scope_dependency_findings(results, &root, files);
-    }
-}
-
 /// Attribute preloaded head analyses against a preloaded base snapshot, with
 /// no renames, through the production attribution.
 pub(super) fn attribute_preloaded_run(
@@ -47,7 +29,9 @@ pub(super) fn attribute_preloaded_run(
             },
             renames: &[],
             changed_files: &changed_files,
+            unscoped_changed_files: None,
             shared_diff: shared_diff(),
+            finding_diff: shared_diff().map(|diff| diff.index),
         },
     );
     AuditRun {

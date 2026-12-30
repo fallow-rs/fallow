@@ -1517,7 +1517,7 @@ fn dead_code_pipeline_strips_outside_workspace_moves_before_refine_and_baseline(
     .collect();
     let change_scope = crate::change_scope::ChangeScope::resolve(
         crate::change_scope::ChangeScopeRequest {
-            owner: crate::change_scope::ChangeScopeOwner::CallerKeepingUnusedCode,
+            owner: crate::change_scope::ChangeScopeOwner::CallerComparingWithBase,
             global_ref: true,
             files: Some(&changed_files),
             cache: None,
@@ -1528,64 +1528,7 @@ fn dead_code_pipeline_strips_outside_workspace_moves_before_refine_and_baseline(
     )
     .expect("change scope resolves");
 
-    let mut host = WorkspaceScopeRecordingHost {
-        config: session.config().clone(),
-        selected_paths: Vec::new(),
-        refine_paths: Vec::new(),
-        baseline_paths: Vec::new(),
-    };
-    let selection = fallow_types::finding_filter_set::Selection::Default;
-    let (artifacts, evidence) = super::DeadCodePipeline {
-        scope: crate::dead_code::DeadCodeScope {
-            workspace_roots: Some(&workspace_scope),
-            changes: Some(&change_scope),
-            diff: None,
-            files: None,
-        },
-        selection: &selection,
-        architecture: crate::programmatic::ArchitectureSelection::All,
-        finding_ids: None,
-        strict: false,
-        retain_for_health: false,
-    }
-    .run(super::SessionDeadCode::findings(&session), &mut host)
-    .expect("dead-code pipeline succeeds");
-
-    for (stage, paths) in [
-        ("selected", &host.selected_paths),
-        ("refine", &host.refine_paths),
-        ("baseline", &host.baseline_paths),
-    ] {
-        assert_eq!(paths.len(), 2, "{stage} must keep workspace a findings");
-        assert!(
-            paths.iter().all(|path| path.starts_with(&pkg_a_root)),
-            "{stage} leaked outside-workspace paths: {paths:?}"
-        );
-    }
-
-    let final_paths = WorkspaceScopeRecordingHost::movable_paths(&artifacts.results);
-    assert_eq!(final_paths.len(), 2);
-    assert!(
-        final_paths.iter().all(|path| path.starts_with(&pkg_a_root)),
-        "final results leaked outside-workspace paths: {final_paths:?}"
-    );
-
-    let outside_moves = evidence
-        .unscoped_keys
-        .expect("workspace move evidence")
-        .other_workspace_moves;
-    assert!(
-        outside_moves.contains("unused-export:packages/b/src/lib.ts:shared"),
-        "missing outside unused-export move key: {outside_moves:?}"
-    );
-    assert!(
-        outside_moves.contains("unused-type:packages/b/src/lib.ts:SharedType"),
-        "missing outside unused-type move key: {outside_moves:?}"
-    );
-
-    // Base capture (`capture: Some`) and diff filtering must also retain
-    // outside-workspace move keys while keeping `selected`, `refine`, and
-    // `baseline` strictly scoped to the selected workspace.
+    // A diff does not narrow the findings of a run that an audit compares.
     let diff = fallow_output::DiffIndex::from_unified_diff(
         "diff --git a/packages/a/src/lib.ts b/packages/a/src/lib.ts\n\
          --- a/packages/a/src/lib.ts\n\
@@ -1595,68 +1538,54 @@ fn dead_code_pipeline_strips_outside_workspace_moves_before_refine_and_baseline(
          +export const shared = 2;\n\
          \x20export type SharedType = string;\n",
     );
-    let mut base_host = WorkspaceScopeRecordingHost {
-        config: session.config().clone(),
-        selected_paths: Vec::new(),
-        refine_paths: Vec::new(),
-        baseline_paths: Vec::new(),
-    };
-    let (base_artifacts, base_evidence) = super::DeadCodePipeline {
-        scope: crate::dead_code::DeadCodeScope {
-            workspace_roots: Some(&workspace_scope),
-            changes: Some(&change_scope),
-            diff: Some((&diff, session.root())),
-            files: None,
-        },
-        selection: &selection,
-        architecture: crate::programmatic::ArchitectureSelection::All,
-        finding_ids: None,
-        strict: false,
-        retain_for_health: false,
-    }
-    .run_session(
-        super::SessionDeadCode::findings(&session),
-        &mut base_host,
-        super::dead_code::ResultFamily::All,
-        Some(crate::programmatic::ArchitectureSelection::All),
-    )
-    .expect("base capture dead-code pipeline succeeds");
+    for diff in [None, Some((&diff, session.root()))] {
+        let mut host = WorkspaceScopeRecordingHost {
+            config: session.config().clone(),
+            selected_paths: Vec::new(),
+            refine_paths: Vec::new(),
+            baseline_paths: Vec::new(),
+        };
+        let selection = fallow_types::finding_filter_set::Selection::Default;
+        let (artifacts, evidence) = super::DeadCodePipeline {
+            scope: crate::dead_code::DeadCodeScope {
+                workspace_roots: Some(&workspace_scope),
+                changes: Some(&change_scope),
+                diff,
+                files: None,
+            },
+            selection: &selection,
+            architecture: crate::programmatic::ArchitectureSelection::All,
+            finding_ids: None,
+            strict: false,
+            retain_for_health: false,
+        }
+        .run(super::SessionDeadCode::findings(&session), &mut host)
+        .expect("dead-code pipeline succeeds");
 
-    for (stage, paths) in [
-        ("capture selected", &base_host.selected_paths),
-        ("capture refine", &base_host.refine_paths),
-        ("capture baseline", &base_host.baseline_paths),
-    ] {
-        assert_eq!(
-            paths.len(),
-            1,
-            "{stage} must keep only diff-added workspace a finding"
-        );
-        assert!(
-            paths.iter().all(|path| path.starts_with(&pkg_a_root)),
-            "{stage} leaked outside-workspace paths: {paths:?}"
-        );
+        let final_paths = WorkspaceScopeRecordingHost::movable_paths(&artifacts.results);
+        for (stage, paths) in [
+            ("selected", &host.selected_paths),
+            ("refine", &host.refine_paths),
+            ("baseline", &host.baseline_paths),
+            ("report", &final_paths),
+        ] {
+            assert_eq!(paths.len(), 2, "{stage} must keep workspace a findings");
+            assert!(
+                paths.iter().all(|path| path.starts_with(&pkg_a_root)),
+                "{stage} leaked outside-workspace paths: {paths:?}"
+            );
+        }
+
+        let outside_moves = evidence
+            .other_workspace_moves
+            .expect("workspace move evidence");
+        for key in [
+            "unused-export:packages/b/src/lib.ts:shared",
+            "unused-type:packages/b/src/lib.ts:SharedType",
+        ] {
+            assert!(outside_moves.contains(key), "{outside_moves:?}");
+        }
     }
-    let base_final_paths = WorkspaceScopeRecordingHost::movable_paths(&base_artifacts.results);
-    assert_eq!(base_final_paths.len(), 1);
-    assert!(
-        base_final_paths
-            .iter()
-            .all(|path| path.starts_with(&pkg_a_root)),
-        "capture final results leaked outside-workspace paths: {base_final_paths:?}"
-    );
-    let base_outside_moves = base_evidence
-        .unscoped_keys
-        .expect("capture workspace move evidence")
-        .other_workspace_moves;
-    assert!(
-        base_outside_moves.contains("unused-export:packages/b/src/lib.ts:shared"),
-        "capture missing outside unused-export move key: {base_outside_moves:?}"
-    );
-    assert!(
-        base_outside_moves.contains("unused-type:packages/b/src/lib.ts:SharedType"),
-        "capture missing outside unused-type move key: {base_outside_moves:?}"
-    );
 }
 
 #[test]

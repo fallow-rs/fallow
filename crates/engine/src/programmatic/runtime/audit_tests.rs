@@ -812,6 +812,7 @@ fn programmatic_base_snapshot_is_unregistered_during_base_analysis() {
         base_ref: "HEAD",
         inherited_base_refs: &[],
         changed_files: FxHashSet::default(),
+        unscoped_changed_files: None,
         compare_line_counts: false,
         include_base_sha: false,
         retain_modules: false,

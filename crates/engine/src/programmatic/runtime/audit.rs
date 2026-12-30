@@ -21,7 +21,8 @@ use crate::audit::audit_run::{
 };
 use crate::programmatic::AnalysisOptions;
 use crate::programmatic::analysis_context::{
-    ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
+    ComparedDeadCode, ProgrammaticAnalysisContext, changed_files_for_run,
+    resolve_programmatic_analysis_context,
 };
 use crate::programmatic::run::{
     self, AnalysisSlot, ProgrammaticEntry, ResolvedRun, RouteSettings, resolve_route_run,
@@ -190,6 +191,7 @@ fn audit_in_context(
         base_ref: &compare_commit,
         inherited_base_refs: &resolved_base.inherited_refs,
         changed_files,
+        unscoped_changed_files: None,
         include_base_sha: false,
         retain_modules: false,
         compare_line_counts: compares_line_counts(config, resolved),
@@ -207,6 +209,7 @@ fn audit_in_context(
         .is_some()
         .then_some(&outcome.comparison);
     annotate_audit_duplication(head.duplication.as_mut(), base, config);
+    recount_dead_code(&mut head, options, &host)?;
     let next_steps = audit_next_steps(head.dead_code.as_ref(), head.complexity.as_ref());
     let base_snapshot = crate::audit::audit_run::programmatic_base_snapshot(&outcome);
     let cleared_complexity = head.complexity.as_ref().and_then(|health| {
@@ -239,6 +242,27 @@ fn audit_in_context(
     };
     let output = finish_audit(options, output, facts.stale_gate, AuditBase::Compared);
     Ok((output, outcome.manifests))
+}
+
+/// Bring the dead-code section in line with its findings after the comparison
+/// removed the old findings outside the changed files.
+fn recount_dead_code(
+    head: &mut AuditSubanalyses,
+    options: &AuditOptions,
+    host: &ReportHost<'_>,
+) -> ProgrammaticResult<()> {
+    let Some(dead_code) = head
+        .dead_code
+        .as_mut()
+        .filter(|run| run.output.total_findings != run.output.results.total_findings())
+    else {
+        return Ok(());
+    };
+    let mut section = audit_subanalysis_options(options, host.analysis, false).dead_code;
+    type_aware_config::resolve_for_host(&mut section.analysis, host.run)?;
+    super::dead_code::recount_narrowed_findings(&section, host.config, dead_code);
+    dead_code.output.next_steps = audit_next_steps(Some(&*dead_code), None);
+    Ok(())
 }
 
 /// The base needs its line counts for the file-size check and for a health
@@ -355,7 +379,7 @@ impl<'a> AuditHost for ReportHost<'a> {
                 value: root.to_path_buf(),
                 origin: fallow_types::sourced::Origin::ApiOption("audit.base"),
             },
-            crate::resolved_run::BaseConfig::Head,
+            crate::resolved_run::BaseConfig::HeadOnly,
             None,
         )
     }
@@ -381,12 +405,22 @@ impl<'a> AuditHost for ReportHost<'a> {
         })
     }
 
+    fn finding_diff(&self) -> Option<&fallow_output::DiffIndex> {
+        self.resolved.diff_index()
+    }
+
     fn analyze(&self, pass: AuditPass<'_>) -> ProgrammaticResult<Self::Analyses> {
         if !pass.files.snapshot().is_base() {
             let subanalyses =
                 run_audit_subanalyses_in_context(self.options, self.analysis, self.resolved, pass)?;
             return Ok(ProgrammaticAuditAnalyses {
                 subanalyses,
+                compared: self
+                    .resolved
+                    .compared_dead_code
+                    .get()
+                    .cloned()
+                    .unwrap_or_default(),
                 config: self.config,
                 own_config_unused_code: None,
                 base_projects: Vec::new(),
@@ -405,6 +439,9 @@ impl<'a> AuditHost for ReportHost<'a> {
             root: Some(base_root.to_path_buf()),
             config_path,
             changed_since: None,
+            // The diff has head lines, and its path can be relative to the
+            // head root.
+            diff_file: None,
             explain: false,
             ..self.options.analysis.clone()
         };
@@ -426,9 +463,7 @@ impl<'a> AuditHost for ReportHost<'a> {
             own_config::base_own_config_unused_code(&own_config::BaseOwnConfigInput {
                 options: self.options,
                 base_analysis: &base_analysis,
-                head_root,
                 head_run: self.run,
-                head_config_path: base_analysis.config_path.as_deref(),
                 base_root,
                 focus,
                 base_results: &dead_code.output.results,
@@ -442,6 +477,7 @@ impl<'a> AuditHost for ReportHost<'a> {
             .map_or_default(|settings| settings.projects.value().clone());
         Ok(ProgrammaticAuditAnalyses {
             subanalyses,
+            compared: resolved.compared_dead_code.into_inner().unwrap_or_default(),
             config: self.config,
             base_projects,
             own_config_unused_code,
@@ -453,10 +489,11 @@ impl<'a> AuditHost for ReportHost<'a> {
 /// decides severities and styling gates.
 struct ProgrammaticAuditAnalyses<'a> {
     subanalyses: AuditSubanalyses,
+    compared: ComparedDeadCode,
     config: &'a ResolvedConfig,
     base_projects: Vec<PathBuf>,
     /// Unused-code keys of a base side under the config of the base commit.
-    own_config_unused_code: Option<FxHashSet<String>>,
+    own_config_unused_code: Option<crate::audit::audit_run::OwnConfigKeys>,
 }
 
 impl AuditAnalyses for ProgrammaticAuditAnalyses<'_> {
@@ -465,7 +502,6 @@ impl AuditAnalyses for ProgrammaticAuditAnalyses<'_> {
             dead_code,
             duplication,
             complexity,
-            unscoped_keys,
         } = &self.subanalyses;
         AuditAnalysesView {
             dead_code: dead_code.as_ref().map(|dead_code| DeadCodeView {
@@ -477,13 +513,14 @@ impl AuditAnalyses for ProgrammaticAuditAnalyses<'_> {
                     .meta
                     .as_ref()
                     .and_then(|meta| meta.type_aware.as_ref()),
-                syntactic_keys: None,
+                syntactic_keys: self.compared.syntactic_keys.as_ref(),
+                hidden: self.compared.hidden.as_ref(),
+                other_workspace_moves: self.compared.other_workspace_moves.as_ref(),
                 public_api: None,
                 public_api_consumers: None,
                 public_api_signatures: None,
                 public_api_signatures_fell_back: false,
                 own_config_unused_code: self.own_config_unused_code.as_ref(),
-                unscoped_keys: unscoped_keys.as_ref(),
                 critical_entries: None,
             }),
             duplication: duplication.as_ref().map(|duplication| DuplicationView {
@@ -765,8 +802,6 @@ struct AuditSubanalyses {
         Option<fallow_output::runtime_output::DuplicationProgrammaticOutput<EngineCloneMetadata>>,
     /// `None` when the audit skips the health domain.
     complexity: Option<fallow_output::runtime_output::HealthProgrammaticOutput>,
-    /// Pre-scope base keys captured before change filtering.
-    unscoped_keys: Option<crate::audit::audit_run::UnscopedKeys>,
 }
 
 struct AuditSubanalysisOptions {
@@ -833,7 +868,7 @@ fn audit_section_context(
     analysis: &AnalysisOptions,
 ) -> ProgrammaticResult<ProgrammaticAnalysisContext> {
     Ok(resolve_programmatic_analysis_context(analysis)?
-        .with_change_scope_owner(ChangeScopeOwner::CallerKeepingUnusedCode))
+        .with_change_scope_owner(ChangeScopeOwner::CallerComparingWithBase))
 }
 
 /// The context and the run of one audit side.
@@ -872,20 +907,17 @@ fn run_audit_subanalyses_in_context(
     let health = options.health != Some(false);
     let duplication = pass.plan.contains(CombinedPlan::DUPLICATION);
     if !(dead_code && health && duplication) {
-        let (dead_code, unscoped_keys) = if dead_code {
-            let (output, keys) = run_dead_code_for_audit_in_context(
-                &subanalysis_options.dead_code,
-                side.resolved,
-                side.run,
-                changed_files,
-                side.is_base(),
-            )?;
-            (Some(output), keys)
-        } else {
-            (None, None)
-        };
         return Ok(AuditSubanalyses {
-            dead_code,
+            dead_code: dead_code
+                .then(|| {
+                    run_dead_code_for_audit_in_context(
+                        &subanalysis_options.dead_code,
+                        side.resolved,
+                        side.run,
+                        changed_files,
+                    )
+                })
+                .transpose()?,
             duplication: duplication
                 .then(|| {
                     run_duplication_in_context(
@@ -905,7 +937,6 @@ fn run_audit_subanalyses_in_context(
                     )
                 })
                 .transpose()?,
-            unscoped_keys,
         });
     }
 
@@ -931,12 +962,11 @@ fn run_audit_subanalyses_in_context(
         );
     }
 
-    let (dead_code, unscoped_keys) = run_dead_code_for_audit_in_context(
+    let dead_code = run_dead_code_for_audit_in_context(
         &subanalysis_options.dead_code,
         side.resolved,
         side.run,
         changed_files,
-        side.is_base(),
     )?;
     Ok(AuditSubanalyses {
         dead_code: Some(dead_code),
@@ -951,7 +981,6 @@ fn run_audit_subanalyses_in_context(
             side.run,
             None,
         )?),
-        unscoped_keys,
     })
 }
 
@@ -975,13 +1004,12 @@ fn run_shared_dead_code_health_audit_subanalyses(
     side.resolved.install(|| {
         let session =
             super::dead_code::load_dead_code_session(&options.dead_code, side.resolved, side.run)?;
-        let (dead_code, complexity, unscoped_keys) = run_dead_code_and_health_with_session(
+        let (dead_code, complexity) = run_dead_code_and_health_with_session(
             &options.dead_code,
             &options.complexity,
             side.resolved,
             &session,
             changed_files,
-            side.is_base(),
         )?;
         Ok(AuditSubanalyses {
             dead_code: Some(dead_code),
@@ -991,7 +1019,6 @@ fn run_shared_dead_code_health_audit_subanalyses(
                 side.run,
             )?),
             complexity: Some(complexity),
-            unscoped_keys,
         })
     })
 }
@@ -1013,7 +1040,6 @@ fn run_shared_dead_code_duplication_audit_subanalyses(
                 changed_files,
                 retain_dead_code_artifacts: false,
                 retain_duplication_artifacts: false,
-                capture_unscoped_keys: side.is_base(),
             })?;
         Ok(AuditSubanalyses {
             dead_code: Some(output.dead_code),
@@ -1024,7 +1050,6 @@ fn run_shared_dead_code_duplication_audit_subanalyses(
                 side.run,
                 None,
             )?),
-            unscoped_keys: output.unscoped_keys,
         })
     })
 }
@@ -1034,7 +1059,6 @@ struct ProjectArtifactAuditOutput {
     duplication: fallow_output::runtime_output::DuplicationProgrammaticOutput<EngineCloneMetadata>,
     dead_code_artifacts: Option<DeadCodeAnalysisArtifacts>,
     duplication_artifacts: Option<crate::duplication::DuplicationReport>,
-    unscoped_keys: Option<crate::audit::audit_run::UnscopedKeys>,
 }
 
 fn run_dead_code_and_duplication_with_project_artifacts(
@@ -1075,7 +1099,6 @@ fn run_dead_code_and_duplication_with_project_artifacts(
         project.dead_code,
         super::dead_code::SessionDeadCodeRun {
             changed_files: input.changed_files,
-            capture_unscoped_keys: input.capture_unscoped_keys,
             start: section_start,
         },
     )?;
@@ -1099,7 +1122,6 @@ fn run_dead_code_and_duplication_with_project_artifacts(
     let super::dead_code::DeadCodeProgrammaticRunWithArtifacts {
         output: dead_code,
         artifacts,
-        unscoped_keys,
     } = dead_code;
     let dead_code_artifacts = input.retain_dead_code_artifacts.then_some(artifacts);
     Ok(ProjectArtifactAuditOutput {
@@ -1107,7 +1129,6 @@ fn run_dead_code_and_duplication_with_project_artifacts(
         duplication,
         dead_code_artifacts,
         duplication_artifacts,
-        unscoped_keys,
     })
 }
 
@@ -1120,7 +1141,6 @@ struct ProjectArtifactAuditInput<'a> {
     changed_files: Option<&'a FxHashSet<PathBuf>>,
     retain_dead_code_artifacts: bool,
     retain_duplication_artifacts: bool,
-    capture_unscoped_keys: bool,
 }
 
 fn run_all_audit_subanalyses_with_project_artifacts(
@@ -1140,7 +1160,6 @@ fn run_all_audit_subanalyses_with_project_artifacts(
         changed_files,
         retain_dead_code_artifacts,
         retain_duplication_artifacts,
-        capture_unscoped_keys: side.is_base(),
     })?;
     let complexity = run_health_with_session_artifacts(
         &options.complexity,
@@ -1157,7 +1176,6 @@ fn run_all_audit_subanalyses_with_project_artifacts(
         dead_code: Some(output.dead_code),
         duplication: Some(output.duplication),
         complexity: Some(complexity),
-        unscoped_keys: output.unscoped_keys,
     })
 }
 
@@ -1167,15 +1185,13 @@ fn run_dead_code_and_health_with_session(
     resolved: &ProgrammaticAnalysisContext,
     session: &AnalysisSession,
     changed_files: Option<&FxHashSet<PathBuf>>,
-    capture_unscoped_keys: bool,
 ) -> ProgrammaticResult<(
     fallow_output::runtime_output::DeadCodeProgrammaticOutput,
     fallow_output::runtime_output::HealthProgrammaticOutput,
-    Option<crate::audit::audit_run::UnscopedKeys>,
 )> {
     let reuse_dead_code_artifacts =
         health_may_consume_dead_code_artifacts(complexity_options, session.config());
-    let (dead_code, dead_code_artifacts, unscoped_keys) = if reuse_dead_code_artifacts {
+    let (dead_code, dead_code_artifacts) = if reuse_dead_code_artifacts {
         let dead_code = super::dead_code::run_dead_code_with_session_artifacts(
             dead_code_options,
             resolved,
@@ -1183,25 +1199,20 @@ fn run_dead_code_and_health_with_session(
             super::dead_code::ResultFamily::All,
             super::dead_code::SessionDeadCodeRun {
                 changed_files,
-                capture_unscoped_keys,
                 start: Instant::now(),
             },
         )?;
-        (
-            dead_code.output,
-            Some(dead_code.artifacts),
-            dead_code.unscoped_keys,
-        )
+        (dead_code.output, Some(dead_code.artifacts))
     } else {
-        let (output, unscoped_keys) = super::dead_code::run_dead_code_with_session_unscoped(
+        let output = super::dead_code::run_dead_code_with_session(
             dead_code_options,
             resolved,
             session,
             changed_files,
-            capture_unscoped_keys,
+            super::dead_code::ResultFamily::All,
             Instant::now(),
         )?;
-        (output, None, unscoped_keys)
+        (output, None)
     };
     let complexity = run_health_with_session_artifacts(
         complexity_options,
@@ -1214,7 +1225,7 @@ fn run_dead_code_and_health_with_session(
             type_coupling: None,
         },
     )?;
-    Ok((dead_code, complexity, unscoped_keys))
+    Ok((dead_code, complexity))
 }
 
 fn audit_next_steps(

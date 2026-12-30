@@ -369,6 +369,10 @@ pub fn resolve_git_common_dir_and_toplevel(
 mod committed;
 pub use committed::{committed_changed_files_since, try_get_committed_renamed_files};
 
+#[path = "changed_files_report.rs"]
+mod report;
+pub use report::retain_findings_in_files;
+
 #[path = "changed_files_excluded.rs"]
 mod excluded;
 pub use excluded::{load_excluded_untracked_paths, set_excluded_untracked_paths};
@@ -1003,47 +1007,24 @@ pub fn filter_results_by_changed_files(
 }
 
 /// Scope dead-code results like [`filter_results_by_changed_files`], but keep
-/// every unused file and every unused export.
+/// every finding that an audit compares with its base.
 ///
-/// A change can make a file or an export unused without a change to it: the
-/// change removes its last import, or a config change removes an entry point.
-/// `fallow audit --gate new-only` keeps these findings, compares them with the
-/// base, and reports only the ones that the base did not report.
+/// A change can introduce a finding without a change to the file of that
+/// finding: it removes the last use of a dependency, an export or a class
+/// member, or a config change removes an entry point. `fallow audit --gate
+/// new-only` compares these findings with the base, and reports only the ones
+/// that the base did not report.
 #[expect(
     clippy::implicit_hasher,
     reason = "fallow standardizes on FxHashSet across the workspace"
 )]
-pub fn filter_results_by_changed_files_keeping_unused_code(
+pub fn filter_results_by_changed_files_keeping_compared_findings(
     results: &mut AnalysisResults,
     changed_files: &FxHashSet<PathBuf>,
 ) {
-    keeping_unused_code(results, |results| {
+    crate::audit::audit_keys::keeping_compared_findings(results, |results| {
         filter_results_by_changed_files(results, changed_files);
     });
-}
-
-/// Preserve unused declarations for comparison under the base config.
-pub(crate) fn keeping_unused_code(
-    results: &mut AnalysisResults,
-    filter: impl FnOnce(&mut AnalysisResults),
-) {
-    macro_rules! preserve {
-        ($($field:ident),+) => {{
-            $(let $field = std::mem::take(&mut results.$field);)+
-            filter(results);
-            $(results.$field = $field;)+
-        }};
-    }
-    preserve!(
-        unused_files,
-        unused_exports,
-        unused_types,
-        unused_enum_members,
-        unused_class_members,
-        unused_protected_class_members,
-        unused_namespace_members,
-        unused_store_members
-    );
 }
 
 /// Path membership for one resolved result scope. Implementations own path

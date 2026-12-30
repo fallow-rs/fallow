@@ -1325,7 +1325,7 @@ impl AuditConfig {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum AuditGate {
-    /// Fail only on findings introduced by the current change, determined by comparing against a base snapshot (default). Unused files or exports outside the changed files still count if the base snapshot did not report them.
+    /// Fail only on findings introduced by the current change, determined by comparing against a base snapshot (default). Dead-code findings outside the changed files still count if the base snapshot did not report them.
     #[default]
     NewOnly,
     /// Fail on every finding in changed files and skip the base-snapshot comparison.

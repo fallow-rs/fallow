@@ -17,7 +17,8 @@ use fallow_output::{
 use super::{
     AuditDomainLedger, annotate_dead_code_json, annotate_duplication_json, annotate_health_json,
     annotate_stale_suppressions_json, dead_code_audit_ledger, dead_code_keys, dupe_group_key,
-    duplication_keys, health_keys, remap_keys_for_renames, retain_introduced_dead_code,
+    duplication_keys, health_keys, remap_dead_code_keys, remap_keys_for_renames,
+    retain_introduced_dead_code,
 };
 use crate::module_graph::relative_key_path;
 
@@ -2323,7 +2324,7 @@ fn a_renamed_file_keeps_its_findings_and_occurrences_inherited() {
     let renames =
         rustc_hash::FxHashMap::from_iter([("src/old.ts".to_string(), "src/new.ts".to_string())]);
 
-    let base = remap_keys_for_renames(&dead_code_keys(&base_results, &root), &renames);
+    let base = remap_dead_code_keys(&dead_code_keys(&base_results, &root), &renames);
 
     assert_eq!(base, dead_code_keys(&head, &root));
 }
@@ -2349,9 +2350,42 @@ fn a_renamed_file_with_an_escaped_path_keeps_its_findings_inherited() {
         "src/100%new.ts".to_string(),
     )]);
 
-    let base = remap_keys_for_renames(&dead_code_keys(&base_results, &root), &renames);
+    let base = remap_dead_code_keys(&dead_code_keys(&base_results, &root), &renames);
 
     assert_eq!(base, dead_code_keys(&head, &root));
+}
+
+/// A symbol or a package can have the name of a renamed root file. Only the path parts of a key move, and a new
+/// path is escaped like the parts of the head key.
+#[test]
+fn a_rename_moves_only_the_path_parts_of_a_dead_code_key() {
+    let renames = rustc_hash::FxHashMap::from_iter([
+        ("LICENSE".to_string(), "COPYING".to_string()),
+        ("src/lib.ts".to_string(), "src/%a|b:c.ts".to_string()),
+    ]);
+    let moved = |key: &str| super::remap_dead_code_key(key, &renames);
+
+    for kept in [
+        "unused-type:src/types.ts:LICENSE",
+        "unlisted-dependency:LICENSE",
+        "package-cycle:LICENSE|packages/a",
+        "duplicate-export:LICENSE:src/a.ts|src/b.ts",
+        "unused-dependency-override:LICENSE:LICENSE",
+    ] {
+        assert_eq!(moved(kept), kept);
+    }
+    assert_eq!(
+        moved("unused-type:src/lib.ts:LICENSE"),
+        "unused-type:src/%25a|b%3Ac.ts:LICENSE"
+    );
+    assert_eq!(
+        moved("circular-dependency:src/lib.ts|src/z.ts"),
+        "circular-dependency:src/%2525a%257Cb%3Ac.ts|src/z.ts"
+    );
+    assert_eq!(
+        moved("boundary-violation:src/z.ts:src/lib.ts"),
+        "boundary-violation:src/z.ts:src/%25a|b%3Ac.ts"
+    );
 }
 
 fn cycle_results(root: &Path, files: &[&str]) -> AnalysisResults {
@@ -2381,7 +2415,7 @@ fn a_renamed_cycle_member_with_an_escaped_path_keeps_the_cycle_inherited() {
         "src/100%new.ts".to_string(),
     )]);
 
-    let remapped = remap_keys_for_renames(&dead_code_keys(&base, &root), &renames);
+    let remapped = remap_dead_code_keys(&dead_code_keys(&base, &root), &renames);
 
     assert_eq!(remapped, dead_code_keys(&head, &root));
 }
@@ -2394,7 +2428,7 @@ fn a_renamed_cycle_member_sorts_like_the_head_key() {
     let renames =
         rustc_hash::FxHashMap::from_iter([("src/a/old.ts".to_string(), "src/a/y.ts".to_string())]);
 
-    let remapped = remap_keys_for_renames(&dead_code_keys(&base, &root), &renames);
+    let remapped = remap_dead_code_keys(&dead_code_keys(&base, &root), &renames);
 
     assert_eq!(remapped, dead_code_keys(&head, &root));
 }

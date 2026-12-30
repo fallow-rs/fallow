@@ -287,9 +287,13 @@ pub struct CheckResult {
     /// back to syntactic attribution when base and head semantic identities
     /// cannot be compared.
     pub syntactic_dead_code_keys: Option<rustc_hash::FxHashSet<String>>,
-    /// Boundary-edge and cycle keys captured before an audit base pass scopes
-    /// `results` to the focus set.
-    pub unscoped_base_keys: Option<fallow_engine::audit::audit_run::UnscopedKeys>,
+    /// The findings that a baseline or an audit scope keeps out of `results`.
+    /// `None` in a run that an audit does not compare with a base.
+    pub hidden_findings: Option<AnalysisResults>,
+    /// Keys of the movable findings outside the selected workspaces. `None` in
+    /// a run that an audit does not compare with a base, and without a
+    /// workspace selection.
+    pub other_workspace_moves: Option<rustc_hash::FxHashSet<String>>,
     /// The match and eager closure of each `--critical-entry` selector of an
     /// audit on the brief path. `None` elsewhere.
     pub critical_entries: Option<fallow_engine::critical_entries::CriticalEntrySide>,
@@ -560,6 +564,24 @@ fn warn_scoped_regression_save(opts: &CheckOptions<'_>) {
     );
 }
 
+/// The findings that the diff of the run keeps, when the results of the run
+/// hold findings outside the diff for the comparison with a base. The style
+/// check reports an unused style export only inside the diff.
+fn style_results_in_diff(
+    opts: &CheckOptions<'_>,
+    results: &AnalysisResults,
+) -> Option<AnalysisResults> {
+    if opts.change_scope_owner
+        != fallow_engine::change_scope::ChangeScopeOwner::CallerComparingWithBase
+    {
+        return None;
+    }
+    let diff = diff_index(opts)?;
+    let mut results = results.clone();
+    fallow_engine::diff_scope::filter_dead_code_by_diff(&mut results, diff, opts.root);
+    Some(results)
+}
+
 fn build_shared_parse_data(
     results: fallow_engine::health::SharedDeadCodeResults<'_>,
     trace_graph: Option<fallow_engine::module_graph::RetainedModuleGraph>,
@@ -655,6 +677,8 @@ struct CheckCompletionInput<'a> {
     type_coupling: Option<fallow_types::semantic::TypeCouplingReport>,
     public_api_signatures: PublicApiSignatures,
     syntactic_dead_code_keys: Option<rustc_hash::FxHashSet<String>>,
+    hidden_findings: Option<AnalysisResults>,
+    other_workspace_moves: Option<rustc_hash::FxHashSet<String>>,
     finding_id_query: Option<fallow_output::FindingIdQuery>,
     /// Pre-filter findings for the health section of a combined run.
     health_results: Option<AnalysisResults>,
@@ -677,6 +701,8 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
         type_coupling,
         public_api_signatures,
         syntactic_dead_code_keys,
+        hidden_findings,
+        other_workspace_moves,
         finding_id_query,
         health_results,
     } = input;
@@ -715,10 +741,11 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
             None
         };
 
+    let style_results = style_results_in_diff(opts, &results);
     let shared_parse = build_shared_parse_data(
         fallow_engine::health::SharedDeadCodeResults {
             health: health_results.as_ref().unwrap_or(&results),
-            report: &results,
+            report: style_results.as_ref().unwrap_or(&results),
         },
         trace_graph,
         retained_modules,
@@ -757,7 +784,8 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
         workspace_diagnostics,
         discovered_file_count,
         syntactic_dead_code_keys,
-        unscoped_base_keys: None,
+        hidden_findings,
+        other_workspace_moves,
         critical_entries: None,
         impact_closure: None,
         co_change_gaps: Vec::new(),
@@ -917,6 +945,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
         type_coupling,
         public_api_signatures,
         syntactic_dead_code_keys,
+        hidden_findings,
         baseline_staleness,
         elapsed,
         analysis_identity,
@@ -950,7 +979,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
     if !opts.file.is_empty() || opts.finding_ids.is_some() {
         data.results.generated_files = fallow_types::results::GeneratedFiles::Targeted;
     }
-    let mut result = complete_check_execution(CheckCompletionInput {
+    Ok(complete_check_execution(CheckCompletionInput {
         package_baselines: change_scope.package_baselines(),
         opts,
         config,
@@ -962,11 +991,11 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
         type_coupling,
         public_api_signatures,
         syntactic_dead_code_keys,
+        hidden_findings,
+        other_workspace_moves: evidence.other_workspace_moves,
         finding_id_query,
         health_results,
-    });
-    result.unscoped_base_keys = evidence.unscoped_keys;
-    Ok(result)
+    }))
 }
 
 /// Split the type-aware outcome into the dead-code metadata, the health

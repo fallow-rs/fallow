@@ -82,8 +82,8 @@ fn scope(report: Value, paths: &Path, root: &Path) -> Result<Value, String> {
     let scope = FileScope::new(&files);
     match value["kind"].as_str() {
         // The audit already limited its findings to the change. A finding outside
-        // `files` can fail the audit: code that the change made unused, or a
-        // problem in an uncommitted file.
+        // `files` can fail the audit: a finding that the change introduced in
+        // another file, or a problem in an uncommitted file.
         Some("audit") => {
             value["exit_code"] = exit_code;
             return Ok(fallow_output::wire::into_report(value));

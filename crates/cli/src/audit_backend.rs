@@ -29,7 +29,7 @@ impl AuditArtifacts<'_> {
     pub(super) fn prepared<'a>(
         &'a self,
         options: &'a programmatic::AuditOptions,
-        changed_files: FxHashSet<PathBuf>,
+        (changed_files, unscoped_changed_files): (FxHashSet<PathBuf>, Option<FxHashSet<PathBuf>>),
         base_commit: &'a str,
         inherited_base_refs: &'a [String],
     ) -> PreparedAudit<'a, Self> {
@@ -42,6 +42,7 @@ impl AuditArtifacts<'_> {
             base_ref: base_commit,
             inherited_base_refs,
             changed_files,
+            unscoped_changed_files,
             include_base_sha: true,
             retain_modules: self.opts.flags.contains(AuditFlags::BRIEF),
             compare_line_counts: self.opts.flags.contains(AuditFlags::FILE_LINES_CHECK)
@@ -60,7 +61,7 @@ impl AuditHost for AuditArtifacts<'_> {
         runs::worktree_side(
             root,
             "--base",
-            fallow_engine::resolved_run::BaseConfig::Head,
+            fallow_engine::resolved_run::BaseConfig::HeadOnly,
             self.opts.flags.contains(AuditFlags::NO_CACHE),
         )
     }

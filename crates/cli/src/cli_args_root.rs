@@ -188,8 +188,9 @@ pub struct GlobalArgs {
     ///
     /// Project-level dependency findings and clone groups with one changed
     /// instance stay in the report. With the default `new-only` gate,
-    /// `fallow audit` also keeps an unused file or export that the change made
-    /// unused.
+    /// `fallow audit` also keeps each dead-code finding that the change
+    /// introduced in another file, and leaves out the old dependency findings
+    /// of an unchanged manifest.
     ///
     /// Replaces any per-package refs configured under `workspaces.changedSince`
     /// for this run. On `fallow project info --entry-weight`, compares the eager

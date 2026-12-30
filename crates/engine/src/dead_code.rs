@@ -735,7 +735,17 @@ pub fn apply_scope_with_moves(
         changes.retain_dead_code(results);
     }
     if let Some((diff, root)) = scope.diff {
-        crate::diff_scope::filter_dead_code_by_diff(results, diff, root);
+        let narrow = |results: &mut AnalysisResults| {
+            crate::diff_scope::filter_dead_code_by_diff(results, diff, root);
+        };
+        if scope
+            .changes
+            .is_some_and(ChangeScope::keeps_compared_findings)
+        {
+            crate::audit::audit_keys::keeping_compared_findings(results, narrow);
+        } else {
+            narrow(results);
+        }
     }
     if let Some(files) = scope.files {
         filter_by_changed_files(results, files);

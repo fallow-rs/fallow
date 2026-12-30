@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use fallow_config::PlannedAnalysis;
+use fallow_engine::audit::audit_run::{
+    OwnConfigKeys, OwnConfigPasses, own_config_unused_code_keys,
+};
 use fallow_engine::resolved_run::ResolvedRun;
 use rustc_hash::FxHashSet;
 
@@ -144,8 +147,8 @@ pub(super) fn run_audit_check_and_duplication<'a>(
 /// Run dead code analysis for the audit pipeline.
 /// Without `changed_files`, results are left unfiltered rather than filtered
 /// against an empty set, which would drop every finding. A base pass, and a
-/// head pass under `--gate new-only`, keep unused files, exports, types and
-/// members (see [`scope_audit_dead_code`]).
+/// head pass under `--gate new-only`, keep every finding that the audit
+/// compares (see [`scope_audit_dead_code`]).
 fn run_audit_check<'a>(
     opts: &'a AuditOptions<'a>,
     type_aware: AuditTypeAwareOptions<'a>,
@@ -158,7 +161,7 @@ fn run_audit_check<'a>(
     let Some(runnable) = runs::sub_analysis(pass.run, PlannedAnalysis::DeadCode, dead_code) else {
         return Ok(None);
     };
-    let keep_unused_code = match pass.snapshot {
+    let compares_with_base = match pass.snapshot {
         fallow_config::AnalysisSnapshot::Base => true,
         fallow_config::AnalysisSnapshot::Current => {
             matches!(opts.gate, fallow_config::AuditGate::NewOnly)
@@ -204,14 +207,7 @@ fn run_audit_check<'a>(
         changed_files: (opts.scope.is_none() && opts.walkthrough_file.is_none())
             .then_some(pass.changed_files)
             .flatten(),
-        // Audit compares head and base against its own changed files. The
-        // scope keeps the unused code that the change made unused outside the
-        // changed files.
-        change_scope_owner: if keep_unused_code {
-            fallow_engine::change_scope::ChangeScopeOwner::CallerKeepingUnusedCode
-        } else {
-            fallow_engine::change_scope::ChangeScopeOwner::Caller
-        },
+        change_scope_owner: change_scope_owner(compares_with_base),
         diff_index: None,
         baseline: opts.dead_code_baseline,
         save_baseline: None,
@@ -247,7 +243,12 @@ fn run_audit_check<'a>(
     }) {
         Ok(mut result) => {
             if let Some(changed_files) = pass.changed_files {
-                scope_audit_check_result(opts, pass, &mut result, changed_files, keep_unused_code);
+                let scope = AuditFindingScope {
+                    changed_files,
+                    compares_with_base,
+                    snapshot: pass.snapshot,
+                };
+                scope_audit_dead_code(opts, &mut result, scope);
             }
             Ok(Some(result))
         }
@@ -255,89 +256,74 @@ fn run_audit_check<'a>(
     }
 }
 
-fn scope_audit_check_result(
-    opts: &AuditOptions<'_>,
-    pass: CheckPass<'_>,
-    result: &mut CheckResult,
-    changed_files: &FxHashSet<PathBuf>,
-    keep_unused_code: bool,
-) {
-    if matches!(pass.snapshot, fallow_config::AnalysisSnapshot::Base) {
-        let mut keys = fallow_engine::audit::audit_run::UnscopedKeys::from_results(
-            &result.results,
-            &result.config.root,
-        );
-        if let Some(evidence) = result.unscoped_base_keys.take() {
-            keys.other_workspace_moves = evidence.other_workspace_moves;
-        }
-        result.unscoped_base_keys = Some(keys);
+/// Audit compares head and base against its own changed files. In a pass that
+/// it compares, the scope keeps the findings outside the changed files.
+const fn change_scope_owner(
+    compares_with_base: bool,
+) -> fallow_engine::change_scope::ChangeScopeOwner {
+    if compares_with_base {
+        fallow_engine::change_scope::ChangeScopeOwner::CallerComparingWithBase
+    } else {
+        fallow_engine::change_scope::ChangeScopeOwner::Caller
     }
-    scope_audit_dead_code(opts, &mut result.results, changed_files, keep_unused_code);
 }
 
-/// Scope the dead-code findings of one audit side to `changed_files`.
+/// How one audit side narrows its dead-code findings before the comparison.
+#[derive(Clone, Copy)]
+struct AuditFindingScope<'a> {
+    changed_files: &'a FxHashSet<PathBuf>,
+    /// The attribution compares the findings with a base, and narrows them.
+    compares_with_base: bool,
+    snapshot: fallow_config::AnalysisSnapshot,
+}
+
+/// Narrow the dead-code findings of one audit side.
 ///
-/// With `keep_unused_code`, unused files, exports, types and members stay
-/// outside `changed_files`. The attribution then keeps such a finding only
-/// when the base does not report it, because the change made that code unused.
-/// A `--scope` path still bounds these findings, and the `--walkthrough-file`
-/// response never counts as one.
-pub(super) fn scope_audit_dead_code(
+/// With `compares_with_base`, every finding that the audit compares stays,
+/// also outside the changed files. The attribution then keeps such a finding
+/// only when the base does not report it, because the change introduced it.
+/// On the head side, a `--scope` path still bounds these findings, and the
+/// `--walkthrough-file` response never counts as one. The check result keeps
+/// the compared findings that such a path takes out of the report.
+fn scope_audit_dead_code(
     opts: &AuditOptions<'_>,
-    results: &mut fallow_types::results::AnalysisResults,
-    changed_files: &FxHashSet<PathBuf>,
-    keep_unused_code: bool,
+    check: &mut CheckResult,
+    scope: AuditFindingScope<'_>,
 ) {
-    if !keep_unused_code {
-        fallow_engine::changed_files::filter_results_by_changed_files(results, changed_files);
+    use fallow_engine::audit::audit_keys::{append_compared_findings, hiding_compared_findings};
+    use fallow_engine::changed_files as filter;
+    let results = &mut check.results;
+    if !scope.compares_with_base {
+        filter::filter_results_by_changed_files(results, scope.changed_files);
         return;
     }
-    fallow_engine::changed_files::filter_results_by_changed_files_keeping_unused_code(
-        results,
-        changed_files,
-    );
+    filter::filter_results_by_changed_files_keeping_compared_findings(results, scope.changed_files);
+    if scope.snapshot.is_base() || (opts.scope.is_none() && opts.walkthrough_file.is_none()) {
+        return;
+    }
     // The `--walkthrough-file` response is command input, not project code,
     // so its file is never orphaned code.
     let walkthrough_file = opts
         .walkthrough_file
         .and_then(|path| dunce::canonicalize(path).ok());
-    let in_report = |path: &Path| {
+    let in_scope = |path: &Path| {
         walkthrough_file.as_deref() != Some(path)
             && opts
                 .scope
                 .as_deref()
                 .is_none_or(|scope| crate::scope_path::scope_covers(scope, path))
     };
-    results
-        .unused_files
-        .retain(|finding| in_report(&finding.file.path));
-    results
-        .unused_exports
-        .retain(|finding| in_report(&finding.export.path));
-    results.unused_types.retain(|f| in_report(&f.export.path));
-    results
-        .unused_enum_members
-        .retain(|f| in_report(&f.member.path));
-    results
-        .unused_class_members
-        .retain(|f| in_report(&f.member.path));
-    results
-        .unused_protected_class_members
-        .retain(|f| in_report(&f.member.path));
-    results
-        .unused_namespace_members
-        .retain(|f| in_report(&f.member.path));
-    results
-        .unused_store_members
-        .retain(|f| in_report(&f.member.path));
+    let root = &check.config.root;
+    let ((), mut hidden) = hiding_compared_findings(results, root, |results| {
+        filter::retain_findings_in_files(results, root, in_scope);
+    });
+    append_compared_findings(check.hidden_findings.get_or_insert_default(), &mut hidden);
 }
 
 pub(super) struct BaseOwnConfigInput<'a> {
     pub(super) opts: &'a AuditOptions<'a>,
     /// The head run, for the base copy of its config file.
     pub(super) head: &'a ResolvedRun,
-    /// The config file of the head run.
-    pub(super) current_config_path: Option<&'a Path>,
     pub(super) base_root: &'a Path,
     pub(super) base_cache_dir: &'a Path,
     pub(super) base_run: &'a BaseRunInputs,
@@ -346,79 +332,71 @@ pub(super) struct BaseOwnConfigInput<'a> {
     pub(super) base_check: Option<&'a CheckResult>,
 }
 
-/// The keys of unused files and declarations of the base under the
-/// config of the base commit (see
+/// The keys of the unused code of the base under the config of the base
+/// commit (see
 /// `fallow_engine::audit::audit_run::AuditKeySnapshot::own_config_unused_code`).
 ///
-/// This second dead-code pass runs only when the change touched the config
-/// file of the head run, with the dead-code production mode of the head run.
-/// It returns `None` when the change did not touch it, when the base config
-/// does not resolve or when the pass fails. Then the base pass with the head
-/// config is the only evidence. A finding of that pass in code that the base
-/// config ignores also counts as unused under the base config (see
+/// This second dead-code pass runs only when the base commit has another
+/// config than the head run, with the dead-code production mode of the head
+/// run. It returns `None` when the configs are equal, and when the base
+/// config does not resolve. Then the base pass with the head config is the
+/// only evidence. A finding of that pass in code that the base config ignores
+/// also counts as unused under the base config (see
 /// `fallow_engine::audit::audit_run::own_config_unused_code_keys`).
-pub(super) fn base_own_config_unused_code(
-    input: &BaseOwnConfigInput<'_>,
-) -> Option<FxHashSet<String>> {
+pub(super) fn base_own_config_unused_code(input: &BaseOwnConfigInput<'_>) -> Option<OwnConfigKeys> {
     let BaseOwnConfigInput {
         opts,
         head,
-        current_config_path,
         base_root,
         base_cache_dir,
         base_run,
         focus,
         base_check,
     } = *input;
-    let (focus, base_check) = (focus?, base_check?);
-    let config_touched = current_config_path
-        .and_then(|path| fallow_engine::audit::audit_run::config_path_under_root(path, opts.root))
-        .is_some_and(|relative| focus.contains(&base_root.join(relative)));
-    let helper_touched = head.config().code.as_ref().is_some_and(|code| {
-        code.inputs
-            .modules
-            .iter()
-            .chain(code.inputs.files.iter())
-            .any(|module| {
-                fallow_engine::audit::audit_run::config_path_under_root(&module.path, opts.root)
-                    .is_some_and(|relative| focus.contains(&base_root.join(relative)))
-            })
-    });
-    if !config_touched && !helper_touched {
-        return None;
-    }
+    let base_check = base_check?;
     // With `--config`, the base config is the base version of that file. A
     // file that the change added has no base version, so discovery decides.
     let own = runs::own_config_run(head, base_root, opts.flags.contains(AuditFlags::NO_CACHE))?;
+    if !fallow_engine::audit::audit_run::change_touches_config(head, &own.run, base_root) {
+        return None;
+    }
     let base_config_path = own.run.config_file().value().clone();
     let own_opts = base_run.options(opts, base_root, &base_config_path, base_cache_dir);
-    // A syntactic pass reports at least the unused code of a type-aware pass,
-    // so it can only make fewer head findings look introduced.
+    // The comparison skips the findings that only type-aware analysis gives,
+    // so a syntactic pass is enough.
     let syntactic = AuditTypeAwareOptions {
         enabled: Some(false),
         ..AuditTypeAwareOptions::default()
     };
-    let pass = CheckPass {
-        run: &own.run,
-        changed_since: None,
-        changed_files: Some(focus),
-        retain_modules_for_health: false,
-        public_api_signatures: false,
-        snapshot: fallow_config::AnalysisSnapshot::Base,
-        handover: RunHandover::default(),
-        delta_duplication: None,
+    let run_pass = |run| {
+        let pass = CheckPass {
+            run,
+            changed_since: None,
+            changed_files: focus,
+            retain_modules_for_health: false,
+            public_api_signatures: false,
+            snapshot: fallow_config::AnalysisSnapshot::Base,
+            handover: RunHandover::default(),
+            delta_duplication: None,
+        };
+        run_audit_check(&own_opts, syntactic, pass).ok().flatten()
     };
-    let check = run_audit_check(&own_opts, syntactic, pass).ok()??;
-    Some(
-        fallow_engine::audit::audit_run::own_config_unused_code_keys(
-            &check.results,
-            &check.config,
-            &base_check.results,
-            &own.base_used_class_members,
-            &base_check.config.used_class_members,
-            &check.config.root,
-        ),
-    )
+    let check = run_pass(&own.run)?;
+    let unused_code = run_pass(&own.unused_code_run)?;
+    let mut keys = own_config_unused_code_keys(
+        &OwnConfigPasses {
+            findings: &check.results,
+            unused_code: &unused_code.results,
+            config: &check.config,
+            used_class_members: &own.base_used_class_members,
+        },
+        &base_check.results,
+        &base_check.config.used_class_members,
+        &check.config.root,
+    );
+    keys.findings
+        .extend(check.other_workspace_moves.into_iter().flatten());
+    Some(keys)
 }
 
 /// Run duplication analysis for the audit pipeline.

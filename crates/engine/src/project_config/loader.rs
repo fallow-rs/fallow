@@ -143,6 +143,11 @@ impl ConfigChainSnapshot {
         }
     }
 
+    /// The config file and each local file that it extends.
+    pub(crate) fn paths(&self) -> impl Iterator<Item = &Path> {
+        self.files.iter().map(|(path, _, _)| path.as_path())
+    }
+
     /// The snapshot `after` the parse, marked as changed when it differs
     /// from the snapshot `before` the parse.
     fn around_load(before: &Self, after: Self) -> Self {

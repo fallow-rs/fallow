@@ -126,17 +126,18 @@ tests are in `crates/engine/src/changed_files.rs`,
 ### I4: audit attribution
 
 - **Statement**: the introduced findings plus the inherited findings of
-  `audit` equal the head findings in the changed files. A finding is
-  introduced when its key is absent at the base commit, after the base keys
-  follow renames. Dependency findings are in scope only when the manifest
-  changed.
+  `audit` equal the head findings in the changed files plus the introduced
+  dead-code findings in the other files. A finding is introduced when its key
+  is absent at the base commit, after the base keys follow renames. An
+  inherited dependency finding is in scope only when the manifest changed.
 - **Surfaces**: CLI `audit`.
 - **Comparison**: finding keys, split by attribution. The harness builds the
   expected split without the audit code:
   - The head findings are the keys of `dead-code`, `architecture`,
     `duplication` and `health` on the head commit. A key is in scope when one
     of its paths is a changed file: a file whose content differs from the base
-    commit, or a new path.
+    commit, or a new path. An introduced dead-code key is in scope in every
+    file.
     A dependency finding has its manifest as its path.
   - The base findings are the keys of the same commands on a copy of the
     base commit. Their paths follow the renames of the head commit.

@@ -7,9 +7,22 @@ mod collection;
 #[macro_use]
 #[path = "audit_keys_ledger_collections.rs"]
 mod ledger_collections;
+#[path = "audit_keys_compared.rs"]
+mod compared;
+#[path = "audit_keys_renames.rs"]
+mod renames;
 #[path = "audit_keys_styling.rs"]
 mod styling;
 
+pub(crate) use compared::{
+    FindingCounts, SplitPart, clone_compared_findings, keeping_compared_findings,
+    split_compared_findings, visit_compared_findings,
+};
+pub use compared::{append_compared_findings, hiding_compared_findings};
+pub(crate) use renames::{
+    key_omits_use_site, remap_dead_code_key, remap_dead_code_keys, remap_key_for_renames,
+    remap_keys_for_renames, remap_public_export_key, set_members, unescape_key_part,
+};
 pub(crate) use styling::{
     styling_finding_is_introduced, styling_keys, styling_ledger_keys, styling_ledger_keys_with_diff,
 };
@@ -416,145 +429,6 @@ impl AuditComparison {
             class.clear_worsened_for_off();
         }
     }
-}
-
-/// Remap root-relative path tokens inside base-snapshot attribution keys so a
-/// finding on a renamed file matches its base counterpart under the old path.
-///
-/// `renames` maps base-relative old paths to head-relative new paths, both in
-/// [`relative_key_path`] form. Keys embed paths as whole `:`-separated
-/// segments, with sorted `|`-separated path lists inside one segment for
-/// multi-file findings (duplication groups, circular dependencies, duplicate
-/// exports). Segments are remapped only on an exact path match, and
-/// multi-path list segments are re-sorted after remapping so they stay
-/// canonical. Non-path segments (names, lines, hashes) never collide with a
-/// relative path and pass through unchanged.
-#[must_use]
-pub(crate) fn remap_keys_for_renames(
-    keys: &FxHashSet<String>,
-    renames: &FxHashMap<String, String>,
-) -> FxHashSet<String> {
-    keys.iter()
-        .map(|key| remap_key_for_renames(key, renames))
-        .collect()
-}
-
-/// Move a public-export key (`<rel_path>::<name>`) onto the renamed path of
-/// its entry. Only the path part moves: an export name never names a file.
-pub(crate) fn remap_public_export_key(key: &str, renames: &FxHashMap<String, String>) -> String {
-    key.split_once("::")
-        .and_then(|(path, name)| {
-            renames
-                .get(path)
-                .map(|renamed| format!("{renamed}::{name}"))
-        })
-        .unwrap_or_else(|| key.to_string())
-}
-
-/// Move only the origin file path of `prop-drilling:<origin>:<component>:<prop>`
-/// keys. Package names, binary names, and package-cycle roots do not represent
-/// file paths, so an unrelated root file rename never rewrites them.
-pub(crate) fn remap_unscoped_dead_code_keys(
-    keys: &FxHashSet<String>,
-    renames: &FxHashMap<String, String>,
-) -> FxHashSet<String> {
-    keys.iter()
-        .map(|key| {
-            let Some(rest) = key.strip_prefix("prop-drilling:") else {
-                return key.clone();
-            };
-            let Some((origin, tail)) = rest.split_once(':') else {
-                return key.clone();
-            };
-            match renamed_part(origin, renames) {
-                Some(renamed) => format!("prop-drilling:{renamed}:{tail}"),
-                None => key.clone(),
-            }
-        })
-        .collect()
-}
-
-pub(crate) fn remap_key_for_renames(key: &str, renames: &FxHashMap<String, String>) -> String {
-    let renamed = |segment: &str| {
-        if segment.contains('|') {
-            segment
-                .split('|')
-                .any(|piece| renamed_set_member(piece, renames).is_some())
-        } else {
-            renamed_part(segment, renames).is_some()
-        }
-    };
-    if !key.split(':').any(renamed) {
-        return key.to_string();
-    }
-    let segments: Vec<String> = key
-        .split(':')
-        .map(|segment| {
-            if segment.contains('|') {
-                let mut pieces: Vec<String> = segment
-                    .split('|')
-                    .map(|piece| {
-                        renamed_set_member(piece, renames).unwrap_or_else(|| piece.to_string())
-                    })
-                    .collect();
-                // The key sorts the set members before it escapes the part.
-                pieces.sort_unstable_by_key(|piece| unescape_key_part(piece));
-                pieces.dedup();
-                pieces.join("|")
-            } else {
-                renamed_part(segment, renames).unwrap_or_else(|| segment.to_string())
-            }
-        })
-        .collect();
-    segments.join(":")
-}
-
-/// The head path of a renamed key part, in the form of the part.
-///
-/// A dead-code key escapes `%` and `:` in each part, and the rename map holds
-/// plain paths, so an escaped part is compared and returned in the escaped
-/// form. Other keys hold the plain path.
-fn renamed_part(part: &str, renames: &FxHashMap<String, String>) -> Option<String> {
-    if let Some(renamed) = renames.get(part) {
-        return Some(renamed.clone());
-    }
-    if !part.contains('%') {
-        return None;
-    }
-    renames
-        .get(&unescape_key_part(part))
-        .map(|renamed| escape_key_part(renamed))
-}
-
-/// The head path of a renamed member of a `|`-separated path set, in the form
-/// of the member.
-///
-/// A dead-code key escapes each set member (`%` as `%25`, `|` as `%7C`) and
-/// then the whole part, so an escaped member is decoded twice and encoded
-/// twice. Other keys hold the plain path.
-fn renamed_set_member(member: &str, renames: &FxHashMap<String, String>) -> Option<String> {
-    if let Some(renamed) = renames.get(member) {
-        return Some(renamed.clone());
-    }
-    if !member.contains('%') {
-        return None;
-    }
-    let path = unescape_key_part(member)
-        .replace("%7C", "|")
-        .replace("%25", "%");
-    renames
-        .get(&path)
-        .map(|renamed| escape_key_part(&renamed.replace('%', "%25").replace('|', "%7C")))
-}
-
-/// A key part as the finding holds it: `%3A` is `:` and `%25` is `%`.
-pub(crate) fn unescape_key_part(part: &str) -> String {
-    part.replace("%3A", ":").replace("%25", "%")
-}
-
-/// A path as a dead-code key part holds it: `%` is `%25` and `:` is `%3A`.
-fn escape_key_part(path: &str) -> String {
-    path.replace('%', "%25").replace(':', "%3A")
 }
 
 /// The audit keys of one finding collection, in collection order.

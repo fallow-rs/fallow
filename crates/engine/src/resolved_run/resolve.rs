@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 
 use fallow_config::{
     AnalysisRequest, AnalysisSelection, AnalysisSnapshot, CodeConfigTrust, CommandKind,
-    ConfigFallback, EnvProblem, EnvSnapshot, EnvVar, FallowConfig, IgnoreExportsUsedInFileConfig,
-    KeepExportTags, PlannedAnalysis, RunCommand, RunInputs, RunPlan, RunRequest, SelectionInput,
-    Severity, Surface, UsedClassMemberRule, WorkspaceConfig, parse_code_config_trust_value,
+    ConfigFallback, EnvProblem, EnvSnapshot, EnvVar, FallowConfig, PlannedAnalysis, RunCommand,
+    RunInputs, RunPlan, RunRequest, SelectionInput, Severity, Surface, TypeAwareInputs,
+    UsedClassMemberRule, parse_code_config_trust_value,
 };
 use fallow_types::sourced::{Given, Origin, Scope, Source, Sourced};
 
@@ -183,12 +183,22 @@ pub enum BaseConfig {
     /// The config file of the head run. A head run without a config file
     /// gives discovery from the base root.
     Head,
+    /// The config of the head run. When the head run has no config file, the
+    /// base side has none either, also when the base has a config file that
+    /// the change deleted. An audit uses it, so that both sides run the same
+    /// checks.
+    HeadOnly,
     /// The base copy of the config file. An explicit config file under the
     /// head root gives the file at the same path under the base root. A file
     /// that the base does not have, and a discovered head config, give
     /// discovery from the base root. An explicit file outside the head root
     /// has no base copy, so the base side reads that file.
     BaseCopy,
+    /// The config file of [`Self::BaseCopy`]. An explicit config file above the
+    /// head root but in the same repository has a base copy too. The
+    /// own-config pass of an audit uses it (see
+    /// [`resolve_base_own_config_run`]), without type-aware analysis.
+    BaseUsage,
 }
 
 /// The base side of a comparison with a base ref.
@@ -252,31 +262,22 @@ pub fn resolve_base_run_with_head_decisions(
     resolve_base_side(head, base, true)
 }
 
-/// The base-commit own-config run of an audit and the `usedClassMembers`
-/// rules from the base commit before head reporting options are overlaid.
+/// The own-config runs of an audit, and the `usedClassMembers` rules that the
+/// head options replace in them.
 #[derive(Debug)]
 pub struct OwnConfigBaseRun {
-    /// The resolved base run using base reachability and head reporting rules.
+    /// The run that reports each finding of the base commit under the report
+    /// options of the head run.
     pub run: ResolvedRun,
+    /// The same run, but with each unused file and each unused export, also the
+    /// ones that a report option hides. Only these two kinds are evidence.
+    pub unused_code_run: ResolvedRun,
     /// The `usedClassMembers` rules of the base commit's config.
     pub base_used_class_members: Vec<UsedClassMemberRule>,
 }
 
-/// Resolve the base-commit own-config pass of an audit: base reachability and
-/// exclusion settings (`entry`, `ignorePatterns`, `ignoreWorkspaces`, plugins,
-/// workspaces) from the base commit's config, overlaid with the head config's
-/// reporting options (`rules`, `overrides`, `ignoreFindings`,
-/// `includeEntryExports`, per-workspace `includeEntryExports`, `effect`,
-/// `ignoreDecorators`, `usedClassMembers`, `showCascade`,
-/// `creditMergedNamespaces`), forcing `unused-file` and `unused-export` on and
-/// neutralizing export-suppression filters (`ignoreExports`,
-/// `ignoreExportsUsedInFile`, `keepExportTags`).
-///
-/// Running the base pass with this config reports every declaration that was
-/// already unused on the base commit under the head's reporting rules, without
-/// suppressing unrelated findings when a config option tightens. Neutralizing
-/// export-suppression filters exposes unreferenced parent exports so their
-/// members stay inherited when a later commit adds an importer.
+/// Resolve the own-config pass of an audit: the options of the base config
+/// that decide which code is in use, with each other option of the head run.
 ///
 /// # Errors
 ///
@@ -286,77 +287,35 @@ pub fn resolve_base_own_config_run(
     base: BaseSide,
     head_decisions: bool,
 ) -> Result<OwnConfigBaseRun, ResolveError> {
+    let keep_usage = |config: &mut FallowConfig| {
+        super::base_usage::keep_usage_of(config, &head.file);
+        // The pass is syntactic, but type-aware analysis turns this rule on in
+        // the head run.
+        let type_aware = head
+            .type_aware()
+            .is_ok_and(|settings| *settings.enabled.value());
+        let rules = &mut config.rules;
+        if type_aware
+            && rules.private_type_leaks == Severity::Off
+            && !rules.private_type_leaks_configured
+        {
+            rules.private_type_leaks = Severity::Warn;
+        }
+    };
     let mut base_used_class_members = Vec::new();
-    let run = resolve_base_side_with_overlay(head, base, head_decisions, |config| {
+    let run = resolve_base_side_with_overlay(head, base.clone(), head_decisions, |config| {
         base_used_class_members.clone_from(&config.used_class_members);
-        overlay_head_reporting_options(config, &head.file);
+        keep_usage(config);
+    })?;
+    let unused_code_run = resolve_base_side_with_overlay(head, base, head_decisions, |config| {
+        keep_usage(config);
+        super::base_usage::report_all_unused_code(config);
     })?;
     Ok(OwnConfigBaseRun {
         run,
+        unused_code_run,
         base_used_class_members,
     })
-}
-
-fn overlay_head_reporting_options(base: &mut FallowConfig, head: &FallowConfig) {
-    base.rules.clone_from(&head.rules);
-    if base.rules.unused_files == Severity::Off {
-        base.rules.unused_files = Severity::Warn;
-    }
-    if base.rules.unused_exports == Severity::Off {
-        base.rules.unused_exports = Severity::Warn;
-    }
-    base.overrides = head
-        .overrides
-        .iter()
-        .cloned()
-        .map(|mut entry| {
-            if entry.rules.unused_files == Some(Severity::Off) {
-                entry.rules.unused_files = None;
-            }
-            if entry.rules.unused_exports == Some(Severity::Off) {
-                entry.rules.unused_exports = None;
-            }
-            entry
-        })
-        .collect();
-    base.ignore_findings.clone_from(&head.ignore_findings);
-    base.ignore_exports.clear();
-    base.ignore_exports_used_in_file = IgnoreExportsUsedInFileConfig::Bool(false);
-    base.keep_export_tags = KeepExportTags::from(Vec::new());
-    base.effect = head.effect;
-    base.ignore_decorators.clone_from(&head.ignore_decorators);
-    base.used_class_members.clone_from(&head.used_class_members);
-    base.include_entry_exports = head.include_entry_exports;
-    base.show_cascade = head.show_cascade;
-    base.credit_merged_namespaces = head.credit_merged_namespaces;
-    overlay_workspace_include_entry_exports(&mut base.workspaces, head.workspaces.as_ref());
-}
-
-fn overlay_workspace_include_entry_exports(
-    base: &mut Option<WorkspaceConfig>,
-    head: Option<&WorkspaceConfig>,
-) {
-    if let Some(ws) = base.as_mut() {
-        for setting in ws.settings.values_mut() {
-            setting.include_entry_exports = None;
-        }
-    }
-    if let Some(head_ws) = head {
-        for (key, head_setting) in &head_ws.settings {
-            if let Some(include_entry_exports) = head_setting.include_entry_exports {
-                base.get_or_insert_with(|| WorkspaceConfig {
-                    patterns: Vec::new(),
-                    changed_since: std::collections::BTreeMap::new(),
-                    settings: std::collections::BTreeMap::new(),
-                    unknown_keys: std::collections::BTreeMap::new(),
-                })
-                .settings
-                .entry(key.clone())
-                .or_default()
-                .include_entry_exports = Some(include_entry_exports);
-            }
-        }
-    }
 }
 
 fn resolve_base_side(
@@ -388,20 +347,29 @@ fn resolve_base_side_with_overlay(
         snapshot,
     } = base;
     let file = base_config_file(head, &root.value, config);
+    let from_head = matches!(config, BaseConfig::Head | BaseConfig::HeadOnly);
     // A base side that loads the head config file reads its rule packs from
     // the head root, so both sides evaluate the same policy rules even when
     // the change renames or adds a rule pack file.
-    let head_root =
-        (matches!(config, BaseConfig::Head) && file.is_some()).then(|| head.root.value().as_path());
-    let fallback_roots = if matches!(config, BaseConfig::BaseCopy) {
-        vec![head.root.value().clone()]
-    } else {
+    let head_root = (from_head && file.is_some()).then(|| head.root.value().as_path());
+    let fallback_roots = if from_head {
         Vec::new()
+    } else {
+        vec![head.root.value().clone()]
     };
     let rule_pack_root = head_root.map(|root| head.config().config_base(root));
     let mut inputs = (*head.inputs).clone();
     if head_decisions {
         keep_head_decisions(&mut inputs, head, root.origin);
+    }
+    if matches!(config, BaseConfig::BaseUsage) {
+        inputs.type_aware = TypeAwareInputs {
+            enabled: Some(Given {
+                value: false,
+                origin: root.origin,
+            }),
+            ..TypeAwareInputs::default()
+        };
     }
     inputs.root = Some(root);
     inputs.config_path = None;
@@ -411,6 +379,12 @@ fn resolve_base_side_with_overlay(
     }
     inputs.quiet = true;
     resolve_with(&inputs, rule_pack_root, |ctx, _| {
+        if matches!(config, BaseConfig::HeadOnly) && file.is_none() {
+            return Ok(Loaded {
+                snapshot,
+                ..ctx.decide(head.file.clone(), head.config_file.clone(), false)?
+            });
+        }
         ctx.load_snapshot_with_overlay(
             SnapshotLoad {
                 explicit: file
@@ -516,6 +490,34 @@ fn keep_head_decisions(inputs: &mut RunInputs, head: &ResolvedRun, origin: Origi
     inputs.production_duplication = production(PlannedAnalysis::Duplication);
 }
 
+/// `path` with its folder in canonical form. The last component stays, also
+/// when it is a symlink.
+pub fn canonical_place(path: &Path) -> PathBuf {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    match (
+        absolute.parent().map(dunce::canonicalize),
+        absolute.file_name(),
+    ) {
+        (Some(Ok(folder)), Some(name)) => folder.join(name),
+        _ => absolute,
+    }
+}
+
+/// The path under the base checkout that matches `path` of the head side.
+/// `path` can be above `head_root`, but it must be in the same repository. A
+/// symlink matches the symlink at the same place, not its target.
+pub fn path_in_base(path: &Path, head_root: &Path, base_root: &Path) -> Option<PathBuf> {
+    let path = canonical_place(path);
+    let head_root = dunce::canonicalize(head_root).unwrap_or_else(|_| head_root.to_path_buf());
+    if let Ok(relative) = path.strip_prefix(&head_root) {
+        return Some(base_root.join(relative));
+    }
+    let toplevel = crate::changed_files::resolve_git_toplevel(&head_root).ok()?;
+    let depth = head_root.strip_prefix(&toplevel).ok()?.components().count();
+    let relative = path.strip_prefix(&toplevel).ok()?;
+    Some(base_root.ancestors().nth(depth)?.join(relative))
+}
+
 /// The config file of a base side with its source, or `None` for discovery
 /// from the base root.
 fn base_config_file(
@@ -527,14 +529,20 @@ fn base_config_file(
     let source = head.config_file.source();
     let explicit = matches!(source, Source::Given { .. });
     match rule {
-        BaseConfig::Head if explicit => Some((path.clone(), source.clone())),
-        BaseConfig::Head => Some((
+        BaseConfig::Head | BaseConfig::HeadOnly if explicit => Some((path.clone(), source.clone())),
+        BaseConfig::Head | BaseConfig::HeadOnly => Some((
             path.clone(),
             Source::Derived {
                 from: "head-config",
             },
         )),
-        BaseConfig::BaseCopy if !explicit => None,
+        BaseConfig::BaseCopy | BaseConfig::BaseUsage if !explicit => None,
+        BaseConfig::BaseUsage => match path_in_base(path, head.root.value(), base_root) {
+            Some(copy) => copy
+                .is_file()
+                .then_some((copy, Source::Derived { from: "base-copy" })),
+            None => Some((path.clone(), source.clone())),
+        },
         BaseConfig::BaseCopy => {
             let canonical = dunce::canonicalize(path).unwrap_or_else(|_| path.clone());
             match canonical.strip_prefix(head.root.value()) {
@@ -952,6 +960,7 @@ impl Context<'_> {
             head_root,
         )
         .map_err(ResolveError::ConfigLoad)?;
+        overlay(&mut config);
         steps::validate_command_config(
             self.inputs.command,
             self.root,
@@ -963,7 +972,6 @@ impl Context<'_> {
             file: path.clone(),
             message: err.to_string(),
         })?;
-        overlay(&mut config);
         let config_file = match (explicit, path) {
             (Some((_, source)), Some(path)) => Sourced::new(Some(path), source, Scope::Global),
             (None, Some(path)) => Sourced::new(

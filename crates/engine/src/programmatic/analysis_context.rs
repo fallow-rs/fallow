@@ -76,6 +76,9 @@ pub struct ProgrammaticAnalysisContext {
     /// analyses of the call reuse it, and its outcome is the call's
     /// `package-baselines` request outcome.
     pub(crate) package_baselines: PackageBaselineCache,
+    /// What the dead-code pass of an audit side knows beyond its report.
+    /// Empty in a run that does not compare with a base.
+    pub(crate) compared_dead_code: OnceLock<ComparedDeadCode>,
     /// The changed files the call's analyses kept, over every analysis that
     /// measured: the `scope_size` of the `changed-since` entry.
     pub(crate) changed_since_analyzed: Mutex<Option<FxHashSet<PathBuf>>>,
@@ -131,11 +134,23 @@ pub fn resolve_programmatic_analysis_context(
         change_scope_owner: ChangeScopeOwner::Run,
         baselines: OnceLock::new(),
         package_baselines: PackageBaselineCache::new(),
+        compared_dead_code: OnceLock::new(),
         changed_since_analyzed: Mutex::new(None),
         workspace: options.workspace.clone(),
         changed_workspaces: options.changed_workspaces.clone(),
         cancellation: options.cancellation.clone(),
     })
+}
+
+/// The evidence of one dead-code pass for the comparison of an audit.
+#[derive(Clone, Default)]
+pub struct ComparedDeadCode {
+    /// The audit keys before the type-aware refinement, when it ran.
+    pub(crate) syntactic_keys: Option<FxHashSet<String>>,
+    /// The findings that the baseline hides.
+    pub(crate) hidden: Option<fallow_types::results::AnalysisResults>,
+    /// Keys of the movable findings outside the selected workspaces.
+    pub(crate) other_workspace_moves: Option<FxHashSet<String>>,
 }
 
 impl ProgrammaticAnalysisContext {
