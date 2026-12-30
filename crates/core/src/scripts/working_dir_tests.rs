@@ -3,7 +3,10 @@ use super::*;
 /// Each command of `script` with its directory, or `None` when Fallow follows
 /// no `cd`. The directories `app`, `app/lib` and `web` exist.
 fn dirs(script: &str) -> Option<Vec<(&str, String)>> {
-    let commands = locate(script, &|dir| matches!(dir, "app" | "app/lib" | "web"))?;
+    let commands = locate(script, &|dir| match dir {
+        "app" | "app/lib" | "web" => Target::Project,
+        _ => Target::Unknown,
+    })?;
     Some(
         commands
             .into_iter()

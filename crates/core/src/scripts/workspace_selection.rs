@@ -119,8 +119,9 @@ impl WorkspacePackages {
         self.packages.iter().find(|package| package.dir == dir)
     }
 
-    /// The packages that `selectors` select, for a command in the package in
-    /// `package_dir` (relative to the project root). Without an including
+    /// The packages that `selectors` select, for a command in `base_dir` of the
+    /// package in `package_dir` (both relative to the project root). A path of
+    /// a selector is relative to `base_dir`. Without an including
     /// selector other than [`PackageSelector::all`], every workspace package
     /// is included, as with `pnpm -r` or `pnpm --filter '!web'`. The root
     /// package is then included only with
@@ -130,6 +131,7 @@ impl WorkspacePackages {
     pub fn select(
         &self,
         selectors: &[PackageSelector],
+        base_dir: &str,
         package_dir: &str,
     ) -> Vec<&WorkspacePackage> {
         let mut including: Vec<CompiledSelector<'_>> = Vec::new();
@@ -137,11 +139,11 @@ impl WorkspacePackages {
         let mut include_root = false;
         for selector in selectors {
             if selector.exclude {
-                excluding.push(selector.kind.compile(package_dir));
+                excluding.push(selector.kind.compile(base_dir, package_dir));
             } else if matches!(selector.kind, SelectorKind::IncludeRoot) {
                 include_root = true;
             } else if !matches!(selector.kind, SelectorKind::All) {
-                including.push(selector.kind.compile(package_dir));
+                including.push(selector.kind.compile(base_dir, package_dir));
             }
         }
         self.packages
@@ -195,10 +197,11 @@ enum SelectorKind {
     /// A directory glob, relative to the package that contains the command.
     Dir(String),
     /// A package name, or a directory that contains the packages, relative
-    /// to the package that contains the command (npm `--workspace`,
-    /// `--workspaces`). `--workspaces` in a workspace package selects that
-    /// package.
+    /// to the package that contains the command (npm `--workspace`).
     NameOrDirPrefix(String),
+    /// Every workspace package in or below the package that contains the
+    /// command (npm `--workspaces`).
+    BelowPackage,
     /// A selection that this module does not resolve, such as the pnpm
     /// dependency forms (`web...`) and the changed-since form
     /// (`[origin/main]`).
@@ -311,7 +314,7 @@ impl CompiledSelector<'_> {
 }
 
 impl SelectorKind {
-    fn compile(&self, package_dir: &str) -> CompiledSelector<'_> {
+    fn compile(&self, base_dir: &str, package_dir: &str) -> CompiledSelector<'_> {
         match self {
             Self::ExactName(name) => CompiledSelector::ExactName(name),
             Self::Name(pattern) => CompiledSelector::Name(compile_glob(pattern, false)),
@@ -320,13 +323,17 @@ impl SelectorKind {
                 name: compile_glob(pattern, false),
                 dir: compile_glob(pattern, true),
             },
-            Self::ExactDir(dir) => CompiledSelector::ExactDir(join_dir(package_dir, dir)),
+            Self::ExactDir(dir) => CompiledSelector::ExactDir(join_dir(base_dir, dir)),
             Self::Dir(pattern) => CompiledSelector::Dir(
-                join_dir(package_dir, pattern).map(|joined| compile_glob_owned(joined, true)),
+                join_dir(base_dir, pattern).map(|joined| compile_glob_owned(joined, true)),
             ),
             Self::NameOrDirPrefix(value) => CompiledSelector::NameOrDirPrefix {
                 value,
-                dir: join_dir(package_dir, value),
+                dir: join_dir(base_dir, value),
+            },
+            Self::BelowPackage => CompiledSelector::NameOrDirPrefix {
+                value: ".",
+                dir: Some(package_dir.to_string()),
             },
             Self::All | Self::IncludeRoot => CompiledSelector::All,
             Self::Root => CompiledSelector::Root,
@@ -419,9 +426,9 @@ impl PackageSelector {
     /// An npm `--workspaces` selection: every workspace from the root, else
     /// the calling package. npm sets the package that contains the working
     /// directory as the default `--workspace`.
-    pub fn npm_workspaces() -> Self {
+    pub const fn npm_workspaces() -> Self {
         Self {
-            kind: SelectorKind::NameOrDirPrefix(".".to_string()),
+            kind: SelectorKind::BelowPackage,
             exclude: false,
         }
     }
@@ -535,7 +542,7 @@ mod tests {
 
     fn dirs(selectors: &[PackageSelector], package_dir: &str) -> Vec<String> {
         packages()
-            .select(selectors, package_dir)
+            .select(selectors, package_dir, package_dir)
             .iter()
             .map(|package| package.dir().to_string())
             .collect()
@@ -638,7 +645,7 @@ mod tests {
         let mut packages = packages();
         packages.add_root("monorepo", None);
         packages
-            .select(selectors, package_dir)
+            .select(selectors, package_dir, package_dir)
             .iter()
             .map(|package| package.dir().to_string())
             .collect()
@@ -768,11 +775,13 @@ mod tests {
         let invalid = packages.select(
             &[PackageSelector::yarn_foreach_glob("{unclosed", false)],
             "",
+            "",
         );
         assert!(invalid.is_empty());
 
         let exact_yarn = packages.select(
             &[PackageSelector::yarn_workspace("@acme/foo+bar(1)$v2.0-rc")],
+            "",
             "",
         );
         assert_eq!(exact_yarn.len(), 1);
@@ -781,11 +790,12 @@ mod tests {
         let exact_pnpm = packages.select(
             &[PackageSelector::pnpm_filter("@acme/foo+bar(1)$v2.0-rc")],
             "",
+            "",
         );
         assert_eq!(exact_pnpm.len(), 1);
         assert_eq!(exact_pnpm[0].dir(), "packages/special");
 
-        let glob_pnpm = packages.select(&[PackageSelector::pnpm_filter("@acme/foo+bar*")], "");
+        let glob_pnpm = packages.select(&[PackageSelector::pnpm_filter("@acme/foo+bar*")], "", "");
         assert_eq!(glob_pnpm.len(), 1);
         assert_eq!(glob_pnpm[0].dir(), "packages/special");
     }

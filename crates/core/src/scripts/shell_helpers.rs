@@ -20,6 +20,7 @@
 //! directory change, the remaining commands of the helper credit packages
 //! only, because their paths are relative to an unknown directory.
 
+use std::borrow::Cow;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -27,6 +28,7 @@ use std::sync::{Arc, Mutex};
 
 use rustc_hash::FxHashMap;
 
+use super::workspace_selection::{join_dir, relative_dir};
 use super::{
     MAX_SCRIPT_INDIRECTION_DEPTH, ParsedScript, ScriptAnalysis, ScriptCommand,
     ScriptCommandContext, accumulate_parsed_commands, bin_paths, could_be_file_path,
@@ -222,7 +224,8 @@ fn accumulate_command_and_helpers(
     roots: Option<&HelperRoots>,
     result: &mut ScriptAnalysis,
 ) {
-    let parsed = parse_script_with_context(command, root, bin_map, context);
+    let mut parsed = parse_script_with_context(command, root, bin_map, context);
+    anchor_bin_paths(&mut parsed, context.scripts);
     let local_files = ShellHelperFiles::default();
     let files = helper_files(context, &local_files);
     let walk = roots.map(|roots| HelperWalk::new(root, bin_map, context, files, roots));
@@ -235,6 +238,25 @@ fn accumulate_command_and_helpers(
         for call in helpers {
             walk.accumulate_helper(&call.helper, &call.cwd, result);
         }
+    }
+}
+
+/// Make each `../node_modules/.bin/<name>` path of a command file relative to
+/// the project root, where the lookup of the package starts. The path is
+/// relative to the directory in which the commands of `scripts` start.
+fn anchor_bin_paths(parsed: &mut ParsedScript, scripts: &super::ScriptCatalog) {
+    let HelperBase::Directory(dir) = &scripts.helper_base else {
+        return;
+    };
+    let anchor = |path: String| {
+        let project_path = path.starts_with("../").then(|| join_dir(dir, &path));
+        project_path.flatten().unwrap_or(path)
+    };
+    for cmd in &mut parsed.commands {
+        cmd.map_bin_paths(|paths| paths.into_iter().map(anchor).collect());
+    }
+    for path in &mut parsed.extra_bin_paths {
+        *path = anchor(std::mem::take(path));
     }
 }
 
@@ -256,6 +278,8 @@ struct HelperWalk<'a, 'c> {
     /// The canonical directory of the top-level command. Result paths are
     /// relative to it.
     base: PathBuf,
+    /// The [`has_known_parent`] result for `base` and its path in the project.
+    has_known_parent: bool,
     /// The helpers on the current path.
     stack: Vec<PathBuf>,
     /// The smallest depth at which this walk analyzed each helper and
@@ -269,6 +293,8 @@ struct HelperWalk<'a, 'c> {
 struct HelperRoots {
     project_root: PathBuf,
     base: PathBuf,
+    /// The [`has_known_parent`] result for `base` and its path in the project.
+    has_known_parent: bool,
 }
 
 /// The [`HelperRoots`] of the commands that `context` analyzes in `root`.
@@ -286,8 +312,19 @@ fn helper_roots(root: &Path, context: &ScriptCommandContext<'_>) -> Option<Helpe
         HelperBase::Directory(dir) => dir.as_str(),
         HelperBase::Unknown => return None,
     };
-    let base = canonical_inside(&project_root, &project_root.join(dir))?;
-    Some(HelperRoots { project_root, base })
+    let path = project_root.join(dir);
+    let base = canonical_inside(&project_root, &path)?;
+    Some(HelperRoots {
+        has_known_parent: has_known_parent(&path, &base),
+        project_root,
+        base,
+    })
+}
+
+/// Whether the parent of `path` is also the parent of `real`, its canonical
+/// path. A symbolic link can have another parent than its target.
+pub(super) fn has_known_parent(path: &Path, real: &Path) -> bool {
+    real == path || path.parent() == real.parent()
 }
 
 impl<'a, 'c> HelperWalk<'a, 'c> {
@@ -305,6 +342,7 @@ impl<'a, 'c> HelperWalk<'a, 'c> {
             files,
             project_root: roots.project_root.clone(),
             base: roots.base.clone(),
+            has_known_parent: roots.has_known_parent,
             stack: Vec::new(),
             visited: FxHashMap::default(),
         }
@@ -374,10 +412,18 @@ impl<'a, 'c> HelperWalk<'a, 'c> {
         cwd: Option<&Path>,
         result: &mut ScriptAnalysis,
     ) {
+        let known = cwd.and_then(|cwd| Some((cwd, self.path_from_base(cwd)?)));
         // The catalog holds the scripts of the base directory. In another
         // directory, a called script can be a different one.
         let in_other_dir = cwd != Some(self.base.as_path());
-        let other_scripts = in_other_dir.then(|| self.context.scripts.clone().without_cd());
+        let other_scripts = in_other_dir.then(|| {
+            let scripts = self.context.scripts;
+            let scripts = match &known {
+                Some((cwd, path)) if !cwd.starts_with(&self.base) => scripts.in_dir(path),
+                _ => Cow::Borrowed(scripts),
+            };
+            scripts.into_owned().without_cd()
+        });
         let context = ScriptCommandContext {
             scripts: other_scripts.as_ref().unwrap_or(self.context.scripts),
             ..*self.context
@@ -387,10 +433,6 @@ impl<'a, 'c> HelperWalk<'a, 'c> {
             .map_or(0, |dir| dir.components().count());
         let segment = &*super::ci::rewrite_anchors(segment, depth, None);
         let mut parsed = parse_script_with_context(segment, self.root, self.bin_map, &context);
-        let known = cwd.and_then(|cwd| {
-            let prefix = cwd.strip_prefix(&self.base).ok()?;
-            Some((cwd, prefix.to_string_lossy().replace('\\', "/")))
-        });
         let Some((cwd, prefix)) = known else {
             let mut packages_only = ScriptAnalysis::default();
             accumulate_parsed_commands(
@@ -423,6 +465,7 @@ impl<'a, 'c> HelperWalk<'a, 'c> {
             for path in &mut parsed.extra_bin_paths {
                 *path = bin_paths::rebase_bin_path(&prefix, path);
             }
+            anchor_bin_paths(&mut parsed, self.context.scripts);
         }
         accumulate_parsed_commands(
             segment,
@@ -435,6 +478,21 @@ impl<'a, 'c> HelperWalk<'a, 'c> {
         for call in helpers {
             self.accumulate_helper(&call.helper, &call.cwd, result);
         }
+    }
+
+    /// The path from the directory of the top-level command to `cwd`. Empty for
+    /// the same directory. `None` for a directory above a base with two parents:
+    /// a `..` in a result path leads to the directory of a symbolic link, and not
+    /// to the parent of its target.
+    fn path_from_base(&self, cwd: &Path) -> Option<String> {
+        let text = |path: &Path| path.to_string_lossy().replace('\\', "/");
+        if let Ok(below) = cwd.strip_prefix(&self.base) {
+            return Some(text(below));
+        }
+        let base = self.base.strip_prefix(&self.project_root).ok()?;
+        let cwd = cwd.strip_prefix(&self.project_root).ok()?;
+        self.has_known_parent
+            .then(|| relative_dir(&text(base), &text(cwd)))
     }
 
     /// The working directory after `segment`: `None` when `segment` does not
@@ -512,10 +570,9 @@ impl<'a, 'c> HelperWalk<'a, 'c> {
                 run_dirs.map(move |(idx, dir)| (cmd, dir, cmd.file_args.get(idx * files)))
             })
             .filter_map(|(cmd, dir, first_file)| {
-                // The result paths are relative to the directory of the walk,
-                // so a run directory outside it has no file paths. Such a
-                // helper resolves in the directory of its caller.
-                let cwd = canonical_inside(&self.base, &base.join(dir))
+                // A helper with a run directory outside the project resolves
+                // in the directory of its caller.
+                let cwd = canonical_inside(&self.project_root, &base.join(dir))
                     .unwrap_or_else(|| base.to_path_buf());
                 let helper = self.helper_file(cmd, first_file, base, &cwd)?;
                 Some(HelperCall { helper, cwd })

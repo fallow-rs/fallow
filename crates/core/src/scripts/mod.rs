@@ -451,14 +451,6 @@ impl ScriptCatalog {
         self
     }
 
-    /// The workspace packages that `selectors` select for a command of this
-    /// catalog's package. Empty without workspace packages.
-    fn selected_packages(&self, selectors: &[PackageSelector]) -> Vec<&WorkspacePackage> {
-        self.workspaces
-            .as_deref()
-            .map_or_default(|workspaces| workspaces.select(selectors, &self.base_dir))
-    }
-
     /// The workspace packages in which a command at `location` runs: the
     /// selected packages, or the package in the directory. `None` for a
     /// location that selects no workspace package.

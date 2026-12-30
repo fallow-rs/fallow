@@ -16,7 +16,8 @@ use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 
-use super::workspace_selection::{join_dir, relative_dir};
+use super::shell_helpers::{HelperBase, has_known_parent};
+use super::workspace_selection::{PackageSelector, WorkspacePackage, join_dir, relative_dir};
 use super::{ParsedScript, RunLocation, ScriptCatalog, rebase_location_slice, shell};
 use crate::discover::project_read;
 
@@ -52,8 +53,9 @@ pub(super) fn locate_in_package<'a>(
     package_dir: &Path,
 ) -> Option<Vec<LocatedCommand<'a>>> {
     let root = project_read::canonicalize_cached(package_dir)?;
-    locate(script, &|dir| {
-        join_dir("", dir).is_some_and(|dir| is_real_dir(&root, &dir))
+    locate(script, &|dir| match join_dir("", dir) {
+        Some(dir) if is_real_dir(&root, &dir) => Target::Project,
+        _ => Target::Unknown,
     })
 }
 
@@ -77,10 +79,21 @@ fn directory_changers(text: &str) -> impl Iterator<Item = &str> {
         .filter(|word| DIRECTORY_CHANGERS.contains(word))
 }
 
-/// The commands of `script` when it is a plain list with a `cd`, and each `cd`
-/// enters a directory for which `is_dir` is true. `is_dir` gets the directory
+/// The directory that a `cd` enters.
+#[derive(PartialEq, Eq)]
+enum Target {
+    Project,
+    /// A directory outside the project. No later `cd` leads back. The value is
+    /// a short path from the start of the script to a directory outside.
+    Outside(String),
+    /// The script then resolves as if it had no `cd`.
+    Unknown,
+}
+
+/// The commands of `script` when it is a plain list with a `cd`, and `target`
+/// knows the directory that each `cd` enters. `target` gets the directory
 /// relative to the start of the script.
-fn locate<'a>(script: &'a str, is_dir: &dyn Fn(&str) -> bool) -> Option<Vec<LocatedCommand<'a>>> {
+fn locate<'a>(script: &'a str, target: &dyn Fn(&str) -> Target) -> Option<Vec<LocatedCommand<'a>>> {
     let changers = directory_changers(script).count();
     if changers == 0 || script.contains(NOT_PLAIN) {
         return None;
@@ -90,6 +103,7 @@ fn locate<'a>(script: &'a str, is_dir: &dyn Fn(&str) -> bool) -> Option<Vec<Loca
         return None;
     }
     let mut dir = String::new();
+    let mut is_outside = false;
     let mut followed = 0;
     let mut commands = Vec::with_capacity(texts.len());
     for text in texts {
@@ -103,8 +117,19 @@ fn locate<'a>(script: &'a str, is_dir: &dyn Fn(&str) -> bool) -> Option<Vec<Loca
             dir: dir.clone(),
         });
         if tokens.first() == Some(&"cd") {
-            dir = enter(&dir, &cd_target(text, &words)?)
-                .filter(|dir| dir.is_empty() || is_dir(dir))?;
+            let entered = enter(&dir, &cd_target(text, &words)?)?;
+            // Outside the project, each command has the same short path. The
+            // length of a `cd ..` chain would else count for each command.
+            if !is_outside {
+                match target(&entered) {
+                    Target::Unknown if !entered.is_empty() => return None,
+                    Target::Outside(path) => {
+                        is_outside = true;
+                        dir = path;
+                    }
+                    Target::Project | Target::Unknown => dir = entered,
+                }
+            }
             followed += 1;
         }
     }
@@ -231,8 +256,25 @@ impl ScriptCatalog {
             return None;
         }
         let root = self.workspaces.as_deref()?.shell_helpers().project_root()?;
-        locate(script, &|dir| {
-            join_dir(&self.base_dir, dir).is_some_and(|dir| is_real_dir(root, &dir))
+        // After a `cd` out of the project, a path of a command file names no
+        // project file, also when a file below the start directory has that path.
+        let start = match &self.helper_base {
+            HelperBase::Directory(start) => Some(root.join(start)),
+            HelperBase::Package | HelperBase::Unknown => None,
+        };
+        // `cd ..` from a symbolic link enters the parent of its target.
+        let can_climb = start.as_deref().is_none_or(|start| {
+            project_read::canonicalize_cached(start)
+                .is_none_or(|real| has_known_parent(start, &real))
+        });
+        locate(script, &|dir| match join_dir(&self.base_dir, dir) {
+            _ if !can_climb && dir.split('/').next() == Some("..") => Target::Unknown,
+            Some(dir) if is_real_dir(root, &dir) => Target::Project,
+            None if start.is_some() => {
+                let depth = Path::new(&self.base_dir).components().count();
+                Target::Outside(vec![".."; depth + 1].join("/"))
+            }
+            _ => Target::Unknown,
         })
     }
 
@@ -277,6 +319,7 @@ impl ScriptCatalog {
         Cow::Owned(Self {
             scripts_dir: steps_between(&base_dir, &package),
             base_dir,
+            helper_base: HelperBase::Package,
             ..catalog
         })
     }
@@ -306,6 +349,18 @@ impl ScriptCatalog {
     /// to the project root.
     pub(super) fn package_of_scripts(&self) -> Option<String> {
         join_dir(&self.base_dir, &self.scripts_dir)
+    }
+
+    /// The workspace packages that `selectors` select for a command in the
+    /// directory of this catalog. Empty without workspace packages.
+    pub(super) fn selected_packages(
+        &self,
+        selectors: &[PackageSelector],
+    ) -> Vec<&WorkspacePackage> {
+        self.workspaces.as_deref().map_or_default(|workspaces| {
+            let package_dir = self.package_of_scripts().unwrap_or_default();
+            workspaces.select(selectors, &self.base_dir, &package_dir)
+        })
     }
 
     /// Whether the package whose scripts this catalog holds is the root package
