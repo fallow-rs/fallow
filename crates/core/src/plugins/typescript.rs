@@ -8,6 +8,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use fallow_config::PackageJson;
 use fallow_extract::JsText;
 use rustc_hash::FxHashSet;
 
@@ -19,6 +20,28 @@ const ENABLERS: &[&str] = &["typescript"];
 const CONFIG_PATTERNS: &[&str] = &["tsconfig.json", "tsconfig.*.json"];
 const ALWAYS_USED: &[&str] = &["tsconfig.json", "tsconfig.*.json"];
 const TOOLING_DEPENDENCIES: &[&str] = &["typescript", "ts-node", "tsx", "ts-loader"];
+
+/// The top-level keys of a TypeScript config. A JSON file with another key,
+/// such as `rules`, is the config of a different tool.
+const TSCONFIG_KEYS: &[&str] = &[
+    "$schema",
+    "_version",
+    "angularCompilerOptions",
+    "buildOptions",
+    "compileOnSave",
+    // A key name, not a read of the options. tsconfig-reads: allow
+    "compilerOptions",
+    "display",
+    "exclude",
+    "extends",
+    "files",
+    "include",
+    "references",
+    "ts-node",
+    "typeAcquisition",
+    "vueCompilerOptions",
+    "watchOptions",
+];
 
 /// Language service plugins that editor extensions ship and load by name. A
 /// tsconfig entry for one of them often only configures the bundled copy, so
@@ -84,6 +107,16 @@ impl Plugin for TypeScriptPlugin {
     ) -> bool {
         self.is_enabled_with_deps(deps, root)
             || tsconfig_present(root, discovered_files, candidate_index)
+    }
+
+    /// Activate in a package that only keeps shared configs, such as a
+    /// `node.json` that extends `@tsconfig/node22`.
+    fn is_enabled_with_package_json(&self, pkg: &PackageJson, root: &Path) -> bool {
+        !shared_config_dependencies(pkg, root).is_empty()
+    }
+
+    fn package_json_referenced_dependencies(&self, pkg: &PackageJson, root: &Path) -> Vec<String> {
+        shared_config_dependencies(pkg, root)
     }
 
     fn script_config_binaries(&self) -> &'static [&'static str] {
@@ -204,6 +237,79 @@ impl Plugin for TypeScriptPlugin {
 
         result
     }
+}
+
+/// The dependencies of `pkg` that a shared config next to its `package.json`
+/// extends. The file name of a shared config, such as `node.json`, does not
+/// have to start with `tsconfig`, so the shape of the file identifies it.
+fn shared_config_dependencies(pkg: &PackageJson, root: &Path) -> Vec<String> {
+    let declared = pkg.all_dependency_names();
+    if declared.is_empty() {
+        return Vec::new();
+    }
+    let Some(entries) = crate::discover::project_read::read_project_dir(root, root) else {
+        return Vec::new();
+    };
+    let mut dependencies: Vec<String> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| is_shared_config_candidate(path))
+        .filter_map(|path| crate::discover::project_read::read_project_file(root, &path))
+        .flat_map(|source| tsconfig_extends_packages(&source))
+        .filter(|package| declared.contains(package))
+        .collect();
+    dependencies.sort_unstable();
+    dependencies.dedup();
+    dependencies
+}
+
+/// Whether `path` is a JSON file that no other rule of this plugin reads.
+fn is_shared_config_candidate(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension == "json")
+        && path
+            .file_name()
+            .and_then(OsStr::to_str)
+            .is_some_and(|name| name != "package.json" && !name.starts_with("tsconfig."))
+}
+
+/// The packages that the TypeScript config `source` extends. Empty for the
+/// config of another tool: a TypeScript config has only [`TSCONFIG_KEYS`], and
+/// it sets `compilerOptions` or extends a package or file named `tsconfig`.
+fn tsconfig_extends_packages(source: &str) -> Vec<String> {
+    if !source.contains("\"extends\"") {
+        return Vec::new();
+    }
+    let Ok(serde_json::Value::Object(config)) =
+        fallow_config::jsonc::parse_to_value(source.trim_start_matches('\u{FEFF}'))
+    else {
+        return Vec::new();
+    };
+    if !config
+        .keys()
+        .all(|key| TSCONFIG_KEYS.contains(&key.as_str()))
+    {
+        return Vec::new();
+    }
+    let extends: Vec<&str> = match config.get("extends") {
+        Some(serde_json::Value::String(target)) => vec![target],
+        Some(serde_json::Value::Array(targets)) => targets
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .collect(),
+        _ => return Vec::new(),
+    };
+    // The key identifies the file, no option is read. tsconfig-reads: allow
+    if !config.contains_key("compilerOptions")
+        && !extends.iter().any(|target| target.contains("tsconfig"))
+    {
+        return Vec::new();
+    }
+    extends
+        .into_iter()
+        .filter(|target| !target.starts_with(['.', '/']))
+        .map(crate::resolve::extract_package_name)
+        .collect()
 }
 
 /// Read `config_path` and its `extends` chain with every parent guarded to
