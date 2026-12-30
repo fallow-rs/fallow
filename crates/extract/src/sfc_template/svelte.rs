@@ -647,14 +647,32 @@ fn apply_const_tag(
     scopes: &mut ScopeStack<SvelteBlockKind>,
     usage: &mut TemplateUsage,
 ) {
+    let stmt = stmt.trim();
+    let destructuring = match stmt.as_bytes().first() {
+        Some(b'{') => Some(scan_curly_section(stmt, 0, 1, 1)),
+        Some(b'[') => Some(scan_bracket_section(stmt, 0)),
+        _ => None,
+    };
+    // Without the keyword, an object pattern parses as a block and an array
+    // pattern fails to parse, so neither credits the initializer's reads.
+    let declaration = if destructuring.is_some() {
+        std::borrow::Cow::Owned(format!("{SVELTE_DECLARATION_KEYWORD} {stmt}"))
+    } else {
+        std::borrow::Cow::Borrowed(stmt)
+    };
     merge_statement_usage_allow_dollar_refs_with_bound_targets(
         usage,
-        stmt.trim(),
+        &declaration,
         imported_bindings,
         bound_targets,
         scopes.locals(),
     );
-    if let Some(lhs) = stmt.split_once('=').map(|(lhs, _)| lhs.trim()) {
+    let lhs = match destructuring {
+        // Default values inside the pattern contain their own '=' signs.
+        Some(pattern) => pattern.map(|(_, end)| &stmt[..end]),
+        None => stmt.split_once('=').map(|(lhs, _)| lhs.trim()),
+    };
+    if let Some(lhs) = lhs {
         scopes.extend_innermost(extract_pattern_binding_names(lhs));
     }
 }
@@ -1603,6 +1621,83 @@ mod tests {
 
         assert!(usage.used_bindings.contains("format"));
         assert!(usage.used_bindings.contains("item"));
+    }
+
+    #[test]
+    fn destructuring_declaration_tag_credits_expression() {
+        for template in [
+            "{#if true}{const { Del } = getX(p)}<b>{Del}</b>{/if}",
+            "{const { Del, nested: [Other = fallback] } = getX(p)}<b>{Del}{Other}</b>",
+            "{#if true}{const [Del] = getX(p)}<b>{Del}</b>{/if}",
+            "{const { Del } = $derived(getX(p))}",
+            "{const [Del] = $derived(getX(p))}",
+            "{@const { Del } = getX(p)}",
+        ] {
+            let usage = collect_template_usage(
+                template,
+                &imported(&["getX", "p", "fallback", "unusedHelper"]),
+            );
+            assert!(
+                usage.used_bindings.contains("getX"),
+                "{template}: {:?}",
+                usage.used_bindings
+            );
+            assert!(
+                usage.used_bindings.contains("p"),
+                "{template}: {:?}",
+                usage.used_bindings
+            );
+            assert!(!usage.used_bindings.contains("unusedHelper"), "{template}");
+        }
+        let usage = collect_template_usage(
+            "{const { Del = fallback } = getX(p)}",
+            &imported(&["getX", "p", "fallback"]),
+        );
+        assert!(usage.used_bindings.contains("fallback"));
+    }
+
+    #[test]
+    fn destructuring_declaration_tag_binding_shadows_later_import_use() {
+        let usage = collect_template_usage(
+            "{const { Del = defaultValue } = load()}<p>{Del}</p>",
+            &imported(&["Del", "defaultValue", "load"]),
+        );
+        assert!(usage.used_bindings.contains("load"));
+        assert!(usage.used_bindings.contains("defaultValue"));
+        assert!(
+            !usage.used_bindings.contains("Del"),
+            "{:?}",
+            usage.used_bindings
+        );
+    }
+
+    #[test]
+    fn destructuring_declaration_tag_ternary_default_binds_the_declared_name() {
+        for template in [
+            "{const { Del = flag ? null : service } = load()}<p>{Del}{service.run()}</p>",
+            "{const { prop: Del = flag ? null : service } = load()}<p>{Del}{service.run()}</p>",
+            "{const { nested: { Del = flag ? null : service } = fallback } = load()}<p>{Del}{service.run()}</p>",
+        ] {
+            let usage = collect_template_usage_with_bound_targets(
+                template,
+                &imported(&["Del", "flag", "load", "fallback"]),
+                &bound_targets(&[("service", "Service")]),
+                &FxHashMap::default(),
+            );
+            assert!(
+                usage
+                    .member_accesses
+                    .iter()
+                    .any(|access| access.object == "Service" && access.member == "run"),
+                "{template}: {:?}",
+                usage.member_accesses
+            );
+            assert!(
+                !usage.used_bindings.contains("Del"),
+                "{template}: {:?}",
+                usage.used_bindings
+            );
+        }
     }
 
     #[test]

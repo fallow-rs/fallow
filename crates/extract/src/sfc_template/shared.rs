@@ -375,13 +375,10 @@ pub(super) fn extract_pattern_binding_names(pattern: &str) -> Vec<String> {
                 if part.is_empty() || part == "..." {
                     return Vec::new();
                 }
-                if let Some((_, rhs)) = split_top_level_once(part, ':') {
-                    return extract_pattern_binding_names(rhs);
-                }
-                if let Some((lhs, _)) = split_top_level_once(part, '=') {
-                    return extract_pattern_binding_names(lhs);
-                }
-                extract_pattern_binding_names(part)
+                // A default value can hold a ':' of its own, as in `a = b ? c : d`.
+                let target = split_top_level_once(part, '=').map_or(part, |(lhs, _)| lhs);
+                let binding = split_top_level_once(target, ':').map_or(target, |(_, rhs)| rhs);
+                extract_pattern_binding_names(binding)
             })
             .collect();
     }

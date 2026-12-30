@@ -53,7 +53,8 @@ use crate::MemberKind;
 /// 4092: accept imported `node:process` for `process.execPath` and skip
 /// namespace-scoped program forwarders.
 /// 4093: record object literals that spread the result of a call, and `typeof` types of functions.
-pub const CACHE_VERSION: u32 = 4093;
+/// 4094: credit reads and local bindings of destructuring Svelte declaration tags.
+pub const CACHE_VERSION: u32 = 4094;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
