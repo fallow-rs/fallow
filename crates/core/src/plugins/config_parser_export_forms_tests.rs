@@ -3,7 +3,10 @@ use std::path::Path;
 use oxc_ast::ast::ArrayExpression;
 use oxc_ast_visit::{Visit, walk};
 
-use super::super::{ParsedConfigAst, find_config_objects, get_nested_string_from_object};
+use super::super::{
+    ParsedConfigAst, find_config_merge_arguments, find_config_objects,
+    get_nested_string_from_object,
+};
 
 /// The `entry` of each exported config, in source order.
 fn entries(source: &str) -> Vec<Option<String>> {
@@ -545,16 +548,33 @@ fn a_changed_nested_option_keeps_the_other_keys() {
     for build in [
         "{ ...o.build, sourcemap: true }",
         "isDev ? { ...o.build, sourcemap: true } : o.build",
+        "{ ...o.build, sourcemap: true } satisfies BuildOptions",
+        "{ ...o.build, input: isDev ? ['./b', o.build.input] : o.build.input }",
+        "{ ...o.build, input() { return [o.build.input, ...scan()]; } }",
+        "{ ...o.build, input: () => [o.build.input, ...scan()] }",
     ] {
         let source = format!(
             "function make(o) {{ return {{ ...o, build: {build} }}; }}
-             module.exports = make({{ build: {{ input: './a' }} }});"
+             export default make({{ build: {{ input: './a' }} }});"
         );
-        let input = ParsedConfigAst::with(&source, Path::new("vite.config.js"), |ast| {
+        let input = ParsedConfigAst::with(&source, Path::new("vite.config.ts"), |ast| {
             ast.string(&["build", "input"])
         });
         assert_eq!(input.as_deref(), Some("./a"), "{source}");
     }
+}
+
+/// Only the original call shows the loader, because a reader of a list skips a
+/// condition.
+#[test]
+fn a_condition_in_a_nested_list_keeps_the_call() {
+    let source = "const js = { test: /x/, loader: 'a' };
+        const base = { entry: './a', rules: [js] };
+        module.exports = Object.assign(base, { rules: [isCi ? { ...js, cache: true } : js] });";
+    let calls = ParsedConfigAst::with(source, Path::new("webpack.config.js"), |ast| {
+        ast.read(|program| Some(find_config_merge_arguments(program)?.len()))
+    });
+    assert_eq!(calls, Some(2));
 }
 
 #[test]

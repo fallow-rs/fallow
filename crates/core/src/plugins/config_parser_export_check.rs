@@ -7,13 +7,15 @@
 use std::cell::{Cell, OnceCell};
 
 use oxc_ast::ast::*;
+use oxc_span::ContentEq;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::super::multi_config::{find_config_objects, find_default_export_array};
 use super::super::wrapped_config::find_function_declaration;
 use super::super::{
-    array_element_objects, find_config_merge_arguments, find_merged_config_objects,
-    find_variable_init, object_expression, top_level_variable_declarations,
+    array_element_objects, expression_to_path_string, find_config_merge_arguments,
+    find_merged_config_objects, find_variable_init, object_expression,
+    top_level_variable_declarations,
 };
 use super::MAX_NAME_HOPS;
 use super::arguments::property_name;
@@ -170,25 +172,104 @@ impl SpreadSources<'_> {
         }
         before.values.iter().any(|(name, &(index, value))| {
             let Some(&(found, rewritten)) = after.values.get(name) else {
-                return after.has_spread_with(self, name);
+                return after
+                    .unread
+                    .as_ref()
+                    .is_none_or(|names| names.contains(name))
+                    || after.has_spread_with(self, name);
             };
             // Some readers take no value before a spread that they do not know.
             if !is_open && after.has_spread_after(found) && !before.has_spread_after(index) {
                 return true;
             }
-            match (
-                value.get_inner_expression(),
-                rewritten.get_inner_expression(),
-            ) {
-                (Expression::ObjectExpression(value), Expression::ObjectExpression(rewritten)) => {
-                    self.hides_key_of(value, rewritten, false)
-                }
-                (Expression::ObjectExpression(_) | Expression::ArrayExpression(_), rewritten) => {
-                    !is_known_value(rewritten)
-                }
-                _ => false,
-            }
+            !self.keeps_value(value, rewritten)
         })
+    }
+
+    /// Whether a reader that finds `before` finds the same in `after`, or `after`
+    /// is another value that the file fully shows. A reader can skip a condition,
+    /// a function or a value in a type annotation, so none of them is enough.
+    fn keeps_value(&self, before: &Expression<'_>, after: &Expression<'_>) -> bool {
+        if !self.takes(0) {
+            return false;
+        }
+        let value = before.get_inner_expression();
+        if before.content_eq(after) || is_plain_value(value) || self.is_complete(after) {
+            return true;
+        }
+        match (value, after) {
+            (Expression::ObjectExpression(value), Expression::ObjectExpression(after)) => {
+                !self.hides_key_of(value, after, false)
+            }
+            (Expression::ArrayExpression(value), Expression::ArrayExpression(after)) => {
+                let configs: Vec<_> = after.elements.iter().map(element_keys).collect();
+                value.elements.iter().all(|element| {
+                    element
+                        .as_expression()
+                        .is_none_or(|element| self.has_element(after, &configs, element))
+                })
+            }
+            (Expression::ObjectExpression(_), _) => false,
+            (_, Expression::ArrayExpression(after)) => self.has_element(after, &[], value),
+            _ => false,
+        }
+    }
+
+    /// Whether `list` shows `value`, or an object with each key of `value`.
+    /// `configs` has the keys of the objects in the list.
+    fn has_element(
+        &self,
+        list: &ArrayExpression<'_>,
+        configs: &[Option<Keys<'_, '_>>],
+        value: &Expression<'_>,
+    ) -> bool {
+        if !self.takes(list.elements.len()) {
+            return false;
+        }
+        let is_same = |element: &ArrayExpressionElement<'_>| {
+            element
+                .as_expression()
+                .is_some_and(|element| element.content_eq(value))
+        };
+        if is_plain_value(value) || list.elements.iter().any(is_same) {
+            return true;
+        }
+        let Some(value) = object_expression(value).map(Keys::of) else {
+            return false;
+        };
+        !value.values.is_empty()
+            && configs.iter().flatten().any(|config| {
+                value.values.iter().all(|(name, (_, value))| {
+                    config.values.get(name).is_some_and(|(found, element)| {
+                        element.content_eq(value) && !config.has_spread_after(*found)
+                    })
+                })
+            })
+    }
+
+    /// Whether the file shows `value` at each depth, in a form that each reader
+    /// can read.
+    fn is_complete(&self, value: &Expression<'_>) -> bool {
+        self.takes(0)
+            && match value {
+                Expression::ObjectExpression(object) => {
+                    object.properties.iter().all(|property| match property {
+                        ObjectPropertyKind::ObjectProperty(entry) => {
+                            property_name(property).is_some() && self.is_complete(&entry.value)
+                        }
+                        _ => false,
+                    })
+                }
+                Expression::ArrayExpression(list) => list.elements.iter().all(|element| {
+                    element
+                        .as_expression()
+                        .is_some_and(|element| self.is_complete(element))
+                }),
+                Expression::StringLiteral(_) => true,
+                Expression::CallExpression(_) => expression_to_path_string(value).is_some(),
+                Expression::TemplateLiteral(template) => template.expressions.is_empty(),
+                _ => is_plain_value(value),
+            }
     }
 
     /// Whether the comparison can still read `count` more values.
@@ -287,26 +368,31 @@ impl SpreadSources<'_> {
     }
 }
 
-/// Whether a reader sees the full value, or that it is no object and no list.
-fn is_known_value(value: &Expression<'_>) -> bool {
+/// Whether `value` holds no path, name or pattern for a reader.
+fn is_plain_value(value: &Expression<'_>) -> bool {
     matches!(
         value,
-        Expression::ObjectExpression(_)
-            | Expression::ArrayExpression(_)
-            | Expression::StringLiteral(_)
-            | Expression::NumericLiteral(_)
+        Expression::NumericLiteral(_)
             | Expression::BooleanLiteral(_)
             | Expression::NullLiteral(_)
             | Expression::RegExpLiteral(_)
-            | Expression::ArrowFunctionExpression(_)
-            | Expression::FunctionExpression(_)
     ) || matches!(value, Expression::Identifier(id) if id.name == "undefined")
+}
+
+/// The keys of a list element that is an object.
+fn element_keys<'e, 'a>(element: &'e ArrayExpressionElement<'a>) -> Option<Keys<'e, 'a>> {
+    match element.as_expression()? {
+        Expression::ObjectExpression(object) => Some(Keys::of(object)),
+        _ => None,
+    }
 }
 
 /// The last value of each key of one object, and its spreads.
 struct Keys<'e, 'a> {
     values: FxHashMap<String, (usize, &'e Expression<'a>)>,
     spreads: Vec<(usize, &'e Expression<'a>)>,
+    /// The keys whose value is a method. `None` when a key has no known name.
+    unread: Option<FxHashSet<String>>,
     /// The keys that the spreads can have. `None` when they can have each key.
     possible: OnceCell<Option<FxHashSet<String>>>,
 }
@@ -316,6 +402,7 @@ impl<'e, 'a> Keys<'e, 'a> {
         let mut keys = Self {
             values: FxHashMap::default(),
             spreads: Vec::new(),
+            unread: Some(FxHashSet::default()),
             possible: OnceCell::new(),
         };
         for (index, property) in object.properties.iter().enumerate() {
@@ -326,9 +413,18 @@ impl<'e, 'a> Keys<'e, 'a> {
                 ObjectPropertyKind::ObjectProperty(value) => {
                     if let Some(name) = property_name(property) {
                         keys.values.insert(name, (index, &value.value));
+                    } else {
+                        keys.unread = None;
                     }
                 }
-                ObjectPropertyKind::MethodProperty(_) => {}
+                ObjectPropertyKind::MethodProperty(_) => {
+                    let name = property_name(property);
+                    keys.unread = keys.unread.zip(name).map(|(mut names, name)| {
+                        keys.values.remove(&name);
+                        names.insert(name);
+                        names
+                    });
+                }
             }
         }
         keys

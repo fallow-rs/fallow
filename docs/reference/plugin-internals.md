@@ -1397,8 +1397,10 @@ that the readers found before, but does not show its value:
   `{ ...base, mode }`;
 - a new spread comes after the key, because the Playwright reader then takes no
   value;
-- an object or a list becomes an unknown value, as in
-  `build: isDev ? { ...config.build, sourcemap } : config.build`;
+- the value changes to one that the file does not fully show. A condition, a
+  call, a function, a method or a type annotation can hide a value from a
+  reader, as in `build: { ...config.build, sourcemap } satisfies BuildOptions`.
+  A list that still has the old value as an element is no loss;
 - a list has more elements that are no object literals;
 - one config becomes a list with a key of that config, because some readers do
   not read a list.
