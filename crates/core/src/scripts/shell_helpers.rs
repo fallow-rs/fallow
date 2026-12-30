@@ -431,7 +431,9 @@ impl<'a, 'c> HelperWalk<'a, 'c> {
         let depth = cwd
             .and_then(|cwd| cwd.strip_prefix(&self.project_root).ok())
             .map_or(0, |dir| dir.components().count());
-        let segment = &*super::ci::rewrite_anchors(segment, depth, None);
+        let segment = super::ci::rewrite_anchors(segment, depth, None);
+        let segment = rewrite_root_variable_paths(&segment, &self.project_root, depth);
+        let segment = segment.as_ref();
         let mut parsed = parse_script_with_context(segment, self.root, self.bin_map, &context);
         let Some((cwd, prefix)) = known else {
             let mut packages_only = ScriptAnalysis::default();
@@ -646,6 +648,125 @@ fn trace_outside_project_target(project_root: &Path, path: &Path) {
 /// leaves the root and comes back, with no `..` in the path text, is thus
 /// checked only where it ends. No file outside the root is read in that
 /// case.
+/// Replace any shell variable (`$VAR` or `${VAR}`) that prefixes a path whose
+/// suffix exists under `project_root` with the relative path to `project_root`
+/// from `depth` directories below it.
+fn rewrite_root_variable_paths<'a>(
+    segment: &'a str,
+    project_root: &Path,
+    depth: usize,
+) -> Cow<'a, str> {
+    if !segment.contains('$') {
+        return Cow::Borrowed(segment);
+    }
+    let up = if depth == 0 {
+        ".".to_string()
+    } else {
+        vec![".."; depth].join("/")
+    };
+    let mut out = String::with_capacity(segment.len());
+    let mut changed = false;
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut index = 0;
+    while index < segment.len() {
+        let rest = &segment[index..];
+        let Some(ch) = rest.chars().next() else {
+            break;
+        };
+        if ch == '\'' && !in_double {
+            in_single = !in_single;
+            out.push(ch);
+            index += 1;
+            continue;
+        }
+        if ch == '"' && !in_single {
+            in_double = !in_double;
+            out.push(ch);
+            index += 1;
+            continue;
+        }
+        if ch == '$'
+            && !in_single
+            && let Some(var_len) = shell_variable_len(rest)
+        {
+            let after_var = &rest[var_len..];
+            let quoted_var = in_double && out.ends_with('"') && after_var.starts_with("\"/");
+            let slash_offset = if after_var.starts_with('/') {
+                Some(0)
+            } else if quoted_var {
+                Some(1)
+            } else {
+                None
+            };
+            if let Some(offset) = slash_offset {
+                let after_slash = &after_var[offset + 1..];
+                let path_end = after_slash
+                    .find(|c: char| {
+                        c.is_whitespace()
+                            || matches!(
+                                c,
+                                '"' | '\'' | ';' | '&' | '|' | '(' | ')' | '<' | '>' | '`'
+                            )
+                    })
+                    .unwrap_or(after_slash.len());
+                let rel_path = &after_slash[..path_end];
+                if is_safe_root_relative_suffix(rel_path)
+                    && canonical_inside(project_root, &project_root.join(rel_path)).is_some()
+                {
+                    if quoted_var {
+                        out.pop();
+                        in_double = false;
+                    }
+                    out.push_str(&up);
+                    index += var_len + offset;
+                    changed = true;
+                    continue;
+                }
+            }
+        }
+        out.push(ch);
+        index += ch.len_utf8();
+    }
+    if changed {
+        Cow::Owned(out)
+    } else {
+        Cow::Borrowed(segment)
+    }
+}
+
+/// Length in bytes of a leading `$VAR` or `${VAR}` shell variable reference.
+fn shell_variable_len(text: &str) -> Option<usize> {
+    if let Some(rest) = text.strip_prefix("${") {
+        let close = rest.find('}')?;
+        let name = &rest[..close];
+        return is_shell_var_name(name).then_some(2 + close + 1);
+    }
+    let rest = text.strip_prefix('$')?;
+    let name_len = rest
+        .find(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
+        .unwrap_or(rest.len());
+    is_shell_var_name(&rest[..name_len]).then_some(1 + name_len)
+}
+
+fn is_shell_var_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
+fn is_safe_root_relative_suffix(rel_path: &str) -> bool {
+    !rel_path.is_empty()
+        && !rel_path.starts_with('/')
+        && !rel_path.contains(['$', '*', '?', '['])
+        && !Path::new(rel_path)
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+}
+
 fn canonical_inside(project_root: &Path, path: &Path) -> Option<PathBuf> {
     // Most candidates of a command do not exist. One `lstat` call rules them
     // out, where a resolve walks each component.
