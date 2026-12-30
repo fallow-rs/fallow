@@ -65,7 +65,7 @@ enum Stage {
 
 /// Rewrite each export of a parsed config to a default export or a
 /// `module.exports` assignment, with an object literal when the file shows it.
-/// Returns the program before the change of the values, when they changed.
+/// Returns the program before the changes, when it changed.
 pub(super) fn normalize_exports<'a>(
     allocator: &'a Allocator,
     program: &mut Program<'a>,
@@ -73,9 +73,10 @@ pub(super) fn normalize_exports<'a>(
     if changes_exported_keys(program) {
         return None;
     }
-    normalize_export_syntax(allocator, program);
     let original = program.clone_in(allocator);
-    normalize_exported_value(allocator, program, Stage::Literal).then_some(original)
+    let has_new_syntax = normalize_export_syntax(allocator, program);
+    let has_new_value = normalize_exported_value(allocator, program, Stage::Literal);
+    (has_new_syntax || has_new_value).then_some(original)
 }
 
 /// The program for the readers that follow names and functions, and whether the
@@ -133,11 +134,13 @@ impl<'a> Visit<'a> for KeyFinder<'_> {
 /// - `exports = module.exports = config` and `module.exports = exports = config`.
 ///
 /// `export { config as default }` stays when the file assigns a new value to
-/// `config`, because the export has the last value.
-fn normalize_export_syntax<'a>(allocator: &'a Allocator, program: &mut Program<'a>) {
+/// `config`, because the export has the last value. Returns whether the program
+/// changed.
+fn normalize_export_syntax<'a>(allocator: &'a Allocator, program: &mut Program<'a>) -> bool {
     let builder = AstBuilder::new_fresh(allocator);
     let has_one_value = default_specifier_name(program)
         .is_none_or(|name| !reassigned_names(program).contains(name));
+    let mut is_changed = false;
     let mut index = 0;
     while index < program.body.len() {
         let statement = &mut program.body[index];
@@ -148,12 +151,13 @@ fn normalize_export_syntax<'a>(allocator: &'a Allocator, program: &mut Program<'
             }
             Statement::TSExportAssignment(export) => Some(export.expression.take_in(&allocator)),
             Statement::ExpressionStatement(statement) => {
-                unchain_module_exports(allocator, &mut statement.expression);
+                is_changed |= unchain_module_exports(allocator, &mut statement.expression);
                 None
             }
             _ => None,
         };
         if let Some(value) = default {
+            is_changed = true;
             let export = Statement::new_export_default_declaration(
                 value.span(),
                 ExportDefaultDeclarationKind::from(value),
@@ -170,6 +174,7 @@ fn normalize_export_syntax<'a>(allocator: &'a Allocator, program: &mut Program<'
         }
         index += 1;
     }
+    is_changed
 }
 
 fn reassigned_names(program: &Program<'_>) -> FxHashSet<String> {
@@ -211,23 +216,21 @@ fn take_default_specifier<'a>(export: &mut ExportNamedDeclaration<'a>) -> Option
 /// Reduce a chain of assignments that includes `module.exports` to the one
 /// assignment `module.exports = value`. A chain that also sets another
 /// name stays, because a later write to that name changes the exported object.
-fn unchain_module_exports<'a>(allocator: &'a Allocator, expression: &mut Expression<'a>) {
+/// Returns whether the expression changed.
+fn unchain_module_exports<'a>(allocator: &'a Allocator, expression: &mut Expression<'a>) -> bool {
     let mut current = &*expression;
     let mut sets_module_exports = false;
     let mut links = 0;
     while let Expression::AssignmentExpression(assign) = current {
-        if assign.operator != AssignmentOperator::Assign {
-            return;
-        }
-        if !is_exports_target(&assign.left) {
-            return;
+        if assign.operator != AssignmentOperator::Assign || !is_exports_target(&assign.left) {
+            return false;
         }
         sets_module_exports |= is_module_exports_target(&assign.left);
         links += 1;
         current = &assign.right;
     }
     if links < 2 || !sets_module_exports {
-        return;
+        return false;
     }
     let mut target = None;
     while let Expression::AssignmentExpression(assign) = expression {
@@ -246,6 +249,7 @@ fn unchain_module_exports<'a>(allocator: &'a Allocator, expression: &mut Express
             &builder,
         );
     }
+    true
 }
 
 /// Rewrite the exported value, and each object that `Object.assign` builds:

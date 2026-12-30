@@ -3,7 +3,8 @@
 //! The rewritten form shows a config that a function or `Object.assign` gives.
 //! The original form can show a value that a reader cannot follow in the
 //! rewritten form, such as an argument that moves into a condition. So a plugin
-//! reads both, and [`read_forms`] joins the results.
+//! reads both, and [`read_forms`] joins the results. A reader that does not use
+//! [`read_forms`] gets the original form only, because it cannot join.
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,9 +14,19 @@ use oxc_ast::ast::Program;
 
 use super::{ParsedConfigAst, const_inline, export_forms};
 
+/// The form that the readers of a thread get.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Form {
+    /// The original form, outside [`read_forms`].
+    Single,
+    /// The first read of [`read_forms`].
+    Rewritten,
+    /// The second read of [`read_forms`].
+    Original,
+}
+
 thread_local! {
-    /// Whether the readers of this thread get the original form.
-    static READS_ORIGINAL: Cell<bool> = const { Cell::new(false) };
+    static FORM: Cell<Form> = const { Cell::new(Form::Single) };
     /// Whether a reader of this thread got a program with two forms.
     static HAS_TWO_FORMS: Cell<bool> = const { Cell::new(false) };
 }
@@ -24,45 +35,49 @@ thread_local! {
 /// rewrote the exports of a file that `read` used. `join` adds the values of the
 /// second result to the first one.
 pub fn read_forms<R>(mut read: impl FnMut() -> R, join: impl FnOnce(&mut R, R)) -> R {
-    let outer = HAS_TWO_FORMS.replace(false);
+    let outer = FORM.get();
+    if outer == Form::Original {
+        return read();
+    }
+    let outer_has_two = HAS_TWO_FORMS.replace(false);
+    const_inline::clear_program_caches();
+    FORM.set(Form::Rewritten);
     let mut result = read();
-    if HAS_TWO_FORMS.get() && !READS_ORIGINAL.get() {
-        const_inline::clear_program_caches();
-        READS_ORIGINAL.set(true);
+    const_inline::clear_program_caches();
+    let has_two = HAS_TWO_FORMS.get();
+    if has_two {
+        FORM.set(Form::Original);
         let original = read();
-        READS_ORIGINAL.set(false);
         const_inline::clear_program_caches();
         join(&mut result, original);
     }
-    HAS_TWO_FORMS.set(outer);
+    FORM.set(outer);
+    HAS_TWO_FORMS.set(outer_has_two || has_two);
     result
 }
 
 /// Carries the selected form to a worker thread, and the use of a program with
 /// two forms back.
 pub(super) struct CarriedForm {
-    reads_original: bool,
+    form: Form,
     has_two_forms: AtomicBool,
 }
 
 impl CarriedForm {
     pub(super) fn current() -> Self {
         Self {
-            reads_original: READS_ORIGINAL.get(),
+            form: FORM.get(),
             has_two_forms: AtomicBool::new(false),
         }
     }
 
     pub(super) fn run<R>(&self, read: impl FnOnce() -> R) -> R {
-        let outer = (
-            READS_ORIGINAL.replace(self.reads_original),
-            HAS_TWO_FORMS.replace(false),
-        );
+        let outer = (FORM.replace(self.form), HAS_TWO_FORMS.replace(false));
         let result = read();
         if HAS_TWO_FORMS.get() {
             self.has_two_forms.store(true, Ordering::Relaxed);
         }
-        READS_ORIGINAL.set(outer.0);
+        FORM.set(outer.0);
         HAS_TWO_FORMS.set(outer.1);
         result
     }
@@ -85,10 +100,10 @@ impl<'a> ParsedConfigAst<'_, 'a> {
             return Some(program);
         };
         HAS_TWO_FORMS.set(true);
-        Some(if READS_ORIGINAL.get() {
-            original
-        } else {
+        Some(if FORM.get() == Form::Rewritten {
             program
+        } else {
+            original
         })
     }
 
@@ -98,16 +113,23 @@ impl<'a> ParsedConfigAst<'_, 'a> {
         if self.json {
             return Some(literal);
         }
-        let (expanded, is_changed) = self
-            .expanded
-            .get_or_init(|| export_forms::expand(allocator, literal, self.source.len()));
         let original = self.original.get();
-        if !is_changed && original.is_none() {
-            return Some(expanded);
-        }
-        HAS_TWO_FORMS.set(true);
-        if !READS_ORIGINAL.get() {
-            return Some(expanded);
+        let expanded = if FORM.get() == Form::Rewritten {
+            Some(
+                self.expanded
+                    .get_or_init(|| export_forms::expand(allocator, literal, self.source.len())),
+            )
+        } else {
+            self.expanded.get()
+        };
+        if let Some((expanded, is_changed)) = expanded {
+            let has_two = *is_changed || original.is_some();
+            if has_two {
+                HAS_TWO_FORMS.set(true);
+            }
+            if !has_two || FORM.get() == Form::Rewritten {
+                return Some(expanded);
+            }
         }
         Some(self.expanded_original.get_or_init(|| {
             let mut program = original.unwrap_or(literal).clone_in(allocator);

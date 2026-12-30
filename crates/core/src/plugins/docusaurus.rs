@@ -122,19 +122,15 @@ impl Plugin for DocusaurusPlugin {
                 ) {
                     return Vec::new();
                 }
-                let result = config_parser::read_forms(
-                    || self.resolve_config(ast, ctx.root),
-                    PluginResult::add_original,
-                );
+                let result = PluginResult::of_forms(|| self.resolve_config(ast, ctx.root));
+                let patterns = result
+                    .entry_patterns
+                    .iter()
+                    .map(|rule| rule.pattern.as_str());
                 if result.replace_entry_patterns {
-                    markdown_pages(
-                        result
-                            .entry_patterns
-                            .iter()
-                            .map(|rule| rule.pattern.as_str()),
-                    )
+                    markdown_pages(patterns)
                 } else {
-                    markdown_pages(ENTRY_PATTERNS.iter().copied())
+                    markdown_pages(ENTRY_PATTERNS.iter().copied().chain(patterns))
                 }
             }) {
                 return pages;

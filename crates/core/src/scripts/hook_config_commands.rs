@@ -42,22 +42,28 @@ pub(super) fn exported_commands(source: &str, path: &Path) -> Vec<String> {
     // The other readers replace each name with its value first, and a long
     // value with many uses then takes much memory.
     config_parser::ParsedConfigAst::with(source, path, |ast| {
-        let program = ast.literal()?;
-        let mut reader = ExportedCommands {
-            program,
-            commands: Vec::new(),
-            steps: MAX_STEPS,
-            bytes: MAX_COMMAND_BYTES,
-            depth: 0,
-        };
-        if let Some(export) = config_parser::find_module_export_expression(program) {
-            reader.read(export);
-        } else if let Some(function) = exported_function(program) {
-            reader.read_function(function);
-        }
-        Some(reader.commands)
+        config_parser::read_forms(
+            || ast.literal().map(program_commands),
+            config_parser::join_lists,
+        )
     })
     .unwrap_or_default()
+}
+
+fn program_commands(program: &Program<'_>) -> Vec<String> {
+    let mut reader = ExportedCommands {
+        program,
+        commands: Vec::new(),
+        steps: MAX_STEPS,
+        bytes: MAX_COMMAND_BYTES,
+        depth: 0,
+    };
+    if let Some(export) = config_parser::find_module_export_expression(program) {
+        reader.read(export);
+    } else if let Some(function) = exported_function(program) {
+        reader.read_function(function);
+    }
+    reader.commands
 }
 
 /// The function of `export default function () {}`.

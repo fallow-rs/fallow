@@ -31,6 +31,7 @@ mod markdown_tests;
 mod merge;
 mod nested_aliases;
 mod plugin_diagnostics;
+mod plugin_result_forms;
 mod tooling_evidence;
 mod virtual_module;
 mod working_dir;
@@ -732,7 +733,7 @@ fn extend_unique(target: &mut Vec<String>, incoming: Vec<String>) {
 
 /// Append each incoming item that `target` does not hold yet. For the small
 /// lists whose items have no hash.
-pub(super) fn push_missing<T: PartialEq>(target: &mut Vec<T>, incoming: Vec<T>) {
+pub(crate) fn push_missing<T: PartialEq>(target: &mut Vec<T>, incoming: Vec<T>) {
     for item in incoming {
         if !target.contains(&item) {
             target.push(item);

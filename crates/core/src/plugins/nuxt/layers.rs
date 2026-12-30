@@ -24,8 +24,24 @@ struct LayerFile {
     entries: Vec<String>,
     configured_src_dir: Option<PathBuf>,
     compatibility_version: Option<f64>,
-    local_layer_aliases: bool,
+    local_layer_aliases: Option<bool>,
     settings: Option<super::AutoImportSettings>,
+}
+
+impl LayerFile {
+    /// Add the layers of the original form of the config. The original form
+    /// decides each setting that it has.
+    fn add_original(&mut self, original: Self) {
+        crate::plugins::registry::push_missing(&mut self.entries, original.entries);
+        self.configured_src_dir = original
+            .configured_src_dir
+            .or_else(|| self.configured_src_dir.take());
+        self.compatibility_version = original
+            .compatibility_version
+            .or(self.compatibility_version);
+        self.local_layer_aliases = original.local_layer_aliases.or(self.local_layer_aliases);
+        self.settings = original.settings;
+    }
 }
 
 #[derive(Default)]
@@ -42,15 +58,17 @@ impl LayerFiles {
             .or_insert_with(|| {
                 let source = project_read::read_project_file(root, path)?;
                 Some(config_parser::ParsedConfigAst::with(&source, path, |ast| {
-                    LayerFile {
-                        entries: ast.string_array(&["extends"]),
-                        configured_src_dir: extract_nuxt_src_dir(ast, root),
-                        compatibility_version: ast.number(&["future", "compatibilityVersion"]),
-                        local_layer_aliases: ast
-                            .boolean(&["experimental", "localLayerAliases"])
-                            .unwrap_or(true),
-                        settings: read_settings.then(|| super::classify_config(ast)),
-                    }
+                    config_parser::read_forms(
+                        || LayerFile {
+                            entries: ast.string_array(&["extends"]),
+                            configured_src_dir: extract_nuxt_src_dir(ast, root),
+                            compatibility_version: ast.number(&["future", "compatibilityVersion"]),
+                            local_layer_aliases: ast
+                                .boolean(&["experimental", "localLayerAliases"]),
+                            settings: read_settings.then(|| super::classify_config(ast)),
+                        },
+                        LayerFile::add_original,
+                    )
                 }))
             })
             .as_ref()
@@ -139,7 +157,7 @@ pub(super) fn layer_host(root: &Path, layer_dir: &Path) -> Option<LayerHost> {
                     src_dir: app_dir.join(src_dir),
                     app_dir: app_dir.clone(),
                 },
-                local_layer_aliases: config.local_layer_aliases,
+                local_layer_aliases: config.local_layer_aliases.unwrap_or(true),
             })
         })
     })

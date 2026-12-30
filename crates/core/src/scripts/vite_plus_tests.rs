@@ -282,3 +282,26 @@ fn escaped_staged_and_tasks_keys_still_give_commands() {
         [("build".to_string(), "tsc -b".to_string())]
     );
 }
+
+/// The original form shows `build`, and the rewritten form shows `lint`.
+#[test]
+fn a_config_function_keeps_the_task_commands_of_its_argument() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    std::fs::write(
+        temp.path().join("vite.config.ts"),
+        "const make = (o) => ({ run: { tasks: {
+            build: isCi ? 'node x.js' : o.run.tasks.build,
+            lint: 'node lint.js',
+        } } });
+        export default make({ run: { tasks: { build: 'node build.js' } } });",
+    )
+    .expect("write config");
+
+    assert_eq!(
+        task_commands(temp.path()),
+        vec![
+            ("build".to_owned(), "node build.js".to_owned()),
+            ("lint".to_owned(), "node lint.js".to_owned()),
+        ]
+    );
+}

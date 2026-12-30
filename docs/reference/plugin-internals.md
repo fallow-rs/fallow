@@ -1392,14 +1392,20 @@ both when they differ (`config_parser_config_forms.rs`). `read_forms` runs the
 reader two times, also for the configs that the reader opens itself.
 `PluginResult::add_original` joins the results:
 
-- each file, package, pattern and alias of the original form stays;
+- each file, package and pattern of the original form stays;
+- an alias of the original form stays, and it wins over an alias of the rewritten
+  form with the same prefix;
 - the original form decides whether the config replaces the default patterns of
   the plugin;
 - the messages about the config come from the rewritten form.
 
+A change of the export syntax also gives two forms. A reader outside
+`resolve_config` must call `read_forms` with its own join to get the rewritten
+form, as the script command readers and the Nuxt layer reader do. Without
+`read_forms`, it gets the original form.
+
 The rewrite can thus only add credit for a file or a package. To support a new
-form, extend the rewrite. Use `read_forms` for a new reader that does not run
-through `resolve_config`.
+form, extend the rewrite.
 
 All exports stay when a write such as `module.exports.entry = value` changes a
 key that an object of the file has. The number of calls, the nodes and the text

@@ -1411,12 +1411,7 @@ pub trait Plugin: Send + Sync {
 
     #[cfg(test)]
     fn resolve_fixture(&self, path: &Path, source: &str, root: &Path) -> PluginResult {
-        config_parser::ParsedConfigAst::with(source, path, |ast| {
-            config_parser::read_forms(
-                || self.resolve_config(ast, root),
-                PluginResult::add_original,
-            )
-        })
+        PluginResult::of_fixture(source, path, |ast| self.resolve_config(ast, root))
     }
 
     #[cfg(test)]
@@ -1764,7 +1759,6 @@ pub mod marked_files;
 mod mise;
 mod osls;
 mod path_rule_index;
-mod plugin_result_forms;
 pub(crate) mod prefix_glob_index;
 mod production_output;
 mod project_glob;

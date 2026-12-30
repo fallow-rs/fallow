@@ -8,7 +8,7 @@ use rustc_hash::FxHashMap;
 use super::working_dir::{resolve_from_working_directory, resolves_from_working_directory};
 use super::{ConfigBase, ConfigMatchers, Plugin, PluginResult, config_scope, project_read};
 use crate::plugins::PluginContext;
-use crate::plugins::config_parser::{ParsedConfigAst, read_forms};
+use crate::plugins::config_parser::ParsedConfigAst;
 
 pub(super) fn matching_files<'a>(
     plugins: &[(&'a dyn Plugin, ConfigMatchers)],
@@ -109,10 +109,7 @@ impl ConfigMode<'_> {
         root: &Path,
         project_root: &Path,
     ) -> PluginResult {
-        read_forms(
-            || self.resolve_form(plugin, ast, index, root, project_root),
-            PluginResult::add_original,
-        )
+        PluginResult::of_forms(|| self.resolve_form(plugin, ast, index, root, project_root))
     }
 
     fn resolve_form(

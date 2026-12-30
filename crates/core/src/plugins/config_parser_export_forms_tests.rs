@@ -7,9 +7,19 @@ use super::super::{
     ParsedConfigAst, find_config_objects, get_nested_string_from_object, read_forms,
 };
 
+/// The result of `read` for the rewritten form of the config.
+fn with_rewritten<R: Send>(
+    source: &str,
+    mut read: impl FnMut(&ParsedConfigAst<'_, '_>) -> R + Send,
+) -> R {
+    ParsedConfigAst::with(source, Path::new("webpack.config.ts"), move |ast| {
+        read_forms(|| read(ast), |_, _| ())
+    })
+}
+
 /// The `entry` of each exported config, in source order.
 fn entries(source: &str) -> Vec<Option<String>> {
-    ParsedConfigAst::with(source, Path::new("webpack.config.ts"), |ast| {
+    with_rewritten(source, |ast| {
         ast.read(|program| {
             Some(
                 find_config_objects(program)
@@ -39,7 +49,7 @@ fn finds_entry(source: &str) -> bool {
 
 /// The source of the first config that the readers find.
 fn first_config(source: &str) -> &str {
-    let span = ParsedConfigAst::with(source, Path::new("webpack.config.ts"), |ast| {
+    let span = with_rewritten(source, |ast| {
         ast.read(|program| Some(find_config_objects(program).first()?.span))
     });
     span.expect("a config").source_text(source)
@@ -640,7 +650,7 @@ fn an_argument_from_another_resolver_keeps_the_call() {
 #[test]
 fn the_literal_program_has_no_new_spread() {
     let spreads = |source: &str| {
-        ParsedConfigAst::with(source, Path::new("docusaurus.config.js"), |ast| {
+        with_rewritten(source, |ast| {
             let program = ast.literal().expect("a script config");
             let config = find_config_objects(program).into_iter().next()?;
             let entry = get_nested_string_from_object(config, &["entry"]);
@@ -769,7 +779,7 @@ fn copies_of_a_value_stay_within_the_budget() {
         "const make = () => {{ const l0 = []; {locals} return {{ entry: './a', x: l18 }}; }};
          module.exports = [make(), make()];"
     );
-    let arrays = ParsedConfigAst::with(&source, Path::new("webpack.config.js"), |ast| {
+    let arrays = with_rewritten(&source, |ast| {
         let mut counter = ArrayCounter::default();
         counter.visit_program(ast.literal().expect("a script config"));
         counter.0
