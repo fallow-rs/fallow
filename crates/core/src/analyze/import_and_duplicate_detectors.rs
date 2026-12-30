@@ -94,6 +94,7 @@ fn run_duplicate_export_alias_detector(
         input.config,
         input.suppressions,
         input.line_offsets_by_file,
+        input.plugin_result,
         input.resolved_modules,
     )
     .into_iter()
