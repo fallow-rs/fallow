@@ -1,7 +1,9 @@
 import { storeToRefs } from "pinia";
 import { createContext, useContext, useMemo } from "react";
 import { getContext } from "svelte";
-import { ContextA, ContextB, MemoA, MemoB, ParamA, ParamB } from "./services";
+import { ContextA, ContextB, MemoA, MemoB, ParamA, ParamB, UntypedA, UntypedB } from "./services";
+import type { EntryProps } from "./services";
+export * from "./outer";
 import { useAStore, useBStore, useCStore, useDStore } from "./stores";
 
 export const readA = ({ svc }: { svc: ParamA }): void => svc.read();
@@ -97,3 +99,23 @@ export const keysD = (): string[] => {
   const whole = useDStore();
   return Object.keys(whole.$state);
 };
+
+export function localA(): void {
+  const entry = new UntypedA();
+  entry.ping();
+}
+export function localB(): void {
+  const entry = new UntypedB();
+  entry.ping();
+}
+interface Entries {
+  visit(callback: (entry: UntypedB) => void): void;
+  find(): { entry: UntypedB };
+}
+export function untyped(entries: Entries): void {
+  entries.visit((entry) => entry.each());
+  const { entry } = entries.find();
+  entry.pick();
+}
+export const imported = ({ entry }: EntryProps): void => entry.imported();
+export const byDefault = (entry: UntypedB, run = entry.byDefault()): void => run;

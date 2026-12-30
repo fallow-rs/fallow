@@ -300,6 +300,8 @@ impl ModuleInfoExtractor {
         self.save_outer_class(&binding);
         self.walk_order_class_bindings
             .insert(binding.clone(), WalkOrderClass::Known(target.clone()));
+        self.last_class_bindings
+            .insert(binding.clone(), target.clone());
         let target = super::super::BindingTarget::Class(target);
         self.binding_target_names
             .entry(binding)
@@ -323,6 +325,8 @@ impl ModuleInfoExtractor {
             self.walk_order_class_bindings
                 .entry(binding.clone())
                 .or_insert_with(|| WalkOrderClass::Known(target.clone()));
+            self.last_class_bindings
+                .insert(binding.clone(), target.clone());
         }
         self.binding_target_names
             .entry(binding)
@@ -344,6 +348,10 @@ impl ModuleInfoExtractor {
         self.walk_order_class_bindings
             .entry(binding.clone())
             .or_insert_with(|| WalkOrderClass::Known(target.clone()));
+        if !self.binding_target_names.contains_key(&binding) {
+            self.last_class_bindings
+                .insert(binding.clone(), target.clone());
+        }
         self.binding_target_names
             .entry(binding)
             .or_insert(super::super::BindingTarget::Class(target));
@@ -393,6 +401,7 @@ impl ModuleInfoExtractor {
             if self.shadowed_reads.nested_only_bindings.remove(binding) {
                 self.binding_target_names.remove(binding);
                 self.walk_order_class_bindings.remove(binding);
+                self.last_class_bindings.remove(binding);
             }
         } else if !binding.contains('.')
             && self.nested_scope_shadows(binding)

@@ -47,7 +47,8 @@ use crate::MemberKind;
 /// 4088: link component contracts to the targets of `require` bindings.
 /// 4089: record the route loader data reads of a route component's props and of
 /// markup.
-pub const CACHE_VERSION: u32 = 4089;
+/// 4090: credit each read of an ambiguous local name to its last class too.
+pub const CACHE_VERSION: u32 = 4090;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
