@@ -1173,8 +1173,17 @@ export default async (ctx) => ({
             r#"export default async ctx => ({ entry: [await ctx.fs.readText("..cfg/f")] });"#,
         )
         .expect("config");
-        let result = evaluate_config_once(&req).expect("in-root file");
-        assert_eq!(result.config["entry"], serde_json::json!(["index.ts"]));
+        // On Windows, `fs::canonicalize` gives a root with a `\\?\` prefix.
+        let verbatim = EvalConfigRequest::new(
+            fs::canonicalize(&req.config_path).expect("canonical config"),
+            fs::canonicalize(root).expect("canonical root"),
+            "4.0.1".to_owned(),
+            WorkerInstallDir::Ephemeral,
+        );
+        for request in [&req, &verbatim] {
+            let result = evaluate_config_once(request).expect("in-root file");
+            assert_eq!(result.config["entry"], serde_json::json!(["index.ts"]));
+        }
         for path in ["..", "../outside"] {
             fs::write(
                 &req.config_path,

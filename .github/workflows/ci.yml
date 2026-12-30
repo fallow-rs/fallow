@@ -177,6 +177,7 @@ jobs:
               - 'crates/engine/src/programmatic/runtime/fix_commit_tests.rs'
               - 'crates/engine/src/programmatic/runtime/fix_journal.rs'
               - 'crates/mutation-runner/src/runtime/mutation_workers.rs'
+              - 'crates/code-mode/src/worker/**'
               - 'crates/code-mode/src/worker_host.rs'
               - 'crates/code-mode/src/worker_install.rs'
               - 'crates/connect/src/type_aware_setup/archive.rs'
@@ -184,6 +185,7 @@ jobs:
               - 'crates/core/src/plugins/mod.rs'
               - 'crates/core/src/plugins/tests.rs'
               - 'crates/core/tests/integration_test.rs'
+              - 'crates/core/tests/integration_test/config_working_directory.rs'
               - 'crates/core/tests/integration_test/symlink_root_containment.rs'
               - 'crates/core/tests/integration_test/issue_3324_nested_package.rs'
               - 'crates/core/src/discover/entry_points.rs'
@@ -192,8 +194,10 @@ jobs:
               - 'crates/core/src/plugins/prefix_glob_index.rs'
               - 'crates/core/src/plugins/analog.rs'
               - 'crates/core/src/plugins/commit_and_tag_version.rs'
+              - 'crates/core/src/plugins/config_modules.rs'
               - 'crates/core/src/plugins/jest.rs'
               - 'crates/core/src/plugins/mise.rs'
+              - 'crates/core/src/plugins/module_federation.rs'
               - 'crates/core/src/plugins/osls.rs'
               - 'crates/core/src/plugins/path_rule_index.rs'
               - 'crates/core/src/plugins/playwright/tests.rs'
@@ -258,6 +262,7 @@ jobs:
               - 'crates/process/tests/**'
               - 'crates/cli/tests/drift/**'
               - 'crates/cli/tests/integration/audit_tests.rs'
+              - 'crates/cli/tests/integration/audit_workspace_moves.rs'
               - 'crates/cli/tests/integration/audit_orphaned_code_tests.rs'
               - 'crates/cli/tests/integration/exit_code_tests.rs'
               - 'crates/cli/tests/integration/global_option_support_tests.rs'
@@ -307,11 +312,13 @@ jobs:
               - 'crates/similar/src/similar_code/cache.rs'
               - 'crates/similar/src/similar_code/transport.rs'
               - 'crates/type-aware/src/type_aware/client/mod.rs'
+              - 'tools/type-aware-sidecar/src/**'
               - 'crates/engine/tests/integration/common.rs'
               - 'crates/type-aware/tests/integration/common.rs'
               - 'crates/graph/src/missed_probes.rs'
               - 'crates/graph/src/outside_probes.rs'
               - 'crates/graph/src/resolve/fallbacks.rs'
+              - 'crates/graph/src/resolve/output_entry.rs'
               - 'crates/graph/src/resolve/specifier.rs'
               - 'crates/graph/src/resolve/static_dirs.rs'
               - 'crates/graph/src/resolve/tests.rs'
@@ -988,6 +995,9 @@ jobs:
         with:
           components: clippy
           shared-key: windows-debug
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
       - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: cargo-nextest
@@ -1009,9 +1019,15 @@ jobs:
       # tests that hold Windows-only code: symlinked package sources, drive
       # prefixes, verbatim paths, `.exe` binary names and the missed probes
       # of the resolver file system.
+      # The code config worker tests compare short and verbatim root paths. They
+      # pass without a check when no JavaScript runtime is installed.
+      # One audit test runs the type-aware sidecar, which reads paths from the
+      # compiler.
       # The process liveness tests also run here: only Windows keeps an ended
       # process while a handle to it is open.
       # The CLI command tree must also fit on a 1 MiB thread on Windows.
+      - name: Install type-aware sidecar dependencies
+        run: npm ci --prefix tools/type-aware-sidecar --no-audit --no-fund --ignore-scripts
       - name: Test Windows path and subprocess handling
         shell: bash
         run: >-
@@ -1019,14 +1035,18 @@ jobs:
           -p fallow-engine -p fallow-extract -p fallow-core -p fallow-lsp -p fallow-mcp
           -p fallow-process -p fallow-cli -p fallow-config -p fallow-types -p fallow-io
           -p fallow-graph -p fallow-type-aware -p fallow-similar -p fallow-multicall
+          -p fallow-code-mode
           -E '(package(fallow-engine) & (test(changed_files::tests) | test(churn::tests) | test(repo_refs::tests) | test(write_guard::tests)))
           | (package(fallow-engine) & test(base_worktree_registration::tests))
           | (package(fallow-engine) & test(an_exited_owner_with_an_open_handle_is_dead))
+          | (package(fallow-engine) & test(programmatic::runtime::fix::commit::))
+          | (binary_id(fallow-cli::integration) & test(workspace_audit_type_aware_complete_ignores_outside_workspace_without_tsconfig))
           | (package(fallow-cli) & kind(lib) & test(the_command_tree_builds_on_a_1_mib_stack))
           | (binary_id(fallow-cli::integration) & test(/^exit_code_tests::.*null_device/))
           | (binary_id(fallow-cli::integration) & (test(regression_flag_scope_tests::file_only_commands_recover_their_own_baseline) | test(regression_flag_scope_tests::schema_two_recovery_from_another_directory)))
           | (package(fallow-core) & test(symlink))
           | (package(fallow-core) & kind(lib))
+          | (binary_id(fallow-core::integration_test) & test(/^config_working_directory::/))
           | (package(fallow-extract) & test(cache::model::))
           | (package(fallow-lsp) & test(windows_initialization_publishes_uri_safe_diagnostics))
           | (package(fallow-mcp) & test(completed_success_cleans_descendant_process_tree))
@@ -1036,6 +1056,8 @@ jobs:
           | (package(fallow-graph) & (test(package_source) | test(resolve_honors_) | test(static_dir_relative_path_safety)))
           | (package(fallow-graph) & test(missed_probes::tests))
           | (package(fallow-graph) & test(tsconfig_scope::tests))
+          | (package(fallow-graph) & test(resolve::fallbacks::tests))
+          | (package(fallow-code-mode) & kind(lib))
           | (package(fallow-type-aware) & test(protocol_path_accepts_windows_verbatim_paths_within_root))
           | (package(fallow-similar) & test(discovery_only_accepts_a_sibling_file))
           | (binary_id(fallow-multicall::integration) & test(/^parity::/))'

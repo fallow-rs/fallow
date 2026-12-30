@@ -5,6 +5,8 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use fallow_types::path_util::is_absolute_path_any_platform;
+
 use super::fallbacks::{is_declaration_file_name, output_source_stem};
 use super::types::{MISSING_ONLY_OUTPUT_DIRS, OUTPUT_DIRS};
 use crate::read_trace::TracedPath;
@@ -194,7 +196,7 @@ pub fn output_source_dirs<'a>(
             let suffix = directory.strip_prefix(root).ok()?;
             // An absolute import can name a package such as `packages/build`
             // that publishes its files directly under `esm`.
-            let package_source = if directory.is_absolute() && root != dir {
+            let package_source = if is_absolute_path_any_platform(directory) && root != dir {
                 Some(
                     dir.with_file_name("src")
                         .join(directory.strip_prefix(dir).ok()?),

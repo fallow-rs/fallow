@@ -100,6 +100,12 @@ pub(super) fn named_modules(ast: &ParsedConfigAst<'_, '_>, keys: &[&str]) -> Vec
     })
 }
 
+/// Whether a colon in `raw` marks a scheme, such as `npm:`, and not the drive
+/// of an absolute Windows path.
+pub(super) fn has_scheme(raw: &str) -> bool {
+    raw.contains(':') && !Path::new(raw).is_absolute()
+}
+
 /// `raw`, which is relative to the directory of `config_path`, relative to
 /// `root`. A path in a sibling package keeps its leading `../` segments.
 pub(super) fn path_from_root(

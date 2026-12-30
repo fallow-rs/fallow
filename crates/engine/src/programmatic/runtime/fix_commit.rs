@@ -991,7 +991,7 @@ mod tests {
     #[test]
     fn a_staged_temp_file_is_registered_for_the_signal_cleanup_until_it_drops() {
         let dir = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
         let target = root.join("a.txt");
         let stage = stage_one(
             &root,

@@ -485,7 +485,7 @@ fn apply(
 
 fn push_exposed_entry_patterns(result: &mut PluginResult, target: &str, base: &Path, root: &Path) {
     let trimmed = target.trim();
-    if trimmed.is_empty() || trimmed.contains(':') {
+    if trimmed.is_empty() || super::config_modules::has_scheme(trimmed) {
         return;
     }
     let Some(normalized) = super::config_modules::path_from_root(trimmed, base, root) else {
