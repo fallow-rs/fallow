@@ -14,7 +14,7 @@ mod const_inline;
 use const_inline::holds_one_stable_object;
 #[path = "config_parser_config_forms.rs"]
 mod config_forms;
-pub(crate) use config_forms::{join_lists, read_forms};
+pub(crate) use config_forms::{join_lists, read_either, read_forms};
 #[path = "config_parser_export_forms.rs"]
 mod export_forms;
 #[path = "config_parser_local_inline.rs"]

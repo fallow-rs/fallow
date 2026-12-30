@@ -55,7 +55,8 @@ impl<'a> ConfigDirs<'a> {
             .clone()
             .filter(|dir| *dir != default_src_dir);
         let host = (!app_dir.as_os_str().is_empty())
-            .then(|| layers::layer_host(root, config_dir))
+            // A layer of the rewritten app config is no app of its own.
+            .then(|| config_parser::read_either(|| layers::layer_host(root, config_dir)))
             .flatten();
         Self {
             config_path,

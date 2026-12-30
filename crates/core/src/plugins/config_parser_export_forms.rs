@@ -95,15 +95,22 @@ pub(super) fn expand<'a>(
     let mut expanded = program.clone_in(allocator);
     let mut is_changed = false;
     if !changes_exported_keys(program) {
-        is_changed |= normalize_export_syntax(allocator, &mut expanded);
-        is_changed |= normalize_exported_value(allocator, &mut expanded, Stage::Config);
+        let has_new_syntax = normalize_export_syntax(allocator, &mut expanded);
+        is_changed = normalize_exported_value(allocator, &mut expanded, Stage::Config);
+        if has_new_syntax && exports_kept_call(&expanded) {
+            expanded = program.clone_in(allocator);
+            is_changed = false;
+        } else {
+            is_changed |= has_new_syntax;
+        }
     }
     inline_program(allocator, &mut expanded, source_len);
     (expanded, is_changed)
 }
 
 /// Whether an export has the value of an `Object.assign` call, or of a call to
-/// a function of the file, that the first stage did not resolve.
+/// a function of the file, that the rewrite did not resolve. The readers look
+/// through `await` and the arguments of each other call.
 fn exports_kept_call(program: &Program<'_>) -> bool {
     let declarations = Declarations::new(program);
     program
@@ -130,16 +137,16 @@ fn is_kept_call(
             .iter()
             .filter_map(ArrayExpressionElement::as_expression)
             .any(is_kept),
+        Expression::AwaitExpression(awaited) => is_kept(&awaited.argument),
         Expression::CallExpression(call) => {
             is_object_assign_call(value.get_inner_expression())
                 || matches!(&call.callee, Expression::Identifier(id)
                     if declarations.is_function(program, &id.name))
-                || ((is_merge_config_callee(&call.callee) || is_define_config_callee(&call.callee))
-                    && call
-                        .arguments
-                        .iter()
-                        .filter_map(Argument::as_expression)
-                        .any(is_kept))
+                || call
+                    .arguments
+                    .iter()
+                    .filter_map(Argument::as_expression)
+                    .any(is_kept)
         }
         _ => false,
     }

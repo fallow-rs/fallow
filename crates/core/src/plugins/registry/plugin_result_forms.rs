@@ -54,6 +54,8 @@ impl PluginResult {
             checked.contains(prefix) || !aliases.iter().any(|(name, _)| name == prefix)
         });
         let is_decided = |prefix: &str| {
+            // `@app$` matches only the import `@app`.
+            let prefix = prefix.strip_suffix('$').unwrap_or(prefix);
             decided.contains(prefix)
                 || prefix.match_indices('/').any(|(end, _)| {
                     decided.contains(&prefix[..end]) || decided.contains(&prefix[..=end])

@@ -58,6 +58,21 @@ pub fn read_forms<R>(mut read: impl FnMut() -> R, join: impl FnOnce(&mut R, R)) 
     result
 }
 
+/// The value that the original form gives, or else the one of the rewritten
+/// form, also in the second read of [`read_forms`].
+pub fn read_either<R>(mut read: impl FnMut() -> Option<R>) -> Option<R> {
+    let found = read();
+    if found.is_some() || FORM.get() != Form::Original {
+        return found;
+    }
+    const_inline::clear_program_caches();
+    FORM.set(Form::Rewritten);
+    let found = read();
+    FORM.set(Form::Original);
+    const_inline::clear_program_caches();
+    found
+}
+
 /// Put the values of `original` before the other values of `result`.
 pub fn join_lists<T: Eq + Hash>(result: &mut Option<Vec<T>>, original: Option<Vec<T>>) {
     let Some(mut values) = original else {
