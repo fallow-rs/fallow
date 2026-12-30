@@ -14,6 +14,8 @@ use super::{Plugin, PluginResult};
 
 #[path = "eslint_flat_compat.rs"]
 mod flat_compat;
+#[path = "eslint_parser_options.rs"]
+mod parser_options;
 #[path = "eslint_settings.rs"]
 mod settings;
 #[cfg(test)]
@@ -319,6 +321,7 @@ fn read_eslint_config(ast: &config_parser::ParsedConfigAst<'_, '_>) -> EslintCon
             .filter(|name| !is_path_like_extends(name))
             .map(|name| crate::resolve::extract_package_name(name)),
     );
+    parsers_and_plugins.extend(parser_options::parser_option_dependencies(ast));
     let mut override_extends = overrides("extends");
     override_extends.extend(compat.extends);
 
@@ -1595,8 +1598,11 @@ mod tests {
     }
 
     #[test]
-    fn resolver_webpack_builtin() {
-        assert_eq!(resolve_eslint_resolver_name("webpack"), None);
+    fn resolver_webpack_is_a_separate_package() {
+        assert_eq!(
+            resolve_eslint_resolver_name("webpack"),
+            Some("eslint-import-resolver-webpack".to_string())
+        );
     }
 
     #[test]

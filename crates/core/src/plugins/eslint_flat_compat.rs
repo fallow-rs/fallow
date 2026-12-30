@@ -7,7 +7,8 @@
 
 use oxc_ast::ast::{
     Argument, ArrayExpressionElement, BindingIdentifier, BindingPattern, CallExpression,
-    Expression, IdentifierReference, ImportSpecifier, ObjectExpression, VariableDeclarator,
+    Expression, IdentifierReference, ImportSpecifier, LogicalOperator, ObjectExpression,
+    VariableDeclarator,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_semantic::{Scoping, SemanticBuilder, SymbolId};
@@ -180,7 +181,7 @@ fn collect_argument_strings(call: &CallExpression<'_>, names: &mut Vec<String>) 
 
 /// Collect a string, or each string of an array literal. A spread or a
 /// condition adds the strings of each branch.
-fn collect_strings(expr: &Expression<'_>, names: &mut Vec<String>) {
+pub(super) fn collect_strings(expr: &Expression<'_>, names: &mut Vec<String>) {
     match expr.get_inner_expression() {
         Expression::ArrayExpression(array) => {
             for element in &array.elements {
@@ -200,7 +201,12 @@ fn collect_strings(expr: &Expression<'_>, names: &mut Vec<String>) {
             collect_strings(&conditional.consequent, names);
             collect_strings(&conditional.alternate, names);
         }
-        Expression::LogicalExpression(logical) => collect_strings(&logical.right, names),
+        Expression::LogicalExpression(logical) => {
+            if logical.operator != LogicalOperator::And {
+                collect_strings(&logical.left, names);
+            }
+            collect_strings(&logical.right, names);
+        }
         inner => names.extend(config_parser::expression_to_string(inner)),
     }
 }

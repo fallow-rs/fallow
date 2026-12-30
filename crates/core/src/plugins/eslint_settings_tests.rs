@@ -269,7 +269,6 @@ fn flat_config_settings_skip_builtins_paths_inline_objects_and_dead_code() {
                 settings: {
                     "import/resolver": {
                         node: true,
-                        webpack: true,
                         "./local-resolver.js": {},
                         "/abs/resolver.js": {},
                     },

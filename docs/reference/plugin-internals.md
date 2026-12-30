@@ -222,7 +222,8 @@ A plugin with more detail also has its own section in this file.
 - **ESLint**: legacy short names of `extends`, `plugins` and `parser` resolve at the top level and inside `overrides[*]`.
   - The `extends`, `plugins` and `config` calls of a `FlatCompat` instance use the same name rules.
   - Flat config plugin keys, JSON configs and `settings["import/resolver"]` (string, array and object forms) are read.
-  - An imported shared config is followed one level deep, to find its peer dependencies.
+  - `parserOptions.parser` (one package, or a map by `<script lang>`), the map of `parserOptions.templateTokenizer` and the inline presets and plugins of `parserOptions.babelOptions` are read, at the top level, in `overrides[*]` and in `languageOptions`. A `babelOptions.configFile` is not followed.
+  - An imported shared config is followed one level deep, to find its peer dependencies. Its `settings` and `parserOptions` are not read.
   - Relative `extends` chains, such as `./config/base.js`, are followed with cycle protection and a depth limit.
 - **Vite**: the plugin reads these keys:
   - `rollupOptions.input` of the top-level `build` and of each `environments.<name>.build`, and `lib.entry`.
