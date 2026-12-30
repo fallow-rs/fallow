@@ -3,7 +3,9 @@
 
 use std::borrow::Cow;
 
-use super::{InstanceofGuard, ModuleInfoExtractor, TypedPropertyExpansion, WalkOrderClass};
+use super::{
+    BindingTarget, InstanceofGuard, ModuleInfoExtractor, TypedPropertyExpansion, WalkOrderClass,
+};
 use crate::MemberAccess;
 
 impl ModuleInfoExtractor {
@@ -48,6 +50,28 @@ impl ModuleInfoExtractor {
                     .push(member.to_string()),
             }
         }
+        self.record_last_class_read(object, Some(member));
+    }
+
+    /// `items.forEach((item) => item.run())` gives `item` no class. When
+    /// declarations bind the name to more than one class, credit the last one.
+    /// Without this credit, Fallow reports used members as unused. A read with
+    /// a class gets this credit too. That class can be a guess, for example
+    /// for the result of an imported call.
+    fn record_last_class_read(&mut self, binding: &str, member: Option<&str>) {
+        if let Some(class) = self.last_class_bindings.get(binding)
+            && !matches!(
+                self.walk_order_class_bindings.get(binding),
+                Some(WalkOrderClass::Known(known)) if known == class
+            )
+            && !self.walk_read_is_shadowed(binding)
+        {
+            self.last_class_reads.insert((
+                binding.to_string(),
+                class.clone(),
+                member.map(str::to_string),
+            ));
+        }
     }
 
     /// The caller already credits the class from the module map. Do not mark
@@ -89,6 +113,7 @@ impl ModuleInfoExtractor {
                 }
             }
         }
+        self.record_last_class_read(binding, None);
     }
 
     pub(super) fn push_walk_order_whole_object_use(&mut self, binding: String) {
@@ -99,6 +124,28 @@ impl ModuleInfoExtractor {
     pub(super) fn resolve_walk_order_uses(&mut self) {
         self.resolve_walk_order_member_accesses();
         self.resolve_walk_order_whole_object_uses();
+        self.resolve_last_class_reads();
+    }
+
+    fn resolve_last_class_reads(&mut self) {
+        for (binding, class, member) in std::mem::take(&mut self.last_class_reads) {
+            if !matches!(
+                self.binding_target_names.get(&binding),
+                Some(BindingTarget::Ambiguous)
+            ) {
+                continue;
+            }
+            match member {
+                Some(member)
+                    if self.svelte_store_bindings.contains(&binding)
+                        && crate::sfc_store::is_svelte_store_protocol_method(&member) => {}
+                Some(member) => self.member_accesses.push(MemberAccess {
+                    object: class,
+                    member,
+                }),
+                None => self.push_whole_object_use(class),
+            }
+        }
     }
 
     fn flat_target_misses(&self, binding: &str, class: &str) -> bool {

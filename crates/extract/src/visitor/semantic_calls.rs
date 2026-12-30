@@ -66,6 +66,7 @@ impl ModuleInfoExtractor {
         let walk_needs_name = name == "loaderData"
             || self.route_loader_data_bindings.contains(name)
             || self.walk_order_class_bindings.contains_key(name)
+            || self.last_class_bindings.contains_key(name)
             || self
                 .scoped_namespace_binding_names
                 .iter()

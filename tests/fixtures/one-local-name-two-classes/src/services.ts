@@ -20,5 +20,16 @@ export class MemoB {
   run(): void {}
   dead(): void {}
 }
+export class UntypedA { ping(): void {} }
+export class UntypedB {
+  ping(): void {}
+  each(): void {}
+  pick(): void {}
+  outer(): void {}
+  imported(): void {}
+  byDefault(): void {}
+  dead(): void {}
+}
+export interface EntryProps { entry: UntypedB }
 export class ContextA { start(): void {} }
 export class ContextB { start(): void {} }

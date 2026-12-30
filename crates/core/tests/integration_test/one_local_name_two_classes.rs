@@ -16,6 +16,10 @@ fn one_local_name_keeps_the_class_of_each_scope() {
         .collect();
     classes.sort();
     stores.sort_unstable();
-    assert_eq!(classes, ["MemoB.dead", "ParamB.dead"], "stores: {stores:?}");
+    assert_eq!(
+        classes,
+        ["MemoB.dead", "ParamB.dead", "UntypedB.dead"],
+        "stores: {stores:?}"
+    );
     assert_eq!(stores, ["deadA", "deadB"]);
 }

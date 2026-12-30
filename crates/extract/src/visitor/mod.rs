@@ -31,6 +31,7 @@ mod walk_order;
 
 use requirements::{BindingRequirements, RequirementArena};
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 #[path = "visit_impl_interface_types.rs"]
 mod interface_types;
 pub(crate) mod react;
@@ -946,6 +947,13 @@ pub(crate) struct ModuleInfoExtractor {
     walk_order_class_bindings: FxHashMap<String, WalkOrderClass>,
     /// Each direct binding scope saves the classes its declarations hide.
     saved_class_bindings: Vec<FxHashMap<String, Option<WalkOrderClass>>>,
+    /// The last class of each binding name, also after its scope ends.
+    last_class_bindings: FxHashMap<String, String>,
+    /// The `(binding, last class, member)` of each read. A missing member is a
+    /// whole-object read. The class gets the credit only if the module map
+    /// marks the name as ambiguous. The set keeps repeated reads from using
+    /// more memory.
+    last_class_reads: BTreeSet<(String, String, Option<String>)>,
     /// The class paths of a local whose init is a conditional with branches
     /// of different classes (`const r = f ? p.rotate() : p`). A read on the
     /// local credits each path. The map is module-flat like
