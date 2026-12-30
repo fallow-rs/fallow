@@ -14,6 +14,7 @@ use super::config_parser::ParsedConfigAst;
 use super::module_request::has_glob_syntax;
 use super::registry::ConfigBase;
 use super::{PathRule, Plugin, PluginResult, UsedExportRule};
+use crate::discover::project_read::read_project_file;
 
 const ENABLERS: &[&str] = &["@oclif/core"];
 
@@ -75,8 +76,11 @@ impl Plugin for OclifPlugin {
     ) -> PluginResult {
         let mut result = PluginResult::default();
         super::add_import_referenced_dependencies(&mut result, ast);
-        let pkg =
-            PackageJson::load_inside(project_root, &root.join("package.json")).unwrap_or_default();
+        // A traced read, so an edit of a manifest outside the workspaces also
+        // invalidates the plugin cache.
+        let pkg = read_project_file(project_root, &root.join("package.json"))
+            .and_then(|source| PackageJson::parse(&source).ok())
+            .unwrap_or_default();
         add_config(&mut result, ast, &pkg);
         result
     }
