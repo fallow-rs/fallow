@@ -98,7 +98,8 @@ pub fn push_script_entry_patterns(
     }
 }
 
-/// Analyze CI config files for binary invocations and merge the results.
+/// Analyze the commands of CI, task and infrastructure files, and merge the
+/// packages that they invoke and the files that they run.
 pub fn analyze_ci_scripts(
     config: &fallow_config::ResolvedConfig,
     bin_map: &rustc_hash::FxHashMap<String, String>,
@@ -113,20 +114,51 @@ pub fn analyze_ci_scripts(
         all_scripts,
         crate::scripts::IgnoredCommandEntries::new(&config.ignore_command_entries),
     );
-    plugin_result
-        .script_used_packages
-        .extend(ci_analysis.used_packages);
+    merge_command_analysis(&config.root, ci_analysis, plugin_result);
+
+    // `discover_infrastructure_entry_points` finds the files that these commands
+    // name. The files that a shell helper of a command runs come from here.
+    crate::discover::read_infrastructure_commands(&config.root, |commands| {
+        let analysis = crate::scripts::analyze_commands_with_context(
+            commands,
+            &config.root,
+            bin_map,
+            all_dep_set,
+            all_scripts,
+            crate::scripts::IgnoredCommandEntries::new(&config.ignore_command_entries),
+        );
+        let analysis = crate::scripts::ci::CiAnalysis {
+            used_packages: analysis.used_packages,
+            entry_files: analysis.entry_files,
+            test_entry_files: analysis.test_entry_files,
+            module_entry_files: analysis.module_entry_files,
+            ..Default::default()
+        };
+        merge_command_analysis(&config.root, analysis, plugin_result);
+    });
+}
+
+/// Merge the packages and the entry files of CI or hook commands. The files
+/// are relative to `root`, the project root.
+pub fn merge_command_analysis(
+    root: &std::path::Path,
+    analysis: crate::scripts::ci::CiAnalysis,
+    plugin_result: &mut crate::plugins::AggregatedPluginResult,
+) {
     push_script_entry_patterns(
         &mut plugin_result.entry_patterns,
-        &config.root,
+        root,
         "",
         ScriptEntryFiles {
-            entries: &ci_analysis.entry_files,
-            tests: &ci_analysis.test_entry_files,
-            modules: &ci_analysis.module_entry_files,
+            entries: &analysis.entry_files,
+            tests: &analysis.test_entry_files,
+            modules: &analysis.module_entry_files,
         },
-        Some(&ci_analysis.entry_file_sources),
+        Some(&analysis.entry_file_sources),
     );
+    plugin_result
+        .script_used_packages
+        .extend(analysis.used_packages);
 }
 
 /// Replace a literal entry pattern with the project-relative path of the

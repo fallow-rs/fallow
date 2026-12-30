@@ -4,6 +4,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use super::shell_helpers::ShellHelperFiles;
+
 /// The bytes of script text that the commands of one catalog may expand
 /// together.
 ///
@@ -26,14 +28,14 @@ struct SharedBudget {
     left: AtomicUsize,
     /// Whether a refusal was reported.
     refused: AtomicBool,
+    /// The shell helpers of this catalog. `None` when it shares the ones of
+    /// the project.
+    helper_files: Option<ShellHelperFiles>,
 }
 
 impl Default for ExpansionBudget {
     fn default() -> Self {
-        Self(Some(Arc::new(SharedBudget {
-            left: AtomicUsize::new(MAX_EXPANDED_SCRIPT_BYTES),
-            refused: AtomicBool::new(false),
-        })))
+        Self::new(None)
     }
 }
 
@@ -47,6 +49,24 @@ enum Take {
 }
 
 impl ExpansionBudget {
+    fn new(helper_files: Option<ShellHelperFiles>) -> Self {
+        Self(Some(Arc::new(SharedBudget {
+            left: AtomicUsize::new(MAX_EXPANDED_SCRIPT_BYTES),
+            refused: AtomicBool::new(false),
+            helper_files,
+        })))
+    }
+
+    /// A budget that also has its own limits for the shell helpers.
+    pub(super) fn with_helper_files() -> Self {
+        Self::new(Some(ShellHelperFiles::default()))
+    }
+
+    /// The shell helpers that only the catalogs with this budget use.
+    pub(super) fn helper_files(&self) -> Option<&ShellHelperFiles> {
+        self.0.as_ref()?.helper_files.as_ref()
+    }
+
     /// A budget that allows no expansion, for a catalog without scripts.
     #[cfg(test)]
     pub(super) const NONE: Self = Self(None);
@@ -98,6 +118,15 @@ impl super::ScriptCatalog {
     /// script parser.
     pub(crate) fn take_expansion(&self, bytes: usize) -> bool {
         self.expansion_budget.take(bytes)
+    }
+
+    /// The same catalog with an expansion budget of its own, for a second
+    /// reading of a command that must not use up the budget of the first.
+    pub(crate) fn with_own_budget(&self) -> Self {
+        Self {
+            expansion_budget: ExpansionBudget::default(),
+            ..self.clone()
+        }
     }
 }
 

@@ -53,6 +53,7 @@ pub use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource, F
 pub use hidden_dir_scope::{HiddenDirMatch, HiddenDirScope};
 pub(crate) use infrastructure::discover_infrastructure_entry_points;
 pub(crate) use infrastructure::has_production_only_install_dockerfile;
+pub(crate) use infrastructure::read_infrastructure_commands;
 pub(crate) use marked_entries::discover_marked_entry_points;
 pub(crate) use orphan_declarations::find_declaration_seeding;
 pub(crate) use output_entry_source::{

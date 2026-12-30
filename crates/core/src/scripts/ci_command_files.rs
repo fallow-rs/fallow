@@ -1,12 +1,18 @@
-//! Commands in project files that a tool runs at the project root.
+//! Commands in project files other than CI workflows.
 //!
 //! - A development container (`devcontainer.json`) runs its lifecycle
 //!   commands when the container is created or started.
 //! - A `t3.json` project file lists scripts that the T3 Code app runs.
+//! - The CI systems and task runners of `ci_command_formats.rs` list their
+//!   commands in YAML.
+//! - A `Makefile` and a `justfile` (`ci_makefile.rs`) run recipe commands.
 
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
+
+use crate::scripts::shell::quote_word;
+use crate::scripts::shell_helpers::without_shell_comment;
 
 /// The lifecycle keys of `devcontainer.json`. Each holds a command string,
 /// an argument array, or an object whose values are one of those.
@@ -21,9 +27,67 @@ const DEVCONTAINER_COMMAND_KEYS: &[&str] = &[
 
 const T3_PROJECT_FILE: &str = "t3.json";
 
-/// The commands of each development container file and of `t3.json`, with
-/// the path of the file relative to the project root.
-pub(super) fn read_command_files(root: &Path) -> Vec<(String, Vec<String>)> {
+/// A project file and the commands that it runs.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct CommandFile {
+    /// The path of the file, relative to the project root.
+    pub(super) file: String,
+    pub(super) commands: Vec<LocatedCommand>,
+    /// Whether each command runs in a shell of its own. A `cd` then moves only
+    /// the commands after it in the same command text.
+    pub(super) own_shell: bool,
+}
+
+/// A command and the directory in which it runs.
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::scripts) struct LocatedCommand {
+    /// The directory as the file writes it. `None` for the project root.
+    pub(in crate::scripts) dir: Option<String>,
+    pub(in crate::scripts) text: String,
+}
+
+/// The most commands that Fallow reads from one file.
+const MAX_COMMANDS: usize = 10_000;
+
+/// The most command text that Fallow reads from one file. An alias or a
+/// variable can repeat a long text many times.
+const MAX_COMMAND_BYTES: usize = 1024 * 1024;
+
+/// The commands of one file, up to a fixed amount.
+#[derive(Default)]
+pub(super) struct CommandList {
+    commands: Vec<LocatedCommand>,
+    bytes: usize,
+}
+
+impl CommandList {
+    /// Whether the list takes no more commands.
+    pub(super) const fn is_full(&self) -> bool {
+        self.commands.len() >= MAX_COMMANDS || self.bytes >= MAX_COMMAND_BYTES
+    }
+
+    /// Add a command. A text of one line gets no comment.
+    pub(super) fn push(&mut self, dir: Option<&str>, mut text: String) {
+        if self.is_full() {
+            return;
+        }
+        if !text.trim_end().contains('\n') {
+            text.truncate(without_shell_comment(&text).len());
+        }
+        self.bytes += text.len() + dir.map_or(0, str::len);
+        self.commands.push(LocatedCommand {
+            dir: dir.map(str::to_string),
+            text,
+        });
+    }
+
+    pub(super) fn into_commands(self) -> Vec<LocatedCommand> {
+        self.commands
+    }
+}
+
+/// The files of the project at `root` that run commands.
+pub(super) fn read_command_files(root: &Path) -> Vec<CommandFile> {
     let mut files = Vec::new();
     for path in devcontainer_files(root) {
         let Some(config) = read_jsonc(root, &path) else {
@@ -43,6 +107,8 @@ pub(super) fn read_command_files(root: &Path) -> Vec<(String, Vec<String>)> {
         push_t3_script_commands(&project, &mut commands);
         push_file_commands(root, &project_file, commands, &mut files);
     }
+    files.extend(super::command_formats::read_command_lists(root));
+    files.extend(super::makefile::read_recipe_files(root));
     files
 }
 
@@ -50,13 +116,20 @@ fn push_file_commands(
     root: &Path,
     path: &Path,
     commands: Vec<String>,
-    files: &mut Vec<(String, Vec<String>)>,
+    files: &mut Vec<CommandFile>,
 ) {
     if commands.is_empty() {
         return;
     }
     let relative = path.strip_prefix(root).unwrap_or(path);
-    files.push((relative.to_string_lossy().replace('\\', "/"), commands));
+    files.push(CommandFile {
+        file: relative.to_string_lossy().replace('\\', "/"),
+        commands: commands
+            .into_iter()
+            .map(|text| LocatedCommand { dir: None, text })
+            .collect(),
+        own_shell: false,
+    });
 }
 
 /// The locations that the development container specification defines:
@@ -107,25 +180,11 @@ fn lifecycle_command(value: &Value) -> Option<String> {
             let words: Vec<String> = words
                 .iter()
                 .filter_map(Value::as_str)
-                .map(shell_word)
+                .map(quote_word)
                 .collect();
             (!words.is_empty()).then(|| words.join(" "))
         }
         _ => None,
-    }
-}
-
-/// `word` as one shell word: unchanged when it holds only plain characters,
-/// in single quotes otherwise.
-fn shell_word(word: &str) -> String {
-    let plain = !word.is_empty()
-        && word
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"_./:=@%+,-".contains(&byte));
-    if plain {
-        word.to_string()
-    } else {
-        format!("'{}'", word.replace('\'', r"'\''"))
     }
 }
 
@@ -174,11 +233,7 @@ mod tests {
             .expect("link");
         std::os::unix::fs::symlink(&outside, root.join(".devcontainer")).expect("link");
 
-        assert!(
-            read_command_files(&root)
-                .iter()
-                .all(|(_, commands)| commands.is_empty())
-        );
+        assert_eq!(read_command_files(&root), []);
     }
 
     #[test]
@@ -222,8 +277,15 @@ mod tests {
         )
         .expect("project file");
 
+        let files: Vec<_> = read_command_files(root)
+            .into_iter()
+            .map(|file| {
+                let commands: Vec<_> = file.commands.into_iter().map(|c| c.text).collect();
+                (file.file, commands)
+            })
+            .collect();
         assert_eq!(
-            read_command_files(root),
+            files,
             [
                 (
                     ".devcontainer/api/devcontainer.json".to_string(),

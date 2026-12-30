@@ -371,6 +371,20 @@ fn ends_pattern(before: &str, segment: &str, case_depth: usize) -> bool {
     }
 }
 
+/// `word` as one shell word: unchanged when it holds only plain characters,
+/// in single quotes otherwise.
+pub fn quote_word(word: &str) -> String {
+    let plain = !word.is_empty()
+        && word
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_./:=@%+,-".contains(&byte));
+    if plain {
+        word.to_string()
+    } else {
+        format!("'{}'", word.replace('\'', r"'\''"))
+    }
+}
+
 /// Split a script string on shell operators (`&&`, `||`, `;`, `|`, `&`).
 /// Respects single and double quotes. A subshell (`(cd app && build)`)
 /// starts and ends a segment.
