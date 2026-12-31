@@ -1050,6 +1050,12 @@ project, also inside parentheses, `as` or `satisfies`. The plugin reads each
 argument that resolves to an object, also through `defineProject(...)` or a
 local variable, and merges the arguments as Vite does (see the list below).
 
+An inline project's `test.environment` credits the package Vitest loads, even
+without installed packages. For example, `edge-runtime` credits `@edge-runtime/vm`
+and a custom `foo` credits only `vitest-environment-foo`. In `mergeConfig`, a
+later literal overrides an earlier one. A dynamic override can be `undefined`,
+so the plugin keeps the last literal as a possible environment.
+
 A project element can also be a call of another config helper, such as
 `await defineVitestProject({ ... })` of `@nuxt/test-utils/config`, or a
 variable that holds one. The plugin reads the config that the helper gets.

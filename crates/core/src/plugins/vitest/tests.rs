@@ -1005,6 +1005,75 @@ fn builtin_edge_runtime_environment_credits_vm_package() {
 }
 
 #[test]
+fn inline_projects_credit_the_environment_packages_vitest_loads() {
+    let result = resolve(
+        r"export default defineConfig({ test: { projects: [
+            { test: { environment: 'edge-runtime' } },
+            await defineVitestProject({ test: { environment: 'nuxt' } }),
+            { test: { environment: './test/local.ts' } },
+            { test: { environment: 'node' } },
+        ] } })",
+    );
+    let packages = result.referenced_dependencies;
+    for name in ["@edge-runtime/vm", "vitest-environment-nuxt"] {
+        assert!(
+            packages.iter().any(|dep| dep == name),
+            "{name}: {packages:?}"
+        );
+    }
+    for name in [
+        "edge-runtime",
+        "vitest-environment-edge-runtime",
+        "nuxt",
+        "vitest-environment-./test/local.ts",
+        "vitest-environment-node",
+    ] {
+        assert!(
+            !packages.iter().any(|dep| dep == name),
+            "{name}: {packages:?}"
+        );
+    }
+}
+
+#[test]
+fn merged_inline_environment_keeps_a_possible_base_until_a_literal_overrides_it() {
+    for (value, uses_edge) in [
+        ("undefined", true),
+        ("null", true),
+        ("process.env.TEST_ENV", true),
+        ("'node'", false),
+        ("'node' as const", false),
+    ] {
+        let result = resolve(&format!(
+            "const base = {{ test: {{ environment: 'edge-runtime' }} }};
+             export default defineConfig({{ test: {{ environment: 'happy-dom', projects: [
+                 mergeConfig(base, {{ test: {{ environment: {value} }} }}),
+             ] }} }});"
+        ));
+        let packages = result.referenced_dependencies;
+        assert!(packages.iter().any(|dep| dep == "happy-dom"));
+        assert_eq!(
+            packages.iter().any(|dep| dep == "@edge-runtime/vm"),
+            uses_edge,
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn inline_environment_accepts_a_typescript_assertion() {
+    let result = resolve(
+        "export default { test: { projects: [{ test: { environment: 'edge-runtime' as const } }] } };",
+    );
+    assert!(
+        result
+            .referenced_dependencies
+            .iter()
+            .any(|dep| dep == "@edge-runtime/vm")
+    );
+}
+
+#[test]
 fn coverage_provider_custom() {
     let source = r#"
         export default {
