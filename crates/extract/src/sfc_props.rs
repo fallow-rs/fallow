@@ -1077,12 +1077,11 @@ pub fn harvest_options_api_emits(program: &Program<'_>) -> DefineEmitsHarvest {
         collect_options_emit_names(emits_value, &mut emit_names, &mut harvest);
     }
 
-    if emit_names.is_empty() {
-        return harvest;
-    }
-
     let usage = collect_this_member_usage(program);
-    harvest.has_dynamic_emit |= usage.has_dynamic_emit;
+    // The `<script setup>` block of the same component can declare the event
+    // that this block emits. The two blocks merge without the event name.
+    harvest.has_dynamic_emit |=
+        usage.has_dynamic_emit || (emit_names.is_empty() && !usage.emitted.is_empty());
 
     for (name, span_start) in emit_names {
         let used = usage.emitted.contains(&name);
@@ -1096,7 +1095,8 @@ pub fn harvest_options_api_emits(program: &Program<'_>) -> DefineEmitsHarvest {
     harvest
 }
 
-/// Collect emit event names from the `emits:` value of an Options-API component.
+/// Collect emit event names from the `emits:` value of an Options-API component
+/// or from the runtime argument of `defineEmits`.
 /// The array form (`emits: ['save']`) credits each string-literal element; the
 /// object form (`emits: { save: payload => true }`) credits each static object
 /// key. An identifier, a spread, a non-string array element, or any other shape
@@ -1565,11 +1565,12 @@ mod tests {
     }
 
     #[test]
-    fn define_emits_no_binding_sets_unharvestable() {
-        // Bare defineEmits without a bound variable: usage untrackable.
+    fn define_emits_without_binding_harvests_unused_events() {
         with_ts_program("defineEmits(['save'])", |prog| {
             let h = harvest_define_emits(prog);
-            assert!(h.has_unharvestable_emits);
+            assert!(!h.has_unharvestable_emits);
+            assert!(h.emits.iter().any(|e| e.name == "save" && !e.used));
+            assert!(h.emit_binding.is_none());
         });
     }
 

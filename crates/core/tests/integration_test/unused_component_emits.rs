@@ -76,3 +76,37 @@ fn use_vmodel_ref_writes_credit_update_events() {
         "all findings: {flagged:?}"
     );
 }
+
+/// A `defineEmits` call without a binding and a type of the same script block
+/// both declare readable events. Each file declares an unused `reset` event,
+/// and a `pick` event that some of the files emit.
+#[test]
+fn unbound_and_local_type_declarations_report_only_certain_events() {
+    let flagged = flagged_emits_by_component();
+    let declared: Vec<(&str, &str)> = flagged
+        .iter()
+        .filter(|(component, _)| {
+            ["Unbound", "Alias", "Computed", "Spread", "Options"]
+                .iter()
+                .any(|prefix| component.starts_with(prefix))
+        })
+        .map(|(component, emit)| (component.as_str(), emit.as_str()))
+        .collect();
+    // The other fixture files can emit in a way that the scan does not follow,
+    // or declare events that the scan cannot read. Vue removes the listener of
+    // a declared event from `$attrs`, so `UnboundAttrs` does not forward it.
+    assert_eq!(
+        declared,
+        [
+            ("AliasFunction", "reset"),
+            ("AliasInterface", "reset"),
+            ("AliasType", "reset"),
+            ("UnboundArray", "reset"),
+            ("UnboundAttrs", "reset"),
+            ("UnboundCall", "reset"),
+            ("UnboundObject", "reset"),
+            ("UnboundType", "reset"),
+        ],
+        "all findings: {flagged:?}"
+    );
+}

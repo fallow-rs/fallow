@@ -232,10 +232,11 @@ pub struct SfcComponentFacts {
     /// The extractor cannot identify all props, for example when Vue uses a type
     /// reference. The prop check skips the file.
     pub has_unharvestable_props: bool,
-    /// A type reference, a dynamic argument or an unbound `defineEmits` result
-    /// prevents a complete event list. The event check skips the file.
+    /// The extractor cannot read all event names, for example when `defineEmits`
+    /// uses an imported type or a computed name. The event check skips the file.
     pub has_unharvestable_emits: bool,
-    /// An `emit` call uses a dynamic event name. The event check skips the file.
+    /// An `emit` call uses a dynamic event name, or the component can emit in a way
+    /// that the extractor does not follow. The event check skips the file.
     pub has_dynamic_emit: bool,
     /// The script passes, returns or spreads the result of `defineEmits`. The event
     /// check skips the file.

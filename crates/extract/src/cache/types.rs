@@ -78,7 +78,9 @@ use crate::MemberKind;
 /// 4110: record the named slots of Vue components and the slots that each
 /// caller fills, and mark pug and external Vue templates and components that
 /// `resolveComponent` finds as unknown callers.
-pub const CACHE_VERSION: u32 = 4110;
+/// 4111: record the events of a `defineEmits` call that has no binding, names a
+/// local type, or has a runtime object, and mark more unknown Vue emits.
+pub const CACHE_VERSION: u32 = 4111;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
