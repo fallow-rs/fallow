@@ -288,7 +288,7 @@ Focused integration checks:
 - `node scripts/compare-binaries.mjs --base <bin> --head <bin>` for
   extraction or analysis changes that must not change the output. See
   [No-change evidence](#no-change-evidence-for-extraction-and-analysis-changes).
-- `cargo test -p fallow-cli --test drift -- --include-ignored` for changes to a finding that the
+- `cargo test -p fallow-cli -p fallow-mcp -p fallow-lsp --test drift -- --include-ignored` for changes to a finding that the
   CLI, MCP, and `fallow_engine::programmatic` all report. Build `fallow-mcp` first; see the
   [drift contract](drift-contract.md).
 - `cargo test -p fallow-cli --lib architecture_boundaries` for Rust changes
