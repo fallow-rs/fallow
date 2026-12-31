@@ -134,7 +134,11 @@ helpers of `crates/core/src/discover/project_read.rs`:
 
 - `is_probed_file`, `is_probed_dir` and `probed_exists` replace
   `Path::is_file`, `Path::is_dir` and `Path::exists`.
-- `read_project_file` reads a project file inside the read scope.
+- `read_project_file` reads a project file inside the read scope. It also
+  reads a file of a pnpm global virtual store package that a `node_modules`
+  link of the project leads to. `crates/io/src/pnpm_store.rs` recognizes such
+  a package by the store layout. A link to any other place outside the scope
+  counts as a missing file.
 
 The plugin stage and the script stage each open a `ListingScope`. In a scope,
 a thread lists a directory one time, and a name that the listing does not
