@@ -222,11 +222,10 @@ struct ConstantParameterInput<'a> {
     dynamically_loaded_modules: &'a [FileId],
 }
 
-/// One parameter, or one option key of an object-pattern parameter, that
-/// the rule reads.
+/// One parameter, or one option key of a parameter, that the rule reads.
 struct Subject<'s> {
     index: u32,
-    /// The parameter name, or the local binding of the key.
+    /// The parameter name, the local binding of the key, or the key.
     name: &'s str,
     option_key: Option<&'s str>,
     /// `true` when the parameter has the TypeScript `?` marker.
@@ -1287,6 +1286,14 @@ impl<'a> Gate<'a> {
                         .filter(|call| !values::is_pass_through(call.site, index))
                         .collect();
                     let verdict = self.parameter_verdict(param, index, &counted);
+                    // Each call omits the whole object or passes one value, so
+                    // a finding for each key repeats this verdict.
+                    if verdict
+                        .as_ref()
+                        .is_none_or(|(reason, _)| *reason == ConstantParameterReason::UnusedDefault)
+                    {
+                        findings.extend(self.key_findings(module, contract, param, index, calls));
+                    }
                     let subject = Subject {
                         index,
                         name,
@@ -1301,29 +1308,49 @@ impl<'a> Gate<'a> {
                     ));
                 }
                 (ParamKind::Object, _) => {
-                    for key in param.keys.iter().filter(|key| !key.written) {
-                        let counted: Vec<Call<'a>> = calls
-                            .iter()
-                            .copied()
-                            .filter(|call| !values::is_key_pass_through(call.site, index, &key.key))
-                            .collect();
-                        let verdict = self.key_verdict(param, key, index, &counted);
-                        let subject = Subject {
-                            index,
-                            name: &key.binding,
-                            option_key: Some(&key.key),
-                            optional: param.optional,
-                            span_start: key.span_start,
-                            has_default: key.has_default,
-                            condition_reads: key.condition_reads,
-                        };
-                        findings.extend(self.checked_finding(
-                            module, contract, param, &subject, verdict, &counted, calls,
-                        ));
-                    }
+                    findings.extend(self.key_findings(module, contract, param, index, calls));
                 }
                 _ => {}
             }
+        }
+        findings
+    }
+
+    /// The findings for the option keys of one parameter. A named parameter
+    /// gives only `never-passed`.
+    fn key_findings(
+        &self,
+        module: &ModuleInfo,
+        contract: &FunctionContract,
+        param: &ParamFact,
+        index: u32,
+        calls: &[Call<'a>],
+    ) -> Vec<ConstantParameter> {
+        let mut findings = Vec::new();
+        for key in param.keys.iter().filter(|key| !key.written) {
+            let counted: Vec<Call<'a>> = calls
+                .iter()
+                .copied()
+                .filter(|call| !values::is_key_pass_through(call.site, index, &key.key))
+                .collect();
+            let verdict = self
+                .key_verdict(param, key, index, &counted)
+                .filter(|(reason, _)| {
+                    param.kind == ParamKind::Object
+                        || *reason == ConstantParameterReason::NeverPassed
+                });
+            let subject = Subject {
+                index,
+                name: &key.binding,
+                option_key: Some(&key.key),
+                optional: param.optional,
+                span_start: key.span_start,
+                has_default: key.has_default,
+                condition_reads: key.condition_reads,
+            };
+            findings.extend(
+                self.checked_finding(module, contract, param, &subject, verdict, &counted, calls),
+            );
         }
         findings
     }

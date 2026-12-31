@@ -9,11 +9,14 @@ use fallow_types::extract::{
     ArgFact, BindingArg, BindingRoot, ImportInfo, ImportedName, KeyArg, KeyValue,
 };
 use oxc_ast::ast::{
-    BindingPattern, Declaration, ExportDefaultDeclarationKind, Expression, ModuleExportName,
-    ObjectExpression, ObjectPropertyKind, Program, PropertyKey, Statement, TSEnumDeclaration,
-    TSEnumMemberName, VariableDeclaration, VariableDeclarationKind,
+    BindingPattern, Declaration, ExportDefaultDeclarationKind, Expression, Function,
+    ModuleExportName, ObjectExpression, ObjectMethodKind, ObjectPropertyKind, Program, PropertyKey,
+    Statement, Super, TSEnumDeclaration, TSEnumMemberName, ThisExpression, VariableDeclaration,
+    VariableDeclarationKind,
 };
+use oxc_ast_visit::{Visit, walk};
 use oxc_semantic::{Scoping, Semantic, SymbolId};
+use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::js_text::JsText as _;
@@ -225,6 +228,12 @@ pub fn object_arg(
     for property in &object.properties {
         let (prop_key, value_expr) = match property {
             ObjectPropertyKind::ObjectProperty(property) => (&property.key, Some(&property.value)),
+            // A read of one key can run a getter that sets another key.
+            ObjectPropertyKind::MethodProperty(method)
+                if method.kind == ObjectMethodKind::Get && uses_this(&method.value) =>
+            {
+                return ArgFact::Unknown;
+            }
             ObjectPropertyKind::MethodProperty(method) => (&method.key, None),
             ObjectPropertyKind::SpreadProperty(_) => return ArgFact::Unknown,
         };
@@ -251,6 +260,24 @@ pub fn object_arg(
         }
     }
     ArgFact::Object(keys)
+}
+
+/// `true` when the function names `this` or `super`, also in a nested
+/// function.
+fn uses_this(function: &Function<'_>) -> bool {
+    struct Scan(bool);
+    impl Visit<'_> for Scan {
+        fn visit_this_expression(&mut self, _: &ThisExpression) {
+            self.0 = true;
+        }
+
+        fn visit_super(&mut self, _: &Super) {
+            self.0 = true;
+        }
+    }
+    let mut scan = Scan(false);
+    walk::walk_function(&mut scan, function, ScopeFlags::Function);
+    scan.0
 }
 
 fn key_value(

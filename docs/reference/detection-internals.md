@@ -2857,6 +2857,13 @@ value of the key, or no key; each other argument is unknown. A
 self-call. The finding carries `option_key`, and `parameter_name`, `line` and
 `col` name the local binding of the key.
 
+A named parameter also gives one subject for each recorded key, but only the
+verdict `never-passed` gives a finding. An omitted argument sets no key,
+because the parameter is then `undefined` or `{}`. The keys give no finding
+when the parameter itself is `never-passed` or `identical-argument`, because
+the finding for the parameter covers them. `parameter_name` is the key, and
+`line` and `col` name the key in its first read.
+
 A `constant-parameter` suppression on the line of the parameter, of the
 option key or of the function hides the finding. Calls from each module count, also from test
 files and unreachable files; `--production` drops test files at discovery.

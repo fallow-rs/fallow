@@ -10009,7 +10009,8 @@ path: string
 function_name: string
 /**
  * The parameter name. For an option key, the local binding of the key
- * in the object pattern: `abort` for `{ signal: abort }`.
+ * in the object pattern: `abort` for `{ signal: abort }`. For a key that
+ * the function reads as `options.tint`, the key: `tint`.
  */
 parameter_name: string
 /**
@@ -10018,17 +10019,19 @@ parameter_name: string
  */
 parameter_index: number
 /**
- * The property key, when the finding is about one key of an
- * object-pattern parameter: `retries` in `{ retries = 3 }`. Absent for
- * a plain parameter.
+ * The property key, when the finding is about one key of an options
+ * parameter: `retries` in `{ retries = 3 }`, or `tint` in
+ * `options.tint`. Absent for a plain parameter.
  */
 option_key?: (string | null)
 /**
- * 1-based line of the parameter, or of the key binding.
+ * 1-based line of the parameter, of the key binding, or of the first
+ * read of the key.
  */
 line: number
 /**
- * 0-based byte column of the parameter, or of the key binding.
+ * 0-based byte column of the parameter, of the key binding, or of the
+ * key in its first read.
  */
 col: number
 reason: ConstantParameterReason
@@ -37011,7 +37014,8 @@ path: string
 function_name: string
 /**
  * The parameter name. For an option key, the local binding of the key
- * in the object pattern: `abort` for `{ signal: abort }`.
+ * in the object pattern: `abort` for `{ signal: abort }`. For a key that
+ * the function reads as `options.tint`, the key: `tint`.
  */
 parameter_name: string
 /**
@@ -37020,17 +37024,19 @@ parameter_name: string
  */
 parameter_index: number
 /**
- * The property key, when the finding is about one key of an
- * object-pattern parameter: `retries` in `{ retries = 3 }`. Absent for
- * a plain parameter.
+ * The property key, when the finding is about one key of an options
+ * parameter: `retries` in `{ retries = 3 }`, or `tint` in
+ * `options.tint`. Absent for a plain parameter.
  */
 option_key?: (string | null)
 /**
- * 1-based line of the parameter, or of the key binding.
+ * 1-based line of the parameter, of the key binding, or of the first
+ * read of the key.
  */
 line: number
 /**
- * 0-based byte column of the parameter, or of the key binding.
+ * 0-based byte column of the parameter, of the key binding, or of the
+ * key in its first read.
  */
 col: number
 reason: ConstantParameterReason

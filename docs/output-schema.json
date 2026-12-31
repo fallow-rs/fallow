@@ -42498,7 +42498,7 @@
         },
         "parameter_name": {
           "type": "string",
-          "description": "The parameter name. For an option key, the local binding of the key\nin the object pattern: `abort` for `{ signal: abort }`."
+          "description": "The parameter name. For an option key, the local binding of the key\nin the object pattern: `abort` for `{ signal: abort }`. For a key that\nthe function reads as `options.tint`, the key: `tint`."
         },
         "parameter_index": {
           "type": "integer",
@@ -42509,15 +42509,15 @@
             "string",
             "null"
           ],
-          "description": "The property key, when the finding is about one key of an\nobject-pattern parameter: `retries` in `{ retries = 3 }`. Absent for\na plain parameter."
+          "description": "The property key, when the finding is about one key of an options\nparameter: `retries` in `{ retries = 3 }`, or `tint` in\n`options.tint`. Absent for a plain parameter."
         },
         "line": {
           "type": "integer",
-          "description": "1-based line of the parameter, or of the key binding."
+          "description": "1-based line of the parameter, of the key binding, or of the first\nread of the key."
         },
         "col": {
           "type": "integer",
-          "description": "0-based byte column of the parameter, or of the key binding."
+          "description": "0-based byte column of the parameter, of the key binding, or of the\nkey in its first read."
         },
         "reason": {
           "description": "Why the rule reports the parameter.",
@@ -60135,7 +60135,7 @@
         },
         "parameter_name": {
           "type": "string",
-          "description": "The parameter name. For an option key, the local binding of the key\nin the object pattern: `abort` for `{ signal: abort }`."
+          "description": "The parameter name. For an option key, the local binding of the key\nin the object pattern: `abort` for `{ signal: abort }`. For a key that\nthe function reads as `options.tint`, the key: `tint`."
         },
         "parameter_index": {
           "type": "integer",
@@ -60146,15 +60146,15 @@
             "string",
             "null"
           ],
-          "description": "The property key, when the finding is about one key of an\nobject-pattern parameter: `retries` in `{ retries = 3 }`. Absent for\na plain parameter."
+          "description": "The property key, when the finding is about one key of an options\nparameter: `retries` in `{ retries = 3 }`, or `tint` in\n`options.tint`. Absent for a plain parameter."
         },
         "line": {
           "type": "integer",
-          "description": "1-based line of the parameter, or of the key binding."
+          "description": "1-based line of the parameter, of the key binding, or of the first\nread of the key."
         },
         "col": {
           "type": "integer",
-          "description": "0-based byte column of the parameter, or of the key binding."
+          "description": "0-based byte column of the parameter, of the key binding, or of the\nkey in its first read."
         },
         "reason": {
           "description": "Why the rule reports the parameter.",

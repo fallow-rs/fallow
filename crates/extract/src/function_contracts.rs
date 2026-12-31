@@ -501,6 +501,13 @@ fn build_contract(
     {
         key.condition_reads = *reads;
     }
+    for ((fact, symbol), param) in facts.iter_mut().zip(&param_symbols).zip(&params.items) {
+        if let Some(symbol) = symbol
+            && !fact.written
+        {
+            fact.keys = member_keys::member_keys(semantic, param, *symbol);
+        }
+    }
 
     let incomplete = incomplete_reason(semantic, candidate, symbol, &scan, is_arrow);
     let scope = SelfCallScope {
@@ -1277,6 +1284,9 @@ fn result_used(nodes: &AstNodes<'_>, call_id: NodeId) -> bool {
         }
     }
 }
+
+#[path = "function_contracts_member_keys.rs"]
+mod member_keys;
 
 #[path = "function_contracts_values.rs"]
 mod values;

@@ -1692,6 +1692,37 @@ fn an_object_pattern_records_its_static_keys() {
 }
 
 #[test]
+fn a_named_parameter_records_the_keys_that_the_module_reads() {
+    let source = "export function paint(options, scale, open) {
+           if (!options?.tint) {}
+           while (options['wide']) {}
+           const alias = open;
+           return () => [options.tint, options.title && scale, open.tint];
+         }";
+    let info = parse(source);
+    let params = &contract(&info, "paint").params;
+    let keys: Vec<_> = params[0]
+        .keys
+        .iter()
+        .map(|key| {
+            let start = key.span_start as usize;
+            assert!(source[start..].starts_with(&*key.key));
+            (&*key.key, &*key.binding, key.condition_reads)
+        })
+        .collect();
+    assert_eq!(
+        keys,
+        vec![
+            ("tint", "tint", 1),
+            ("wide", "wide", 1),
+            ("title", "title", 0)
+        ]
+    );
+    assert!(params[1].keys.is_empty());
+    assert!(params[2].keys.is_empty());
+}
+
+#[test]
 fn an_object_literal_argument_records_its_keys() {
     let info = parse(
         "import { request } from './request';
