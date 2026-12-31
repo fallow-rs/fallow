@@ -245,7 +245,7 @@ impl ConfigChain {
     ///
     /// # Errors
     ///
-    /// The path of the file, as for [`Self::resolve`].
+    /// Returns the path of the file when it cannot be read or parsed.
     pub fn resolve_file(
         abs: &Path,
         read: &mut dyn FnMut(&Path) -> ConfigRead,
