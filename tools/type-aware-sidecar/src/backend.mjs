@@ -333,3 +333,17 @@ export const projectCompilerOptions = (project) =>
  */
 export const projectRootFiles = (project) =>
   project.rootFiles ?? project.parsedCommandLine?.fileNames ?? [];
+
+/**
+ * Signature usage entries of a declaration, or `null` when the backend does
+ * not serve `getSignatureUsage`. TypeScript 7.0 exposes it on
+ * `project.checker`; TypeScript 7.1 and tsrs expose it on
+ * `project.languageService`.
+ */
+export const signatureUsages = (project, declaration) => {
+  if (typeof project.checker?.getSignatureUsage === "function")
+    return project.checker.getSignatureUsage(declaration);
+  if (typeof project.languageService?.getSignatureUsage === "function")
+    return project.languageService.getSignatureUsage(declaration);
+  return null;
+};

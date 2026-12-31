@@ -24,6 +24,7 @@ import {
   createApi as createBackendApi,
   isInferredProject,
   projectCompilerOptions,
+  signatureUsages,
   ast,
   NodeFlags,
   SyntaxKind,
@@ -1415,11 +1416,8 @@ const methodEvidence = (programs, root, classRequest, method, risks) => {
   const { classNode, declaration } = found;
   const { readsArguments, params } = methodParams(sourceFile, declaration);
   if (readsArguments) return abstained("arguments-read");
-  // The experimental tsrs backend does not serve signature usage, so it gives
-  // no method evidence.
-  if (typeof project.checker.getSignatureUsage !== "function")
-    return abstained("backend-unsupported");
-  const usages = project.checker.getSignatureUsage(declaration);
+  const usages = signatureUsages(project, declaration);
+  if (usages === null) return abstained("backend-unsupported");
   const alias = structuralAlias(
     project,
     classNode,
