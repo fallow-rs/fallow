@@ -1,58 +1,15 @@
-//! Recognize the pnpm global virtual store that a project links to.
+//! Find the pnpm global virtual store that a project links to.
 //!
-//! With `enableGlobalVirtualStore`, pnpm keeps each package in
-//! `<store>/links/[<scope>/]<name>/<version>/<hash>/node_modules/<name>` and
-//! links it into the `node_modules` of the project. The companion reads the
-//! declaration files of such a store only when a dependency link of the
-//! project leads into it (see `read-scope.mjs` of the companion). This module
-//! applies the same rule to the paths that the companion returns.
+//! The companion reads the declaration files of such a store only when a
+//! dependency link of the project leads into it (see `read-scope.mjs` of the
+//! companion). This module applies the same rule to the paths that the
+//! companion returns. [`fallow_config::pnpm_store_links_dir`] recognizes the
+//! store.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 const NODE_MODULES: &str = "node_modules";
-
-/// The shortest hash in a store path that counts.
-const MIN_HASH_LENGTH: usize = 16;
-
-/// The `links` directory of the pnpm store that holds the resolved path
-/// `real`, or `None` for a path that is not in a package of a pnpm store.
-pub(super) fn links_dir(real: &Path) -> Option<PathBuf> {
-    let links = real
-        .ancestors()
-        .skip(1)
-        .filter(|dir| dir.file_name() == Some(OsStr::new(NODE_MODULES)))
-        .find_map(links_dir_of_modules)?;
-    is_store_root(links.parent()?).then(|| links.to_path_buf())
-}
-
-/// The `links` directory above the `node_modules` directory of a store entry.
-fn links_dir_of_modules(modules: &Path) -> Option<&Path> {
-    let hash = modules.parent()?;
-    let is_hash = hash.file_name()?.to_str().is_some_and(|name| {
-        name.len() >= MIN_HASH_LENGTH && name.bytes().all(|byte| byte.is_ascii_hexdigit())
-    });
-    if !is_hash {
-        return None;
-    }
-    let holder = hash.parent()?.parent()?.parent()?;
-    let name = holder.file_name()?.to_str()?;
-    let links = if name.starts_with('@') {
-        holder.parent()?
-    } else {
-        holder
-    };
-    (links.file_name()? == "links").then_some(links)
-}
-
-/// True for the layout of a pnpm store: a `files` directory beside `index.db`
-/// (pnpm 11 and later) or beside an `index` directory (pnpm 10).
-fn is_store_root(dir: &Path) -> bool {
-    let metadata = |name: &str| dir.join(name).symlink_metadata().ok();
-    metadata("files").is_some_and(|files| files.is_dir())
-        && (metadata("index.db").is_some_and(|index| index.is_file())
-            || metadata("index").is_some_and(|index| index.is_dir()))
-}
 
 /// True when a dependency link of the project leads into the store directory
 /// `links`. The search reads the `node_modules` of `root`, of each directory

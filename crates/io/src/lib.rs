@@ -22,6 +22,8 @@ pub mod installed_reads;
 mod link_walk;
 /// Refuse cache writes through a symlink that leaves the project.
 pub mod path_guard;
+/// The package files of a pnpm store that a project links to.
+pub mod pnpm_store;
 /// Bounded reads of project files: no link out of the root, regular files
 /// only, and a size limit.
 pub mod read_guard;

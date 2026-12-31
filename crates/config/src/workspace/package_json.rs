@@ -121,9 +121,10 @@ pub(super) fn read_manifest_in(
 ///   project scope base `scope`. That covers the `.pnpm` and `.bun` stores
 ///   of the project, a pnpm link from a workspace package into the store at
 ///   the root, and a workspace link such as
-///   `node_modules/@x/pkg -> ../packages/pkg`. A store outside the project,
-///   such as a global store, and a `node_modules` directory above the scope
-///   base are refused.
+///   `node_modules/@x/pkg -> ../packages/pkg`. A link to a package of a pnpm
+///   global virtual store is also accepted (see [`fallow_io::pnpm_store`]).
+///   Any other link out of the project and a `node_modules` directory above
+///   the scope base are refused.
 /// - Elsewhere, the resolved file must be in the resolved directory of
 ///   `path`. When that directory is a link, it must resolve inside `scope`
 ///   or inside the directory that holds the link.
@@ -154,7 +155,7 @@ fn manifest_location<'p>(
                 return None;
             }
             let target = fallow_io::canonical_cache::canonicalize(path).ok()?;
-            if target.starts_with(&base) {
+            if target.starts_with(&base) || fallow_io::pnpm_store::is_package_file(path, &target) {
                 return Some(Cow::Borrowed(path));
             }
             return match checkout_path(&base, &target)? {

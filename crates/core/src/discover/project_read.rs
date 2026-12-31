@@ -5,7 +5,8 @@
 //! a file or lists a directory. Each read here goes through the bounded read
 //! helper, so a file that resolves outside the read scope of the project (see
 //! [`fallow_config::project_scope_base`]), is not a regular file or is too large counts
-//! as a missing file. No message names its content.
+//! as a missing file. A linked pnpm store package is the exception (see
+//! [`fallow_io::pnpm_store`]). No message names the content of a file.
 
 use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
@@ -14,6 +15,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 
 use dashmap::{DashMap, DashSet};
 use fallow_config::PackageJson;
+use fallow_io::pnpm_store::{linked_package_file, read_linked_package_file};
 use fallow_io::read_guard::{
     DEFAULT_MAX_READ_BYTES, is_inside_resolved_root, is_inside_root, read_bytes_inside_resolved,
 };
@@ -178,7 +180,9 @@ fn read_inside_scope_with_base(
         record_traced_missing(&joined);
         return None;
     };
-    let bytes = read_bytes_inside_resolved(base, resolved, path, DEFAULT_MAX_READ_BYTES).ok();
+    let bytes = read_bytes_inside_resolved(base, resolved, path, DEFAULT_MAX_READ_BYTES)
+        .ok()
+        .or_else(|| read_linked_package_file(resolved, &joined, DEFAULT_MAX_READ_BYTES));
     if let Some(ref data) = bytes {
         record_traced_file_bytes(&joined, data);
     } else {
@@ -687,14 +691,17 @@ fn probe_exists_traced(path: &Path) -> bool {
 }
 
 /// True when `path` is a regular file that resolves inside the read scope of
-/// `root`.
+/// `root`, or that [`linked_package_file`] accepts.
 pub fn is_project_file(root: &Path, path: &Path) -> bool {
     if is_listed_absent(path) {
         return false;
     }
     match path.metadata() {
         Ok(meta) if meta.is_file() => {
-            let inside = is_inside_scope(root, path);
+            let inside = is_inside_scope(root, path)
+                || resolved_scope_base(root)
+                    .1
+                    .is_some_and(|base| linked_package_file(&base, path).is_some());
             if inside {
                 record_traced_file_exists(path);
             } else {

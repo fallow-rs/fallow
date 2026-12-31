@@ -1,7 +1,7 @@
 //! The peer-dependency closure of the unused-dependency check and of the
 //! dependency trace, and the packages that start it.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
 
 use dashmap::DashMap;
@@ -188,7 +188,8 @@ impl PeerDependencyResolver {
     /// A resolver for the project at `project_root`. An installed manifest
     /// must resolve inside the scope base of that root (see
     /// [`fallow_config::project_scope_base`]), so a pnpm or Bun store link
-    /// of a workspace package into the root store loads.
+    /// of a workspace package into the root store loads. A link to a package
+    /// of a pnpm global virtual store loads too.
     pub(super) fn new(project_root: &Path) -> Self {
         Self::with_workspace_names(project_root, FxHashSet::default())
     }
@@ -398,6 +399,9 @@ impl PeerDependencyResolver {
         chain: &[(&Path, Arc<NodeModulesDir>)],
         package_name: &str,
     ) -> ManifestLookup {
+        if !stays_below_node_modules(package_name) {
+            return ManifestLookup::Absent;
+        }
         for (base, dir) in chain {
             if !dir.may_contain(base, package_name) {
                 continue;
@@ -615,6 +619,15 @@ fn is_absent_manifest_incomplete(
     origin == SeedOrigin::ExpandedPeer
 }
 
+/// False for a name with a `..` segment or a drive prefix. The names come from
+/// installed manifests, so such a name must not lead the lookup to a file
+/// outside `node_modules`.
+fn stays_below_node_modules(package_name: &str) -> bool {
+    Path::new(package_name)
+        .components()
+        .all(|component| matches!(component, Component::Normal(_)))
+}
+
 fn node_modules_package_json(base: &Path, package_name: &str) -> PathBuf {
     let mut path = base.join("node_modules");
     for segment in package_name.split('/') {
@@ -765,6 +778,94 @@ mod tests {
         let hosts = resolver.peer_dependency_closure(&package_root, ["lib"], &FxHashSet::default());
 
         assert!(hosts.is_empty());
+    }
+
+    /// Issue #8134: `virtualStoreType: global` links each package to a pnpm
+    /// store outside the project.
+    #[cfg(unix)]
+    #[test]
+    fn a_global_virtual_store_link_gives_peer_credit() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let outer = dunce::canonicalize(dir.path()).expect("canonical temp dir");
+        let root = outer.join("project");
+        let package_root = root.join("packages/app");
+        let store = outer.join("store/v11");
+        std::fs::create_dir_all(store.join("files")).expect("create store");
+        std::fs::write(store.join("index.db"), "").expect("write store index");
+        let install = |holder: &Path, target: &Path, name: &str, peers: &str| {
+            std::fs::create_dir_all(target).expect("create package");
+            let manifest = format!(r#"{{"name":"{name}","peerDependencies":{peers}}}"#);
+            std::fs::write(target.join("package.json"), manifest).expect("write manifest");
+            let link = holder.join("node_modules").join(name);
+            std::fs::create_dir_all(link.parent().expect("parent")).expect("create parent");
+            std::os::unix::fs::symlink(target, link).expect("link package");
+        };
+        let stored = |entry: &str, name: &str| {
+            store.join(format!(
+                "links/{entry}/0123456789abcdef0123456789abcdef/node_modules/{name}"
+            ))
+        };
+        let scoped = stored("@scope/ui/1.0.0", "@scope/ui");
+        install(&package_root, &scoped, "@scope/ui", r#"{"react-dom":"*"}"#);
+        let react_dom = stored("@/react-dom/19.0.0", "react-dom");
+        install(&root, &react_dom, "react-dom", r#"{"react":"*"}"#);
+        install(&root, &stored("@/react/19.0.0", "react"), "react", "{}");
+        let elsewhere = outer.join("elsewhere");
+        install(&root, &elsewhere, "outside", r#"{"unrelated":"*"}"#);
+
+        let resolver = PeerDependencyResolver::new(&root);
+        let check = |imported: &'static str| {
+            resolver.peer_dependency_closure_checked(
+                &package_root,
+                &std::iter::once(imported).collect(),
+                std::iter::empty(),
+                &[],
+                &FxHashSet::default(),
+            )
+        };
+        let hosts = check("@scope/ui");
+        assert_eq!(hosts.get("react-dom"), Some(&vec!["@scope/ui".to_string()]));
+        assert_eq!(hosts.get("react"), Some(&vec!["react-dom".to_string()]));
+        assert!(
+            resolver
+                .incomplete_manifests
+                .read()
+                .expect("lock")
+                .is_empty()
+        );
+
+        assert!(check("outside").is_empty());
+        assert!(!resolver.into_incomplete_manifests().is_empty());
+    }
+
+    #[test]
+    fn a_peer_name_does_not_lead_the_lookup_out_of_node_modules() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical temp dir");
+        for (path, manifest) in [
+            (
+                "project/node_modules/host",
+                r#"{"peerDependencies":{"../../secret":"*","peer":"*"}}"#,
+            ),
+            (
+                "project/node_modules/peer",
+                r#"{"peerDependencies":{"inside":"*"}}"#,
+            ),
+            ("secret", r#"{"peerDependencies":{"outside":"*"}}"#),
+        ] {
+            let package = root.join(path);
+            std::fs::create_dir_all(&package).expect("create package");
+            std::fs::write(package.join("package.json"), manifest).expect("write manifest");
+        }
+
+        let project = root.join("project");
+        let hosts = PeerDependencyResolver::new(&project).peer_dependency_closure(
+            &project,
+            ["host"],
+            &FxHashSet::default(),
+        );
+        assert!(hosts.contains_key("inside"));
+        assert!(!hosts.contains_key("outside"));
     }
 
     #[test]

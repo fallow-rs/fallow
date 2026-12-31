@@ -77,7 +77,7 @@ impl ResponseScope {
     fn in_linked_store(&self, path: &Path) -> bool {
         let Some(links) = dunce::canonicalize(path)
             .ok()
-            .and_then(|real| pnpm_store::links_dir(&real))
+            .and_then(|real| fallow_config::pnpm_store_links_dir(&real))
         else {
             return false;
         };
