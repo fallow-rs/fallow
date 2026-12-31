@@ -164,6 +164,8 @@ for_each_count! {
     #[serde(skip_serializing_if = "is_zero")]
     unused_protected_class_members,
     #[serde(skip_serializing_if = "is_zero")]
+    unused_frozen_object_members,
+    #[serde(skip_serializing_if = "is_zero")]
     namespace_escapes,
     #[serde(skip_serializing_if = "is_zero")]
     test_only_exports,
@@ -501,6 +503,7 @@ mod tests {
             unused_class_members: 0,
             unused_namespace_members: 0,
             unused_protected_class_members: 0,
+            unused_frozen_object_members: 0,
             namespace_escapes: 0,
             test_only_exports: 0,
             test_only_files: 0,
@@ -569,6 +572,7 @@ mod tests {
             unused_class_members: 1,
             unused_namespace_members: 0,
             unused_protected_class_members: 0,
+            unused_frozen_object_members: 0,
             namespace_escapes: 0,
             test_only_exports: 0,
             test_only_files: 0,
@@ -644,6 +648,7 @@ mod tests {
             unused_class_members: 0,
             unused_namespace_members: 0,
             unused_protected_class_members: 0,
+            unused_frozen_object_members: 0,
             namespace_escapes: 0,
             test_only_exports: 0,
             test_only_files: 0,
@@ -705,6 +710,7 @@ mod tests {
             unused_class_members: 1,
             unused_namespace_members: 1,
             unused_protected_class_members: 0,
+            unused_frozen_object_members: 0,
             namespace_escapes: 0,
             test_only_exports: 0,
             test_only_files: 0,

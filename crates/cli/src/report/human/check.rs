@@ -2948,9 +2948,6 @@ fn collect_dead_code_rules(
     for m in &results.unused_namespace_members {
         insert_matching_rule(rules, &m.member.path, root, resolver);
     }
-    for m in &results.unused_protected_class_members {
-        insert_matching_rule(rules, &m.member.path, root, resolver);
-    }
     for e in &results.namespace_escapes {
         insert_matching_rule(rules, &e.escape.path, root, resolver);
     }

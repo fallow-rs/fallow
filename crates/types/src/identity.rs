@@ -50,10 +50,11 @@ use crate::output_dead_code::{
     UnusedCatalogEntryFinding, UnusedClassMemberFinding, UnusedComponentEmitFinding,
     UnusedComponentInputFinding, UnusedComponentOutputFinding, UnusedComponentPropFinding,
     UnusedDependencyFinding, UnusedDependencyOverrideFinding, UnusedDevDependencyFinding,
-    UnusedEnumMemberFinding, UnusedExportFinding, UnusedFileFinding, UnusedLoadDataKeyFinding,
-    UnusedNamespaceMemberFinding, UnusedOptionalDependencyFinding, UnusedPackageImportFinding,
-    UnusedProtectedClassMemberFinding, UnusedServerActionFinding, UnusedStoreMemberFinding,
-    UnusedSvelteEventFinding, UnusedTypeFinding, WriteOutsideTransactionFinding,
+    UnusedEnumMemberFinding, UnusedExportFinding, UnusedFileFinding,
+    UnusedFrozenObjectMemberFinding, UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding,
+    UnusedOptionalDependencyFinding, UnusedPackageImportFinding, UnusedProtectedClassMemberFinding,
+    UnusedServerActionFinding, UnusedStoreMemberFinding, UnusedSvelteEventFinding,
+    UnusedTypeFinding, WriteOutsideTransactionFinding,
 };
 use crate::output_dead_code::{
     UnproducedCatchTagFinding, UnusedEffectLayerFinding, UnusedTaggedErrorFinding,
@@ -461,6 +462,7 @@ fn visit_families<V: FamilyVisitor>(results: &mut AnalysisResults, visitor: &mut
         unused_class_members,
         unused_namespace_members,
         unused_protected_class_members,
+        unused_frozen_object_members,
         namespace_escapes,
         test_only_exports,
         test_only_files,
@@ -561,6 +563,7 @@ fn visit_families<V: FamilyVisitor>(results: &mut AnalysisResults, visitor: &mut
     visitor.visit(unused_class_members);
     visitor.visit(unused_namespace_members);
     visitor.visit(unused_protected_class_members);
+    visitor.visit(unused_frozen_object_members);
     visitor.visit(namespace_escapes);
     visitor.visit(test_only_exports);
     visitor.visit(test_only_files);
@@ -859,6 +862,13 @@ identified!(
 identified!(
     UnusedProtectedClassMemberFinding,
     token: |_t| "unused-protected-class-member",
+    parts: |f, p| member_parts(&f.member, p),
+    position: |g| (g.member.line, g.member.col, 0),
+);
+
+identified!(
+    UnusedFrozenObjectMemberFinding,
+    token: |_t| "unused-frozen-object-member",
     parts: |f, p| member_parts(&f.member, p),
     position: |g| (g.member.line, g.member.col, 0),
 );

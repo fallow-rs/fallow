@@ -175,6 +175,13 @@ pub struct RulesConfig {
         rename = "unused-protected-class-member"
     )]
     pub unused_protected_class_members: Severity,
+    /// Unread static keys of internal `Object.freeze({ ... })` literal maps.
+    /// Opt-in; defaults to `off`.
+    #[serde(
+        default = "Severity::default_off",
+        rename = "unused-frozen-object-member"
+    )]
+    pub unused_frozen_object_members: Severity,
     /// Namespace imports (`import * as ns`) used as whole values (for example
     /// in a cast, call argument, spread, computed property access, or
     /// re-export), which marks every export of the target module as used.
@@ -781,6 +788,7 @@ impl Default for RulesConfig {
             unused_class_members_configured: false,
             unused_namespace_members: Severity::Warn,
             unused_protected_class_members: Severity::Off,
+            unused_frozen_object_members: Severity::Off,
             namespace_escapes: Self::NAMESPACE_ESCAPES_DEFAULT,
             test_only_exports: Self::TEST_ONLY_EXPORTS_DEFAULT,
             test_only_files: Self::TEST_ONLY_FILES_DEFAULT,
@@ -927,6 +935,7 @@ rule_severities! {
     Rule::UnusedClassMember => unused_class_members,
     Rule::UnusedNamespaceMember => unused_namespace_members,
     Rule::UnusedProtectedClassMember => unused_protected_class_members,
+    Rule::UnusedFrozenObjectMember => unused_frozen_object_members,
     Rule::NamespaceEscape => namespace_escapes,
     Rule::TestOnlyExport => test_only_exports,
     Rule::TestOnlyFile => test_only_files,
@@ -1143,6 +1152,7 @@ impl RulesConfig {
                 unused_class_members,
                 unused_namespace_members,
                 unused_protected_class_members,
+                unused_frozen_object_members,
                 namespace_escapes,
                 test_only_exports,
                 test_only_files,
@@ -1453,6 +1463,13 @@ pub struct PartialRulesConfig {
         rename = "unused-protected-class-member"
     )]
     pub unused_protected_class_members: Option<Severity>,
+    /// Override severity for `unused-frozen-object-member` on matching files. Omit to inherit from top-level `rules`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "unused-frozen-object-member"
+    )]
+    pub unused_frozen_object_members: Option<Severity>,
     /// Override severity for `namespace-escape` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,

@@ -49,6 +49,7 @@ pub(super) fn collect_check_members(env: &Value, out: &mut Vec<Annotation>) {
             )
         },
     );
+    collect_frozen_object_members(env, out);
     push_each(
         out,
         env,
@@ -100,6 +101,24 @@ pub(super) fn collect_check_members(env: &Value, out: &mut Vec<Annotation>) {
     collect_low_signal_tests(env, out);
     collect_writes_outside_transaction(env, out);
     collect_missing_unique_constraints(env, out);
+}
+
+fn collect_frozen_object_members(env: &Value, out: &mut Vec<Annotation>) {
+    push_each(
+        out,
+        env,
+        "unused_frozen_object_members",
+        "Unused frozen object member",
+        Anchor::line_col,
+        |it| {
+            format!(
+                "Frozen object member '{}.{}' is never read.\n\nVerify the initializer has no side effects before removing the key.{}",
+                s(it, "parent_name"),
+                s(it, "member_name"),
+                caveat_note(it),
+            )
+        },
+    );
 }
 
 pub(super) fn collect_prop_drilling(env: &Value, out: &mut Vec<Annotation>) {

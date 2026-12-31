@@ -329,6 +329,7 @@ fn is_member_rule_active(input: &PostDetectionInput<'_, '_>, kind: Rule) -> bool
         Rule::UnusedClassMember => rules.unused_class_members != Severity::Off,
         Rule::UnusedNamespaceMember => rules.unused_namespace_members != Severity::Off,
         Rule::UnusedProtectedClassMember => rules.unused_protected_class_members != Severity::Off,
+        Rule::UnusedFrozenObjectMember => rules.unused_frozen_object_members != Severity::Off,
         Rule::UnusedStoreMember => store_member_rule_is_active(input.config, input.declared_deps),
         _ => false,
     }

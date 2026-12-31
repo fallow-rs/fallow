@@ -1682,6 +1682,20 @@ attribution?: {
 }
 details: UnusedProtectedClassMemberFindingDetails
 } | {
+rule: "unused-frozen-object-member"
+finding_id: string
+location: FindingLocation
+severity: EffectiveSeverity
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: FindingAction[]
+attribution?: {
+
+}
+details: UnusedFrozenObjectMemberFindingDetails
+} | {
 rule: "namespace-escape"
 finding_id: string
 location: FindingLocation
@@ -2528,7 +2542,7 @@ export type FindingAction = (FixAction | SuppressLineAction | SuppressFileAction
  * Discriminant string for [`FixAction`]. Kebab-case per the JSON output
  * contract.
  */
-export type FixActionType = ("remove-export" | "delete-file" | "remove-dependency" | "move-dependency" | "remove-enum-member" | "remove-class-member" | "resolve-import" | "install-dependency" | "remove-duplicate" | "move-to-dev" | "move-to-prod" | "refactor-cycle" | "refactor-re-export-cycle" | "refactor-boundary" | "export-type" | "migrate-deprecated-export" | "remove-catalog-entry" | "remove-empty-catalog-group" | "update-catalog-reference" | "add-catalog-entry" | "remove-catalog-reference" | "remove-dependency-override" | "fix-dependency-override" | "resolve-policy-violation" | "move-to-server-module" | "split-mixed-barrel" | "hoist-directive" | "wire-server-action" | "provide-inject" | "use-transaction-client" | "use-load-data" | "render-component" | "use-component-prop" | "review-component-prop" | "review-constant-parameter" | "review-unused-return-key" | "emit-component-event" | "wire-svelte-event" | "compose-effect-layer" | "fail-tagged-error" | "remove-catch-tag-handler" | "resolve-route-collision" | "resolve-dynamic-segment-name-conflict" | "remove-export-and-tests" | "test-through-interface" | "add-unique-constraint" | "add-suppression-reason" | "remove-stale-suppression")
+export type FixActionType = ("remove-export" | "delete-file" | "remove-dependency" | "move-dependency" | "remove-enum-member" | "remove-class-member" | "resolve-import" | "install-dependency" | "remove-duplicate" | "move-to-dev" | "move-to-prod" | "refactor-cycle" | "refactor-re-export-cycle" | "refactor-boundary" | "export-type" | "migrate-deprecated-export" | "remove-catalog-entry" | "remove-empty-catalog-group" | "update-catalog-reference" | "add-catalog-entry" | "remove-catalog-reference" | "remove-dependency-override" | "fix-dependency-override" | "resolve-policy-violation" | "move-to-server-module" | "split-mixed-barrel" | "hoist-directive" | "wire-server-action" | "provide-inject" | "use-transaction-client" | "use-load-data" | "render-component" | "use-component-prop" | "review-component-prop" | "review-constant-parameter" | "review-unused-return-key" | "review-unused-frozen-object-member" | "emit-component-event" | "wire-svelte-event" | "compose-effect-layer" | "fail-tagged-error" | "remove-catch-tag-handler" | "resolve-route-collision" | "resolve-dynamic-segment-name-conflict" | "remove-export-and-tests" | "test-through-interface" | "add-unique-constraint" | "add-suppression-reason" | "remove-stale-suppression")
 /**
  * Singleton discriminant for [`SuppressLineAction`].
  */
@@ -2634,7 +2648,7 @@ export type DependencyLocation = ("dependencies" | "devDependencies" | "optional
 /**
  * The kind of member.
  */
-export type MemberKind = ("enum_member" | "class_method" | "class_property" | "namespace_member" | "store_member")
+export type MemberKind = ("enum_member" | "class_method" | "class_property" | "namespace_member" | "store_member" | "frozen_object_member")
 /**
  * Why a namespace binding gets the full export credit of its target.
  */
@@ -6821,6 +6835,11 @@ unused_namespace_members?: number
  */
 unused_protected_class_members?: number
 /**
+ * Unread static keys of internal `Object.freeze` literal maps. Omitted
+ * when zero, because the rule is `off` by default.
+ */
+unused_frozen_object_members?: number
+/**
  * Namespace bindings that the code uses as a whole value. Omitted when
  * zero, because the rule is `off` by default.
  */
@@ -8397,6 +8416,54 @@ effective_severity?: (EffectiveSeverity | null)
  * incompletely can hold the access that credits it. Sorted,
  * deduplicated, and omitted from the wire when empty. This is disclosure
  * only, because a protected member offers no mutation.
+ */
+reachability_caveats?: ReachabilityCaveat[]
+}
+/**
+ * Wire-shape envelope for an [`UnusedMember`] finding consumed under the
+ * `unused_frozen_object_members` key (an unread static key of an internal
+ * `Object.freeze({ ... })` literal map). Emits a manual review action and
+ * a line-level suppress action: initializer expressions can have side
+ * effects, so removal is never auto-applied.
+ */
+export interface UnusedFrozenObjectMemberFindingDetails {
+/**
+ * File containing the unused member.
+ */
+path: string
+/**
+ * Name of the parent enum, class, store, or exported namespace.
+ */
+parent_name: string
+/**
+ * Name of the unused member. A member of a nested namespace has the dotted
+ * path from the exported namespace (`Inner.x`).
+ */
+member_name: string
+kind: MemberKind
+/**
+ * 1-based line number.
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * Advisory caveats on the verdict behind this finding. Sorted,
+ * deduplicated, and omitted from the wire when empty.
  */
 reachability_caveats?: ReachabilityCaveat[]
 }
@@ -37761,6 +37828,67 @@ introduced?: (AuditIntroduced | null)
  * Severity after file overrides.
  */
 effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedMember`] finding consumed under the
+ * `unused_frozen_object_members` key (an unread static key of an internal
+ * `Object.freeze({ ... })` literal map). Emits a manual review action and
+ * a line-level suppress action: initializer expressions can have side
+ * effects, so removal is never auto-applied.
+ */
+export interface UnusedFrozenObjectMemberFinding {
+/**
+ * File containing the unused member.
+ */
+path: string
+/**
+ * Name of the parent enum, class, store, or exported namespace.
+ */
+parent_name: string
+/**
+ * Name of the unused member. A member of a nested namespace has the dotted
+ * path from the exported namespace (`Inner.x`).
+ */
+member_name: string
+kind: MemberKind
+/**
+ * 1-based line number.
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: FindingAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
+ * Advisory caveats on the verdict behind this finding. Sorted,
+ * deduplicated, and omitted from the wire when empty.
+ */
+reachability_caveats?: ReachabilityCaveat[]
 }
 
 /**

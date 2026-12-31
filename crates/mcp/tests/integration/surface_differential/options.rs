@@ -48,6 +48,11 @@ const CASES: &[Case] = &[
     ("rules.unused-package-import", r#""warn""#, "dead-code"),
     ("rules.missing-package-target", r#""warn""#, "dead-code"),
     ("rules.unused-export", r#""off""#, "dead-code"),
+    (
+        "rules.unused-frozen-object-member",
+        r#""warn""#,
+        "dead-code",
+    ),
     ("rules.unused-return-key", r#""warn""#, "dead-code"),
     ("rules.write-outside-transaction", r#""off""#, "dead-code"),
 ];
@@ -225,7 +230,7 @@ fn project() -> Project {
     );
     project.file(
         "src/index.ts",
-        "import { used } from './lib';\n\
+        "import { used, palette } from './lib';\n\
          import { greet } from './greet';\n\
          import { copyA } from './copies/a';\n\
          import { copyB } from './copies/b';\n\
@@ -234,7 +239,7 @@ fn project() -> Project {
          import { branchy } from './branchy';\n\
          import { pay } from './pay';\n\
          const stats = () => ({ used, extra: 1 });\n\
-         console.log(stats().used);\n\
+         console.log(stats().used, palette.used);\n\
          export const run = () => [used, greet, copyA, copyB, closeA, closeB, branchy, pay];\n",
     );
     project.file(
@@ -251,6 +256,7 @@ fn project() -> Project {
         "export const used = 1;\n\
          export const spare = 2;\n\
          export const local = 3;\n\
+         export const palette = Object.freeze({ used: 1, unused: 2 });\n\
          console.log(local);\n",
     );
     project.file(

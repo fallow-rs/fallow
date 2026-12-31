@@ -55,6 +55,7 @@ macro_rules! with_baseline_fields {
             unused_store_members,
             unused_namespace_members,
             unused_protected_class_members,
+            unused_frozen_object_members,
             namespace_escapes,
             test_only_exports,
             test_only_files,
@@ -297,6 +298,9 @@ pub struct BaselineData {
     /// Unused protected class members, keyed by `file:parent.member`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     unused_protected_class_members: Vec<String>,
+    /// Unused frozen object members, keyed by `file:parent.member`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unused_frozen_object_members: Vec<String>,
     /// Namespace escapes, keyed by the canonical finding identity.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     namespace_escapes: Vec<String>,

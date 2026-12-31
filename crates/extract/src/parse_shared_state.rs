@@ -110,6 +110,15 @@ pub fn compute_semantic_usage_for_extractor_with_mode(
         &mut semantic_usage,
         &extractor.exported_import_equals_names,
     );
+    for (idx, keys) in std::mem::take(&mut semantic_usage.frozen_object_members) {
+        if let Some(export) = extractor.exports.get_mut(idx) {
+            export.set_members(
+                keys.into_iter()
+                    .map(crate::frozen_objects::FrozenObjectKey::into_member_info)
+                    .collect(),
+            );
+        }
+    }
     semantic_usage
 }
 

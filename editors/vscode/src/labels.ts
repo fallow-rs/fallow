@@ -18,6 +18,7 @@ const CATEGORY_TO_REGISTRY_CODE = {
   "unused-class-members": "unused-class-member",
   "unused-namespace-member": "unused-namespace-member",
   "unused-protected-class-member": "unused-protected-class-member",
+  "unused-frozen-object-member": "unused-frozen-object-member",
   "namespace-escape": "namespace-escape",
   "test-only-export": "test-only-export",
   "test-only-file": "test-only-file",

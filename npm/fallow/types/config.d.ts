@@ -611,7 +611,7 @@ export interface FallowConfig {
   /**
    * Ordered list of per-file rule severity overrides layered on top of top-level `rules`. Each entry specifies `files` (glob patterns) and `rules` (partial map of rules to `error`, `warn`, or `off`). Entries apply in order, and later entries win if multiple entries match the same file. A single `*` matches within one path segment; use `**` to match across directories.
    *
-   * An override can turn on a rule that is `off` at the top level only for the security rules and for `absent-component-prop`, `added-dependency`, `added-suppression`, `code-duplication`, `constant-parameter`, `diverged-clone-sibling`, `dropped-mapped-column`, `duplicate-prop-shape`, `high-cognitive-complexity`, `high-crap-score`, `high-cyclomatic-complexity`, `introduced-clone-group`, `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`, `low-signal-test`, `missing-unique-constraint`, `prop-drilling`, `stale-suppression` (only for `code-duplication` markers), `test-only-branch`, `test-only-export`, `test-only-file`, `thin-wrapper`, `unused-return-key`, `weakened-test` and `write-outside-transaction`. The detector of each other rule does not run while the top-level rule is `off`, and fallow reports the entry as an `override-rule-ineffective` diagnostic. Turn such a rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependency`, `unused-dev-dependency`, `unused-optional-dependency`, `unlisted-dependency`, `unlisted-binary`, `type-only-dependency`, `test-only-dependency`, `dev-dependency-in-production`, `duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.
+   * An override can turn on a rule that is `off` at the top level only for the security rules and for `absent-component-prop`, `added-dependency`, `added-suppression`, `code-duplication`, `constant-parameter`, `diverged-clone-sibling`, `dropped-mapped-column`, `duplicate-prop-shape`, `high-cognitive-complexity`, `high-crap-score`, `high-cyclomatic-complexity`, `introduced-clone-group`, `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`, `low-signal-test`, `missing-unique-constraint`, `prop-drilling`, `stale-suppression` (only for `code-duplication` markers), `test-only-branch`, `test-only-export`, `test-only-file`, `thin-wrapper`, `unused-frozen-object-member`, `unused-return-key`, `weakened-test` and `write-outside-transaction`. The detector of each other rule does not run while the top-level rule is `off`, and fallow reports the entry as an `override-rule-ineffective` diagnostic. Turn such a rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependency`, `unused-dev-dependency`, `unused-optional-dependency`, `unlisted-dependency`, `unlisted-binary`, `type-only-dependency`, `test-only-dependency`, `dev-dependency-in-production`, `duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.
    */
   overrides?: readonly ConfigOverride[];
   /**
@@ -1936,6 +1936,11 @@ export interface RulesConfig {
    * are not checked.
    */
   "unused-protected-class-member"?: "error" | "warn" | "off";
+  /**
+   * Unread static keys of internal `Object.freeze({ ... })` literal maps.
+   * Opt-in; defaults to `off`.
+   */
+  "unused-frozen-object-member"?: "error" | "warn" | "off";
   /**
    * Namespace imports (`import * as ns`) used as whole values (for example
    * in a cast, call argument, spread, computed property access, or
@@ -3550,6 +3555,10 @@ export interface PartialRulesConfig {
    * Override severity for `unused-protected-class-member` on matching files. Omit to inherit from top-level `rules`.
    */
   "unused-protected-class-member"?: Severity | null;
+  /**
+   * Override severity for `unused-frozen-object-member` on matching files. Omit to inherit from top-level `rules`.
+   */
+  "unused-frozen-object-member"?: Severity | null;
   /**
    * Override severity for `namespace-escape` on matching files. Omit to inherit from top-level `rules`.
    */
@@ -5217,6 +5226,11 @@ export interface RulesConfig1 {
    */
   "unused-protected-class-member"?: "error" | "warn" | "off";
   /**
+   * Unread static keys of internal `Object.freeze({ ... })` literal maps.
+   * Opt-in; defaults to `off`.
+   */
+  "unused-frozen-object-member"?: "error" | "warn" | "off";
+  /**
    * Namespace imports (`import * as ns`) used as whole values (for example
    * in a cast, call argument, spread, computed property access, or
    * re-export), which marks every export of the target module as used.
@@ -6438,6 +6452,10 @@ export interface PartialRulesConfig1 {
    * Override severity for `unused-protected-class-member` on matching files. Omit to inherit from top-level `rules`.
    */
   "unused-protected-class-member"?: Severity | null;
+  /**
+   * Override severity for `unused-frozen-object-member` on matching files. Omit to inherit from top-level `rules`.
+   */
+  "unused-frozen-object-member"?: Severity | null;
   /**
    * Override severity for `namespace-escape` on matching files. Omit to inherit from top-level `rules`.
    */

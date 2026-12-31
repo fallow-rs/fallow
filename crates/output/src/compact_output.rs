@@ -386,6 +386,13 @@ impl<'a> CompactLineBuilder<'a> {
                 &member.reachability_caveats,
             ));
         }
+        for member in &self.results.unused_frozen_object_members {
+            self.lines.push(self.compact_member(
+                &member.member,
+                "unused-frozen-object-member",
+                &member.reachability_caveats,
+            ));
+        }
         for finding in &self.results.namespace_escapes {
             let escape = &finding.escape;
             self.lines.push(format!(

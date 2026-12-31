@@ -364,6 +364,10 @@ impl<'a> GraphConfidenceContext<'a> {
                 let caveats = self.member_caveats_for(&finding.member.path);
                 finding.set_reachability_caveats(caveats);
             }
+            for finding in &mut results.unused_frozen_object_members {
+                let caveats = self.member_caveats_for(&finding.member.path);
+                finding.set_reachability_caveats(caveats);
+            }
         }
         for finding in &mut results.unused_dependencies {
             let caveats = self.dependency_caveats_for(&finding.dep.path);

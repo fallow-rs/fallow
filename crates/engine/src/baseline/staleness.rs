@@ -160,6 +160,7 @@ impl super::BaselineData {
             + self.unused_store_members.len()
             + self.unused_namespace_members.len()
             + self.unused_protected_class_members.len()
+            + self.unused_frozen_object_members.len()
             + self.namespace_escapes.len()
             + self.test_only_exports.len()
             + self.test_only_files.len()

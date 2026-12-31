@@ -137,6 +137,24 @@ where
         self.groups
     }
 
+    fn group_member_findings(&mut self, results: &AnalysisResults) {
+        for item in &results.unused_namespace_members {
+            self.entry_for_path(&item.member.path)
+                .unused_namespace_members
+                .push(item.clone());
+        }
+        for item in &results.unused_protected_class_members {
+            self.entry_for_path(&item.member.path)
+                .unused_protected_class_members
+                .push(item.clone());
+        }
+        for item in &results.unused_frozen_object_members {
+            self.entry_for_path(&item.member.path)
+                .unused_frozen_object_members
+                .push(item.clone());
+        }
+    }
+
     fn group_symbol_findings(&mut self, results: &AnalysisResults) {
         for item in &results.unused_files {
             self.entry_for_path(&item.file.path)
@@ -178,16 +196,7 @@ where
                 .unused_store_members
                 .push(item.clone());
         }
-        for item in &results.unused_namespace_members {
-            self.entry_for_path(&item.member.path)
-                .unused_namespace_members
-                .push(item.clone());
-        }
-        for item in &results.unused_protected_class_members {
-            self.entry_for_path(&item.member.path)
-                .unused_protected_class_members
-                .push(item.clone());
-        }
+        self.group_member_findings(results);
         for item in &results.namespace_escapes {
             self.entry_for_path(&item.escape.path)
                 .namespace_escapes

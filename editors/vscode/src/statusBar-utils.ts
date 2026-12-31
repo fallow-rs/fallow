@@ -58,6 +58,7 @@ export interface AnalysisCompleteParams {
   // does not send them.
   unusedNamespaceMembers?: number;
   unusedProtectedClassMembers?: number;
+  unusedFrozenObjectMembers?: number;
   namespaceEscapes?: number;
   testOnlyExports?: number;
   testOnlyFiles?: number;
@@ -334,6 +335,11 @@ const BREAKDOWN_LINES: ReadonlyArray<BreakdownLine> = [
     count: "unusedProtectedClassMembers",
     icon: "$(info)",
     label: "unused protected class members",
+  },
+  {
+    count: "unusedFrozenObjectMembers",
+    icon: "$(info)",
+    label: "unused frozen object members",
   },
   { count: "namespaceEscapes", icon: "$(warning)", label: "namespace escapes" },
   { count: "testOnlyExports", icon: "$(warning)", label: "test-only exports" },

@@ -549,7 +549,6 @@ pub fn trace_class_member(
     let owner_name = owner.name.to_string();
     // The owner and its members share the same reachability and references.
     let owner_trace = trace_export(graph, root, file_path, &owner_name)?;
-
     use fallow_types::rules::Rule;
     let class_rule = if is_protected {
         Rule::UnusedProtectedClassMember
@@ -562,6 +561,7 @@ pub fn trace_class_member(
         MemberKind::EnumMember => ("enum-member", Rule::UnusedEnumMember),
         MemberKind::StoreMember => ("store-member", Rule::UnusedStoreMember),
         MemberKind::NamespaceMember => ("namespace-member", Rule::UnusedNamespaceMember),
+        MemberKind::FrozenObjectMember => ("frozen-object-member", Rule::UnusedFrozenObjectMember),
     };
 
     let reason = class_member_trace_reason(

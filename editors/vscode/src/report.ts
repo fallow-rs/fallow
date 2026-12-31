@@ -17,6 +17,7 @@ export const LEGACY_COLLECTIONS = {
   "unused-class-member": "unused_class_members",
   "unused-store-member": "unused_store_members",
   "unused-protected-class-member": "unused_protected_class_members",
+  "unused-frozen-object-member": "unused_frozen_object_members",
   "namespace-escape": "namespace_escapes",
   "test-only-export": "test_only_exports",
   "test-only-file": "test_only_files",

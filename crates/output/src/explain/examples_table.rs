@@ -1381,6 +1381,18 @@ pub(super) const RULE_EXAMPLES: &[RuleExample] = &[
         ],
     },
     RuleExample {
+        rule: "unused-frozen-object-member",
+        args: &[],
+        anchor: ExampleAnchor::Line,
+        base: &[],
+        files: &[
+            file!("unused-frozen-object-member", "files", ".fallowrc.json", false),
+            file!("unused-frozen-object-member", "files", "package.json", true),
+            file!("unused-frozen-object-member", "files", "src/index.ts", false),
+            file!("unused-frozen-object-member", "files", "src/palette.ts", false),
+        ],
+    },
+    RuleExample {
         rule: "unused-load-data-key",
         args: &[],
         anchor: ExampleAnchor::Line,

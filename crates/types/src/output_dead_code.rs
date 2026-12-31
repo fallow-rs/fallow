@@ -884,6 +884,39 @@ findings! {
     /// Build the wrapper from a raw [`UnusedMember`]. Emits only a line-level
     /// suppress action.
     => vec![suppress_line("// fallow-ignore-next-line unused-protected-class-member")];
+
+    /// Wire-shape envelope for an [`UnusedMember`] finding consumed under the
+    /// `unused_frozen_object_members` key (an unread static key of an internal
+    /// `Object.freeze({ ... })` literal map). Emits a manual review action and
+    /// a line-level suppress action: initializer expressions can have side
+    /// effects, so removal is never auto-applied.
+    UnusedFrozenObjectMemberFinding {
+        /// The underlying dead-code entry.
+        pub member: UnusedMember,
+        /// Advisory caveats on the verdict behind this finding. Sorted,
+        /// deduplicated, and omitted from the wire when empty.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub reachability_caveats: Vec<ReachabilityCaveat>,
+    }
+    /// Build the wrapper from a raw [`UnusedMember`]. Emits a manual review
+    /// action and a line-level suppress action.
+    => vec![
+        FindingAction::Fix(FixAction {
+            kind: FixActionType::ReviewUnusedFrozenObjectMember,
+            description: format!(
+                "Verify the initializer of `{}.{}` has no side effects, then remove the key",
+                member.parent_name, member.member_name
+            ),
+            auto_fixable: false,
+            note: Some(
+                "No automatic fix is available. Check that removing the key does not drop a side effect or a dynamic consumer."
+                    .to_string(),
+            ),
+            available_in_catalogs: None,
+            suggested_target: None,
+        }),
+        suppress_line("// fallow-ignore-next-line unused-frozen-object-member"),
+    ];
 }
 
 findings! {
@@ -1143,6 +1176,7 @@ impl_caveated_finding!(
     UnusedClassMemberFinding,
     UnusedNamespaceMemberFinding,
     UnusedProtectedClassMemberFinding,
+    UnusedFrozenObjectMemberFinding,
     UnusedStoreMemberFinding,
     UnusedDependencyFinding,
     UnusedDevDependencyFinding,

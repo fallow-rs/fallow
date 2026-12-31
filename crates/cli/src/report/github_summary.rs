@@ -1209,6 +1209,11 @@ const AUDIT_EXPORT_DEP_ROWS: &[AuditRowSpec] = &[
         "unused_protected_class_members",
         member_item,
     ),
+    (
+        "Unused frozen object member",
+        "unused_frozen_object_members",
+        member_item,
+    ),
     ("Namespace escape", "namespace_escapes", |it| {
         code_cell(it, "local_name")
     }),

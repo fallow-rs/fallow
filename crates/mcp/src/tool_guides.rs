@@ -168,6 +168,11 @@ const ANALYZE_SECTIONS: &[ToolGuideSection] = &[
         detail: r#"Set only_rules to ["unused-return-key"] to enable this rule. Fallow must see all callers and a read of another key. Check the value for side effects before you remove a key. No automatic fix is available."#,
     },
     ToolGuideSection {
+        topic: "unused_frozen_object_members",
+        summary: "Static keys of internal Object.freeze literal maps that no code reads.",
+        detail: r#"Set only_rules to ["unused-frozen-object-member"] to enable this default-off rule. Fallow requires at least one known key read and skips maps on a public entry surface, typed or asserted maps, and maps that escape or are enumerated. Check the initializer for side effects before removing a key. No automatic fix is available."#,
+    },
+    ToolGuideSection {
         topic: "constant_parameters",
         summary: "Parameters that each visible call passes in one way.",
         detail: r#"Set only_rules to ["constant-parameter"] to enable this default-off rule. Each candidate carries the function, the parameter, the reason (identical-argument, never-passed, or unused-default), the value, the call count, the condition reads and up to 20 inspected calls. The rule abstains when any caller can be invisible. Review the calls and the intent manually; a test caller counts unless production mode is on. Its actions are not auto-fixable."#,

@@ -1114,6 +1114,7 @@ mod tests {
             Rule::UnusedStoreMember,
             Rule::UnusedNamespaceMember,
             Rule::UnusedProtectedClassMember,
+            Rule::UnusedFrozenObjectMember,
             Rule::NamespaceEscape,
             Rule::TestOnlyExport,
             Rule::TestOnlyFile,

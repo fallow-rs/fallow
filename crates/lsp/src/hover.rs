@@ -448,6 +448,10 @@ fn check_unused_member(
         .unused_protected_class_members
         .iter()
         .map(|f| &f.member);
+    let frozen_iter = results
+        .unused_frozen_object_members
+        .iter()
+        .map(|f| &f.member);
     for (members, kind_label) in [
         (
             Box::new(enum_iter)
@@ -473,6 +477,11 @@ fn check_unused_member(
             Box::new(protected_iter)
                 as Box<dyn Iterator<Item = &crate::editor::editor_results::UnusedMember>>,
             "Protected class member",
+        ),
+        (
+            Box::new(frozen_iter)
+                as Box<dyn Iterator<Item = &crate::editor::editor_results::UnusedMember>>,
+            "Frozen object member",
         ),
     ] {
         for member in members {

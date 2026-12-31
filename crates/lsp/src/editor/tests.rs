@@ -739,6 +739,7 @@ pub fn merge_test_source_with_all_fields() -> EditorAnalysisResults {
         unused_protected_class_members: vec![UnusedProtectedClassMemberFinding::with_actions(
             merge_test_unused_member("P", "h", super::editor_extract::MemberKind::ClassMethod, 7),
         )],
+        unused_frozen_object_members: vec![],
         namespace_escapes: vec![super::editor_results::NamespaceEscapeFinding::with_actions(
             super::editor_results::NamespaceEscape {
                 path: "/f.ts".into(),

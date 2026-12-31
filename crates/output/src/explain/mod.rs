@@ -161,6 +161,14 @@ pub const CHECK_RULES: &[RuleDef] = &[
         docs_path: "rules/unused-protected-class-member",
     },
     RuleDef {
+        id: "fallow/unused-frozen-object-member",
+        category: "Dead code",
+        name: "Unused Frozen Object Members",
+        short: "Static key of an internal Object.freeze literal map is never read",
+        full: "Static keys of an exported `const` initialized from `Object.freeze({ ... })` that no code reads, while another key of the same map is read. Objects on a public package entry surface, typed or asserted maps, maps with spreads, computed keys, accessors, or `this` references, and maps that escape as values or are enumerated (`Object.keys`, `for..in`, `keyof typeof`, dynamic bracket access, member calls, or writes) are skipped. Defaults to `off`. No automatic fix is available because initializer expressions can have side effects.",
+        docs_path: "rules/unused-frozen-object-member",
+    },
+    RuleDef {
         id: "fallow/namespace-escape",
         category: "Dead code",
         name: "Namespace Escapes",
@@ -834,6 +842,10 @@ fn test_rule_guide(id: &str) -> Option<RuleGuide> {
     })
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "flat lookup table mapping member rule IDs to guides"
+)]
 fn member_rule_guide(id: &str) -> Option<RuleGuide> {
     if let Some(guide) = test_rule_guide(id) {
         return Some(guide);
@@ -854,6 +866,10 @@ fn member_rule_guide(id: &str) -> Option<RuleGuide> {
         "fallow/unused-protected-class-member" => RuleGuide {
             example: "`class Shape` declares `protected unusedHelper()`, and neither `Shape` nor any subclass calls `this.unusedHelper()` or `super.unusedHelper()`.",
             how_to_fix: "Remove the member, or make it `private` if only the declaring class uses it. If external subclasses depend on it, suppress the line with `// fallow-ignore-next-line unused-protected-class-member`.",
+        },
+        "fallow/unused-frozen-object-member" => RuleGuide {
+            example: "`src/palette.ts` exports `const palette = Object.freeze({ accent: \"blue\", divider: \"gray\" })`, and consumers read `palette.accent` but never `palette.divider`.",
+            how_to_fix: "Verify the initializer expression has no side effects, then remove the unread key. If external or reflective code reads it, suppress the line with `// fallow-ignore-next-line unused-frozen-object-member`.",
         },
         "fallow/namespace-escape" => RuleGuide {
             example: "`src/index.ts` imports `import * as formats from \"./formats\"` and spreads `formats` into an object, preventing fallow from checking `formatDate` and `formatPrice`.",

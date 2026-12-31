@@ -143,6 +143,7 @@ const OVERRIDE_EFFECTS: &[(OverrideEffect, &[Rule])] = &[
             Rule::TestOnlyExport,
             Rule::TestOnlyFile,
             Rule::ThinWrapper,
+            Rule::UnusedFrozenObjectMember,
             Rule::UnusedReturnKey,
             Rule::WeakenedTest,
             Rule::WriteOutsideTransaction,

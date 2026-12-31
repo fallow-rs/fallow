@@ -118,9 +118,10 @@ use fallow_types::output_dead_code::{
     UnusedClassMemberFinding, UnusedComponentEmitFinding, UnusedComponentInputFinding,
     UnusedComponentOutputFinding, UnusedComponentPropFinding, UnusedDependencyFinding,
     UnusedDevDependencyFinding, UnusedEffectLayerFinding, UnusedEnumMemberFinding,
-    UnusedExportFinding, UnusedFileFinding, UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding,
-    UnusedOptionalDependencyFinding, UnusedProtectedClassMemberFinding, UnusedStoreMemberFinding,
-    UnusedSvelteEventFinding, UnusedTaggedErrorFinding,
+    UnusedExportFinding, UnusedFileFinding, UnusedFrozenObjectMemberFinding,
+    UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding, UnusedOptionalDependencyFinding,
+    UnusedProtectedClassMemberFinding, UnusedStoreMemberFinding, UnusedSvelteEventFinding,
+    UnusedTaggedErrorFinding,
 };
 
 use crate::results::{
@@ -1381,6 +1382,7 @@ impl ParallelDeadCodeDetectorResults {
             unused_store_members: self.member_results.unused_store_members,
             unused_namespace_members: self.member_results.unused_namespace_members,
             unused_protected_class_members: self.member_results.unused_protected_class_members,
+            unused_frozen_object_members: self.member_results.unused_frozen_object_members,
             unused_dependencies: self.dependency_results.unused_dependencies,
             unused_dev_dependencies: self.dependency_results.unused_dev_dependencies,
             unused_optional_dependencies: self.dependency_results.unused_optional_dependencies,
@@ -1852,6 +1854,7 @@ fn member_rules_are_disabled(config: &ResolvedConfig, store_members_active: bool
         && config.rules.unused_class_members == Severity::Off
         && config.rules.unused_namespace_members == Severity::Off
         && config.rules.unused_protected_class_members == Severity::Off
+        && !config.unused_frozen_object_members_enabled()
         && !store_members_active
 }
 

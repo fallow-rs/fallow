@@ -49,6 +49,7 @@ pub(super) fn push_markdown_member_sections(
         |m| m.member.path.as_path(),
         |m: &UnusedProtectedClassMemberFinding| format_member(&m.member, &m.reachability_caveats),
     );
+    push_frozen_object_markdown_section(out, results, root);
     markdown_grouped_section(
         out,
         &results.namespace_escapes,
@@ -107,6 +108,17 @@ pub(super) fn push_markdown_member_sections(
                 escape_markdown_inline(&t.create.message())
             )
         },
+    );
+}
+
+fn push_frozen_object_markdown_section(out: &mut String, results: &AnalysisResults, root: &Path) {
+    markdown_grouped_section(
+        out,
+        &results.unused_frozen_object_members,
+        "Unused frozen object members",
+        root,
+        |m| m.member.path.as_path(),
+        |m: &UnusedFrozenObjectMemberFinding| format_member(&m.member, &m.reachability_caveats),
     );
 }
 

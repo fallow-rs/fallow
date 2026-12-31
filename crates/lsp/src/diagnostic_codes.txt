@@ -44,6 +44,7 @@ unused-component-prop
 absent-component-prop
 constant-parameter
 unused-return-key
+unused-frozen-object-member
 unused-component-emit
 unused-component-input
 unused-component-output

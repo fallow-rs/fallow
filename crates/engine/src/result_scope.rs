@@ -106,6 +106,7 @@ pub fn retain_in_scope(results: &mut AnalysisResults, scope: &impl ResultScope) 
         unused_class_members,
         unused_namespace_members,
         unused_protected_class_members,
+        unused_frozen_object_members,
         namespace_escapes,
         test_only_exports,
         test_only_files,
@@ -216,6 +217,9 @@ pub fn retain_in_scope(results: &mut AnalysisResults, scope: &impl ResultScope) 
         (&f.member.path, f.member.line)
     });
     retain_lines(unused_protected_class_members, scope, |f| {
+        (&f.member.path, f.member.line)
+    });
+    retain_lines(unused_frozen_object_members, scope, |f| {
         (&f.member.path, f.member.line)
     });
     retain_lines(namespace_escapes, scope, |f| {

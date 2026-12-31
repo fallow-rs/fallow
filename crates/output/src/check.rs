@@ -596,6 +596,7 @@ macro_rules! suppression_families {
             unused_store_members => member.path,
             unused_namespace_members => member.path,
             unused_protected_class_members => member.path,
+            unused_frozen_object_members => member.path,
             namespace_escapes => escape.path,
             test_only_exports => export.path,
             unconsumed_workspace_exports => export.path,
@@ -996,7 +997,8 @@ fn suppression_kind_rank(kind: &str) -> usize {
         "package-cycle" => 19,
         "unused-namespace-member" => 20,
         "unused-protected-class-member" => 21,
-        "namespace-escape" => 22,
+        "unused-frozen-object-member" => 22,
+        "namespace-escape" => 23,
         _ => usize::MAX,
     }
 }
@@ -1021,6 +1023,7 @@ pub fn build_check_summary(results: &AnalysisResults) -> CheckSummary {
         unused_class_members: results.unused_class_members.len(),
         unused_namespace_members: results.unused_namespace_members.len(),
         unused_protected_class_members: results.unused_protected_class_members.len(),
+        unused_frozen_object_members: results.unused_frozen_object_members.len(),
         namespace_escapes: results.namespace_escapes.len(),
         test_only_exports: results.test_only_exports.len(),
         test_only_files: results.test_only_files.len(),

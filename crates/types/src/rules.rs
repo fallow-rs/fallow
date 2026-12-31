@@ -164,6 +164,8 @@ selectors! {
             "Only report unused namespace members.",
         UnusedProtectedClassMembers unused_protected_class_members "unused-protected-class-members" true
             "Only report unused protected class members.",
+        UnusedFrozenObjectMembers unused_frozen_object_members "unused-frozen-object-members" true
+            "Only report unread static keys of internal Object.freeze literal maps (enables this opt-in rule).",
         NamespaceEscapes namespace_escapes "namespace-escapes" true
             "Only report namespace imports used as a whole value (enables this opt-in rule).",
         TestOnlyExports test_only_exports "test-only-exports" true
@@ -635,6 +637,10 @@ rules! {
     }
     UnusedReturnKey = 159, "unused-return-key", "Unused Return Keys", "source" {
         selector: Some(Selector::UnusedReturnKeys), shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    UnusedFrozenObjectMember = 160, "unused-frozen-object-member", "Unused Frozen Object Members", "source" {
+        selector: Some(Selector::UnusedFrozenObjectMembers), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     UnusedComponentEmit = 132, "unused-component-emit", "Unused Component Emits", "framework" {
