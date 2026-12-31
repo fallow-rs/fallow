@@ -390,16 +390,17 @@ impl ModuleInfoExtractor {
                     && !self.nested_scope_shadows(object.name.as_str()))
     }
 
-    /// Whether `callee` is a named import of `dirname` from `node:path`.
-    fn is_imported_dirname(&self, callee: &Expression<'_>) -> bool {
+    /// Whether `callee` is a named import from `node:path` of one of the
+    /// `names` functions.
+    fn is_imported_node_path_function(&self, callee: &Expression<'_>, names: &[&str]) -> bool {
         let Expression::Identifier(ident) = callee else {
             return false;
         };
-        let name = ident.name.as_str();
-        !self.nested_scope_shadows(name)
-            && self.imports_for_local(name).any(|import| {
+        let local = ident.name.as_str();
+        !self.nested_scope_shadows(local)
+            && self.imports_for_local(local).any(|import| {
                 is_node_path_source(&import.source)
-                    && matches!(import.imported_name(), ImportedName::Named("dirname"))
+                    && matches!(import.imported_name(), ImportedName::Named(name) if names.contains(&name))
             })
     }
 
@@ -439,7 +440,7 @@ impl ModuleInfoExtractor {
 
     /// Whether `expr` is the directory of the current module: `__dirname`,
     /// `import.meta.dirname`, `import.meta.dir`, `path.dirname(<current module file>)`,
-    /// or a binding of one of them.
+    /// `path.join(<current module directory>)`, or a binding of one of them.
     fn is_current_module_dir_expression(&self, expr: &Expression<'_>) -> bool {
         match expr {
             Expression::Identifier(ident) => {
@@ -450,14 +451,19 @@ impl ModuleInfoExtractor {
                     && matches!(&member.object, Expression::ImportMeta(_))
             }
             Expression::CallExpression(call) => {
-                (self.is_node_path_call(&call.callee, &["dirname"])
-                    || self.is_imported_dirname(&call.callee))
-                    && call.arguments.len() == 1
-                    && call
-                        .arguments
-                        .first()
-                        .and_then(Argument::as_expression)
-                        .is_some_and(|arg| self.is_current_module_file_expression(arg))
+                let [argument] = call.arguments.as_slice() else {
+                    return false;
+                };
+                let Some(argument) = argument.as_expression() else {
+                    return false;
+                };
+                let calls = |names: &[&str]| {
+                    self.is_node_path_call(&call.callee, names)
+                        || self.is_imported_node_path_function(&call.callee, names)
+                };
+                (calls(&["dirname"]) && self.is_current_module_file_expression(argument))
+                    || (calls(&["join", "resolve"])
+                        && self.is_current_module_dir_expression(argument))
             }
             Expression::ParenthesizedExpression(paren) => {
                 self.is_current_module_dir_expression(&paren.expression)

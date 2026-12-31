@@ -178,6 +178,36 @@ pub(super) fn static_segment(arg: &Argument<'_>) -> Option<String> {
     }
 }
 
+/// The static text before and after the dynamic part of a path segment, such
+/// as `jobs/` and `.ts` in `` `jobs/${name}.ts` `` or `"jobs/" + name + ".ts"`.
+fn dynamic_segment_affixes(segment: &Argument<'_>) -> (String, String) {
+    let Some(expr) = segment.as_expression() else {
+        return Default::default();
+    };
+    match expr.get_inner_expression() {
+        Expression::TemplateLiteral(tpl) => {
+            let text = |quasi: Option<&TemplateElement<'_>>| {
+                quasi.map_or_default(|quasi| quasi.value.raw.to_string())
+            };
+            (text(tpl.quasis.first()), text(tpl.quasis.last()))
+        }
+        Expression::BinaryExpression(bin) if bin.operator == BinaryOperator::Addition => {
+            let text = |expr: &Expression<'_>| match expr.get_inner_expression() {
+                Expression::StringLiteral(lit) => lit.value.text().into_owned(),
+                _ => String::new(),
+            };
+            let mut first = &bin.left;
+            while let Expression::BinaryExpression(inner) = first.get_inner_expression()
+                && inner.operator == BinaryOperator::Addition
+            {
+                first = &inner.left;
+            }
+            (text(first), text(&bin.right))
+        }
+        _ => Default::default(),
+    }
+}
+
 pub(super) fn is_join_callee(callee: &Expression<'_>) -> bool {
     match callee {
         Expression::Identifier(ident) => JOIN_FUNCTIONS.contains(&ident.name.as_str()),
@@ -554,7 +584,8 @@ impl ModuleInfoExtractor {
     }
 
     /// Record `import(path.join(<module directory>, file))` as a glob over the
-    /// files of that directory, the same as an `import()` of `./${file}`.
+    /// files of that directory, the same as an `import()` of `./${file}`. The
+    /// static text around the dynamic part of `file` narrows the glob.
     pub(in crate::visitor) fn record_joined_import_pattern(
         &mut self,
         source: &Expression<'_>,
@@ -582,9 +613,20 @@ impl ModuleInfoExtractor {
         {
             return;
         }
+        let (before, after) = dynamic_segment_affixes(file);
+        let (folder, name_start) = before
+            .rsplit_once('/')
+            .map_or(("", before.as_str()), |(_, name)| {
+                (&before[..before.len() - name.len()], name)
+            });
+        if !path.push(folder) {
+            return;
+        }
+        let mut prefix = path.folder_glob_prefix();
+        prefix.push_str(&escape_glob_literal(name_start));
         self.dynamic_import_patterns.push(DynamicImportPattern {
-            prefix: path.folder_glob_prefix(),
-            suffix: None,
+            prefix,
+            suffix: (!after.is_empty()).then(|| escape_glob_literal(&after)),
             excludes: Vec::new(),
             span,
             mechanism: ModuleLoadMechanism::EsModule,

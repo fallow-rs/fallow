@@ -253,3 +253,53 @@ fn an_import_of_a_dynamic_segment_loads_the_files_of_the_directory() {
          export const c = (dir) => import(path.join(__dirname, dir, 'index.js'));\n";
     assert!(prefixes(other).is_empty());
 }
+
+#[test]
+fn a_join_of_only_the_module_directory_is_that_directory() {
+    let prefixes = |source: &str| -> Vec<String> {
+        parse_source(source)
+            .dynamic_import_patterns
+            .iter()
+            .map(|pattern| pattern.prefix.clone())
+            .collect()
+    };
+    let namespace = "import path from 'node:path';\n\
+         const DIR = path.join(__dirname);\n\
+         export const load = (file) => import(path.join(DIR, file));\n";
+    assert_eq!(prefixes(namespace), ["./"]);
+
+    let named = "import { join, resolve as abs } from 'node:path';\n\
+         const DIR = abs(import.meta.dirname);\n\
+         export const load = (file) => import(join(DIR, file));\n";
+    assert_eq!(prefixes(named), ["./"]);
+
+    let other = "import { join } from 'node:path';\n\
+         const DIR = require.resolve(__dirname);\n\
+         export const load = (file) => import(join(DIR, file));\n";
+    assert!(prefixes(other).is_empty());
+}
+
+#[test]
+fn static_text_in_the_dynamic_segment_narrows_the_import_pattern() {
+    let source = "import path from 'node:path';\n\
+         export const a = (name) => import(path.join(__dirname, `${name}.job.ts`));\n\
+         export const b = (name) => import(path.join(__dirname, name + '.job.ts'));\n\
+         export const c = (name) => import(path.join(__dirname, 'x', `../other/job-${name}`));\n\
+         export const d = (name) => import(path.join(__dirname, 'jobs/' + name + '.ts'));\n\
+         export const e = (name) => import(path.resolve(__dirname, `/abs/${name}`));\n";
+    let info = parse_source(source);
+    let patterns: Vec<(&str, Option<&str>)> = info
+        .dynamic_import_patterns
+        .iter()
+        .map(|pattern| (pattern.prefix.as_str(), pattern.suffix.as_deref()))
+        .collect();
+    assert_eq!(
+        patterns,
+        [
+            ("./", Some(".job.ts")),
+            ("./", Some(".job.ts")),
+            ("./other/job-", None),
+            ("./jobs/", Some(".ts")),
+        ]
+    );
+}
