@@ -31,11 +31,13 @@ const TSCONFIG_KEYS: &[&str] = &[
     "compileOnSave",
     // A key name, not a read of the options. tsconfig-reads: allow
     "compilerOptions",
+    "contentMappers",
     "display",
     "exclude",
     "extends",
     "files",
     "include",
+    "mdx",
     "references",
     "ts-node",
     "typeAcquisition",
@@ -252,9 +254,7 @@ fn shared_config_dependencies(pkg: &PackageJson, root: &Path) -> Vec<String> {
     };
     let mut dependencies: Vec<String> = entries
         .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| is_shared_config_candidate(path))
-        .filter_map(|path| crate::discover::project_read::read_project_file(root, &path))
+        .filter_map(|entry| read_shared_config_candidate(root, &entry))
         .flat_map(|source| tsconfig_extends_packages(&source))
         .filter(|package| declared.contains(package))
         .collect();
@@ -263,14 +263,53 @@ fn shared_config_dependencies(pkg: &PackageJson, root: &Path) -> Vec<String> {
     dependencies
 }
 
+/// Read a candidate shared TypeScript config next to `package.json`.
+///
+/// Entries that exist on disk but cannot be read (directories, non-regular
+/// files, oversized files, and broken or escaping symlinks) are skipped before
+/// calling `read_project_file`, so they do not record a missing-path probe
+/// that would cancel saving the plugin cache.
+fn read_shared_config_candidate(root: &Path, entry: &std::fs::DirEntry) -> Option<String> {
+    let path = entry.path();
+    if !is_shared_config_candidate(&path) {
+        return None;
+    }
+    let meta = entry.metadata().ok()?;
+    if meta.file_type().is_symlink() {
+        if !crate::discover::project_read::is_inside_scope(root, &path)
+            || !std::fs::metadata(&path).is_ok_and(|target_meta| {
+                target_meta.is_file()
+                    && target_meta.len() <= fallow_io::read_guard::DEFAULT_MAX_READ_BYTES
+            })
+        {
+            crate::discover::project_read::record_traced_symlink(&path);
+            return None;
+        }
+    } else if !meta.is_file() || meta.len() > fallow_io::read_guard::DEFAULT_MAX_READ_BYTES {
+        return None;
+    }
+    crate::discover::project_read::read_project_file(root, &path)
+}
+
 /// Whether `path` is a JSON file that no other rule of this plugin reads.
-fn is_shared_config_candidate(path: &Path) -> bool {
+pub fn is_shared_config_candidate(path: &Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension == "json")
         && path
             .file_name()
             .and_then(OsStr::to_str)
-            .is_some_and(|name| name != "package.json" && !name.starts_with("tsconfig."))
+            .is_some_and(|name| {
+                !matches!(
+                    name,
+                    "package.json" | "package-lock.json" | "npm-shrinkwrap.json"
+                ) && !name.starts_with("tsconfig.")
+            })
+}
+
+/// Whether `source` has the shape of a shared TypeScript config that extends
+/// at least one package.
+pub fn has_shared_tsconfig_extends_packages(source: &str) -> bool {
+    !tsconfig_extends_packages(source).is_empty()
 }
 
 /// The packages that the TypeScript config `source` extends. Empty for the
@@ -1425,6 +1464,25 @@ mod tests {
                 .referenced_dependencies
                 .contains(&"tslib".to_string()),
             "parent outside project root must not be read"
+        );
+    }
+
+    #[test]
+    fn shared_config_candidate_skips_lockfiles_and_accepts_content_mappers_and_mdx() {
+        assert!(!is_shared_config_candidate(Path::new("package.json")));
+        assert!(!is_shared_config_candidate(Path::new("package-lock.json")));
+        assert!(!is_shared_config_candidate(Path::new(
+            "npm-shrinkwrap.json"
+        )));
+        assert!(!is_shared_config_candidate(Path::new("tsconfig.json")));
+        assert!(!is_shared_config_candidate(Path::new("tsconfig.base.json")));
+        assert!(is_shared_config_candidate(Path::new("node.json")));
+
+        assert_eq!(
+            tsconfig_extends_packages(
+                r#"{"extends":"@tsconfig/node22/tsconfig.json","contentMappers":[],"mdx":{"checkMdx":true}}"#
+            ),
+            vec!["@tsconfig/node22".to_string()]
         );
     }
 }
