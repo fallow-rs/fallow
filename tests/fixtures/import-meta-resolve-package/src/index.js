@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 
@@ -10,3 +11,6 @@ export const tool = require.resolve('@scope/tool/dist/cli.js');
 
 const meta = { resolve: (specifier) => specifier };
 export const local = meta.resolve('local-meta-pkg');
+
+const resolvePackage = (specifier) => fileURLToPath(import.meta.resolve(specifier));
+export const helped = resolvePackage('helper-pkg');

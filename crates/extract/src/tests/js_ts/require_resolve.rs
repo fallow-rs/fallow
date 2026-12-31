@@ -113,6 +113,90 @@ fn import_meta_resolve_references_the_package() {
 }
 
 #[test]
+fn a_local_resolve_helper_references_the_package() {
+    let source = "import { fileURLToPath } from 'node:url';\n\
+         const metaArrow = (specifier) => fileURLToPath(import.meta.resolve(specifier));\n\
+         export const metaBlock = (from, name) => { return import.meta.resolve(name); };\n\
+         const requireExpression = function (name) { return require.resolve(name); };\n\
+         function metaDeclaration(name) { return import.meta.resolve(`${name}/package.json`); }\n\
+         metaArrow('arrow-pkg');\n\
+         metaBlock('from-pkg', '@scope/block');\n\
+         requireExpression('expression-pkg/lib');\n\
+         metaDeclaration('declaration-pkg');\n";
+    assert_eq!(
+        package_references(source),
+        [
+            "arrow-pkg",
+            "@scope/block",
+            "expression-pkg",
+            "declaration-pkg"
+        ]
+    );
+}
+
+#[test]
+fn a_helper_that_changes_its_parameter_credits_nothing() {
+    let source = "const prefixed = (name) => import.meta.resolve(`plugin-${name}`);\n\
+         const joined = (name) => import.meta.resolve('plugin-' + name);\n\
+         const local = (name) => meta.resolve(name);\n\
+         let replaced = (name) => import.meta.resolve(name);\n\
+         prefixed('prefixed-pkg');\n\
+         joined('joined-pkg');\n\
+         local('local-pkg');\n\
+         replaced('replaced-pkg');\n";
+    assert!(package_references(source).is_empty());
+}
+
+#[test]
+fn another_binding_with_the_name_of_a_helper_credits_nothing() {
+    let source = "const root = (name: string) => import.meta.resolve(name);\n\
+         function rootDeclaration(name: string) { return import.meta.resolve(name); }\n\
+         function viaParam(root: (name: string) => string) { root('param-pkg'); }\n\
+         function viaRest(...root: any[]) { root('rest-pkg'); }\n\
+         function viaConst() { const root = (name: string) => name; root('const-pkg'); }\n\
+         function viaVar() { if (true) { var root = (name: string) => name; } root('var-pkg'); }\n\
+         const fnExpr = function root() { root('fn-expr-pkg'); };\n\
+         try {} catch (root: any) { root('catch-pkg'); }\n\
+         { let rootDeclaration = (name: string) => name; rootDeclaration('block-pkg'); }\n\
+         const shadowedWrapper = (root: (n: string) => string, name: string) => root(name);\n\
+         shadowedWrapper((x) => x, 'wrapper-param-pkg');\n\
+         namespace ShadowConst { const root = (name: string) => name; root('ns-const-pkg'); }\n\
+         namespace ShadowFn { function root(name: string) { return name; } root('ns-fn-pkg'); }\n\
+         export namespace ExportShadowConst { const root = (name: string) => name; root('exp-ns-const-pkg'); }\n\
+         export namespace ExportShadowParam { export function f(root: (n: string) => string) { root('exp-ns-param-pkg'); } }\n\
+         export namespace ExportShadowLocal { export function f() { const root = (n: string) => n; root('exp-ns-local-pkg'); } }\n\
+         namespace Inner {\n\
+           const scoped = (name: string) => import.meta.resolve(name);\n\
+           scoped('inside-const-pkg');\n\
+           function innerShadow(scoped: (name: string) => string) { scoped('inside-shadow-pkg'); }\n\
+         }\n\
+         namespace Other {\n\
+           function declared(name: string) { return require.resolve(name); }\n\
+           declared('inside-fn-pkg');\n\
+         }\n\
+         namespace OuterCall { root('outer-in-ns-pkg'); }\n\
+         scoped('leaked-const-pkg');\n\
+         declared('leaked-fn-pkg');\n\
+         function nested() { return root('used-pkg'); }\n";
+    assert_eq!(
+        package_references(source),
+        [
+            "inside-const-pkg",
+            "inside-fn-pkg",
+            "outer-in-ns-pkg",
+            "used-pkg"
+        ]
+    );
+}
+
+#[test]
+fn a_destructured_parameter_keeps_the_argument_position() {
+    let source = "const root = ({ cwd }, name) => import.meta.resolve(name);\n\
+         root('first-pkg', 'second-pkg');\n";
+    assert_eq!(package_references(source), ["second-pkg"]);
+}
+
+#[test]
 fn a_deep_subpath_credits_the_package() {
     let source = "import { createRequire } from 'node:module';\n\
          const require = createRequire(import.meta.url);\n\

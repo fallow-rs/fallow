@@ -220,23 +220,14 @@ impl ModuleInfoExtractor {
                 },
             );
             self.record_source_returning_function_declaration(function);
-            self.record_package_resolution_function_arg(function, id.name.as_str());
+            if let Some(body) = function.body.as_deref() {
+                self.record_package_resolution_function_arg(
+                    id.name.as_str(),
+                    &function.params,
+                    BodyRef::Block(body),
+                );
+            }
             self.record_playwright_factory_helper(function, id.name.as_str());
-        }
-    }
-
-    fn record_package_resolution_function_arg(&mut self, function: &Function<'_>, name: &str) {
-        if let Some(body) = function.body.as_deref()
-            && let Some(arg_index) = package_resolution_arg_index(
-                &function.params,
-                body,
-                &self.package_resolution_function_args,
-                &self.create_require_aliases,
-                &self.module_require_aliases,
-            )
-        {
-            self.package_resolution_function_args
-                .insert(name.to_string(), arg_index);
         }
     }
 

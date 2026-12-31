@@ -3,7 +3,8 @@
 //! process or a file read. The call uses the package, so the dependency is
 //! not unused. The specifier follows the same limits as `require.resolve`:
 //! a bare package name, `<pkg>/package.json` and a deeper subpath such as
-//! `pkg/lib/tsc` all credit the package.
+//! `pkg/lib/tsc` all credit the package. A call of a local helper that
+//! passes its parameter to one of these functions counts too.
 
 use super::common::{create_config, fixture_path};
 

@@ -6,11 +6,12 @@ use oxc_span::GetSpan;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::DynamicImportInfo;
+use crate::function_body::BodyRef;
 use crate::js_text::JsText;
 use fallow_types::extract::{DeclarationScope, ImportInfo, ImportLoadKind, ImportedName};
 
-use super::super::ModuleInfoExtractor;
 use super::super::helpers::is_meta_url_arg;
+use super::super::{ModuleInfoExtractor, PackageResolutionHelper};
 use super::visit_module_require::{REQUIRE, is_this_file_create_require_call};
 use super::{
     StaticPackageLoopBindings, for_of_binding_name, object_values_or_entries_argument_name,
@@ -571,14 +572,79 @@ impl ModuleInfoExtractor {
         }
 
         if let Expression::Identifier(callee) = &call.callee
-            && let Some(arg_index) = self
+            && let Some(helper) = self
                 .package_resolution_function_args
                 .get(callee.name.as_str())
                 .copied()
-            && let Some(arg) = call.arguments.get(arg_index)
+            && !self.package_resolution_helper_is_shadowed(callee.name.as_str(), helper.scope_depth)
+            && let Some(arg) = call.arguments.get(helper.arg_index)
         {
             let references = self.package_references_from_argument(arg);
             self.push_package_path_references(references);
+        }
+    }
+
+    /// Whether a nested binding deeper than `scope_depth` shadows `name`.
+    fn package_resolution_helper_is_shadowed(&self, name: &str, scope_depth: usize) -> bool {
+        self.scoped_direct_object_binding_roots
+            .iter()
+            .enumerate()
+            .skip(scope_depth)
+            .any(|(index, roots)| {
+                roots.contains(name)
+                    && !self
+                        .direct_object_binding_branch_scopes
+                        .iter()
+                        .any(|branch| branch.index == index)
+            })
+    }
+
+    /// Record a `const` that holds a function, such as
+    /// `const root = (name) => import.meta.resolve(name)`, as a resolver
+    /// function when it resolves one of its parameters.
+    pub(super) fn record_package_resolution_const(&mut self, name: &str, init: &Expression<'_>) {
+        match init.get_inner_expression() {
+            Expression::ArrowFunctionExpression(arrow) => self
+                .record_package_resolution_function_arg(
+                    name,
+                    &arrow.params,
+                    BodyRef::arrow(&arrow.body),
+                ),
+            Expression::FunctionExpression(function) => {
+                if let Some(body) = function.body.as_deref() {
+                    self.record_package_resolution_function_arg(
+                        name,
+                        &function.params,
+                        BodyRef::Block(body),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Record `name` as a resolver function when its body resolves one of its
+    /// parameters.
+    pub(super) fn record_package_resolution_function_arg(
+        &mut self,
+        name: &str,
+        params: &FormalParameters<'_>,
+        body: BodyRef<'_, '_>,
+    ) {
+        if let Some(arg_index) = package_resolution_arg_index(
+            params,
+            body,
+            &self.package_resolution_function_args,
+            &self.create_require_aliases,
+            &self.module_require_aliases,
+        ) {
+            self.package_resolution_function_args.insert(
+                name.to_string(),
+                PackageResolutionHelper {
+                    arg_index,
+                    scope_depth: self.scoped_direct_object_binding_roots.len(),
+                },
+            );
         }
     }
 
@@ -829,14 +895,14 @@ impl ModuleInfoExtractor {
     }
 }
 
-pub(super) fn package_resolution_arg_index(
+fn package_resolution_arg_index(
     params: &FormalParameters<'_>,
-    body: &FunctionBody<'_>,
-    known_helpers: &FxHashMap<String, usize>,
+    body: BodyRef<'_, '_>,
+    known_helpers: &FxHashMap<String, PackageResolutionHelper>,
     create_require_aliases: &FxHashSet<String>,
     module_require_aliases: &FxHashSet<String>,
 ) -> Option<usize> {
-    let param_names: Vec<String> = params
+    let param_set: FxHashSet<String> = params
         .items
         .iter()
         .filter_map(|param| match &param.pattern {
@@ -844,7 +910,6 @@ pub(super) fn package_resolution_arg_index(
             _ => None,
         })
         .collect();
-    let param_set: FxHashSet<String> = param_names.iter().cloned().collect();
     if params_bind_require(params) {
         return None;
     }
@@ -857,19 +922,26 @@ pub(super) fn package_resolution_arg_index(
         local_require_aliases: FxHashSet::default(),
         enclosing_params: param_binding_names(params),
     };
-    collector.visit_function_body(body);
+    body.visit(&mut collector);
 
-    param_names
-        .iter()
-        .position(|name| collector.matched.contains(name))
+    params.items.iter().position(|param| {
+        matches!(&param.pattern, BindingPattern::BindingIdentifier(id)
+            if collector.matched.contains(id.name.as_str()))
+    })
 }
 
-/// The names that a parameter list binds, also through a destructuring pattern.
+/// The names that a parameter list binds, including destructuring and rest parameters.
 fn param_binding_names(params: &FormalParameters<'_>) -> Vec<String> {
     params
         .items
         .iter()
         .flat_map(|param| param.pattern.get_binding_identifiers())
+        .chain(
+            params
+                .rest
+                .iter()
+                .flat_map(|rest| rest.rest.argument.get_binding_identifiers()),
+        )
         .map(|id| id.name.to_string())
         .collect()
 }
@@ -882,7 +954,7 @@ fn params_bind_require(params: &FormalParameters<'_>) -> bool {
 
 struct PackageResolutionParamCollector<'p> {
     params: &'p FxHashSet<String>,
-    known_helpers: &'p FxHashMap<String, usize>,
+    known_helpers: &'p FxHashMap<String, PackageResolutionHelper>,
     matched: FxHashSet<String>,
     create_require_aliases: &'p FxHashSet<String>,
     module_require_aliases: &'p FxHashSet<String>,
@@ -948,7 +1020,8 @@ impl<'a> Visit<'a> for PackageResolutionParamCollector<'_> {
     }
 
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
-        if self.is_module_require_resolve(&call.callee)
+        if (self.is_module_require_resolve(&call.callee)
+            || is_import_meta_resolve_callee(&call.callee))
             && let Some(arg) = call.arguments.first()
             && let Some(param) = package_resolution_param_from_argument(arg, self.params)
         {
@@ -965,8 +1038,9 @@ impl<'a> Visit<'a> for PackageResolutionParamCollector<'_> {
         }
 
         if let Expression::Identifier(callee) = &call.callee
-            && let Some(arg_index) = self.known_helpers.get(callee.name.as_str()).copied()
-            && let Some(arg) = call.arguments.get(arg_index)
+            && !self.is_enclosing_param(callee.name.as_str())
+            && let Some(helper) = self.known_helpers.get(callee.name.as_str()).copied()
+            && let Some(arg) = call.arguments.get(helper.arg_index)
             && let Some(param) = package_param_argument_identifier_name(arg, self.params)
         {
             self.matched.insert(param);
