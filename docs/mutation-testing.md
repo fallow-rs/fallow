@@ -50,7 +50,7 @@ build.
 | `fallow mutation inspect <mutant_id> [--report <file>]` | no | `mutation-inspect` |
 | `fallow mutation inspect <mutant_id> --replay [--args <json>] [--export <name>]` | yes | `mutation-inspect` with `replay` |
 | `fallow mutation tasks [--report <file>]` | no | `mutation-tasks` |
-| `fallow mutation export [--report <file>]` | no | `mutation-testing-report-schema` document |
+| `fallow mutation export [--report <file>] [--export-format html]` | no | `mutation-testing-report-schema` document, or one HTML page |
 | `fallow mutation claims --claims <file>` | yes | `mutation-claims` |
 | `fallow mutation laws --laws <file>` | yes | `mutation-laws` |
 | `fallow mutation --recheck [--report <file>] [--mutant <id>]` | yes | `mutation` |
@@ -93,8 +93,8 @@ build.
 - A run accepts `--format human`, `--format json` and `--format sarif` (see
   [SARIF](#sarif)). `--plan` and the subcommands accept only `human` and
   `json`. `test-run` ignores `--format`, because it prints only the output of
-  the test command. `tasks` also accepts `--format markdown`. `export` writes JSON with
-  both values (see [Export](#export)). The command has no LSP surface.
+  the test command. `tasks` also accepts `--format markdown`. `export` writes the
+  format of `--export-format` with both values (see [Export](#export)). The command has no LSP surface.
   `fallow report --mutation-report` renders a saved report into the CI
   formats, CodeClimate and SARIF included, next to an analysis result. `report --from` refuses
   a `mutation` report as its primary input. The GitHub Action and the GitLab
@@ -5859,6 +5859,7 @@ dashboard that it uses. `export` runs no code.
 ```bash
 fallow mutation src/utils.ts                     # run, and save the report
 fallow mutation export -o mutation-report.json   # the report in the schema format
+fallow mutation export --export-format html -o mutation-report.html   # one HTML page
 ```
 
 - The report comes from `--report <file>`, or else from the last run, with the
@@ -5873,8 +5874,9 @@ fallow mutation export -o mutation-report.json   # the report in the schema form
   missing file, with the cause. Thus a location never points into changed
   code. The `source` does not hold a leading byte order mark, because the run
   instruments the file without it.
-- The output is JSON with `--format human` and with `--format json`. `-o`
-  writes it to a file.
+- `--export-format` selects `json` (the default) or `html`. `--format`
+  accepts `human` and `json`, and selects only the form of an error. `-o`
+  writes the export to a file.
 - `mutatorName` is the operator, and `replacement` is the text of the change.
   `location` has 1-based lines and columns. A column counts UTF-16 code units,
   the unit of a source string in a browser. Lines break at `\r\n`, `\r`,
@@ -5921,6 +5923,31 @@ detects the mutant, and `Ignored` would hide a real test gap. A dashboard
 reads only the status, so the score of a partial run can be lower than the
 score of a complete run. Read `config.completion` before you compare the
 score of a partial run.
+
+### HTML page
+
+`--export-format html` writes the export document as one HTML file. A browser
+opens the file with no network. `crates/cli/src/mutation_export_html.rs`
+renders it.
+
+- The page has no script, and its content security policy blocks each request.
+  The status filters are checkboxes with CSS `:has()` rules. A browser without
+  `:has()` shows each mutant and no filter.
+- The export document is the only input of the page. The same document gives
+  the same bytes.
+- The page shows two scores with their formulas: `summary.score`, and the
+  schema score that also counts `NoCoverage`. A score with no scored mutant is
+  `Not scored`. The page shows no coverage value, because `Ignored` holds
+  statuses with different coverage rules.
+- A partial run shows its reasons above the scores.
+- Each file has its score and its count for each status. Survived mutants and
+  mutants with no coverage are visible at first.
+- The page holds file names, test names and code excerpts of the project. The
+  excerpts can together show a whole file, so share the page only with readers
+  who can see the code. An excerpt shows at most 160 characters of code on each
+  side of the change, and at most 12 lines or 1000 characters of the change.
+- Each project string is escaped text. A control character or a bidirectional
+  override shows as a visible escape such as `\u{202E}`.
 
 ## Recheck
 

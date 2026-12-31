@@ -172,8 +172,12 @@ pub fn run(input: &MutationCliInput<'_>) -> ExitCode {
     {
         return run_tasks(input, report.as_deref(), authored_mutants.as_deref());
     }
-    if let Some(MutationSubcommand::Export { report }) = &input.subcommand {
-        return run_export(input, report.as_deref());
+    if let Some(MutationSubcommand::Export {
+        report,
+        export_format,
+    }) = &input.subcommand
+    {
+        return run_export(input, report.as_deref(), *export_format);
     }
     if let Err(message) = check_output_format(input) {
         return crate::error::emit_input_error_with_style(message, output, style);
@@ -901,6 +905,9 @@ fn run_tasks(
 #[path = "mutation_export.rs"]
 mod export;
 
+#[path = "mutation_export_html.rs"]
+mod export_html;
+
 #[path = "mutation_claims.rs"]
 mod claims;
 
@@ -911,12 +918,17 @@ mod laws;
 mod verify_tests;
 
 /// Writes the saved report as a `mutation-testing-report-schema` document.
-/// The document is JSON with both `--format human` and `--format json`.
-fn run_export(input: &MutationCliInput<'_>, report: Option<&Path>) -> ExitCode {
+/// `--export-format` selects JSON or HTML with both `--format human` and
+/// `--format json`; `--format` selects the form of an error.
+fn run_export(
+    input: &MutationCliInput<'_>,
+    report: Option<&Path>,
+    format: MutationExportFormat,
+) -> ExitCode {
     let (output, style) = (input.output, input.json_style);
     if !matches!(output, OutputFormat::Human | OutputFormat::Json) {
         return crate::error::emit_input_error_with_style(
-            "`fallow mutation export` writes JSON; it supports only human and json output",
+            "`fallow mutation export` supports only human and json for --format; use --export-format to select json or html",
             output,
             style,
         );
@@ -942,7 +954,14 @@ fn run_export(input: &MutationCliInput<'_>, report: Option<&Path>) -> ExitCode {
     {
         return code;
     }
-    if let Err(error) = emit_json(document, style) {
+    let written = match format {
+        MutationExportFormat::Json => emit_json(document, style),
+        MutationExportFormat::Html => {
+            crate::report::sink::outln!("{}", export_html::render(&document));
+            Ok(())
+        }
+    };
+    if let Err(error) = written {
         return crate::error::emit_programmatic_error(&error, output, style);
     }
     if let Some(path) = input.output_file

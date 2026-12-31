@@ -88,6 +88,20 @@ Each entry of `tasks` has two optional fields for the next test:
 - A recheck runs the project tests. The result is in `recheck.mutants[0].outcome`. The exit code is `0` also when the mutant survives.
 - `covering_test_files` has the same files in path order.
 
+## `mutation export`: Give a report to a person or a dashboard
+
+`fallow mutation export` reads the report of the last run, or `--report <file>`, and runs no code. Each mutated file must be as the run saw it, else the command exits `2`.
+
+```bash
+fallow mutation export -o mutation-report.json                         # schema JSON for a dashboard
+fallow mutation export --export-format html -o mutation-report.html    # one HTML page for a reader
+```
+
+- Use HTML only when a person wants to read the report. For your own work, read `fallow mutation tasks --format json --quiet`.
+- The HTML page has no script and sends no request. It holds file names, test names and code excerpts, so do not publish it for a private project without permission.
+- `--format json` does not change the page. It gives structured errors.
+- A partial run shows its reasons in the page. The score with uncovered mutants can be lower than `summary.score`.
+
 ## `mutation claims`: Check a defect claim against a control
 
 ```bash

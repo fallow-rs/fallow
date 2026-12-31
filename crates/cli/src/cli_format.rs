@@ -4,6 +4,7 @@ use fallow_config::OutputFormat;
 use super::{Cli, Command, ImpactCli, RulePackCli};
 use crate::cli_hooks::HooksCli;
 use crate::json_style::{JsonStyle, LeanStyle};
+use crate::mutation_cli::{MutationExportFormat, MutationSubcommand};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Format {
@@ -189,6 +190,20 @@ fn resolve_json_style(cli: &Cli) -> JsonStyle {
     }
 }
 
+/// Why `--pretty` cannot apply to a run whose payload is not JSON.
+fn pretty_error(cli: &Cli) -> &'static str {
+    if matches!(
+        cli.command.as_ref(),
+        Some(Command::Setup(crate::cli_args::SetupCli::CiTemplate { .. }))
+    ) {
+        "`fallow setup ci-template` outputs a YAML template, not JSON. Remove --pretty."
+    } else if exports_mutation_html(cli) {
+        "`fallow mutation export --export-format html` outputs HTML, not JSON. Remove --pretty."
+    } else {
+        "--pretty requires JSON output. Use --format json --pretty or --json-file, or remove --pretty."
+    }
+}
+
 /// `--full-tables` keeps every row. A `--top` on `fallow health` replaces the
 /// default cap, so the lean tables follow the row count that the user chose.
 fn lean_table_cap(cli: &Cli) -> Option<usize> {
@@ -229,17 +244,7 @@ pub fn json_presentation_error(cli: &Cli, fmt: &FormatConfig) -> Option<&'static
         }
     }
     if cli.json.pretty && !fmt.payload_is_json && cli.json_file.is_none() {
-        if matches!(
-            cli.command.as_ref(),
-            Some(Command::Setup(crate::cli_args::SetupCli::CiTemplate { .. }))
-        ) {
-            return Some(
-                "`fallow setup ci-template` outputs a YAML template, not JSON. Remove --pretty.",
-            );
-        }
-        return Some(
-            "--pretty requires JSON output. Use --format json --pretty or --json-file, or remove --pretty.",
-        );
+        return Some(pretty_error(cli));
     }
     if cli.json.lean && !fmt.payload_is_json {
         return Some(if cli.json_file.is_some() {
@@ -288,6 +293,19 @@ fn resolve_command_output(cli: &Cli, selected: OutputFormat) -> OutputFormat {
     }
 }
 
+fn exports_mutation_html(cli: &Cli) -> bool {
+    matches!(
+        cli.command.as_ref(),
+        Some(Command::Mutation {
+            subcommand: Some(MutationSubcommand::Export {
+                export_format: MutationExportFormat::Html,
+                ..
+            }),
+            ..
+        })
+    )
+}
+
 /// Whether the selected command's successful payload is JSON. Human-only
 /// commands may still use `--format json` for structured errors.
 pub fn command_payload_is_json(cli: &Cli, selected: OutputFormat) -> bool {
@@ -303,6 +321,7 @@ pub fn command_payload_is_json(cli: &Cli, selected: OutputFormat) -> bool {
         ) => true,
         Some(Command::Config(crate::cli_args::ConfigCli::Show(args))) => !args.path,
         Some(Command::Migrate(args)) if args.upgrade.is_none() => false,
+        Some(Command::Mutation { .. }) if exports_mutation_html(cli) => false,
         Some(Command::Runtime(command)) => command
             .payload_json()
             .unwrap_or(matches!(selected, OutputFormat::Json)),
