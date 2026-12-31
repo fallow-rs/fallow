@@ -1879,4 +1879,24 @@ mod tests {
         );
         assert!(usage.used_bindings.contains("handleLoad"), "{usage:?}");
     }
+
+    #[test]
+    fn nested_patterns_with_defaults_shadow_imported_names() {
+        for template in [
+            "{const [{ Del } = {}] = load()}<p>{Del}</p>",
+            "{const [[Del] = []] = load()}<p>{Del}</p>",
+            "{const [[{ Del } = {}]] = load()}<p>{Del}</p>",
+            "{const [[Del] = other ? [a] : [b]] = load()}<p>{Del}</p>",
+            "{const { outer: { Del } = {} } = load()}<p>{Del}</p>",
+            "{@const [{ Del } = {}] = load()}<p>{Del}</p>",
+        ] {
+            let usage =
+                collect_template_usage(template, &imported(&["Del", "load", "other", "a", "b"]));
+            assert!(
+                !usage.used_bindings.contains("Del"),
+                "{template}: {:?}",
+                usage.used_bindings
+            );
+        }
+    }
 }

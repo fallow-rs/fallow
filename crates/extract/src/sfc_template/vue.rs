@@ -1489,4 +1489,56 @@ mod tests {
             usage.member_accesses
         );
     }
+
+    #[test]
+    fn destructuring_ternary_defaults_credit_all_reads() {
+        let patterns = [
+            "{ item = flag ? first : second }",
+            "{ source: item = flag ? first : second }",
+            "[item = flag ? first : second]",
+            "{ outer: [item = flag ? first : second] = fallback }",
+            r#"{ item = flag ? "a:b" : second }"#,
+        ];
+        for pattern in patterns {
+            let bindings = vue_pattern_locals(pattern);
+            assert_eq!(bindings, vec!["item"], "{pattern}");
+            for template in [
+                format!(
+                    r"<template><div v-for='{pattern} in rows'>{{{{ item }}}}</div></template>"
+                ),
+                format!(r"<template><Widget v-slot='{pattern}'>{{{{ item }}}}</Widget></template>"),
+            ] {
+                let usage = collect_template_usage(
+                    &template,
+                    &imported(&["item", "rows", "flag", "first", "second", "fallback"]),
+                );
+                let expected: &[&str] = if pattern.contains("a:b") {
+                    &["flag", "second"]
+                } else {
+                    &["flag", "first", "second"]
+                };
+                for name in expected {
+                    assert!(
+                        usage.used_bindings.contains(*name),
+                        "{template}: missing {name}: {:?}",
+                        usage.used_bindings
+                    );
+                }
+                assert!(
+                    !usage.used_bindings.contains("item"),
+                    "{template}: {:?}",
+                    usage.used_bindings
+                );
+            }
+        }
+    }
+
+    fn vue_pattern_locals(pattern: &str) -> Vec<String> {
+        super::super::shared::merge_pattern_binding_usage(
+            &mut crate::template_usage::TemplateUsage::default(),
+            pattern,
+            &imported(&[]),
+            &[],
+        )
+    }
 }
