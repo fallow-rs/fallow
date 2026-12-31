@@ -338,6 +338,7 @@ mod tests {
         TokenizedFile {
             path: PathBuf::from(path),
             hashed_tokens: hashes.iter().map(|&hash| HashedToken { hash }).collect(),
+            kept_names: Vec::new(),
             file_tokens: FileTokens {
                 tokens: crate::duplication::tokenize::TokenStream::default(),
                 function_spans: Vec::new(),

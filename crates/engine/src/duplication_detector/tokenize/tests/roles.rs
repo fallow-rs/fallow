@@ -94,11 +94,15 @@ function helper(n: number) {
         .iter()
         .filter_map(|(name, role)| (name == "helper").then_some(*role))
         .collect();
-    assert!(
-        helper_roles
-            .iter()
-            .all(|role| *role == IdentifierRole::Local),
-        "hoisted local function call and declaration must all be Local: {helper_roles:?}"
+    assert_eq!(
+        helper_roles,
+        // The visitor emits the name of a function declaration twice.
+        vec![
+            IdentifierRole::ModuleLevel,
+            IdentifierRole::Local,
+            IdentifierRole::Local
+        ],
+        "the call must be ModuleLevel, the declaration must be Local"
     );
 }
 

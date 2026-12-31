@@ -10,10 +10,12 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_config::{DetectionMode, DuplicationConfig, ResolvedNormalization};
+use fallow_config::{DetectionMode, DuplicationConfig};
+use fallow_types::results::StaleSuppression;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::deepdive::assign_handles;
+use super::kept_names::kept_names_config;
 use super::near::instances_cover;
 use super::normalize::NormalizationPlan;
 use super::tokenize::TypeStripping;
@@ -32,13 +34,8 @@ pub(super) fn exact_copies_config(config: &DuplicationConfig) -> Option<Duplicat
         near: false,
         ..config.clone()
     };
-    let plan = |config: &DuplicationConfig| {
-        NormalizationPlan::from(ResolvedNormalization::resolve(
-            config.mode,
-            &config.normalization,
-        ))
-    };
-    let same_tokens = plan(config) == plan(&exact)
+    let same_tokens = NormalizationPlan::for_config(config)
+        == NormalizationPlan::for_config(&exact)
         && TypeStripping::for_config(config) == TypeStripping::for_config(&exact);
     (!same_tokens).then_some(exact)
 }
@@ -65,13 +62,37 @@ impl DetectedClones {
         );
     }
 
-    /// Complete a structural comparison with the clones of the exact one.
-    /// Both went through [`Self::apply_markers`].
-    fn add_exact_copies(&mut self, exact: Self, config: &DuplicationConfig) {
-        let groups = &mut self.report.clone_groups;
-        add_uncovered_groups(groups, exact.report.clone_groups, |group| {
-            location::meets_minimums(group, config)
+    /// Whether this comparison also found no use of the marker of `stale`.
+    fn also_finds_stale(&self, stale: &StaleSuppression) -> bool {
+        self.report
+            .stale_suppressions
+            .iter()
+            .any(|other| other.path == stale.path && other.line == stale.line)
+    }
+
+    /// Complete a structural comparison with the clones of the exact one, and
+    /// with those of the one that keeps module-level names. All of them went
+    /// through [`Self::apply_markers`].
+    fn add_missed_copies(
+        &mut self,
+        kept_names: Option<Self>,
+        exact: Self,
+        config: &DuplicationConfig,
+    ) {
+        // One comparison that uses a marker proves it.
+        self.report.stale_suppressions.retain(|stale| {
+            exact.also_finds_stale(stale)
+                && kept_names
+                    .as_ref()
+                    .is_none_or(|kept_names| kept_names.also_finds_stale(stale))
         });
+        let groups = &mut self.report.clone_groups;
+        add_uncovered_groups(
+            groups,
+            kept_names.map_or_else(Vec::new, |kept_names| kept_names.report.clone_groups),
+            exact.report.clone_groups,
+            |group| location::meets_minimums(group, config),
+        );
         remove_covered_groups(&mut self.near_groups, groups, |_, _| true);
         // The exact comparison reads each token and each file that the
         // structural one reads, so its totals are the size of the corpus.
@@ -79,14 +100,6 @@ impl DetectedClones {
         self.report.stats = exact.report.stats;
         self.report.stats.near_candidates_skipped = near_candidates_skipped;
         self.report.stats = crate::duplication::recompute_stats(&self.report);
-        // One comparison that uses a marker proves it.
-        self.report.stale_suppressions.retain(|stale| {
-            exact
-                .report
-                .stale_suppressions
-                .iter()
-                .any(|other| other.path == stale.path && other.line == stale.line)
-        });
         self.suppressions_by_file.extend(exact.suppressions_by_file);
         self.ranges_by_file.extend(exact.ranges_by_file);
     }
@@ -126,31 +139,48 @@ pub(super) fn detect_clones(
     let Some((exact, exact_config)) = corpus.exact.take().zip(exact_copies_config(config)) else {
         return detect(config, corpus);
     };
-    let (mut clones, exact) =
-        rayon::join(|| detect(config, corpus), || detect(&exact_config, *exact));
-    clones.add_exact_copies(exact, config);
+    let detect_kept_names =
+        |corpus: Box<PreparedCorpus>| detect(&kept_names_config(config), *corpus);
+    let kept_names = corpus.kept_names.take();
+    let ((mut clones, kept_names), exact) = rayon::join(
+        || {
+            rayon::join(
+                || detect(config, corpus),
+                || kept_names.map(detect_kept_names),
+            )
+        },
+        || detect(&exact_config, *exact),
+    );
+    clones.add_missed_copies(kept_names, exact, config);
     clones
 }
 
-/// Add the groups of `exact` that no group of `groups` covers. An added group
-/// replaces each group that it covers.
+/// Add the groups of `kept_names` and `exact` that no group of `groups` covers.
+/// An added group replaces each group that it covers. Of two equal added
+/// groups, the exact one stays.
 ///
 /// `is_kept` tells whether the minimums of the report keep a group. A group
 /// that they drop does not cover a group that they keep.
 pub(super) fn add_uncovered_groups(
     groups: &mut Vec<CloneGroup>,
+    mut kept_names: Vec<CloneGroup>,
     mut exact: Vec<CloneGroup>,
     is_kept: impl Fn(&CloneGroup) -> bool,
 ) {
     let can_cover = |outer: &CloneGroup, inner: &CloneGroup| is_kept(outer) || !is_kept(inner);
+    remove_covered_groups(&mut kept_names, groups, can_cover);
     remove_covered_groups(&mut exact, groups, can_cover);
-    if exact.is_empty() {
+    remove_covered_groups(&mut kept_names, &exact, can_cover);
+    if kept_names.is_empty() && exact.is_empty() {
         return;
     }
-    // Users save the handles of `groups`, so an added group must not change one.
-    assign_handles([groups, &mut exact], &is_kept);
+    // Users save the handles, so a group must not change one of an earlier part.
+    assign_handles([groups, &mut exact, &mut kept_names], &is_kept);
     remove_covered_groups(groups, &exact, can_cover);
+    remove_covered_groups(groups, &kept_names, can_cover);
+    remove_covered_groups(&mut exact, &kept_names, can_cover);
     groups.append(&mut exact);
+    groups.append(&mut kept_names);
 }
 
 /// Remove each group whose instances all lie in the instances of one group of
@@ -337,7 +367,7 @@ mod tests {
             group(&[("a", 50, 60), ("b", 50, 60)]),
         ];
 
-        add_uncovered_groups(&mut groups, exact, |_| true);
+        add_uncovered_groups(&mut groups, Vec::new(), exact, |_| true);
 
         assert_eq!(first_lines(&groups), [1, 52, 30, 50]);
     }
@@ -347,7 +377,9 @@ mod tests {
         let mut groups = vec![group(&[("a", 1, 20), ("b", 1, 20)])];
         let exact = vec![group(&[("a", 2, 5), ("a", 8, 11), ("b", 2, 5)])];
 
-        add_uncovered_groups(&mut groups, exact, |group| group.instances.len() >= 3);
+        add_uncovered_groups(&mut groups, Vec::new(), exact, |group| {
+            group.instances.len() >= 3
+        });
 
         assert_eq!(first_lines(&groups), [1, 2]);
     }
@@ -369,6 +401,31 @@ mod tests {
             &[&source("first", marker), &source("second", marker)],
             30,
         );
+    }
+
+    /// Two exact groups have one content hash. A wider group that keeps
+    /// module-level names replaces the first one.
+    #[test]
+    fn a_replaced_exact_group_leaves_the_handles_of_the_other_exact_groups() {
+        let with_text = |start, end| {
+            let mut group = group(&[("a", start, end), ("b", start, end)]);
+            for instance in &mut group.instances {
+                "read(value.size);".clone_into(&mut instance.fragment);
+            }
+            group
+        };
+        let handles =
+            |groups: &[CloneGroup]| CloneFingerprintSet::from_groups_with_ordered(groups).1;
+        let exact = vec![with_text(1, 3), with_text(11, 13)];
+        let mut before = Vec::new();
+        add_uncovered_groups(&mut before, Vec::new(), exact.clone(), |_| true);
+        let mut after = Vec::new();
+        let wider = group(&[("a", 1, 5), ("b", 1, 5)]);
+        add_uncovered_groups(&mut after, vec![wider], exact, |_| true);
+
+        assert_eq!(first_lines(&after), [11, 1]);
+        assert!(handles(&before)[1].ends_with("-r2"));
+        assert_eq!(handles(&after)[0], handles(&before)[1]);
     }
 
     /// Three structural groups and one added group with one content hash. The
@@ -397,14 +454,14 @@ mod tests {
         );
         let added = with_text(20, 24, "read(value. size);");
 
-        add_uncovered_groups(&mut groups, vec![added.clone()], |_| true);
+        add_uncovered_groups(&mut groups, Vec::new(), vec![added.clone()], |_| true);
         let merged = handles(&groups);
         assert_eq!(merged[..2], saved[..2]);
         assert!(merged[2].ends_with("-r4"), "{merged:?}");
 
         // One structural group keeps the bare handle next to an added group.
         let bare = handles(&alone);
-        add_uncovered_groups(&mut alone, vec![added], |_| true);
+        add_uncovered_groups(&mut alone, Vec::new(), vec![added], |_| true);
         assert_eq!(
             handles(&alone),
             [bare[0].clone(), format!("{}-r2", bare[0])]

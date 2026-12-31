@@ -17,9 +17,13 @@ pub struct SourceToken {
 /// Syntactic role of an identifier token for role-aware clone detection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IdentifierRole {
-    /// Local or parameter binding, or a reference to a non-import, non-ambient
-    /// file-local binding. Safe to rename consistently in role-aware matching.
+    /// Declared name or parameter that is not an import or ambient, or a
+    /// reference to one in a nested scope. Safe to rename consistently in
+    /// role-aware matching.
     Local,
+    /// Reference to a declaration at the top of the script. A copy in another
+    /// file can rename this name, or can import it and keep it.
+    ModuleLevel,
     /// Free reference: an imported binding, static `require(...)` binding,
     /// ambient `declare` binding, or global symbol such as `useState` or `Math`.
     Free,
@@ -29,10 +33,10 @@ pub enum IdentifierRole {
 }
 
 impl IdentifierRole {
-    /// Whether this role represents a renameable local identifier.
+    /// Whether the file itself declares the name, so a copy can rename it.
     #[must_use]
     pub const fn is_local(self) -> bool {
-        matches!(self, Self::Local)
+        matches!(self, Self::Local | Self::ModuleLevel)
     }
 }
 

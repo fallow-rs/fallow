@@ -9,6 +9,7 @@ use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
 use super::cache::TokenCacheEntry;
 use super::exact_copies::exact_copies_config;
+use super::kept_names::{KeptName, kept_names};
 use super::normalize::{HashedToken, NormalizationPlan, normalize_and_hash_plan};
 use super::tokenize::{
     FileTokens, ParsedScript, TokenStream, TypeStripping, standard_script_source_type,
@@ -34,6 +35,7 @@ pub(super) enum SharedParseEntry {
     /// token strings.
     Compact {
         hashed_tokens: Vec<HashedToken>,
+        kept_names: Vec<KeptName>,
         exact: super::token_stream::ExactTokens,
         function_spans: Vec<oxc_span::Span>,
         atomic_invocation_spans: Vec<oxc_span::Span>,
@@ -46,6 +48,7 @@ pub(super) enum SharedParseEntry {
     /// the file as a clone candidate.
     Deferred {
         hashed_tokens: Vec<HashedToken>,
+        kept_names: Vec<KeptName>,
         line_count: usize,
         source_digest: super::SourceDigest,
     },
@@ -364,19 +367,21 @@ impl SharedParseTokens {
                 self.type_stripping,
                 self.skip_imports,
             );
-            let entry =
-                if file_tokens.tokens.is_empty() || file_tokens.tokens.len() < focused.min_tokens {
-                    SharedParseEntry::TooSmall
-                } else {
-                    let hashed_tokens =
-                        normalize_and_hash_plan(&file_tokens.tokens, self.normalization);
-                    let line_count = file_tokens.line_count;
-                    SharedParseEntry::Deferred {
-                        hashed_tokens,
-                        line_count,
-                        source_digest: super::SourceDigest::of(parsed.source),
-                    }
-                };
+            let entry = if file_tokens.tokens.is_empty()
+                || file_tokens.tokens.len() < focused.min_tokens
+            {
+                SharedParseEntry::TooSmall
+            } else {
+                let hashed_tokens =
+                    normalize_and_hash_plan(&file_tokens.tokens, self.normalization);
+                let line_count = file_tokens.line_count;
+                SharedParseEntry::Deferred {
+                    kept_names: kept_names(&file_tokens.tokens, &hashed_tokens, self.normalization),
+                    hashed_tokens,
+                    line_count,
+                    source_digest: super::SourceDigest::of(parsed.source),
+                }
+            };
             self.insert(path.to_path_buf(), entry);
             return;
         }
@@ -395,6 +400,7 @@ impl SharedParseTokens {
                     normalize_and_hash_plan(&file_tokens.tokens, self.normalization);
                 let exact = file_tokens.tokens.to_exact();
                 SharedParseEntry::Compact {
+                    kept_names: kept_names(&file_tokens.tokens, &hashed_tokens, self.normalization),
                     hashed_tokens,
                     exact,
                     function_spans: file_tokens.function_spans,
@@ -446,6 +452,7 @@ pub(super) fn tokenized_file_from_entry(
     Some(TokenizeOutcome::Tokenized(Box::new(TokenizedFile {
         path: path.to_path_buf(),
         hashed_tokens: std::mem::take(&mut entry.hashed_tokens),
+        kept_names: std::mem::take(&mut entry.kept_names),
         file_tokens: entry.file_tokens,
         metadata,
         suppressions,
@@ -468,6 +475,7 @@ pub(super) fn tokenized_file_from_shared(
         SharedParseEntry::TooSmall => None,
         SharedParseEntry::Compact {
             hashed_tokens,
+            kept_names,
             exact,
             function_spans,
             atomic_invocation_spans,
@@ -481,6 +489,7 @@ pub(super) fn tokenized_file_from_shared(
             Some(TokenizeOutcome::Tokenized(Box::new(TokenizedFile {
                 path: path.to_path_buf(),
                 hashed_tokens,
+                kept_names,
                 file_tokens: FileTokens {
                     tokens: TokenStream::default(),
                     function_spans,
@@ -501,6 +510,7 @@ pub(super) fn tokenized_file_from_shared(
         }
         SharedParseEntry::Deferred {
             hashed_tokens,
+            kept_names,
             line_count,
             source_digest,
         } => {
@@ -510,6 +520,7 @@ pub(super) fn tokenized_file_from_shared(
             Some(TokenizeOutcome::Tokenized(Box::new(TokenizedFile {
                 path: path.to_path_buf(),
                 hashed_tokens,
+                kept_names,
                 file_tokens: FileTokens {
                     tokens: TokenStream::default(),
                     function_spans: Vec::new(),

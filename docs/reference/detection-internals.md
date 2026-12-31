@@ -3091,6 +3091,25 @@ local in one file and imported in the other, and a block can fall below
   tokens of the annotations.
 - A suppression marker is stale only when no comparison uses it.
 
+In `structural` mode a run also makes a third comparison (issue #8146,
+`kept_names.rs`). A name that one file declares at module level and the other
+file imports is a renameable token in the first file and a fixed token in the
+second. So each use of the name splits a renamed copy. The third comparison uses
+the structural tokens and keeps the name of each module-level reference
+(`IdentifierRole::ModuleLevel`):
+
+- The structural comparison still replaces these names. So two copies that each
+  call their own helper keep their group.
+- `TokenizedFile::kept_names` holds only the hashes that differ from the
+  structural ones. The token cache stores them in the same entry.
+- The corpus holds only the files with a name that is module-level in one file
+  and not in another, and the files with a suppression marker. A run without
+  such a name skips the comparison.
+- The report merges its groups by the rules of the exact copies. They get their
+  handles last. Of two equal groups, the exact one stays.
+- The name in the declaration itself stays renameable, and so does a function or
+  class name inside its own body.
+
 In a bare run where health shares the parse of the dead-code analysis, the
 duplication analysis uses that parse (issue #5793):
 

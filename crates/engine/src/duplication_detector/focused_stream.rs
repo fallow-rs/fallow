@@ -188,6 +188,7 @@ fn tokenize_with_cache(
                             .for_source(ctx.config.markdown_sources.dialect(&file.path)),
                         &TokenPayload {
                             hashed_tokens: &file.hashed_tokens,
+                            kept_names: &file.kept_names,
                             file_tokens: &file.file_tokens,
                             suppressions: &file.suppressions,
                             range_problems: &file.range_problems,
@@ -274,6 +275,11 @@ pub(super) fn read_token_cache_entry(
         file_tokens.parse_status,
     );
     Some(TokenCacheEntry {
+        kept_names: super::kept_names::kept_names(
+            &file_tokens.tokens,
+            &hashed_tokens,
+            ctx.normalization,
+        ),
         hashed_tokens,
         file_tokens,
         suppressions: parsed.suppressions,

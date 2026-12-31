@@ -1,15 +1,19 @@
 //! Lightweight lexical scope tracking for role-aware identifier tokenization.
 //!
-//! Classifies `IdentifierReference` nodes as file-local (bound by a non-import,
-//! non-ambient declaration in an enclosing lexical scope) or free (imported,
-//! static `require(...)`, ambient `declare`, or global) without running
-//! `oxc_semantic` or mutating the shared parsed `Program`.
+//! Classifies `IdentifierReference` nodes as local (bound by a non-import,
+//! non-ambient declaration in a nested lexical scope), module-level (bound by
+//! such a declaration at the top of the script), or free (imported, static
+//! `require(...)`, ambient `declare`, or global) without running `oxc_semantic`
+//! or mutating the shared parsed `Program`.
+//!
+//! A function or class also binds its own name inside its body, so a recursive
+//! call is local.
 //!
 //! Tracks value and type namespaces separately so a generic type parameter such
 //! as `function f<Math>() { return Math.random(); }` never turns the runtime
-//! global `Math` into a renameable local. Also records non-local bindings
-//! (`false`) in the trail so an inner `require(...)`, import, or ambient
-//! declaration properly shadows an outer local of the same name.
+//! global `Math` into a renameable local. Also records free bindings in the
+//! trail so an inner `require(...)`, import, or ambient declaration properly
+//! shadows an outer local of the same name.
 
 use oxc_ast::ast::{
     BindingIdentifier, BindingPattern, Declaration, ExportDefaultDeclarationKind, ForStatementInit,
@@ -18,17 +22,18 @@ use oxc_ast::ast::{
 };
 use rustc_hash::FxHashMap;
 
+use super::token_types::IdentifierRole;
 use super::token_visitor::is_static_require_binding_declarator;
 
 /// Flat, allocation-free lexical role map for one namespace (value or type).
 ///
 /// Each entered scope saves a checkpoint into `trail` (`marks.push(trail.len())`).
 /// Leaving a scope replays the trail in reverse to restore previous bindings,
-/// supporting arbitrary shadowing between `Local` (`true`) and `Free` (`false`).
+/// supporting arbitrary shadowing between the roles.
 #[derive(Default)]
 struct RoleMap<'a> {
-    active: FxHashMap<&'a str, bool>,
-    trail: Vec<(&'a str, Option<bool>)>,
+    active: FxHashMap<&'a str, IdentifierRole>,
+    trail: Vec<(&'a str, Option<IdentifierRole>)>,
     marks: Vec<usize>,
 }
 
@@ -43,8 +48,8 @@ impl<'a> RoleMap<'a> {
         };
         for (name, previous) in self.trail.drain(mark..).rev() {
             match previous {
-                Some(was_local) => {
-                    self.active.insert(name, was_local);
+                Some(role) => {
+                    self.active.insert(name, role);
                 }
                 None => {
                     self.active.remove(name);
@@ -54,12 +59,20 @@ impl<'a> RoleMap<'a> {
     }
 
     fn declare(&mut self, name: &'a str, is_local: bool) {
-        let previous = self.active.insert(name, is_local);
+        let role = match (is_local, self.marks.len()) {
+            (false, _) => IdentifierRole::Free,
+            (true, 0 | 1) => IdentifierRole::ModuleLevel,
+            (true, _) => IdentifierRole::Local,
+        };
+        let previous = self.active.insert(name, role);
         self.trail.push((name, previous));
     }
 
-    fn is_local(&self, name: &str) -> bool {
-        self.active.get(name).copied().unwrap_or(false)
+    fn role(&self, name: &str) -> IdentifierRole {
+        self.active
+            .get(name)
+            .copied()
+            .unwrap_or(IdentifierRole::Free)
     }
 }
 
@@ -108,16 +121,23 @@ impl<'a> LocalScopeStack<'a> {
         self.types.leave();
     }
 
-    /// True when `name` resolves to a non-import, non-ambient local value binding.
+    /// The role of a value reference to `name`. A disabled stack gives `Free`.
     #[inline]
-    pub(super) fn is_local_value(&self, name: &str) -> bool {
-        self.enabled && self.values.is_local(name)
+    pub(super) fn value_role(&self, name: &str) -> IdentifierRole {
+        self.values.role(name)
     }
 
-    /// True when `name` resolves to a non-import, non-ambient local type binding.
+    /// The role of a type reference to `name`. A disabled stack gives `Free`.
     #[inline]
-    pub(super) fn is_local_type(&self, name: &str) -> bool {
-        self.enabled && self.types.is_local(name)
+    pub(super) fn type_role(&self, name: &str) -> IdentifierRole {
+        self.types.role(name)
+    }
+
+    /// True when the file declares its own `require`, so a `require(...)` call
+    /// is not a CommonJS import.
+    #[inline]
+    pub(super) fn shadows_require(&self) -> bool {
+        self.value_role("require").is_local()
     }
 
     /// Record a value-only binding in the current scope.
@@ -230,7 +250,7 @@ impl<'a> LocalScopeStack<'a> {
 
     fn declare_variable_declarator(&mut self, declarator: &VariableDeclarator<'a>, is_local: bool) {
         let is_cjs_require =
-            is_static_require_binding_declarator(declarator) && !self.is_local_value("require");
+            is_static_require_binding_declarator(declarator) && !self.shadows_require();
         self.declare_pattern(&declarator.id, is_local && !is_cjs_require);
     }
 

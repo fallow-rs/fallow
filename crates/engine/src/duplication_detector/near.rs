@@ -934,6 +934,7 @@ mod tests {
         TokenizedFile {
             path: PathBuf::from(path),
             hashed_tokens,
+            kept_names: Vec::new(),
             file_tokens,
             metadata: None,
             suppressions: Vec::new(),
