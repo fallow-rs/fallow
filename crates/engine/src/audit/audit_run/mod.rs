@@ -51,8 +51,10 @@ pub use base_files::{
     inspect_base_files_for_in_memory, is_git_ancestor, is_in_memory_base_path_candidate,
 };
 pub use clone_regions::{CloneChange, CloneRegion, CloneRegions, edits_base_clone};
+pub use finding_scope::prefer_unlisted_callers;
 use finding_scope::{
-    BaseEvidence, ChangeFindings, IgnoredFindings, NarrowedKeys, scope_head_findings,
+    BaseEvidence, ChangeFindings, IgnoredFindings, NarrowedKeys, prefer_changed_unlisted_callers,
+    scope_head_findings,
 };
 pub use manifests::{AuditManifestDeltas, ManifestReadInput};
 use outcome::realign_styling_introductions;
@@ -1090,6 +1092,11 @@ fn record_comparison_warnings(
 /// the verdict. Under every gate, a complexity finding in a test file gets the
 /// gate severity `warn` and the gate exemption `test-file`, unless
 /// `gate_test_files` is set.
+///
+/// After attribution, unlisted dependency and binary findings rotate the first
+/// changed caller to the front of their caller list while keeping every caller
+/// in relative order, so CLI, MCP, and programmatic outputs lead with a changed
+/// file.
 pub fn attribute<A: AuditAnalyses>(
     analyses: &mut A,
     input: AuditAttributionInput<'_>,
@@ -1150,8 +1157,9 @@ pub fn attribute<A: AuditAnalyses>(
         type_aware_degrade_warning.as_deref(),
     );
 
-    let (comparison, dupe_demotion_diff_source, result) = {
+    let (comparison, dupe_demotion_diff_source, result, dead_code_root) = {
         let view = analyses.view();
+        let dead_code_root = view.dead_code.as_ref().map(|dc| dc.root.to_path_buf());
         let degraded = degrade_reason.is_some();
         let mut comparison = compare(&view, base_snapshot.as_ref(), degraded, &change);
         comparison.clear_worsened_when_off(worsened);
@@ -1170,11 +1178,18 @@ pub fn attribute<A: AuditAnalyses>(
             fail_on_findings,
         };
         let result = outcome(policy, &view, &comparison, base_snapshot.is_some());
-        (comparison, source, result)
+        (comparison, source, result, dead_code_root)
     };
 
     if base_snapshot.is_some() {
         annotate_introductions(analyses, &comparison);
+    }
+    if let Some(results) = analyses.dead_code_results_mut() {
+        prefer_changed_unlisted_callers(
+            results,
+            dead_code_root.as_deref().unwrap_or(root),
+            changed_files,
+        );
     }
 
     AuditOutcome {

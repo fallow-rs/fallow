@@ -323,7 +323,7 @@ fn a_path_or_diff_scope_reports_only_its_own_new_callers() {
 }
 
 #[test]
-fn scoped_audit_leads_with_the_requested_caller_and_keeps_the_others() {
+fn audit_leads_with_the_changed_caller_and_keeps_the_others() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     setup_sites_repo(dir, &[("a", UNLISTED_SITE), ("b", "console.log(2);\n")]);
@@ -331,25 +331,28 @@ fn scoped_audit_leads_with_the_requested_caller_and_keeps_the_others() {
     fs::write(dir.join("src/b.ts"), UNLISTED_SITE).unwrap();
     commit_all(dir, "add a caller");
 
-    let output = run_fallow_raw_in_dir(
-        dir,
-        &[
-            "audit", "--base", "main", "--format", "json", "--quiet", "src/b.ts",
-        ],
-    );
-    let json = parse_json(&output);
-    assert_eq!(output.code, 1, "{json}");
-    let findings = json["dead_code"]["findings"].as_array().unwrap();
-    for (rule, sites, line) in [
-        ("unlisted-dependency", "imported_from", 1),
-        ("unlisted-binary", "used_in", 3),
-    ] {
-        let finding = findings.iter().find(|f| f["rule"] == rule).unwrap();
-        assert_eq!(finding["location"]["path"], "src/b.ts", "{finding}");
-        assert_eq!(finding["location"]["line"], line);
-        assert_eq!(finding["details"]["introduced"], true);
-        let callers = finding["details"][sites].as_array().unwrap();
-        assert_eq!(callers.len(), 2);
-        assert!(callers.iter().any(|site| site["path"] == "src/a.ts"));
+    for extra_args in [&[][..], &["src/b.ts"][..], &["src"][..]] {
+        let mut args = vec!["audit", "--base", "main", "--format", "json", "--quiet"];
+        args.extend_from_slice(extra_args);
+        let output = run_fallow_raw_in_dir(dir, &args);
+        let json = parse_json(&output);
+        assert_eq!(output.code, 1, "{json}");
+        let findings = json["dead_code"]["findings"].as_array().unwrap();
+        for (rule, sites, line) in [
+            ("unlisted-dependency", "imported_from", 1),
+            ("unlisted-binary", "used_in", 3),
+        ] {
+            let finding = findings.iter().find(|f| f["rule"] == rule).unwrap();
+            assert_eq!(
+                finding["location"]["path"], "src/b.ts",
+                "args={extra_args:?}: {finding}"
+            );
+            assert_eq!(finding["location"]["line"], line);
+            assert_eq!(finding["details"]["introduced"], true);
+            let callers = finding["details"][sites].as_array().unwrap();
+            assert_eq!(callers.len(), 2);
+            assert_eq!(callers[0]["path"], "src/b.ts");
+            assert_eq!(callers[1]["path"], "src/a.ts");
+        }
     }
 }

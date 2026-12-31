@@ -1081,47 +1081,6 @@ fn print_audit_warnings(
     }
 }
 
-/// JSON and the GitHub summary point to the first caller. The changed files
-/// already respect the requested path. If none of the callers changed, prefer
-/// a caller under that path and keep the other sites in their original order.
-fn prefer_scoped_callers(check: &mut CheckResult, scope: &Path, changed: &FxHashSet<PathBuf>) {
-    fn prefer<T>(
-        sites: &mut [T],
-        path: impl Fn(&T) -> &Path,
-        scope: &Path,
-        changed: &FxHashSet<PathBuf>,
-    ) {
-        let first = sites
-            .iter()
-            .position(|site| changed.contains(path(site)))
-            .or_else(|| {
-                sites
-                    .iter()
-                    .position(|site| crate::scope_path::scope_covers(scope, path(site)))
-            });
-        if let Some(index) = first {
-            sites[..=index].rotate_right(1);
-        }
-    }
-
-    for finding in &mut check.results.unlisted_dependencies {
-        prefer(
-            &mut finding.dep.imported_from,
-            |site| &site.path,
-            scope,
-            changed,
-        );
-    }
-    for finding in &mut check.results.unlisted_binaries {
-        prefer(
-            &mut finding.binary.used_in,
-            |site| &site.path,
-            scope,
-            changed,
-        );
-    }
-}
-
 /// Build the final `AuditResult` from a completed audit run: report a degraded
 /// type-aware comparison, compute the review-brief data, and keep every part
 /// the renderers read.
@@ -1180,8 +1139,13 @@ fn finish_audit_result(
         },
     );
 
+    // Changed callers (already narrowed to `scope`) were promoted by
+    // `audit_run::attribute`. When no caller in `scope` changed, fall back to
+    // the first caller covered by `scope`.
     if let (Some(check), Some(scope)) = (&mut check, opts.scope.as_deref()) {
-        prefer_scoped_callers(check, scope, &changed_files);
+        fallow_engine::audit::audit_run::prefer_unlisted_callers(&mut check.results, |path| {
+            crate::scope_path::scope_covers(scope, path)
+        });
     }
 
     build_audit_result(AuditResultParts {
