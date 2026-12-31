@@ -28,7 +28,7 @@
   "candidate_evidence": [
     {
       "file": "evidence/jina-v2-code-q8.json",
-      "sha256": "a46aebb07b05eefa0db72cbd687e729259db08b04ca6fbcc12b0393e33fbb9ed"
+      "sha256": "13c2f6f9950f13f913d21ac67872b6ad90048d5bd088ccf064b61fb528daf614"
     }
   ],
   "cases": [

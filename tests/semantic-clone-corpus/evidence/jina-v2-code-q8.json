@@ -5,7 +5,7 @@
     "runtime": "@huggingface/transformers",
     "runtime_version": "4.3.1",
     "runtime_lock_file": "runtime/package-lock.json",
-    "runtime_lock_sha256": "dbd6373faf99c04c6999616c19a16eaba7b4fa4897647c248a67cb45e450b16f",
+    "runtime_lock_sha256": "91649b531f35968ca008ec5599460e2b1701769696d4b4b63c5aab959f65092d",
     "runtime_lock_version": 3,
     "execution": "local-onnx",
     "source_left_machine": false
@@ -25,11 +25,11 @@
   "resource_observation": {
     "model_cache": "unknown",
     "embedding_batch_size": 1,
-    "load_ms": 10979,
-    "embedding_ms": 7977,
-    "max_observed_rss_bytes": 432390144,
-    "rss_bytes_after_embedding": 407142400,
-    "runtime": "v24.20.0",
+    "load_ms": 22542,
+    "embedding_ms": 34195,
+    "max_observed_rss_bytes": 405159936,
+    "rss_bytes_after_embedding": 406585344,
+    "runtime": "v26.15.1",
     "platform": "darwin",
     "architecture": "arm64"
   },
