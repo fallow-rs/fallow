@@ -240,6 +240,8 @@ fn core_backend_fallow_core_calls_are_explicitly_allowlisted() {
         "fallow_core::plugins::registry::workspace_activation_dependencies",
         // Shared `@types/X` rule for dependency trace and unused devDependencies.
         "fallow_core::plugins::types_package_target",
+        // The analysis fingerprint and TypeScript plugin share one shared-tsconfig matcher.
+        "fallow_core::plugins::{has_shared_tsconfig_extends_packages, is_shared_config_candidate}",
         // The discovery walk has one implementation, in fallow-core, so its
         // config-candidate basenames stay derived from the plugin registry.
         "fallow_core::discover::DiscoveredSources",

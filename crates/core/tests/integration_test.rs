@@ -1092,6 +1092,8 @@ mod textlint_plugin;
 mod tombi_plugin;
 #[path = "integration_test/tsconfig_import_helpers.rs"]
 mod tsconfig_import_helpers;
+#[path = "integration_test/tsconfig_shared_config_names.rs"]
+mod tsconfig_shared_config_names;
 #[path = "integration_test/type_only_namespace.rs"]
 mod type_only_namespace;
 #[path = "integration_test/typescript_content_mapper_plugin.rs"]

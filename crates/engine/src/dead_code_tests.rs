@@ -1187,3 +1187,48 @@ fn add_extends_chain_refused_outside_reference_does_not_block_later_extends() {
         "expected shared/tsconfig.json via later extends, got {keys:?}"
     );
 }
+
+#[test]
+fn the_fingerprint_tracks_shared_tsconfigs_next_to_package_json() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"repro","private":true,"workspaces":["tooling/*"]}"#,
+    )
+    .expect("write root package.json");
+    let pkg_dir = root.join("tooling/typescript");
+    std::fs::create_dir_all(&pkg_dir).expect("create package dir");
+    std::fs::write(
+        pkg_dir.join("package.json"),
+        r#"{"name":"@repro/typescript","private":true,"devDependencies":{"@tsconfig/node22":"22.0.0"}}"#,
+    )
+    .expect("write workspace package.json");
+    std::fs::write(pkg_dir.join("node.json"), r#"{"extends":"./x.json"}"#)
+        .expect("write initial node.json");
+    std::fs::write(pkg_dir.join("report.json"), r#"{"ok":true}"#)
+        .expect("write unrelated report.json");
+
+    let config = fallow_config::FallowConfig::default().resolve(
+        root.to_path_buf(),
+        fallow_config::OutputFormat::Json,
+        1,
+        true,
+        true,
+        None,
+    );
+    let before = analysis_fingerprint_for_version(&config, "1.0.0");
+
+    // Editing an unrelated JSON file beside package.json keeps the fingerprint stable.
+    std::fs::write(pkg_dir.join("report.json"), r#"{"ok":false}"#).expect("edit report.json");
+    assert_eq!(analysis_fingerprint_for_version(&config, "1.0.0"), before);
+
+    // Extending a package from node.json changes the fingerprint.
+    std::fs::write(
+        pkg_dir.join("node.json"),
+        r#"{"extends":"@tsconfig/node22/tsconfig.json"}"#,
+    )
+    .expect("edit node.json");
+    let after = analysis_fingerprint_for_version(&config, "1.0.0");
+    assert_ne!(after, before);
+}

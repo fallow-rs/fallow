@@ -238,9 +238,10 @@ const MAX_EXTENDS_DEPTH: usize = 8;
 ///   requirement, unresolved types policy and project list, the file size limit;
 /// - the root-relative path and content of the repository ignore files, the
 ///   `package.json` files, the `tsconfig*.json` and `jsconfig*.json` files and
-///   the `extends` files they name, the files that can name a Tailwind config
-///   file, and every file that matches a built-in or external plugin config
-///   pattern.
+///   the `extends` files they name, the shared TypeScript configs next to a
+///   `package.json` that extend a package, the files that can name a Tailwind
+///   config file, and every file that matches a built-in or external plugin
+///   config pattern.
 ///
 /// File content is normalized (CRLF to LF, trailing newlines removed) and the
 /// entries are sorted, so two checkouts of one commit give the same value on
@@ -392,6 +393,7 @@ fn input_files_digest(config: &ResolvedConfig) -> String {
         }
     }
     let mut project_configs: Vec<PathBuf> = Vec::new();
+    let mut package_dirs: Vec<PathBuf> = Vec::new();
     for entry in fingerprint_walk_builder(root).build().flatten() {
         if entry.file_type().is_none_or(|kind| kind.is_dir()) {
             continue;
@@ -412,17 +414,59 @@ fn input_files_digest(config: &ResolvedConfig) -> String {
             files.insert(key, normalized_text(&content));
             if is_project_config_name(&name) {
                 project_configs.push(entry.path().to_path_buf());
+            } else if name == "package.json"
+                && let Some(dir) = entry.path().parent()
+            {
+                package_dirs.push(dir.to_path_buf());
             }
         }
     }
     for project_config in project_configs {
         add_extends_chain(root, &project_config, &mut files);
     }
+    for package_dir in package_dirs {
+        add_shared_tsconfigs(root, &package_dir, &mut files);
+    }
     let parts: Vec<&str> = files
         .iter()
         .flat_map(|(path, content)| [path.as_str(), content.as_str()])
         .collect();
     fallow_types::identity::fnv1a64_parts(&parts)
+}
+
+/// Hash each shared TypeScript config next to a `package.json` that extends a
+/// package.
+fn add_shared_tsconfigs(
+    root: &Path,
+    dir: &Path,
+    files: &mut std::collections::BTreeMap<String, String>,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let path = entry.path();
+        if !crate::core_backend::is_shared_config_candidate(&path) {
+            continue;
+        }
+        let Ok(relative) = path.strip_prefix(root) else {
+            continue;
+        };
+        let key = StableFileKey::from_relative(relative).as_str().to_owned();
+        if files.contains_key(&key) {
+            continue;
+        }
+        let Some(content) = read_input_file(root, &path, false) else {
+            continue;
+        };
+        let text = normalized_text(&content);
+        if crate::core_backend::has_shared_tsconfig_extends_packages(&text) {
+            files.insert(key, text);
+        }
+    }
 }
 
 /// The content of one fingerprint input file: a regular file inside `root`

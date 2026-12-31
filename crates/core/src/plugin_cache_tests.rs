@@ -1558,3 +1558,65 @@ fn is_clean_below_scope_windows_separators_and_unc_prefix_collisions() {
         unc_base
     ));
 }
+
+#[test]
+fn unreadable_sibling_json_entries_do_not_disable_plugin_cache() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dunce::canonicalize(dir.path()).expect("canonical root");
+    write_file(
+        &root.join("package.json"),
+        r#"{"name":"repro","private":true,"devDependencies":{"@tsconfig/node22":"22.0.0"}}"#,
+    );
+    write_file(
+        &root.join("node.json"),
+        r#"{"extends":"@tsconfig/node22/tsconfig.json"}"#,
+    );
+    std::fs::create_dir_all(root.join("data.json")).expect("create directory named data.json");
+    let huge = std::fs::File::create(root.join("huge.json")).expect("create huge.json");
+    huge.set_len(fallow_io::read_guard::DEFAULT_MAX_READ_BYTES + 1)
+        .expect("set huge.json length above read limit");
+
+    #[cfg(unix)]
+    let outside_dir = tempfile::tempdir().expect("outside tempdir");
+    #[cfg(unix)]
+    {
+        write_file(
+            &outside_dir.path().join("external.json"),
+            r#"{"extends":"@tsconfig/node22/tsconfig.json"}"#,
+        );
+        std::os::unix::fs::symlink(
+            outside_dir.path().join("external.json"),
+            root.join("outside.json"),
+        )
+        .expect("create escaping symlink");
+        std::os::unix::fs::symlink(root.join("missing-target.json"), root.join("dangling.json"))
+            .expect("create dangling symlink");
+    }
+
+    let config = resolve_cached_config(&root, FallowConfig::default());
+    let cold = analyze(config.clone());
+    assert!(
+        cold.unused_dev_dependencies.is_empty(),
+        "node.json must credit @tsconfig/node22, got unused: {:?}",
+        cold.unused_dev_dependencies
+    );
+    assert!(
+        config.cache_dir.join(PLUGIN_SCRIPT_CACHE_FILE).is_file(),
+        "unreadable sibling *.json entries must not disable plugin-script-cache.bin"
+    );
+    assert!(
+        try_load_for_project(&config).is_some(),
+        "unchanged warm run must hit plugin + script cache"
+    );
+
+    #[cfg(unix)]
+    {
+        std::fs::remove_file(root.join("dangling.json")).expect("remove dangling symlink");
+        std::os::unix::fs::symlink(root.join("node.json"), root.join("dangling.json"))
+            .expect("retarget dangling symlink");
+        assert!(
+            try_load_for_project(&config).is_none(),
+            "retargeting a watched symlink must invalidate plugin + script cache"
+        );
+    }
+}
