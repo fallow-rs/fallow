@@ -68,10 +68,11 @@ updates:
     open-pull-requests-limit: 5
     ignore:
       # The root `typescript` devDependency and the `pnpm-workspace.yaml`
-      # override must equal the `typescript` version of
-      # `tools/type-aware-sidecar` and of
-      # `benchmarks/type-aware-corpus-dependencies`. A root-only bump fails
-      # the lockstep tests. Bump all four together by hand.
+      # override must equal the `typescript` version in
+      # `crates/engine/type-aware-protocol.json`, `editors/vscode`,
+      # `tools/type-aware-sidecar`, and
+      # `benchmarks/type-aware-corpus-dependencies`. A partial bump fails the
+      # lockstep tests. Bump all of them together by hand.
       - dependency-name: typescript
 
   - package-ecosystem: npm
@@ -92,6 +93,13 @@ updates:
       # the engine floor.
       - dependency-name: mocha
         update-types: ["version-update:semver-major"]
+      # `editors/vscode` bundles TypeScript from `node_modules` and must match
+      # `crates/engine/type-aware-protocol.json`, the root `typescript`
+      # devDependency, the `pnpm-workspace.yaml` override,
+      # `tools/type-aware-sidecar`, and
+      # `benchmarks/type-aware-corpus-dependencies`. Bump all of them together
+      # by hand.
+      - dependency-name: typescript
 
   - package-ecosystem: npm
     directory: /.github/publishers/marketplace
