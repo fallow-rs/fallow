@@ -2,6 +2,26 @@
 
 Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 
+## `dynamicallyLoaded` scopes computed imports for caller-closed rules (2026-12-31)
+
+This change applies when `dynamicallyLoaded` matches at least one non-excluded
+JS, TS, or component module. `constant-parameter`, `unused-return-key`, and the
+`constant-parameter` hint in `fallow mutation` then assume that computed
+`import()` and `require()` calls load only the matched files. Exports and
+re-exports of matched files remain skipped, including ambiguous `export *`
+contributors.
+
+- Projects that already set `dynamicallyLoaded` and enable `constant-parameter`
+  or `unused-return-key` can receive new findings for exported functions outside
+  the matched files. In CI runs where either rule is `error`, or with `--ci` /
+  `--fail-on-findings`, those findings can fail the check.
+- List every file that a computed `import()` or `require()` can reach in
+  `dynamicallyLoaded` (including files loaded by a test harness in default mode,
+  or files loaded in another workspace package).
+- If `dynamicallyLoaded` is empty, matches zero files, matches only non-code
+  files such as JSON or CSS, or has all matched modules excluded by
+  `--production`, Fallow keeps the project-wide `opaque-module-load` behavior.
+
 ## Omitted security matches (2026-12-29)
 
 `fallow security` adds `matches_without_source_evidence` to the JSON report.

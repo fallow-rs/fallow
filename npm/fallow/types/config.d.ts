@@ -584,7 +584,7 @@ export interface FallowConfig {
         [k: string]: BannedDependencyEntry;
       };
   /**
-   * Project-root-relative glob patterns for files loaded at runtime in ways static import analysis cannot trace (such as dynamic path resolution or config-driven loading). Matching files become entry points so they and their imports stay reachable (default: `[]`, for example `["plugins/** /*.ts", "locales/** /*.json"]`). A single `*` matches within one path segment; use `**` to match across directories.
+   * Project-root-relative glob patterns for files loaded at runtime in ways static import analysis cannot trace (such as dynamic path resolution or config-driven loading). Matching files become entry points so they and their imports stay reachable (default: `[]`, for example `["plugins/** /*.ts", "locales/** /*.json"]`). A single `*` matches within one path segment; use `**` to match across directories. When these globs match an analyzed JS, TS, or component module, `constant-parameter` and `unused-return-key` scope computed `import()` and `require()` loads to those files. List every file that a computed load can reach.
    */
   dynamicallyLoaded?: readonly string[];
   /**

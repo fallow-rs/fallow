@@ -1051,32 +1051,15 @@ pub fn discover_workspace_package_entry_points(
 ///
 /// Panics if a `dynamicallyLoaded` glob pattern is invalid. Config loading
 /// validates these patterns first.
-#[expect(
-    clippy::expect_used,
-    reason = "dynamicallyLoaded glob patterns are validated before entry point discovery"
-)]
 #[must_use]
 pub fn discover_dynamically_loaded_entry_points(
     config: &ResolvedConfig,
     files: &[DiscoveredFile],
 ) -> Vec<EntryPoint> {
-    if config.dynamically_loaded.is_empty() {
-        return Vec::new();
-    }
-
-    let mut builder = globset::GlobSetBuilder::new();
-    for pattern in &config.dynamically_loaded {
-        builder.add(
-            fallow_config::compile_path_glob(pattern)
-                .expect("dynamicallyLoaded pattern was validated at config load time"),
-        );
-    }
-    let Ok(glob_set) = builder.build() else {
+    let Some(glob_set) = super::compile_dynamically_loaded_glob_set(&config.dynamically_loaded)
+    else {
         return Vec::new();
     };
-    if glob_set.is_empty() {
-        return Vec::new();
-    }
 
     let mut entries = Vec::new();
     for file in files {

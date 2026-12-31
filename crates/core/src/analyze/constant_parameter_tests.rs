@@ -2102,3 +2102,217 @@ export function run(flag?: boolean) {
     assert!(project.findings("bindingUndef").is_empty());
     assert!(project.findings("optionalNoDefault").is_empty());
 }
+
+#[test]
+fn dynamically_loaded_scopes_opaque_load_escape_and_named_read() {
+    let files = [
+        (
+            "src/greet.ts",
+            "export const greet = (name: string, mark: string) => name + mark;\n",
+        ),
+        (
+            "src/shared.ts",
+            "export const shared = (x: number, flag: boolean) => (flag ? x : 0);\n",
+        ),
+        (
+            "src/plugins/hello.ts",
+            "export { shared } from '../shared';\nexport const pluginFn = (x: number, flag: boolean) => (flag ? x : 0);\n",
+        ),
+        (
+            "src/main.ts",
+            r#"
+import { globSync } from "node:fs";
+import { resolve } from "node:path";
+import { greet } from "./greet";
+import { shared } from "./shared";
+import { pluginFn } from "./plugins/hello";
+
+console.log(greet("Ada", "!"), greet("Grace", "!"));
+console.log(shared(1, true), shared(2, true));
+console.log(pluginFn(1, true), pluginFn(2, true));
+
+const plugins = await Promise.all(
+  globSync("src/plugins/*.ts").map((file) => import(resolve(file))),
+);
+const named = await import(process.argv[2]);
+named.greet("Grace", "?");
+console.log(plugins.length);
+"#,
+        ),
+    ];
+    let config = serde_json::json!({
+        "entry": ["src/main.ts"],
+        "dynamicallyLoaded": ["src/plugins/*.ts"]
+    });
+    let project = analyze_with(&private_package(), &config, &files);
+    assert_eq!(project.findings("greet"), vec![identical("mark", "!")]);
+    assert_abstains(&project, "src/plugins/hello.ts", "pluginFn", "entry-export");
+    assert_abstains(&project, "src/shared.ts", "shared", "entry-export");
+}
+
+#[test]
+fn dynamically_loaded_falls_back_when_no_code_module_matches() {
+    let load = "const mod = await import(name);\nconsole.log(mod);\n";
+    let main = main_with(load);
+    let files = base_with(
+        &[
+            ("locales/en.json", "{\"ok\": true}\n"),
+            ("styles/app.css", ".btn { color: red; }\n"),
+        ],
+        &main,
+    );
+    for patterns in [
+        vec!["src/missing/*.ts"],
+        vec!["locales/**/*.json"],
+        vec!["styles/**/*.css"],
+    ] {
+        let config = serde_json::json!({
+            "entry": ["src/main.ts"],
+            "dynamicallyLoaded": patterns
+        });
+        let project = analyze_with(&private_package(), &config, &files);
+        assert_abstains(&project, "src/format.ts", "format", OPAQUE_REASON);
+    }
+}
+
+#[test]
+fn dynamically_loaded_opaque_scope_blocks_ambiguous_star_re_exports() {
+    let files = [
+        (
+            "src/a.ts",
+            "export const collide = (x: number, flag: boolean) => (flag ? x : 0);\n",
+        ),
+        (
+            "src/b.ts",
+            "export const collide = (x: number, flag: boolean) => (flag ? x : 0);\n",
+        ),
+        (
+            "src/unrelated.ts",
+            "export const collide = (x: number, flag: boolean) => (flag ? x : 0);\n",
+        ),
+        (
+            "src/c.ts",
+            "export const nestedCollide = (x: number, flag: boolean) => (flag ? x : 0);\n",
+        ),
+        (
+            "src/d.ts",
+            "export const nestedCollide = (x: number, flag: boolean) => (flag ? x : 0);\n",
+        ),
+        (
+            "src/nested_barrel.ts",
+            "export * from './c';\nexport * from './d';\n",
+        ),
+        (
+            "src/plugins/barrel.ts",
+            "export * from '../a';\nexport * from '../b';\nexport * as ns from '../nested_barrel';\n",
+        ),
+        (
+            "src/main.ts",
+            r#"
+import { collide as collideA } from "./a";
+import { collide as collideB } from "./b";
+import { collide as collideOther } from "./unrelated";
+import { nestedCollide as nestedC } from "./c";
+import { nestedCollide as nestedD } from "./d";
+
+console.log(collideA(1, true), collideA(2, true));
+console.log(collideB(1, true), collideB(2, true));
+console.log(collideOther(1, true), collideOther(2, true));
+console.log(nestedC(1, true), nestedC(2, true));
+console.log(nestedD(1, true), nestedD(2, true));
+const loaded = await import(process.argv[2]);
+console.log(loaded);
+"#,
+        ),
+    ];
+    let config = serde_json::json!({
+        "entry": ["src/main.ts"],
+        "dynamicallyLoaded": ["src/plugins/*.ts"]
+    });
+    let project = analyze_with(&private_package(), &config, &files);
+    assert_eq!(project.reason("src/a.ts", "collide"), Some(OPAQUE_REASON));
+    assert_eq!(project.reason("src/b.ts", "collide"), Some(OPAQUE_REASON));
+    assert_eq!(
+        project.reason("src/c.ts", "nestedCollide"),
+        Some(OPAQUE_REASON)
+    );
+    assert_eq!(
+        project.reason("src/d.ts", "nestedCollide"),
+        Some(OPAQUE_REASON)
+    );
+    assert_eq!(project.reason("src/unrelated.ts", "collide"), None);
+    let findings: Vec<_> = project
+        .results
+        .constant_parameters
+        .iter()
+        .filter(|finding| finding.parameter.function_name == "collide")
+        .collect();
+    assert_eq!(findings.len(), 1);
+    assert!(findings[0].parameter.path.ends_with("src/unrelated.ts"));
+    assert_eq!(project.findings("collide"), vec![identical("flag", "true")]);
+}
+
+#[test]
+fn dynamically_loaded_scopes_opaque_load_for_unused_return_key() {
+    let files = [
+        (
+            "src/stats.ts",
+            "export const stats = () => ({ used: 1, unused: 2 });\n",
+        ),
+        (
+            "src/plugins/p.ts",
+            "export const pluginStats = () => ({ used: 1, unused: 2 });\n",
+        ),
+        (
+            "src/main.ts",
+            r#"
+import { stats } from "./stats";
+import { pluginStats } from "./plugins/p";
+console.log(stats().used, pluginStats().used);
+const loaded = await import(process.argv[2]);
+console.log(loaded);
+"#,
+        ),
+    ];
+    let (_directory, root) = write_project(&private_package(), &files);
+    let config: FallowConfig = serde_json::from_value(serde_json::json!({
+        "entry": ["src/main.ts"],
+        "dynamicallyLoaded": ["src/plugins/*.ts"],
+        "rules": { "unused-return-key": "warn" }
+    }))
+    .expect("valid config");
+    let results = run_detectors(config.resolve(root, OutputFormat::Human, 2, true, true, None));
+    let keys: Vec<(String, String)> = results
+        .unused_return_keys
+        .into_iter()
+        .map(|finding| (finding.key.function_name, finding.key.key_name))
+        .collect();
+    assert_eq!(keys, vec![("stats".to_string(), "unused".to_string())]);
+}
+
+#[test]
+fn dynamically_loaded_falls_back_when_production_excludes_all_matches() {
+    let load = "const mod = await import(name);\nconsole.log(mod);\n";
+    let main = main_with(load);
+    let files = base_with(
+        &[(
+            "src/plugins/dev.test.ts",
+            "export const helper = (x: number) => x;\n",
+        )],
+        &main,
+    );
+    let default_config = serde_json::json!({
+        "entry": ["src/main.ts"],
+        "dynamicallyLoaded": ["src/plugins/*.ts"]
+    });
+    let default_project = analyze_with(&private_package(), &default_config, &files);
+    assert_eq!(default_project.findings("format").len(), 2);
+
+    let prod_config = serde_json::json!({
+        "entry": ["src/main.ts"],
+        "dynamicallyLoaded": ["src/plugins/*.ts"],
+        "production": true
+    });
+    let prod_project = analyze_with(&private_package(), &prod_config, &files);
+    assert_abstains(&prod_project, "src/format.ts", "format", OPAQUE_REASON);
+}

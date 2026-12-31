@@ -2779,6 +2779,16 @@ each reason:
   A function that no export exposes stays a candidate. A file outside the
   analysis, such as a test file or a support-only file under `--production`,
   does not count.
+  When `dynamicallyLoaded` matches at least one non-excluded analyzed code
+  module (JS, TS, Glimmer, Vue, Svelte, Astro, or MDX, excluding
+  `.d.ts`/`.d.mts`/`.d.cts`), unknown-source loads are scoped to those matched
+  modules across the project.
+  The rule records `opaque-module-load` on the value surface of each matched
+  module (including namespace re-exports and ambiguous `export *` contributors)
+  instead of blocking every export in the project. If `dynamicallyLoaded` is
+  empty, matches only non-code files such as JSON or CSS, or has all matches
+  excluded under `--production`, the rule falls back to project-wide
+  `opaque-module-load`.
 - `commonjs`: the module has CommonJS exports, or a `require` reads it.
 - `namespace-escape`: a namespace import of the module is read as a value, or
   a named import resolves to a namespace re-export.
