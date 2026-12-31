@@ -839,7 +839,7 @@ fn describe_tooling_credit(credit: &fallow_types::trace::ToolingCredit) -> Strin
             config.display()
         ),
         ("own-peer", Some(manifest), _) => format!(
-            "Credited as an own peer: {} lists it in peerDependencies and devDependencies.",
+            "Credited as an own peer: {} lists it as a peer and in devDependencies.",
             manifest.display()
         ),
         ("virtual-module-import", Some(file), Some(specifier)) => format!(

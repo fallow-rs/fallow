@@ -331,8 +331,7 @@ fn push_production_tooling_trace_credits(
 /// Record why the unused devDependency check credits each catalogue entry in
 /// `devDependencies` that the trace would otherwise call unused: a library
 /// entry by name, a command-line tool by its own config file or its
-/// package.json key, and any entry that the same manifest lists in
-/// `peerDependencies`.
+/// package.json key, and any entry that the same manifest lists as a peer.
 ///
 /// The check reads each declaring manifest on its own, so a credit here comes
 /// from a manifest that declares the name. A config in a sibling workspace
@@ -355,7 +354,7 @@ fn push_catalogue_trace_credits(
         }
         if let Some((path, _)) = declaring
             .iter()
-            .find(|(_, manifest)| manifest_lists(manifest, "peerDependencies", name))
+            .find(|(_, manifest)| trace_provenance::manifest_lists_peer(manifest, name))
         {
             provenance.push_tooling_credit(
                 name.clone(),

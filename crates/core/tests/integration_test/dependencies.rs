@@ -913,9 +913,9 @@ fn dev_dependency_listed_as_own_peer_is_not_unused() {
         .collect();
     unused_dev.sort_unstable();
 
-    // `react` (root, optional peer) and `react-dom` (workspace, required peer)
-    // are dev copies of the package's own peer. `left-pad` and `is-odd` have no
-    // peer entry and stay reported.
+    // `react` and `pg` (root, optional) and `react-dom` (workspace, required)
+    // are dev copies of the package's own peer. `left-pad` has only a meta entry
+    // that is not optional and `is-odd` has no peer entry. Both stay reported.
     assert_eq!(
         unused_dev,
         vec![

@@ -926,17 +926,13 @@ const fn optional_category() -> DepCategoryConfig {
     }
 }
 
-/// Names a manifest lists in `peerDependencies`, required or optional.
+/// Names a manifest lists as a peer, required or optional.
 ///
 /// A devDependency with one of these names is the package's own peer,
 /// installed for local build and test. Its consumer supplies it at runtime, so
 /// it is neither an unused devDependency nor a devDependency in production.
 fn own_peer_dependency_names(pkg: &PackageJson) -> FxHashSet<&str> {
-    pkg.peer_dependencies
-        .as_ref()
-        .into_iter()
-        .flat_map(|deps| deps.keys().map(String::as_str))
-        .collect()
+    pkg.peer_names().collect()
 }
 
 fn plugin_tooling_set(

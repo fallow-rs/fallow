@@ -350,6 +350,17 @@ pub(super) fn push_plugin_evidence_trace_credits(
     }
 }
 
+/// Whether the manifest lists `name` as a peer, as
+/// [`fallow_config::PackageJson::peer_names`] does for the unused-dependency
+/// check.
+pub(super) fn manifest_lists_peer(manifest: &serde_json::Value, name: &str) -> bool {
+    super::manifest_lists(manifest, "peerDependencies", name)
+        || manifest
+            .get("peerDependenciesMeta")
+            .and_then(|meta| meta.get(name)?.get("optional")?.as_bool())
+            .unwrap_or(false)
+}
+
 /// Record the credit of each name that a config or a package.json of an
 /// active plugin names. The unused-dependency check credits these names
 /// through the plugin-referenced set and the per-manifest set, so the trace

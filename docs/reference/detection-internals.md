@@ -2905,7 +2905,9 @@ installed peers, optional peers and runtime-provided built-ins. The
 peer-dependency closure starts from the imported packages and also from the
 packages that a script runs, that a plugin config names, or that a plugin
 credits as tooling with evidence of use. Plugin tooling without evidence and
-catalogue tooling do not start a closure. The dependency trace reads the same
+catalogue tooling do not start a closure. The peers of an installed package are
+its `peerDependencies` and the `peerDependenciesMeta` entries with
+`optional: true`. The dependency trace reads the same
 seeds through `TraceProvenance::peer_seeds`, so `peer_of` names the same
 hosts. A duplicate-export group drops a star re-export overlay: a module that
 imports `X` under another local name from a group member, declares

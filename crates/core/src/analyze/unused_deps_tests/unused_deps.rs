@@ -504,9 +504,9 @@ fn scoped_package_subpath_import_recognized_as_used() {
     );
 }
 
-/// A devDependency that the same manifest lists in `peerDependencies` installs
-/// the package's own peer for local build and test, so it is not unused. A
-/// devDependency with no peer entry stays reported.
+/// A devDependency that the same manifest lists as a peer, also only in
+/// `peerDependenciesMeta`, installs the package's own peer for local build and
+/// test, so it is not unused. A devDependency with no peer entry stays reported.
 #[test]
 fn dev_dep_listed_as_own_peer_not_flagged() {
     let (graph, _) = build_graph_with_npm_imports(&[]);
@@ -514,8 +514,8 @@ fn dev_dep_listed_as_own_peer_not_flagged() {
         r#"{
   "name": "test-project",
   "peerDependencies": {"react": "^18.0.0"},
-  "peerDependenciesMeta": {"react": {"optional": true}},
-  "devDependencies": {"react": "^18.3.1", "left-pad": "^1.0.0"}
+  "peerDependenciesMeta": {"react": {"optional": true}, "pg": {"optional": true}},
+  "devDependencies": {"react": "^18.3.1", "pg": "^8.0.0", "left-pad": "^1.0.0"}
 }"#,
     )
     .expect("pkg should deserialize");

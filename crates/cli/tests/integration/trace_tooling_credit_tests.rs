@@ -179,8 +179,9 @@ fn a_sibling_workspace_config_gives_no_catalogue_credit() {
     );
 }
 
-/// A devDependency that the same manifest lists in `peerDependencies` is the
-/// package's own peer. The trace credits it and names the manifest.
+/// A devDependency that the same manifest lists as a peer, also only in
+/// `peerDependenciesMeta`, is the package's own peer. The trace credits it and
+/// names the manifest.
 #[test]
 fn an_own_peer_credit_names_the_manifest() {
     let react = trace_in(OWN_PEER_FIXTURE, "react");
@@ -189,6 +190,22 @@ fn an_own_peer_credit_names_the_manifest() {
         react["tooling_credit"],
         json!({ "reason": "own-peer", "config": "package.json" }),
         "{react:#}"
+    );
+
+    let pg = trace_in(OWN_PEER_FIXTURE, "pg");
+    assert_eq!(pg["is_used"], true, "{pg:#}");
+    assert_eq!(
+        pg["tooling_credit"],
+        json!({ "reason": "own-peer", "config": "package.json" }),
+        "{pg:#}"
+    );
+
+    let left_pad = trace_in(OWN_PEER_FIXTURE, "left-pad");
+    assert_eq!(left_pad["is_used"], false, "{left_pad:#}");
+    assert_eq!(
+        left_pad["unused_in"],
+        json!(["package.json"]),
+        "{left_pad:#}"
     );
 
     let react_dom = trace_in(OWN_PEER_FIXTURE, "react-dom");
