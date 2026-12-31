@@ -44,7 +44,7 @@ mod unresolved_filters;
 mod workspace_scope;
 use bundled::{
     BundledWorkspacePackages, WorkspaceBundleMode, collect_bundled_workspace_usage,
-    collect_externalizing_workspaces, workspace_bundle_mode,
+    collect_externalizing_workspaces, is_source_only, workspace_bundle_mode,
 };
 pub use dev_in_prod::find_dev_dependencies_in_production;
 use manifest_references::{
@@ -193,10 +193,10 @@ struct WorkspaceManifest<'a> {
     /// Manifest `name`, falling back to the discovered workspace name. This is
     /// the string a sibling workspace writes in its own dependency map.
     name: String,
-    /// `"private": true`. The offline, deterministic signal that a workspace is
-    /// never published, so consumers inline its source instead of installing it
-    /// from a registry.
-    is_private: bool,
+    /// `"private": true` or a TypeScript runtime entry. The offline,
+    /// deterministic signal that consumers inline the source of a workspace
+    /// instead of installing it from a registry.
+    is_source_only: bool,
     /// Workspace stays in the repository and may use ancestor declarations.
     stays_in_repository: bool,
     /// Manifest omits `"name"`. An unnamed workspace cannot be published to a
@@ -317,7 +317,7 @@ fn read_workspace_manifests<'a>(
             Some(WorkspaceManifest {
                 root: workspace.root.as_path(),
                 name: pkg.name.clone().unwrap_or_else(|| workspace.name.clone()),
-                is_private: pkg.private == Some(true),
+                is_source_only: is_source_only(&pkg),
                 stays_in_repository: stays_in_repository(&pkg, &workspace.root),
                 is_unnamed: pkg.name.is_none(),
                 declared: pkg.all_dependency_names().into_iter().collect(),

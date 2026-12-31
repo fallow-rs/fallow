@@ -1433,7 +1433,7 @@ fn published_sibling_does_not_credit_bundled_dependency() {
         r#"{
   "name": "shared",
   "version": "1.0.0",
-  "main": "src/index.ts",
+  "main": "dist/index.js",
   "dependencies": {
     "lodash-es": "4.17.21"
   }
@@ -1463,6 +1463,81 @@ fn published_sibling_does_not_credit_bundled_dependency() {
         reported.iter().any(|name| name == "lodash-es"),
         "a published sibling's dependency must stay reported in the consumer, got: {reported:?}"
     );
+}
+
+/// Issue #8046: a sibling with a TypeScript entry can only be used from source,
+/// so it gives the same credit as a private one. An entry with a compiled file,
+/// also one that `publishConfig` sets for the published package, gives none.
+#[test]
+fn source_only_sibling_credits_bundled_dependency_without_private() {
+    for (entry, credited) in [
+        (r#""main": "./src/index.ts""#, true),
+        (
+            r#""main": "./dist/index.js", "module": "./src/index.ts""#,
+            false,
+        ),
+        (r#""main": "./src/index.d.ts""#, false),
+        (r#""exports": "./src/index.ts""#, true),
+        (
+            r#""exports": {"types": "./dist/index.d.ts", "default": "./src/index.ts"}"#,
+            true,
+        ),
+        (
+            r#""exports": {".": "./src/index.ts", "./db": {"import": "./src/db.ts", "require": "./dist/db.cjs"}}"#,
+            true,
+        ),
+        (
+            r#""exports": {".": {"development": "./src/index.ts", "default": "./dist/index.js"}, "./raw": "./src/raw.ts"}"#,
+            false,
+        ),
+        (r#""exports": {"./button": "./src/index.ts"}"#, true),
+        (
+            r#""exports": {"./button": "./src/index.ts", "./theme.css": "./src/theme.css", "./package.json": "./package.json"}"#,
+            true,
+        ),
+        (
+            r#""exports": {"./button": "./dist/index.js", "./raw": "./src/raw.ts"}"#,
+            false,
+        ),
+        (
+            r#""main": "./src/index.ts", "publishConfig": {"access": "public"}"#,
+            true,
+        ),
+        (
+            r#""main": "./src/index.ts", "publishConfig": {"main": "./dist/index.js"}"#,
+            false,
+        ),
+    ] {
+        let tmp = tempfile::tempdir().expect("create temp dir");
+        let root = tmp.path();
+        write_private_bundle_root(root);
+        write_bundle_workspace(
+            root,
+            "shared",
+            &format!(
+                r#"{{"name": "shared", "version": "1.0.0", {entry}, "dependencies": {{"lodash-es": "4.17.21"}}}}"#
+            ),
+            "import { cloneDeep } from \"lodash-es\";\n\nexport const clone = cloneDeep;\n",
+        );
+        write_bundle_workspace(
+            root,
+            "consumer",
+            r#"{"name": "consumer", "private": true, "main": "src/index.ts", "dependencies": {"lodash-es": "4.17.21", "leftover": "1.0.0", "shared": "workspace:*"}}"#,
+            "import { clone } from \"shared\";\n\nexport const value = clone;\n",
+        );
+
+        let config = create_config(root.to_path_buf());
+        let results = crate::run(&config).expect("analysis should succeed");
+
+        let mut reported = unused_dependency_names_for(&results, "packages/consumer/package.json");
+        reported.sort_unstable();
+        let expected: &[&str] = if credited {
+            &["leftover"]
+        } else {
+            &["leftover", "lodash-es"]
+        };
+        assert_eq!(reported, expected, "{entry}");
+    }
 }
 
 /// The bundle follows the private edge as far as it goes: a private sibling of
