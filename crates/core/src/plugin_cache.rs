@@ -17,12 +17,14 @@
 //! missing entry, escaping symlink, oversized file, or unreadable file falls
 //! back cleanly to full plugin and script execution.
 
+use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::time::Instant;
 
 use fallow_config::{PackageJson, ResolvedConfig, WorkspaceInfo};
+use fallow_io::global_store::{linked_package_file, links_dir};
 use fallow_io::path_guard::CacheTarget;
 use fallow_io::read_guard::{is_inside_resolved_root, open_file_inside_resolved, resolve_root};
 use fallow_types::discover::DiscoveredFile;
@@ -49,7 +51,7 @@ const PARALLEL_THRESHOLD: usize = 16;
 const SMALL_WATCHED_FILE_BYTES: u64 = 64 * 1024;
 
 /// On-disk schema version for the plugin and script stage cache.
-const PLUGIN_SCRIPT_CACHE_VERSION: u32 = 4028;
+const PLUGIN_SCRIPT_CACHE_VERSION: u32 = 4029;
 
 /// Filename of the persisted plugin and script cache inside the cache directory.
 const PLUGIN_SCRIPT_CACHE_FILE: &str = "plugin-script-cache.bin";
@@ -137,8 +139,8 @@ struct PluginScriptCacheManifest {
     watched_dirs: Vec<WatchedDirEntry>,
     watched_symlinks: Vec<WatchedSymlinkEntry>,
     watched_canonical_paths: Vec<WatchedCanonicalPathEntry>,
-    watched_dir_exists: Vec<String>,
-    watched_file_exists: Vec<String>,
+    watched_dir_exists: Vec<WatchedPresentPathEntry>,
+    watched_file_exists: Vec<WatchedPresentPathEntry>,
     watched_missing: Vec<String>,
 }
 
@@ -149,6 +151,7 @@ struct WatchedFileEntry {
     content_hash: u64,
     is_symlink: bool,
     symlink_target: Option<String>,
+    canonical_target: Option<String>,
     is_executable: bool,
 }
 
@@ -162,6 +165,13 @@ struct WatchedDirEntry {
 struct WatchedDirState {
     fingerprint: SourceFingerprint,
     entries_hash: u64,
+    canonical_target: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WatchedPresentPathEntry {
+    path: String,
+    canonical_target: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -403,11 +413,11 @@ fn all_manifest_paths_safe(manifest: &PluginScriptCacheManifest, scope_base: &Pa
         && manifest
             .watched_dir_exists
             .iter()
-            .all(|path| is_safe_manifest_path(path, scope_base))
+            .all(|entry| is_safe_manifest_path(&entry.path, scope_base))
         && manifest
             .watched_file_exists
             .iter()
-            .all(|path| is_safe_manifest_path(path, scope_base))
+            .all(|entry| is_safe_manifest_path(&entry.path, scope_base))
         && manifest
             .watched_missing
             .iter()
@@ -453,14 +463,14 @@ fn manifest_matches(manifest: &PluginScriptCacheManifest, input: &PluginScriptIn
         return false;
     }
 
-    if !all_maybe_par(&manifest.watched_dir_exists, |path| {
-        validate_present_path(path, true, scope)
+    if !all_maybe_par(&manifest.watched_dir_exists, |entry| {
+        validate_present_path(entry, true, scope)
     }) {
         return false;
     }
 
-    if !all_maybe_par(&manifest.watched_file_exists, |path| {
-        validate_present_path(path, false, scope)
+    if !all_maybe_par(&manifest.watched_file_exists, |entry| {
+        validate_present_path(entry, false, scope)
     }) {
         return false;
     }
@@ -499,15 +509,85 @@ fn cmp_path_bytes(a: &Path, b: &Path) -> std::cmp::Ordering {
         .cmp(b.as_os_str().as_encoded_bytes())
 }
 
-fn validate_present_path(raw: &str, expect_dir: bool, scope: ScopePaths<'_>) -> bool {
-    let path = Path::new(raw);
+enum AllowedScopeTarget {
+    InScope,
+    GlobalStore(String),
+}
+
+impl AllowedScopeTarget {
+    fn into_canonical_target(self) -> Option<String> {
+        match self {
+            Self::InScope => None,
+            Self::GlobalStore(target) => Some(target),
+        }
+    }
+}
+
+fn resolve_scope_or_store_target(scope: ScopePaths<'_>, path: &Path) -> Option<AllowedScopeTarget> {
+    if is_inside_resolved_root(scope.base, scope.canonical, path) {
+        return Some(AllowedScopeTarget::InScope);
+    }
+    let target = linked_package_file(scope.canonical, path)?;
+    Some(AllowedScopeTarget::GlobalStore(path_to_utf8(&target)?))
+}
+
+fn ancestor_symlink_modified_during_run(
+    scope_base: &Path,
+    path: &Path,
+    read_started_ns: u64,
+) -> bool {
+    let Ok(relative) = path.strip_prefix(scope_base) else {
+        return true;
+    };
+    let mut current = scope_base.to_path_buf();
+    for component in relative.components() {
+        let Component::Normal(part) = component else {
+            return true;
+        };
+        current.push(part);
+        let Ok(meta) = std::fs::symlink_metadata(&current) else {
+            return true;
+        };
+        if meta.file_type().is_symlink()
+            && modified_during_run(SourceFingerprint::from_metadata(&meta), read_started_ns)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn global_store_target_matches(
+    scope: ScopePaths<'_>,
+    path: &Path,
+    expected_canonical: &str,
+) -> bool {
+    linked_package_file(scope.canonical, path)
+        .is_some_and(|target| target.to_str() == Some(expected_canonical))
+}
+
+fn validate_present_path(
+    entry: &WatchedPresentPathEntry,
+    expect_dir: bool,
+    scope: ScopePaths<'_>,
+) -> bool {
+    let path = Path::new(&entry.path);
     let Ok(lmeta) = std::fs::symlink_metadata(path) else {
         return false;
     };
-    let meta = if lmeta.file_type().is_symlink() {
-        if !is_inside_resolved_root(scope.base, scope.canonical, path) {
-            return false;
+    match entry.canonical_target.as_deref() {
+        Some(expected_canonical) => {
+            if !global_store_target_matches(scope, path, expected_canonical) {
+                return false;
+            }
         }
+        None => {
+            if !is_inside_resolved_root(scope.base, scope.canonical, path) {
+                return false;
+            }
+        }
+    }
+    let meta = if lmeta.file_type().is_symlink() {
         let Ok(target_meta) = std::fs::metadata(path) else {
             return false;
         };
@@ -531,9 +611,15 @@ fn validate_watched_canonical_path(
     entry: &WatchedCanonicalPathEntry,
     scope: ScopePaths<'_>,
 ) -> bool {
-    std::fs::canonicalize(&entry.path).is_ok_and(|resolved| {
-        resolved.starts_with(scope.canonical) && resolved.to_str() == Some(entry.canonical.as_str())
-    })
+    let path = Path::new(&entry.path);
+    let Ok(resolved) = std::fs::canonicalize(path) else {
+        return false;
+    };
+    if resolved.starts_with(scope.canonical) {
+        resolved.to_str() == Some(entry.canonical.as_str())
+    } else {
+        global_store_target_matches(scope, path, &entry.canonical)
+    }
 }
 
 fn validate_watched_file(entry: &WatchedFileEntry, scope: ScopePaths<'_>) -> bool {
@@ -545,6 +631,11 @@ fn validate_watched_file(entry: &WatchedFileEntry, scope: ScopePaths<'_>) -> boo
     if is_symlink != entry.is_symlink {
         return false;
     }
+    if let Some(expected_canonical) = entry.canonical_target.as_deref()
+        && !global_store_target_matches(scope, path, expected_canonical)
+    {
+        return false;
+    }
     let effective_meta = if is_symlink {
         let Ok(target) = std::fs::read_link(path) else {
             return false;
@@ -552,7 +643,9 @@ fn validate_watched_file(entry: &WatchedFileEntry, scope: ScopePaths<'_>) -> boo
         if entry.symlink_target.as_deref() != target.to_str() {
             return false;
         }
-        if !is_inside_resolved_root(scope.base, scope.canonical, path) {
+        if entry.canonical_target.is_none()
+            && !is_inside_resolved_root(scope.base, scope.canonical, path)
+        {
             return false;
         }
         let Ok(target_meta) = std::fs::metadata(path) else {
@@ -576,7 +669,45 @@ fn validate_watched_file(entry: &WatchedFileEntry, scope: ScopePaths<'_>) -> boo
     if current_fp.file_size != entry.fingerprint.file_size {
         return false;
     }
-    hash_file_inside_scope(scope, path).is_some_and(|(_, digest)| digest == entry.content_hash)
+    hash_file_inside_scope(scope, path).is_some_and(|(_, digest, canonical)| {
+        digest == entry.content_hash && canonical == entry.canonical_target
+    })
+}
+
+fn validate_present_watched_dir(
+    path: &Path,
+    meta: &std::fs::Metadata,
+    saved: &WatchedDirState,
+    cache_dir: &Path,
+    scope: ScopePaths<'_>,
+) -> bool {
+    if let Some(expected_canonical) = saved.canonical_target.as_deref()
+        && !global_store_target_matches(scope, path, expected_canonical)
+    {
+        return false;
+    }
+    if meta.file_type().is_symlink() {
+        if saved.canonical_target.is_none()
+            && !is_inside_resolved_root(scope.base, scope.canonical, path)
+        {
+            return false;
+        }
+        return std::fs::metadata(path).is_ok_and(|target_meta| target_meta.is_dir())
+            && hash_dir_entries(path, cache_dir).is_some_and(|hash| hash == saved.entries_hash);
+    }
+    if !meta.is_dir() {
+        return false;
+    }
+    let current_fp = SourceFingerprint::from_metadata(meta);
+    if saved.fingerprint.is_trustworthy_without_content() && current_fp == saved.fingerprint {
+        return true;
+    }
+    if saved.canonical_target.is_none()
+        && !is_inside_resolved_root(scope.base, scope.canonical, path)
+    {
+        return false;
+    }
+    hash_dir_entries(path, cache_dir).is_some_and(|hash| hash == saved.entries_hash)
 }
 
 fn validate_watched_dir(entry: &WatchedDirEntry, cache_dir: &Path, scope: ScopePaths<'_>) -> bool {
@@ -584,36 +715,9 @@ fn validate_watched_dir(entry: &WatchedDirEntry, cache_dir: &Path, scope: ScopeP
     match std::fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => entry.state.is_none(),
         Err(_) => false,
-        Ok(meta) => {
-            let Some(saved) = entry.state.as_ref() else {
-                return false;
-            };
-            if meta.file_type().is_symlink() {
-                if !is_inside_resolved_root(scope.base, scope.canonical, path) {
-                    return false;
-                }
-                let Ok(target_meta) = std::fs::metadata(path) else {
-                    return false;
-                };
-                if !target_meta.is_dir() {
-                    return false;
-                }
-                return hash_dir_entries(path, cache_dir)
-                    .is_some_and(|hash| hash == saved.entries_hash);
-            }
-            if !meta.is_dir() {
-                return false;
-            }
-            let current_fp = SourceFingerprint::from_metadata(&meta);
-            if saved.fingerprint.is_trustworthy_without_content() && current_fp == saved.fingerprint
-            {
-                return true;
-            }
-            if !is_inside_resolved_root(scope.base, scope.canonical, path) {
-                return false;
-            }
-            hash_dir_entries(path, cache_dir).is_some_and(|hash| hash == saved.entries_hash)
-        }
+        Ok(meta) => entry.state.as_ref().is_some_and(|saved| {
+            validate_present_watched_dir(path, &meta, saved, cache_dir, scope)
+        }),
     }
 }
 
@@ -632,9 +736,7 @@ fn watch_explicit_file(
         Err(_) => None,
         Ok(meta) => {
             if meta.file_type().is_symlink() {
-                if !is_inside_resolved_root(scope.base, scope.canonical, &clean) {
-                    return None;
-                }
+                resolve_scope_or_store_target(scope, &clean)?;
                 let target_meta = std::fs::metadata(&clean).ok()?;
                 if !target_meta.is_file() {
                     return None;
@@ -1009,7 +1111,7 @@ fn verify_unmodified_present_paths<S>(
     read_started_ns: u64,
     cache_dir: &Path,
     scope: ScopePaths<'_>,
-) -> Option<Vec<String>> {
+) -> Option<Vec<WatchedPresentPathEntry>> {
     let mut kept = Vec::new();
     for path in paths {
         if is_cache_internal_path(&path, cache_dir) {
@@ -1020,10 +1122,15 @@ fn verify_unmodified_present_paths<S>(
             continue;
         }
         let lmeta = std::fs::symlink_metadata(&clean).ok()?;
+        let canonical_target =
+            resolve_scope_or_store_target(scope, &clean)?.into_canonical_target();
+        if canonical_target.is_some()
+            && ancestor_symlink_modified_during_run(scope.base, &clean, read_started_ns)
+        {
+            return None;
+        }
         let meta = if lmeta.file_type().is_symlink() {
-            if !is_inside_resolved_root(scope.base, scope.canonical, &clean)
-                || modified_during_run(SourceFingerprint::from_metadata(&lmeta), read_started_ns)
-            {
+            if modified_during_run(SourceFingerprint::from_metadata(&lmeta), read_started_ns) {
                 return None;
             }
             std::fs::metadata(&clean).ok()?
@@ -1039,10 +1146,13 @@ fn verify_unmodified_present_paths<S>(
         {
             return None;
         }
-        kept.push(path_to_utf8(&clean)?);
+        kept.push(WatchedPresentPathEntry {
+            path: path_to_utf8(&clean)?,
+            canonical_target,
+        });
     }
-    kept.sort_unstable();
-    kept.dedup();
+    kept.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    kept.dedup_by(|a, b| a.path == b.path);
     Some(kept)
 }
 
@@ -1090,17 +1200,31 @@ fn verify_still_missing_paths(
     Some(kept)
 }
 
-fn hash_file_inside_scope(scope: ScopePaths<'_>, path: &Path) -> Option<(std::fs::Metadata, u64)> {
+fn resolve_allowed_file_target<'a>(
+    scope: ScopePaths<'a>,
+    path: &Path,
+) -> Option<(Cow<'a, Path>, PathBuf, Option<String>)> {
     let joined = if path.is_absolute() {
-        path.to_path_buf()
+        Cow::Borrowed(path)
     } else {
-        scope.base.join(path)
+        Cow::Owned(scope.base.join(path))
     };
     let resolved = std::fs::canonicalize(&joined).ok()?;
-    if !resolved.starts_with(scope.canonical) {
-        return None;
+    if resolved.starts_with(scope.canonical) {
+        return Some((Cow::Borrowed(scope.canonical), resolved, None));
     }
-    let mut file = open_file_inside_resolved(scope.canonical, &resolved).ok()?;
+    let target = linked_package_file(scope.canonical, &joined)?;
+    let links = links_dir(&target)?;
+    let canonical_target = path_to_utf8(&target)?;
+    Some((Cow::Owned(links), target, Some(canonical_target)))
+}
+
+fn hash_file_inside_scope(
+    scope: ScopePaths<'_>,
+    path: &Path,
+) -> Option<(std::fs::Metadata, u64, Option<String>)> {
+    let (open_root, resolved, canonical_target) = resolve_allowed_file_target(scope, path)?;
+    let mut file = open_file_inside_resolved(&open_root, &resolved).ok()?;
     let meta = file.metadata().ok()?;
     if !meta.is_file() || meta.len() > MAX_WATCHED_FILE_BYTES {
         return None;
@@ -1113,7 +1237,7 @@ fn hash_file_inside_scope(scope: ScopePaths<'_>, path: &Path) -> Option<(std::fs
         if (data.len() as u64) > MAX_WATCHED_FILE_BYTES {
             return None;
         }
-        return Some((meta, xxh3_64(&data)));
+        return Some((meta, xxh3_64(&data), canonical_target));
     }
     let mut hasher = Xxh3::new();
     let mut buf = [0_u8; 8192];
@@ -1129,7 +1253,7 @@ fn hash_file_inside_scope(scope: ScopePaths<'_>, path: &Path) -> Option<(std::fs
         }
         hasher.update(&buf[..read]);
     }
-    Some((meta, hasher.digest()))
+    Some((meta, hasher.digest(), canonical_target))
 }
 
 #[cfg(unix)]
@@ -1164,12 +1288,15 @@ fn snapshot_watched_canonical_path(
     scope: ScopePaths<'_>,
 ) -> Option<WatchedCanonicalPathEntry> {
     let resolved = std::fs::canonicalize(path).ok()?;
-    if !resolved.starts_with(scope.canonical) {
-        return None;
-    }
+    let canonical = if resolved.starts_with(scope.canonical) {
+        path_to_utf8(&resolved)?
+    } else {
+        let target = linked_package_file(scope.canonical, path)?;
+        path_to_utf8(&target)?
+    };
     Some(WatchedCanonicalPathEntry {
         path: path_to_utf8(path)?,
-        canonical: path_to_utf8(&resolved)?,
+        canonical,
     })
 }
 
@@ -1188,14 +1315,17 @@ fn snapshot_watched_file(
         }
         let target = std::fs::read_link(path).ok()?;
         let target_str = path_to_utf8(&target)?;
-        if !is_inside_resolved_root(scope.base, scope.canonical, path) {
-            return None;
-        }
+        resolve_scope_or_store_target(scope, path)?;
         Some(target_str)
     } else {
         None
     };
-    let (target_meta, content_hash) = hash_file_inside_scope(scope, path)?;
+    let (target_meta, content_hash, canonical_target) = hash_file_inside_scope(scope, path)?;
+    if canonical_target.is_some()
+        && ancestor_symlink_modified_during_run(scope.base, path, read_started_ns)
+    {
+        return None;
+    }
     let raw_fp = SourceFingerprint::from_metadata(&target_meta);
     if modified_during_run(raw_fp, read_started_ns) {
         return None;
@@ -1213,6 +1343,7 @@ fn snapshot_watched_file(
         content_hash,
         is_symlink,
         symlink_target,
+        canonical_target,
         is_executable,
     })
 }
@@ -1231,10 +1362,15 @@ fn snapshot_watched_dir(
         }),
         Err(_) => None,
         Ok(meta) => {
+            let canonical_target =
+                resolve_scope_or_store_target(scope, path)?.into_canonical_target();
+            if canonical_target.is_some()
+                && ancestor_symlink_modified_during_run(scope.base, path, read_started_ns)
+            {
+                return None;
+            }
             let effective_meta = if meta.file_type().is_symlink() {
-                if !is_inside_resolved_root(scope.base, scope.canonical, path)
-                    || modified_during_run(SourceFingerprint::from_metadata(&meta), read_started_ns)
-                {
+                if modified_during_run(SourceFingerprint::from_metadata(&meta), read_started_ns) {
                     return None;
                 }
                 std::fs::metadata(path).ok()?
@@ -1255,6 +1391,7 @@ fn snapshot_watched_dir(
                 state: Some(WatchedDirState {
                     fingerprint,
                     entries_hash,
+                    canonical_target,
                 }),
             })
         }
