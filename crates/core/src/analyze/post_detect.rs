@@ -282,6 +282,7 @@ fn merge_sec_pkg_results(dst: &mut AnalysisResults, src: AnalysisResults) {
     dst.constant_parameter_candidates = src.constant_parameter_candidates;
     dst.constant_parameters = src.constant_parameters;
     dst.unused_return_keys = src.unused_return_keys;
+    dst.unused_argument_keys = src.unused_argument_keys;
 }
 
 fn merge_framework_results(

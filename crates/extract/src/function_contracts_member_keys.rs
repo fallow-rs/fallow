@@ -47,7 +47,11 @@ fn collect(semantic: &Semantic<'_>, symbol: SymbolId) -> Option<Vec<OptionKeyFac
         if matches!(nodes.parent_kind(node_id), AstKind::TSTypeQuery(_)) {
             continue;
         }
-        let read = property_read(nodes, node_id)?;
+        let AstKind::IdentifierReference(identifier) = nodes.kind(node_id) else {
+            return None;
+        };
+        let (object, object_span) = unwrap_upward(nodes, node_id, identifier.span);
+        let read = property_read(nodes, object, object_span)?;
         if values::PROTOTYPE_KEYS.contains(&&*read.key) {
             return None;
         }
@@ -76,20 +80,20 @@ fn collect(semantic: &Semantic<'_>, symbol: SymbolId) -> Option<Vec<OptionKeyFac
 }
 
 /// One read of a static property.
-struct PropertyRead {
-    key: Box<str>,
+pub(super) struct PropertyRead {
+    pub(super) key: Box<str>,
     /// Start byte of the property name.
     span_start: u32,
     /// The expression around the member, past the end of an optional chain.
     outer: (NodeId, Span),
 }
 
-/// The property that the member around the identifier at `node_id` reads.
-fn property_read(nodes: &AstNodes<'_>, node_id: NodeId) -> Option<PropertyRead> {
-    let AstKind::IdentifierReference(identifier) = nodes.kind(node_id) else {
-        return None;
-    };
-    let (object, object_span) = unwrap_upward(nodes, node_id, identifier.span);
+/// The property that the member around `object` reads.
+pub(super) fn property_read(
+    nodes: &AstNodes<'_>,
+    object: NodeId,
+    object_span: Span,
+) -> Option<PropertyRead> {
     let member = nodes.parent_id(object);
     let (key, span_start): (Box<str>, u32) = match nodes.kind(member) {
         AstKind::StaticMemberExpression(access) if access.object.span() == object_span => (

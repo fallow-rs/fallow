@@ -254,6 +254,7 @@ mod migrate_v4_gate_tests;
 mod migrate_v4_hardening_tests;
 #[path = "../../src/migrate/v4/parity_cli_tests.rs"]
 mod migration_parity_tests;
+mod unused_argument_key_tests;
 mod unused_frozen_object_member_tests;
 mod unused_return_key_tests;
 

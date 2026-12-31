@@ -504,6 +504,7 @@ fn merge_results_covers_all_fields() {
     assert_eq!(target.unrendered_components.len(), 1);
     assert_eq!(target.unused_component_props.len(), 1);
     assert_eq!(target.unused_return_keys[0].key.key_name, "sorted");
+    assert_eq!(target.unused_argument_keys[0].key.key_name, "source");
     assert_eq!(
         target.constant_parameters[0].parameter.parameter_name,
         "compact"
@@ -1174,6 +1175,22 @@ pub fn merge_test_source_with_all_fields() -> EditorAnalysisResults {
                 col: 2,
             },
         )],
+        unused_argument_keys: vec![
+            fallow_types::results::UnusedArgumentKeyFinding::with_actions(
+                fallow_types::results::UnusedArgumentKey {
+                    path: "/describe.ts".into(),
+                    function_name: "describe".to_string(),
+                    parameter_name: Some("input".to_string()),
+                    parameter_index: 0,
+                    key_name: "source".to_string(),
+                    line: 4,
+                    col: 2,
+                    call_site_count: 2,
+                    argument_field_count: 2,
+                    argument_fields: vec![],
+                },
+            ),
+        ],
         constant_parameters: vec![
             super::editor_results::ConstantParameterFinding::with_actions(
                 super::editor_results::ConstantParameter {

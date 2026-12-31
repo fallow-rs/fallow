@@ -54,6 +54,7 @@ const CASES: &[Case] = &[
         "dead-code",
     ),
     ("rules.unused-return-key", r#""warn""#, "dead-code"),
+    ("rules.unused-argument-key", r#""warn""#, "dead-code"),
     ("rules.write-outside-transaction", r#""off""#, "dead-code"),
 ];
 
@@ -240,6 +241,8 @@ fn project() -> Project {
          import { pay } from './pay';\n\
          const stats = () => ({ used, extra: 1 });\n\
          console.log(stats().used, palette.used);\n\
+         const name = (input) => input.name;\n\
+         console.log(name({ name: used, extra: 1 }));\n\
          export const run = () => [used, greet, copyA, copyB, closeA, closeB, branchy, pay];\n",
     );
     project.file(

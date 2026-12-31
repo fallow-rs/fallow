@@ -242,6 +242,7 @@ macro_rules! for_each_check_family_key {
             "absent_component_props" => $on_slice!(meta, &$results.absent_component_props),
             "constant_parameters" => $on_slice!(meta, &$results.constant_parameters),
             "unused_return_keys" => $on_slice!(meta, &$results.unused_return_keys),
+            "unused_argument_keys" => $on_slice!(meta, &$results.unused_argument_keys),
             "unused_component_emits" => $on_slice!(meta, &$results.unused_component_emits),
             "unused_component_inputs" => $on_slice!(meta, &$results.unused_component_inputs),
             "unused_component_outputs" => {

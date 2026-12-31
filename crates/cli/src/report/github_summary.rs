@@ -1247,6 +1247,9 @@ const AUDIT_COMPONENT_ROWS: &[AuditRowSpec] = &[
             s(it, "key_name")
         ))
     }),
+    ("Unused argument key", "unused_argument_keys", |it| {
+        markdown_table_code_span(&argument_key_label(it))
+    }),
     ("Constant parameter", "constant_parameters", |it| {
         markdown_table_code_span(&format!(
             "{}({})",
@@ -1381,6 +1384,15 @@ fn member_item(it: &Value) -> String {
         s(it, "parent_name"),
         s(it, "member_name")
     ))
+}
+
+/// The label of `UnusedArgumentKey::label`, from the JSON of a finding.
+fn argument_key_label(it: &Value) -> String {
+    let (function, key) = (s(it, "function_name"), s(it, "key_name"));
+    match s(it, "parameter_name") {
+        "" => format!("{function}({{ {key} }})"),
+        parameter => format!("{function}({parameter}.{key})"),
+    }
 }
 
 fn component_member_item(it: &Value, member_key: &str) -> String {

@@ -191,6 +191,10 @@ fn push_component_contract_findings(results: &mut AnalysisResults, path: &Path) 
                 explanation: String::new(),
             },
         ));
+    push_caller_findings(results, path);
+}
+
+fn push_caller_findings(results: &mut AnalysisResults, path: PathBuf) {
     results
         .unused_return_keys
         .push(UnusedReturnKeyFinding::with_actions(UnusedReturnKey {
@@ -199,6 +203,20 @@ fn push_component_contract_findings(results: &mut AnalysisResults, path: &Path) 
             key_name: "sorted".to_owned(),
             line: REAL_LINE,
             col: 0,
+        }));
+    results
+        .unused_argument_keys
+        .push(UnusedArgumentKeyFinding::with_actions(UnusedArgumentKey {
+            path: path.clone(),
+            function_name: "describe".to_string(),
+            parameter_name: Some("input".to_string()),
+            parameter_index: 0,
+            key_name: "source".to_string(),
+            line: REAL_LINE,
+            col: 0,
+            call_site_count: 2,
+            argument_field_count: 2,
+            argument_fields: vec![],
         }));
     results
         .constant_parameters
@@ -857,6 +875,7 @@ fn changed_file_scope_keeps_the_expected_arrays() {
             ("unused_optional_dependencies", 2),
             ("unused_protected_class_members", 1),
             ("unused_return_keys", 1),
+            ("unused_argument_keys", 1),
             ("unused_server_actions", 1),
             ("unused_store_members", 1),
             ("unused_svelte_events", 1),
@@ -939,6 +958,7 @@ fn diff_scope_keeps_the_expected_arrays() {
             ("unused_optional_dependencies", 2),
             ("unused_protected_class_members", 1),
             ("unused_return_keys", 1),
+            ("unused_argument_keys", 1),
             ("unused_server_actions", 1),
             ("unused_store_members", 1),
             ("unused_svelte_events", 1),
@@ -1012,6 +1032,7 @@ fn workspace_scope_keeps_the_expected_arrays() {
             ("unused_optional_dependencies", 1),
             ("unused_protected_class_members", 1),
             ("unused_return_keys", 1),
+            ("unused_argument_keys", 1),
             ("unused_server_actions", 1),
             ("unused_store_members", 1),
             ("unused_svelte_events", 1),

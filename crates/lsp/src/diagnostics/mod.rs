@@ -10,6 +10,7 @@ mod structural;
 pub mod test_only_exports;
 mod transactions;
 mod unused;
+pub mod unused_argument_keys;
 pub mod unused_return_keys;
 
 use rustc_hash::FxHashMap;
@@ -147,6 +148,7 @@ pub fn build_diagnostics(input: DiagnosticInput<'_>) -> FxHashMap<Uri, Vec<Diagn
     absent_props::push_absent_prop_diagnostics(&mut map, results, &mut mapper);
     constant_parameters::push_constant_parameter_diagnostics(&mut map, results, &mut mapper);
     unused_return_keys::push_unused_return_key_diagnostics(&mut map, results, &mut mapper);
+    unused_argument_keys::push_unused_argument_key_diagnostics(&mut map, results, &mut mapper);
     quality::push_duplicate_export_diagnostics(&mut map, results, &mut mapper);
     quality::push_duplicate_export_alias_diagnostics(&mut map, results, &mut mapper);
     quality::push_duplication_diagnostics(&mut map, duplication, &mut mapper);
@@ -593,6 +595,7 @@ mod severity_gate {
             absent_component_props: _,
             constant_parameters: _,
             unused_return_keys: _,
+            unused_argument_keys: _,
             unused_component_emits: _,
             unused_component_inputs: _,
             unused_component_outputs: _,
@@ -1534,6 +1537,28 @@ mod severity_gate {
                                 key_name: "sorted".to_string(),
                                 line: 1,
                                 col: 0,
+                            },
+                        ),
+                    );
+                }),
+            ),
+            (
+                "unused-argument-key",
+                S::WARNING,
+                Box::new(|root, r| {
+                    r.unused_argument_keys.push(
+                        crate::editor::editor_results::UnusedArgumentKeyFinding::with_actions(
+                            crate::editor::editor_results::UnusedArgumentKey {
+                                path: root.join("main.ts"),
+                                function_name: "describe".to_string(),
+                                parameter_name: Some("input".to_string()),
+                                parameter_index: 0,
+                                key_name: "source".to_string(),
+                                line: 1,
+                                col: 0,
+                                call_site_count: 2,
+                                argument_field_count: 2,
+                                argument_fields: vec![],
                             },
                         ),
                     );

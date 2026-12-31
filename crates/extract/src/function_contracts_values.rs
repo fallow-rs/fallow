@@ -16,6 +16,7 @@ use oxc_ast::ast::{
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_semantic::{Scoping, Semantic, SymbolId};
+use oxc_span::GetSpan as _;
 use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -214,12 +215,14 @@ impl ValueScope {
 }
 
 /// The fact of an object literal argument. `pass_through` holds the key
-/// bindings of the same parameter position of a self-call.
+/// bindings of the same parameter position of a self-call. `is_typed` is
+/// `true` when a type assertion or constraint applies to the object.
 pub fn object_arg(
     scoping: &Scoping,
     values: &ValueScope,
     object: &ObjectExpression<'_>,
     pass_through: &[(Box<str>, SymbolId)],
+    is_typed: bool,
 ) -> ArgFact {
     if object.properties.len() > MAX_OBJECT_KEYS {
         return ArgFact::Unknown;
@@ -251,11 +254,16 @@ pub fn object_arg(
             Some(expr) => key_value(scoping, values, &key, expr, pass_through),
             None => KeyValue::Unknown,
         };
+        let span_start = (!is_typed).then(|| prop_key.span().start);
         match keys.iter_mut().find(|existing| *existing.key == *key) {
-            Some(existing) => existing.value = value,
+            Some(existing) => {
+                existing.value = value;
+                existing.span_start = span_start;
+            }
             None => keys.push(KeyArg {
                 key: key.into(),
                 value,
+                span_start,
             }),
         }
     }

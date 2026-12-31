@@ -600,6 +600,123 @@ impl UnusedReturnKeyFinding {
     }
 }
 
+/// One object literal property that passes an unread key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ArgumentField {
+    /// Caller source path.
+    #[serde(serialize_with = "serde_path::serialize")]
+    pub path: PathBuf,
+    /// 1-based line of the property.
+    pub line: u32,
+    /// 0-based byte column of the property.
+    pub col: u32,
+}
+
+/// A key that callers set in an object argument and that the function never
+/// reads.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct UnusedArgumentKey {
+    /// File of the function.
+    #[serde(serialize_with = "serde_path::serialize")]
+    pub path: PathBuf,
+    /// Local name of the function.
+    pub function_name: String,
+    /// Name of the object parameter. Absent when the function destructures
+    /// the parameter in its parameter list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parameter_name: Option<String>,
+    /// 0-based index of the parameter. A TypeScript `this` parameter does not
+    /// count.
+    pub parameter_index: u32,
+    /// Property name in the object argument.
+    pub key_name: String,
+    /// 1-based line of the property in the parameter type, or of the
+    /// parameter when it has no type.
+    pub line: u32,
+    /// 0-based byte column of that position.
+    pub col: u32,
+    /// The count of calls that fallow read for this parameter.
+    pub call_site_count: u32,
+    /// The count of calls that pass the key.
+    pub argument_field_count: u32,
+    /// The first properties that pass the key, in path and source order, at
+    /// most 20.
+    pub argument_fields: Vec<ArgumentField>,
+}
+
+impl UnusedArgumentKey {
+    /// Explain the finding for a reader of the source file.
+    #[must_use]
+    pub fn message(&self) -> String {
+        let parameter = self.parameter_name.as_ref().map_or_else(
+            || format!("parameter {}", self.parameter_index.saturating_add(1)),
+            |name| format!("parameter '{name}'"),
+        );
+        format!(
+            "'{}' never reads the key '{}' of {parameter}, which {} of {} calls pass.",
+            self.function_name, self.key_name, self.argument_field_count, self.call_site_count
+        )
+    }
+
+    /// The key as the function would read it: `describe(input.source)`, or
+    /// `describe({ source })` for a destructured parameter.
+    #[must_use]
+    pub fn label(&self) -> String {
+        match &self.parameter_name {
+            Some(name) => format!("{}({name}.{})", self.function_name, self.key_name),
+            None => format!("{}({{ {} }})", self.function_name, self.key_name),
+        }
+    }
+}
+
+/// An unread argument key needs manual review because each value can have side
+/// effects.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct UnusedArgumentKeyFinding {
+    /// The key, its location and the calls that pass it.
+    #[serde(flatten)]
+    pub key: UnusedArgumentKey,
+    /// Stable identity of the file, function, parameter and key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finding_id: Option<String>,
+    /// Manual review and line suppression.
+    pub actions: Vec<FindingAction>,
+    /// Audit evidence for a new finding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub introduced: Option<AuditIntroduced>,
+    /// Severity after file overrides.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_effective_severity"
+    )]
+    pub effective_severity: Option<EffectiveSeverity>,
+}
+
+impl UnusedArgumentKeyFinding {
+    /// Offer manual review and suppression at the reported position.
+    #[must_use]
+    pub fn with_actions(key: UnusedArgumentKey) -> Self {
+        Self {
+            key,
+            finding_id: None,
+            actions: vec![
+                manual_framework_fix(
+                    FixActionType::ReviewUnusedArgumentKey,
+                    "Review the argument key",
+                    "Check each value for side effects. Then remove the key from the parameter type and from each call.",
+                ),
+                suppress_line("// fallow-ignore-next-line unused-argument-key"),
+            ],
+            introduced: None,
+            effective_severity: None,
+        }
+    }
+}
+
 /// The candidates of the `constant-parameter` rule that need type evidence.
 /// The static gate selects them; the type-aware pass checks them. Not part of
 /// any output.
@@ -698,6 +815,16 @@ impl GatedFinding for ConstantParameterFinding {
 }
 
 impl GatedFinding for UnusedReturnKeyFinding {
+    fn effective_severity(&self) -> Option<EffectiveSeverity> {
+        self.effective_severity
+    }
+
+    fn set_effective_severity(&mut self, severity: Option<EffectiveSeverity>) {
+        self.effective_severity = severity;
+    }
+}
+
+impl GatedFinding for UnusedArgumentKeyFinding {
     fn effective_severity(&self) -> Option<EffectiveSeverity> {
         self.effective_severity
     }

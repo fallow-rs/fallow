@@ -626,6 +626,7 @@ fn mixed_severity_rules() -> RulesConfig {
         absent_component_props: fallow_config::Severity::Off,
         constant_parameters: fallow_config::Severity::Off,
         unused_return_keys: fallow_config::Severity::Off,
+        unused_argument_keys: fallow_config::Severity::Off,
         unused_component_emits: fallow_config::Severity::Warn,
         unused_component_inputs: fallow_config::Severity::Warn,
         unused_component_outputs: fallow_config::Severity::Warn,

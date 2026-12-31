@@ -628,6 +628,7 @@ mod tests {
             absent_component_props: 0,
             constant_parameters: 0,
             unused_return_keys: 0,
+            unused_argument_keys: 0,
             unused_component_emits: 0,
             unused_component_inputs: 0,
             unused_component_outputs: 0,

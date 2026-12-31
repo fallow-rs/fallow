@@ -1304,6 +1304,9 @@ fn an_accumulator_that_only_the_recursion_passes_gives_no_finding() {
 #[path = "constant_parameter_option_key_tests.rs"]
 mod option_keys;
 
+#[path = "unused_argument_key_tests.rs"]
+mod unused_argument_keys;
+
 #[test]
 fn a_function_that_a_test_file_declares_is_not_a_candidate() {
     let helper =

@@ -85,6 +85,8 @@ pub struct AnalysisCompleteParams {
     pub constant_parameters: usize,
     #[serde(default)]
     pub unused_return_keys: usize,
+    #[serde(default)]
+    pub unused_argument_keys: usize,
     pub unused_component_emits: usize,
     pub unused_component_inputs: usize,
     pub unused_component_outputs: usize,
@@ -209,6 +211,7 @@ pub fn analysis_complete_params(input: AnalysisCompleteInput<'_>) -> AnalysisCom
         absent_component_props: results.absent_component_props.len(),
         constant_parameters: results.constant_parameters.len(),
         unused_return_keys: results.unused_return_keys.len(),
+        unused_argument_keys: results.unused_argument_keys.len(),
         unused_component_emits: results.unused_component_emits.len(),
         unused_component_inputs: results.unused_component_inputs.len(),
         unused_component_outputs: results.unused_component_outputs.len(),

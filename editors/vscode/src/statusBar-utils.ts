@@ -74,6 +74,7 @@ export interface AnalysisCompleteParams {
   absentComponentProps?: number;
   constantParameters?: number;
   unusedReturnKeys?: number;
+  unusedArgumentKeys?: number;
   unusedComponentEmits?: number;
   unusedComponentInputs?: number;
   unusedComponentOutputs?: number;
@@ -368,6 +369,7 @@ const BREAKDOWN_LINES: ReadonlyArray<BreakdownLine> = [
   { count: "absentComponentProps", icon: "$(info)", label: "absent component props" },
   { count: "constantParameters", icon: "$(info)", label: "constant parameters" },
   { count: "unusedReturnKeys", icon: "$(info)", label: "unused return keys" },
+  { count: "unusedArgumentKeys", icon: "$(info)", label: "unused argument keys" },
   { count: "unusedComponentEmits", icon: "$(info)", label: "unused component emits" },
   { count: "unusedComponentInputs", icon: "$(info)", label: "unused component inputs" },
   { count: "unusedComponentOutputs", icon: "$(info)", label: "unused component outputs" },

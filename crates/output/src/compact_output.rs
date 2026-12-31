@@ -698,6 +698,15 @@ impl<'a> CompactLineBuilder<'a> {
                 key.key_name
             ));
         }
+        for finding in &self.results.unused_argument_keys {
+            let key = &finding.key;
+            self.lines.push(format!(
+                "unused-argument-key:{}:{}:{}",
+                self.rel(&key.path),
+                key.line,
+                key.label()
+            ));
+        }
         for finding in &self.results.constant_parameters {
             self.lines.push(format!(
                 "constant-parameter:{}:{}:{}({}) {} (review candidate)",

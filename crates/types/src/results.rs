@@ -438,6 +438,9 @@ pub struct AnalysisResults {
     /// Keys that no caller reads on a returned object. Off by default.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unused_return_keys: Vec<UnusedReturnKeyFinding>,
+    /// Keys of object arguments that the called function never reads. Off by default.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unused_argument_keys: Vec<UnusedArgumentKeyFinding>,
     /// Vue `<script setup>` `defineEmits` events emitted nowhere in their own SFC
     /// (no `emit('<name>')` call). Wrapped in [`UnusedComponentEmitFinding`] so
     /// each entry carries a typed `actions` array natively. Default severity is
@@ -821,6 +824,7 @@ struct AnalysisResultsFrameworkMergeParts {
     absent_component_props: Vec<AbsentComponentPropFinding>,
     constant_parameters: Vec<ConstantParameterFinding>,
     unused_return_keys: Vec<UnusedReturnKeyFinding>,
+    unused_argument_keys: Vec<UnusedArgumentKeyFinding>,
     unused_component_emits: Vec<UnusedComponentEmitFinding>,
     unused_component_inputs: Vec<UnusedComponentInputFinding>,
     unused_component_outputs: Vec<UnusedComponentOutputFinding>,
@@ -926,6 +930,7 @@ macro_rules! counted_analysis_result_fields {
             absent_component_props => "absent_component_props",
             constant_parameters => "constant_parameters",
             unused_return_keys => "unused_return_keys",
+            unused_argument_keys => "unused_argument_keys",
             unused_component_emits => "unused_component_emits",
             unused_component_inputs => "unused_component_inputs",
             unused_component_outputs => "unused_component_outputs",
@@ -995,6 +1000,7 @@ impl_single_source_dead_code! {
     AbsentComponentPropFinding => prop.path,
     ConstantParameterFinding => parameter.path,
     UnusedReturnKeyFinding => key.path,
+    UnusedArgumentKeyFinding => key.path,
     UnusedComponentEmitFinding => emit.path,
     UnusedComponentInputFinding => input.path,
     UnusedComponentOutputFinding => output.path,
@@ -1407,6 +1413,7 @@ impl AnalysisResults {
             .extend(parts.absent_component_props);
         self.constant_parameters.extend(parts.constant_parameters);
         self.unused_return_keys.extend(parts.unused_return_keys);
+        self.unused_argument_keys.extend(parts.unused_argument_keys);
         self.unused_component_emits
             .extend(parts.unused_component_emits);
         self.unused_component_inputs

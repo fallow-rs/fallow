@@ -380,6 +380,25 @@ fn namespace_escape_message(it: &Value) -> String {
     )
 }
 
+pub(super) fn collect_unused_argument_keys(env: &Value, out: &mut Vec<Annotation>) {
+    push_each(
+        out,
+        env,
+        "unused_argument_keys",
+        "Unused argument key",
+        Anchor::line_col,
+        |it| {
+            format!(
+                "'{}' never reads the argument key '{}', which {} of {} calls pass. Check each value for side effects before removal.",
+                s(it, "function_name"),
+                s(it, "key_name"),
+                u(it, "argument_field_count"),
+                u(it, "call_site_count")
+            )
+        },
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

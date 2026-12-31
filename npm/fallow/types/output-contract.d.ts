@@ -2177,6 +2177,19 @@ attribution?: {
 }
 details: UnusedReturnKeyFindingDetails
 } | {
+rule: "unused-argument-key"
+finding_id: string
+location: FindingLocation
+severity: EffectiveSeverity
+/**
+ * Manual review and line suppression.
+ */
+actions: FindingAction[]
+attribution?: {
+
+}
+details: UnusedArgumentKeyFindingDetails
+} | {
 rule: "unused-component-emit"
 finding_id: string
 location: FindingLocation
@@ -2542,7 +2555,7 @@ export type FindingAction = (FixAction | SuppressLineAction | SuppressFileAction
  * Discriminant string for [`FixAction`]. Kebab-case per the JSON output
  * contract.
  */
-export type FixActionType = ("remove-export" | "delete-file" | "remove-dependency" | "move-dependency" | "remove-enum-member" | "remove-class-member" | "resolve-import" | "install-dependency" | "remove-duplicate" | "move-to-dev" | "move-to-prod" | "refactor-cycle" | "refactor-re-export-cycle" | "refactor-boundary" | "export-type" | "migrate-deprecated-export" | "remove-catalog-entry" | "remove-empty-catalog-group" | "update-catalog-reference" | "add-catalog-entry" | "remove-catalog-reference" | "remove-dependency-override" | "fix-dependency-override" | "resolve-policy-violation" | "move-to-server-module" | "split-mixed-barrel" | "hoist-directive" | "wire-server-action" | "provide-inject" | "use-transaction-client" | "use-load-data" | "render-component" | "use-component-prop" | "review-component-prop" | "review-constant-parameter" | "review-unused-return-key" | "review-unused-frozen-object-member" | "emit-component-event" | "wire-svelte-event" | "compose-effect-layer" | "fail-tagged-error" | "remove-catch-tag-handler" | "resolve-route-collision" | "resolve-dynamic-segment-name-conflict" | "remove-export-and-tests" | "test-through-interface" | "add-unique-constraint" | "add-suppression-reason" | "remove-stale-suppression")
+export type FixActionType = ("remove-export" | "delete-file" | "remove-dependency" | "move-dependency" | "remove-enum-member" | "remove-class-member" | "resolve-import" | "install-dependency" | "remove-duplicate" | "move-to-dev" | "move-to-prod" | "refactor-cycle" | "refactor-re-export-cycle" | "refactor-boundary" | "export-type" | "migrate-deprecated-export" | "remove-catalog-entry" | "remove-empty-catalog-group" | "update-catalog-reference" | "add-catalog-entry" | "remove-catalog-reference" | "remove-dependency-override" | "fix-dependency-override" | "resolve-policy-violation" | "move-to-server-module" | "split-mixed-barrel" | "hoist-directive" | "wire-server-action" | "provide-inject" | "use-transaction-client" | "use-load-data" | "render-component" | "use-component-prop" | "review-component-prop" | "review-constant-parameter" | "review-unused-return-key" | "review-unused-frozen-object-member" | "review-unused-argument-key" | "emit-component-event" | "wire-svelte-event" | "compose-effect-layer" | "fail-tagged-error" | "remove-catch-tag-handler" | "resolve-route-collision" | "resolve-dynamic-segment-name-conflict" | "remove-export-and-tests" | "test-through-interface" | "add-unique-constraint" | "add-suppression-reason" | "remove-stale-suppression")
 /**
  * Singleton discriminant for [`SuppressLineAction`].
  */
@@ -6915,6 +6928,10 @@ constant_parameters?: number
  */
 unused_return_keys?: number
 /**
+ * Keys of object arguments that the called function never reads.
+ */
+unused_argument_keys?: number
+/**
  * Vue `<script setup>` emits emitted nowhere inside their own SFC.
  */
 unused_component_emits?: number
@@ -10216,6 +10233,81 @@ introduced?: (AuditIntroduced | null)
  * Severity after file overrides.
  */
 effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * An unread argument key needs manual review because each value can have side
+ * effects.
+ */
+export interface UnusedArgumentKeyFindingDetails {
+/**
+ * File of the function.
+ */
+path: string
+/**
+ * Local name of the function.
+ */
+function_name: string
+/**
+ * Name of the object parameter. Absent when the function destructures
+ * the parameter in its parameter list.
+ */
+parameter_name?: (string | null)
+/**
+ * 0-based index of the parameter. A TypeScript `this` parameter does not
+ * count.
+ */
+parameter_index: number
+/**
+ * Property name in the object argument.
+ */
+key_name: string
+/**
+ * 1-based line of the property in the parameter type, or of the
+ * parameter when it has no type.
+ */
+line: number
+/**
+ * 0-based byte column of that position.
+ */
+col: number
+/**
+ * The count of calls that fallow read for this parameter.
+ */
+call_site_count: number
+/**
+ * The count of calls that pass the key.
+ */
+argument_field_count: number
+/**
+ * The first properties that pass the key, in path and source order, at
+ * most 20.
+ */
+argument_fields: ArgumentField[]
+/**
+ * Audit evidence for a new finding.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Severity after file overrides.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * One object literal property that passes an unread key.
+ */
+export interface ArgumentField {
+/**
+ * Caller source path.
+ */
+path: string
+/**
+ * 1-based line of the property.
+ */
+line: number
+/**
+ * 0-based byte column of the property.
+ */
+col: number
 }
 /**
  * Wire-shape envelope for an [`UnusedComponentEmit`] finding. There is no safe
@@ -37889,6 +37981,72 @@ effective_severity?: (EffectiveSeverity | null)
  * deduplicated, and omitted from the wire when empty.
  */
 reachability_caveats?: ReachabilityCaveat[]
+}
+/**
+ * An unread argument key needs manual review because each value can have side
+ * effects.
+ */
+export interface UnusedArgumentKeyFinding {
+/**
+ * File of the function.
+ */
+path: string
+/**
+ * Local name of the function.
+ */
+function_name: string
+/**
+ * Name of the object parameter. Absent when the function destructures
+ * the parameter in its parameter list.
+ */
+parameter_name?: (string | null)
+/**
+ * 0-based index of the parameter. A TypeScript `this` parameter does not
+ * count.
+ */
+parameter_index: number
+/**
+ * Property name in the object argument.
+ */
+key_name: string
+/**
+ * 1-based line of the property in the parameter type, or of the
+ * parameter when it has no type.
+ */
+line: number
+/**
+ * 0-based byte column of that position.
+ */
+col: number
+/**
+ * The count of calls that fallow read for this parameter.
+ */
+call_site_count: number
+/**
+ * The count of calls that pass the key.
+ */
+argument_field_count: number
+/**
+ * The first properties that pass the key, in path and source order, at
+ * most 20.
+ */
+argument_fields: ArgumentField[]
+/**
+ * Stable identity of the file, function, parameter and key.
+ */
+finding_id?: (string | null)
+/**
+ * Manual review and line suppression.
+ */
+actions: FindingAction[]
+/**
+ * Audit evidence for a new finding.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Severity after file overrides.
+ */
+effective_severity?: (EffectiveSeverity | null)
 }
 
 /**

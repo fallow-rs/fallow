@@ -57,6 +57,20 @@ pub(super) fn check_sections_frameworks_and_hygiene() -> Vec<SectionSpec> {
             },
         },
         SectionSpec {
+            name: "Unused argument keys",
+            key: "unused_argument_keys",
+            header: "The called function never reads these keys. Check each value for side effects before you remove a key.\n\n| File | Argument key | Calls that pass it |\n|------|--------------|--------------------|\n",
+            row: |it| {
+                format!(
+                    "| {} | {} | {} of {} |",
+                    path_line_cell(it),
+                    markdown_table_code_span(&argument_key_label(it)),
+                    u(it, "argument_field_count"),
+                    u(it, "call_site_count")
+                )
+            },
+        },
+        SectionSpec {
             name: "Constant parameters",
             key: "constant_parameters",
             header: "Each visible call passes this parameter in one way. Review the parameter and its callers manually; static analysis does not prove that no caller outside the project exists.\n\n| File | Parameter | Reason | Value | Calls |\n|------|-----------|--------|-------|-------|\n",

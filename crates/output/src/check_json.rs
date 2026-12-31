@@ -243,6 +243,7 @@ macro_rules! check_arrays {
         $visit!(absent_component_props, optional);
         $visit!(constant_parameters, optional);
         $visit!(unused_return_keys, optional);
+        $visit!(unused_argument_keys, optional);
         $visit!(unused_component_emits, optional);
         $visit!(unused_component_inputs, optional);
         $visit!(unused_component_outputs, optional);

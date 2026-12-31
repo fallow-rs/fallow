@@ -46,10 +46,11 @@ pub use fallow_types::results::{
     UnusedSvelteEvent, WriteOutsideTransaction,
 };
 pub use fallow_types::results::{
-    CandidateArgument, ConstantParameter, ConstantParameterCallSite, ConstantParameterCandidates,
-    ConstantParameterEvidence, ConstantParameterFinding, ConstantParameterReason,
-    ConstantParameterValue, ConstantParameterValueKind, MAX_INSPECTED_CALL_SITES,
-    MethodClassCandidate, UnusedDefaultCandidate, UnusedReturnKey, UnusedReturnKeyFinding,
+    ArgumentField, CandidateArgument, ConstantParameter, ConstantParameterCallSite,
+    ConstantParameterCandidates, ConstantParameterEvidence, ConstantParameterFinding,
+    ConstantParameterReason, ConstantParameterValue, ConstantParameterValueKind,
+    MAX_INSPECTED_CALL_SITES, MethodClassCandidate, UnusedArgumentKey, UnusedArgumentKeyFinding,
+    UnusedDefaultCandidate, UnusedReturnKey, UnusedReturnKeyFinding,
     constant_parameter_explanation,
 };
 pub use fallow_types::results::{DuplicateExportAlias, DuplicateExportAliasLocation};

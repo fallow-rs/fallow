@@ -27,6 +27,7 @@
 //! finding that stays in the report.
 
 use crate::results::ConstantParameterFinding;
+use crate::results::UnusedArgumentKeyFinding;
 use crate::results::UnusedReturnKeyFinding;
 use std::path::Path;
 
@@ -505,6 +506,7 @@ fn visit_families<V: FamilyVisitor>(results: &mut AnalysisResults, visitor: &mut
         absent_component_props,
         constant_parameters,
         unused_return_keys,
+        unused_argument_keys,
         unused_component_emits,
         unused_component_inputs,
         unused_component_outputs,
@@ -606,6 +608,7 @@ fn visit_families<V: FamilyVisitor>(results: &mut AnalysisResults, visitor: &mut
     visitor.visit(absent_component_props);
     visitor.visit(constant_parameters);
     visitor.visit(unused_return_keys);
+    visitor.visit(unused_argument_keys);
     visitor.visit(unused_component_emits);
     visitor.visit(unused_component_inputs);
     visitor.visit(unused_component_outputs);
@@ -1249,6 +1252,20 @@ identified!(
     parts: |f, p| vec![
         p.key(&f.key.path),
         f.key.function_name.clone(),
+        f.key.key_name.clone(),
+    ],
+    position: |g| (g.key.line, g.key.col, 0),
+);
+identified!(
+    UnusedArgumentKeyFinding,
+    token: |_t| "unused-argument-key",
+    parts: |f, p| vec![
+        p.key(&f.key.path),
+        f.key.function_name.clone(),
+        f.key
+            .parameter_name
+            .clone()
+            .unwrap_or_else(|| f.key.parameter_index.to_string()),
         f.key.key_name.clone(),
     ],
     position: |g| (g.key.line, g.key.col, 0),

@@ -315,6 +315,21 @@ const DEAD_CODE_WIRING = {
     category: "unused-return-key",
     finding: { ...loc, function_name: "getStats", key_name: "sorted", actions: [] },
   },
+  "unused-argument-key": {
+    field: "unused_argument_keys",
+    category: "unused-argument-key",
+    finding: {
+      ...loc,
+      function_name: "describe",
+      parameter_name: "input",
+      parameter_index: 0,
+      key_name: "source",
+      call_site_count: 2,
+      argument_field_count: 2,
+      argument_fields: [],
+      actions: [],
+    },
+  },
   "unused-component-emit": {
     field: "unused_component_emits",
     category: "unused-component-emit",

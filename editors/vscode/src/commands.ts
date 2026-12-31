@@ -328,6 +328,7 @@ const summarizeCheckResult = (
     absent_component_props: count("absent_component_props"),
     constant_parameters: count("constant_parameters"),
     unused_return_keys: count("unused_return_keys"),
+    unused_argument_keys: count("unused_argument_keys"),
     unresolved_imports: count("unresolved_imports"),
     unlisted_dependencies: count("unlisted_dependencies"),
     unlisted_binaries: count("unlisted_binaries"),

@@ -57,16 +57,7 @@ pub(super) fn build_framework_findings(
         "absent-component-prop",
         "Optional prop review candidate"
     );
-    add!(
-        constant_parameters,
-        "constant-parameter",
-        "Constant parameter review candidate"
-    );
-    add!(
-        unused_return_keys,
-        "unused-return-key",
-        "Unused return key review candidate"
-    );
+    count += push_caller_review_findings(&mut findings, results, index, root);
     add!(
         unused_component_emits,
         "unused-component-emit",
@@ -156,4 +147,36 @@ fn push_database_findings(
         "Missing unique constraint"
     );
     results.writes_outside_transaction.len() + results.missing_unique_constraints.len()
+}
+
+/// Appends the findings about function callers and returns their count.
+fn push_caller_review_findings(
+    findings: &mut Vec<VizFinding>,
+    results: &AnalysisResults,
+    index: &FileIndex<'_>,
+    root: &Path,
+) -> usize {
+    macro_rules! add {
+        ($field:ident, $kind:literal, $title:literal) => {
+            push_findings(findings, $kind, $title, &results.$field, root, index);
+        };
+    }
+    add!(
+        constant_parameters,
+        "constant-parameter",
+        "Constant parameter review candidate"
+    );
+    add!(
+        unused_return_keys,
+        "unused-return-key",
+        "Unused return key review candidate"
+    );
+    add!(
+        unused_argument_keys,
+        "unused-argument-key",
+        "Unused argument key review candidate"
+    );
+    results.constant_parameters.len()
+        + results.unused_return_keys.len()
+        + results.unused_argument_keys.len()
 }

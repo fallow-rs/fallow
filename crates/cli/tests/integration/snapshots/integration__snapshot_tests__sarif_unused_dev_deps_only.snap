@@ -625,6 +625,19 @@ expression: redact_sarif_version(&json_str)
               }
             },
             {
+              "id": "fallow/unused-argument-key",
+              "shortDescription": {
+                "text": "Callers set this key in an object argument but the function never reads it"
+              },
+              "fullDescription": {
+                "text": "Set `unused-argument-key` to `warn` or `error` to enable this rule. The default is `off`. Fallow checks each object parameter of a module-level function. It must see every caller, as for `constant-parameter`. When `dynamicallyLoaded` matches at least one analyzed JS, TS, or component module, fallow assumes a computed `import()` or `require()` reaches only those matched files. One call is sufficient. The function must read another key of the parameter by name, or destructure the parameter with static keys and no rest element. Each call must pass an object literal with static keys, or omit the argument. At least one call outside a test file must pass the key. Fallow skips the parameter if the function uses the object in another way: a write, a computed key, a method call on the object, or the object passed on, returned or copied. It also skips the parameter if other code can name its type: an imported, exported, generic or extended type, a type with a second reference, or a JSDoc type. It skips a function whose own type comes from an annotation, `as` or `satisfies`. The finding points to the property in the parameter type, or to the parameter when it has no type. It lists the calls that pass the key."
+              },
+              "helpUri": "https://fallow.tools/docs/rules/unused-argument-key/",
+              "defaultConfiguration": {
+                "level": "none"
+              }
+            },
+            {
               "id": "fallow/unused-component-emit",
               "shortDescription": {
                 "text": "A Vue <script setup> defineEmits event is emitted nowhere in its own component"

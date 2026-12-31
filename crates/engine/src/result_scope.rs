@@ -149,6 +149,7 @@ pub fn retain_in_scope(results: &mut AnalysisResults, scope: &impl ResultScope) 
         absent_component_props,
         constant_parameters,
         unused_return_keys,
+        unused_argument_keys,
         unused_component_emits,
         unused_component_inputs,
         unused_component_outputs,
@@ -268,6 +269,7 @@ pub fn retain_in_scope(results: &mut AnalysisResults, scope: &impl ResultScope) 
         (&f.parameter.path, f.parameter.line)
     });
     retain_lines(unused_return_keys, scope, |f| (&f.key.path, f.key.line));
+    retain_lines(unused_argument_keys, scope, |f| (&f.key.path, f.key.line));
     retain_lines(unused_component_emits, scope, |f| {
         (&f.emit.path, f.emit.line)
     });

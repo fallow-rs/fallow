@@ -63,6 +63,7 @@ macro_rules! for_each_ledger_collection {
                 absent_component_props,
                 constant_parameters,
                 unused_return_keys,
+                unused_argument_keys,
                 unused_component_emits,
                 unused_component_inputs,
                 unused_component_outputs,
@@ -169,6 +170,7 @@ macro_rules! for_each_ledger_collection {
             $apply!(absent_component_props, "absent_component_props");
             $apply!(constant_parameters, "constant_parameters");
             $apply!(unused_return_keys, "unused_return_keys");
+            $apply!(unused_argument_keys, "unused_argument_keys");
             $apply!(unused_component_emits, "unused_component_emits");
             $apply!(unused_component_inputs, "unused_component_inputs");
             $apply!(unused_component_outputs, "unused_component_outputs");

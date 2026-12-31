@@ -216,6 +216,9 @@ pub struct CheckSummary {
     /// Keys that no caller reads on a returned object.
     #[serde(default, skip_serializing_if = "zero_count")]
     pub unused_return_keys: usize,
+    /// Keys of object arguments that the called function never reads.
+    #[serde(default, skip_serializing_if = "zero_count")]
+    pub unused_argument_keys: usize,
     /// Vue `<script setup>` emits emitted nowhere inside their own SFC.
     #[serde(default)]
     pub unused_component_emits: usize,

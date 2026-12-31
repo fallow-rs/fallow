@@ -290,6 +290,7 @@
         "absent-component-prop": "off",
         "constant-parameter": "off",
         "unused-return-key": "off",
+        "unused-argument-key": "off",
         "unused-component-emit": "warn",
         "unused-component-input": "warn",
         "unused-component-output": "warn",
@@ -446,7 +447,7 @@
       "$ref": "#/$defs/BannedDependenciesConfig"
     },
     "dynamicallyLoaded": {
-      "description": "Project-root-relative glob patterns for files loaded at runtime in ways static import analysis cannot trace (such as dynamic path resolution or config-driven loading). Matching files become entry points so they and their imports stay reachable (default: `[]`, for example `[\"plugins/**/*.ts\", \"locales/**/*.json\"]`). A single `*` matches within one path segment; use `**` to match across directories. When these globs match an analyzed JS, TS, or component module, `constant-parameter` and `unused-return-key` scope computed `import()` and `require()` loads to those files. List every file that a computed load can reach.",
+      "description": "Project-root-relative glob patterns for files loaded at runtime in ways static import analysis cannot trace (such as dynamic path resolution or config-driven loading). Matching files become entry points so they and their imports stay reachable (default: `[]`, for example `[\"plugins/**/*.ts\", \"locales/**/*.json\"]`). A single `*` matches within one path segment; use `**` to match across directories. When these globs match an analyzed JS, TS, or component module, `constant-parameter`, `unused-return-key` and `unused-argument-key` scope computed `import()` and `require()` loads to those files. List every file that a computed load can reach.",
       "type": "array",
       "items": {
         "type": "string"
@@ -470,7 +471,7 @@
       "default": []
     },
     "overrides": {
-      "description": "Ordered list of per-file rule severity overrides layered on top of top-level `rules`. Each entry specifies `files` (glob patterns) and `rules` (partial map of rules to `error`, `warn`, or `off`). Entries apply in order, and later entries win if multiple entries match the same file. A single `*` matches within one path segment; use `**` to match across directories.\n\nAn override can turn on a rule that is `off` at the top level only for the security rules and for `absent-component-prop`, `added-dependency`, `added-suppression`, `code-duplication`, `constant-parameter`, `diverged-clone-sibling`, `dropped-mapped-column`, `duplicate-prop-shape`, `high-cognitive-complexity`, `high-crap-score`, `high-cyclomatic-complexity`, `introduced-clone-group`, `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`, `low-signal-test`, `missing-unique-constraint`, `prop-drilling`, `stale-suppression` (only for `code-duplication` markers), `test-only-branch`, `test-only-export`, `test-only-file`, `thin-wrapper`, `unused-frozen-object-member`, `unused-return-key`, `weakened-test` and `write-outside-transaction`. The detector of each other rule does not run while the top-level rule is `off`, and fallow reports the entry as an `override-rule-ineffective` diagnostic. Turn such a rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependency`, `unused-dev-dependency`, `unused-optional-dependency`, `unlisted-dependency`, `unlisted-binary`, `type-only-dependency`, `test-only-dependency`, `dev-dependency-in-production`, `duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.",
+      "description": "Ordered list of per-file rule severity overrides layered on top of top-level `rules`. Each entry specifies `files` (glob patterns) and `rules` (partial map of rules to `error`, `warn`, or `off`). Entries apply in order, and later entries win if multiple entries match the same file. A single `*` matches within one path segment; use `**` to match across directories.\n\nAn override can turn on a rule that is `off` at the top level only for the security rules and for `absent-component-prop`, `added-dependency`, `added-suppression`, `code-duplication`, `constant-parameter`, `diverged-clone-sibling`, `dropped-mapped-column`, `duplicate-prop-shape`, `high-cognitive-complexity`, `high-crap-score`, `high-cyclomatic-complexity`, `introduced-clone-group`, `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`, `low-signal-test`, `missing-unique-constraint`, `prop-drilling`, `stale-suppression` (only for `code-duplication` markers), `test-only-branch`, `test-only-export`, `test-only-file`, `thin-wrapper`, `unused-argument-key`, `unused-frozen-object-member`, `unused-return-key`, `weakened-test` and `write-outside-transaction`. The detector of each other rule does not run while the top-level rule is `off`, and fallow reports the entry as an `override-rule-ineffective` diagnostic. Turn such a rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependency`, `unused-dev-dependency`, `unused-optional-dependency`, `unlisted-dependency`, `unlisted-binary`, `type-only-dependency`, `test-only-dependency`, `dev-dependency-in-production`, `duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/ConfigOverride"
@@ -2323,6 +2324,11 @@
         },
         "unused-return-key": {
           "description": "Keys of returned objects that no caller reads. Defaults to `off`.",
+          "$ref": "#/$defs/Severity",
+          "default": "off"
+        },
+        "unused-argument-key": {
+          "description": "Keys of object arguments that the called function never reads. Defaults\nto `off`.",
           "$ref": "#/$defs/Severity",
           "default": "off"
         },
@@ -4325,7 +4331,7 @@
           }
         },
         "rules": {
-          "description": "Rule severities (`error`, `warn`, or `off`) applied to files matching\n`files`. Any omitted rule keeps its top-level severity.\n\nProject-level rules ignore per-file overrides: `unused-dependency`,\n`unused-dev-dependency`, `unused-optional-dependency`,\n`unlisted-dependency`, `unlisted-binary`, `type-only-dependency`,\n`test-only-dependency`, `dev-dependency-in-production`,\n`duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`.\nSetting one here triggers an `override-rule-ineffective` diagnostic\npointing to the supported option.\n\nWhen a rule is `off` at the top level, an override can turn it on only if\nit is a security rule or one of `absent-component-prop`,\n`added-dependency`, `added-suppression`, `code-duplication`,\n`constant-parameter`, `diverged-clone-sibling`,\n`dropped-mapped-column`, `duplicate-prop-shape`,\n`high-cognitive-complexity`, `high-crap-score`,\n`high-cyclomatic-complexity`, `introduced-clone-group`,\n`invalid-suppression-marker`, `invalid-threshold-override`, `long-file`,\n`low-signal-test`, `missing-unique-constraint`, `prop-drilling`, `stale-suppression` (only for\n`code-duplication` markers), `test-only-branch`, `test-only-export`,\n`test-only-file`, `thin-wrapper`, `unused-return-key`, `weakened-test` and\n`write-outside-transaction`. The detector of each other rule does not\nrun, and fallow reports the entry as an `override-rule-ineffective`\ndiagnostic.",
+          "description": "Rule severities (`error`, `warn`, or `off`) applied to files matching\n`files`. Any omitted rule keeps its top-level severity.\n\nProject-level rules ignore per-file overrides: `unused-dependency`,\n`unused-dev-dependency`, `unused-optional-dependency`,\n`unlisted-dependency`, `unlisted-binary`, `type-only-dependency`,\n`test-only-dependency`, `dev-dependency-in-production`,\n`duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`.\nSetting one here triggers an `override-rule-ineffective` diagnostic\npointing to the supported option.\n\nWhen a rule is `off` at the top level, an override can turn it on only if\nit is a security rule or one of `absent-component-prop`,\n`added-dependency`, `added-suppression`, `code-duplication`,\n`constant-parameter`, `diverged-clone-sibling`,\n`dropped-mapped-column`, `duplicate-prop-shape`,\n`high-cognitive-complexity`, `high-crap-score`,\n`high-cyclomatic-complexity`, `introduced-clone-group`,\n`invalid-suppression-marker`, `invalid-threshold-override`, `long-file`,\n`low-signal-test`, `missing-unique-constraint`, `prop-drilling`, `stale-suppression` (only for\n`code-duplication` markers), `test-only-branch`, `test-only-export`,\n`test-only-file`, `thin-wrapper`, `unused-argument-key`,\n`unused-return-key`, `weakened-test` and\n`write-outside-transaction`. The detector of each other rule does not\nrun, and fallow reports the entry as an `override-rule-ineffective`\ndiagnostic.",
           "$ref": "#/$defs/PartialRulesConfig",
           "default": {}
         }
@@ -4649,6 +4655,17 @@
         },
         "unused-return-key": {
           "description": "Override severity for `unused-return-key` on matching files. Omit to inherit from top-level `rules`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unused-argument-key": {
+          "description": "Override severity for `unused-argument-key` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"

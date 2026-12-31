@@ -8,7 +8,23 @@ use fallow_types::extract::{
 };
 
 fn parse_at(path: &str, source: &str) -> ModuleInfo {
-    crate::parse_from_content(FileId(0), Path::new(path), source)
+    let mut info = crate::parse_from_content(FileId(0), Path::new(path), source);
+    // `object_reads_tests` checks the positions of the argument keys.
+    for site in info
+        .function_contracts
+        .iter_mut()
+        .flat_map(|facts| &mut facts.calls)
+        .flat_map(|calls| &mut calls.sites)
+    {
+        for arg in &mut site.args {
+            if let ArgFact::Object(keys) = arg {
+                for key in keys {
+                    key.span_start = None;
+                }
+            }
+        }
+    }
+    info
 }
 
 fn parse(source: &str) -> ModuleInfo {
@@ -1566,6 +1582,7 @@ fn key(key: &str, value: KeyValue) -> KeyArg {
     KeyArg {
         key: key.into(),
         value,
+        span_start: None,
     }
 }
 

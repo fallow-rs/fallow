@@ -58,6 +58,19 @@ pub(super) fn push_markdown_caller_review_sections(
     );
     markdown_section(
         out,
+        &results.unused_argument_keys,
+        "Unused argument keys",
+        |finding| {
+            let key = &finding.key;
+            vec![format!(
+                "- {} in {}",
+                markdown_code_span(&key.label()),
+                markdown_code_span(&format!("{}:{}", rel(&key.path), key.line)),
+            )]
+        },
+    );
+    markdown_section(
+        out,
         &results.constant_parameters,
         "Constant parameters",
         |finding| {

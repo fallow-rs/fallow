@@ -468,8 +468,8 @@ calls of its template, of an inline script, or of another script block. The
 graph cache does not store these facts, so a change to them changes only
 `CACHE_VERSION`.
 
-`constant-parameter` and `unused-return-key` use the same call facts.
-Both rules default to `off`. A file override can enable either rule.
+`constant-parameter`, `unused-return-key` and `unused-argument-key` use the same call facts.
+The rules default to `off`. A file override can enable each rule.
 The extractor records each static key of a single returned object literal.
 It tracks reads through `this` separately from caller reads.
 For each callee, one unsupported use invalidates the caller reads for the entire group.
@@ -485,7 +485,13 @@ A copy that a module-scope function returns becomes a `ReturnKeyForward`, becaus
 `SpreadLiteral::reaches` decides for both forms if a read of the copy can read the original key.
 The loader analysis keeps its own rules for result uses.
 
-Other consumers can request call facts without either rule.
+`ParamFact.object_reads` holds the reads of an object parameter for `unused-argument-key`.
+For a parameter with a type that only this parameter uses, it lists the declared keys that the function never reads.
+For a parameter without a type, it lists the keys that the function reads.
+It is `None` when a use of the parameter or its type can need a key that the extractor cannot see.
+`KeyArg.span_start` is `None` when a type assertion or `satisfies` covers the object argument.
+
+Other consumers can request call facts without these rules.
 When `ResolvedConfig::reads_call_facts` is `false`:
 
 - the parse drops the facts from each module, and a cache hit does not decode

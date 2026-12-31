@@ -1142,6 +1142,7 @@ mod tests {
             Rule::AbsentComponentProp,
             Rule::ConstantParameter,
             Rule::UnusedReturnKey,
+            Rule::UnusedArgumentKey,
             Rule::UnusedComponentEmit,
             Rule::UnusedComponentInput,
             Rule::UnusedComponentOutput,

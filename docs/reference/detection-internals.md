@@ -2868,6 +2868,34 @@ A `constant-parameter` suppression on the line of the parameter, of the
 option key or of the function hides the finding. Calls from each module count, also from test
 files and unreachable files; `--production` drops test files at discovery.
 
+### Unused argument keys
+
+`unused-argument-key` uses the caller checks of `constant-parameter` before the minimum call count applies.
+It reports a key that at least one call outside a test file passes, and that the function never reads.
+One call is sufficient, because the reads of the function decide the finding.
+
+The function must read at least one other key of the parameter. Each use of the parameter must be one of these:
+
+- a static read (`input.id`, `input?.id`, `input["id"]`);
+- a destructuring declaration or an object pattern with static keys and no rest;
+- a nullish or truthiness check of the parameter.
+
+Any other use can read each key, so the parameter gives no finding. Examples are a spread, a computed key, a call argument, a `return`, a write and a method call on the parameter.
+
+Each call must pass an object literal with static keys and no spread, or omit the argument, or pass `undefined` or `null`.
+A type can require a key that no code reads. Thus the function must own the type of the parameter:
+
+- the parameter has no type, or an inline type literal;
+- the type is an `interface` or a type literal alias in the same file. The module does not export it, and the parameter is its only reference.
+
+`T | undefined`, `T | null` and `Readonly<T>` of such a type are also accepted.
+The detector skips a function with type parameters, a function with a typed binding, and a function that a `typeof` type names.
+It also skips a parameter whose argument has a type assertion or a `satisfies` constraint, except `as const`.
+
+The finding is on the property in the parameter type, or on the parameter when it has no type.
+`argument_fields` lists the properties at the calls. A suppression on the line of the property, the parameter or the function hides the finding.
+`--changed-since` uses the file of the finding. When a change adds an unread key only at a call, and the function is in an unchanged file, the scope hides the finding. `fallow audit` compares both sides of the change, so it reports the finding as introduced.
+
 ### Unused return keys
 
 `unused-return-key` uses the caller checks of `constant-parameter` before the minimum call count applies.

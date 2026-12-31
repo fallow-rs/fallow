@@ -100,6 +100,7 @@ impl AnalysisResults {
             &mut tasks,
             &mut self.constant_parameters,
             &mut self.unused_return_keys,
+            &mut self.unused_argument_keys,
             &mut self.absent_component_props,
             &mut self.unused_component_props,
             &mut self.unused_component_emits,
@@ -107,9 +108,6 @@ impl AnalysisResults {
             &mut self.unused_effect_layers,
             &mut self.unused_tagged_errors,
             &mut self.unproduced_catch_tags,
-        );
-        push_component_io_and_server_tasks(
-            &mut tasks,
             &mut self.unused_component_inputs,
             &mut self.unused_component_outputs,
             &mut self.unused_server_actions,
@@ -428,6 +426,26 @@ fn push_framework_tasks<'a>(
     });
 }
 
+fn push_key_tasks<'a>(
+    tasks: &mut Vec<SortTask<'a>>,
+    unused_return_keys: &'a mut [super::UnusedReturnKeyFinding],
+    unused_argument_keys: &'a mut [super::UnusedArgumentKeyFinding],
+) {
+    push_sort_if_needed(tasks, unused_return_keys, |a, b| {
+        cmp_paths(&a.key.path, &b.key.path)
+            .then(a.key.line.cmp(&b.key.line))
+            .then(a.key.col.cmp(&b.key.col))
+    });
+
+    push_sort_if_needed(tasks, unused_argument_keys, |a, b| {
+        cmp_paths(&a.key.path, &b.key.path)
+            .then(a.key.line.cmp(&b.key.line))
+            .then(a.key.col.cmp(&b.key.col))
+            // Keys of a parameter with no type share one position.
+            .then(a.key.key_name.cmp(&b.key.key_name))
+    });
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "disjoint mutable field borrows for parallel sort task collection"
@@ -436,6 +454,7 @@ fn push_component_tasks<'a>(
     tasks: &mut Vec<SortTask<'a>>,
     constant_parameters: &'a mut [super::ConstantParameterFinding],
     unused_return_keys: &'a mut [super::UnusedReturnKeyFinding],
+    unused_argument_keys: &'a mut [super::UnusedArgumentKeyFinding],
     absent_component_props: &'a mut [super::AbsentComponentPropFinding],
     unused_component_props: &'a mut [super::UnusedComponentPropFinding],
     unused_component_emits: &'a mut [super::UnusedComponentEmitFinding],
@@ -443,14 +462,20 @@ fn push_component_tasks<'a>(
     unused_effect_layers: &'a mut [super::UnusedEffectLayerFinding],
     unused_tagged_errors: &'a mut [super::UnusedTaggedErrorFinding],
     unproduced_catch_tags: &'a mut [super::UnproducedCatchTagFinding],
+    unused_component_inputs: &'a mut [super::UnusedComponentInputFinding],
+    unused_component_outputs: &'a mut [super::UnusedComponentOutputFinding],
+    unused_server_actions: &'a mut [super::UnusedServerActionFinding],
+    unused_load_data_keys: &'a mut [super::UnusedLoadDataKeyFinding],
 ) {
+    push_component_io_and_server_tasks(
+        tasks,
+        unused_component_inputs,
+        unused_component_outputs,
+        unused_server_actions,
+        unused_load_data_keys,
+    );
     push_task_if_nonempty(tasks, constant_parameters, sort_constant_parameters);
-    push_sort_if_needed(tasks, unused_return_keys, |a, b| {
-        cmp_paths(&a.key.path, &b.key.path)
-            .then(a.key.line.cmp(&b.key.line))
-            .then(a.key.col.cmp(&b.key.col))
-    });
-
+    push_key_tasks(tasks, unused_return_keys, unused_argument_keys);
     push_sort_if_needed(tasks, absent_component_props, |a, b| {
         cmp_paths(&a.prop.path, &b.prop.path)
             .then(a.prop.line.cmp(&b.prop.line))

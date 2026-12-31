@@ -27,7 +27,8 @@ A new `fallow setup agent install` turns on two audit gates in the project confi
 ## `dynamicallyLoaded` scopes computed imports for caller-closed rules (2026-12-31)
 
 This change applies when `dynamicallyLoaded` matches at least one non-excluded
-JS, TS, or component module. `constant-parameter`, `unused-return-key`, and the
+JS, TS, or component module. `constant-parameter`, `unused-return-key`,
+`unused-argument-key`, and the
 `constant-parameter` hint in `fallow mutation` then assume that computed
 `import()` and `require()` calls load only the matched files. Exports and
 re-exports of matched files remain skipped, including ambiguous `export *`
@@ -78,6 +79,19 @@ The existing `symbol` kind still returns the type-aware report.
   (or `true`). Code Mode host calls fail with an error carrying
   `FALLOW_MCP_REMOTE_EXTENDS_DISABLED`.
 - **Shared concurrency limits on direct tools and `code_execute`**: direct typed calls now check the abandoned-call queue limit (`code: FALLOW_MCP_QUEUE_FULL`, message `The analysis queue is full. Retry this call.`), and direct typed calls and `code_execute` share an active concurrency semaphore of 4 slots.
+
+## Unused argument keys (2026-12-31)
+
+The new rule `unused-argument-key` reports a key that callers set in an object argument and that the function never reads. It defaults to `off`. Set it in `rules`, in a file override, or with `--only-rules`.
+
+- Each finding has the rule ID `fallow/unused-argument-key`. The new array `unused_argument_keys` holds the findings.
+- `path`, `line` and `col` name the property in the parameter type. When the parameter has no type, they name the parameter.
+- `argument_fields` lists at most 20 properties that pass the key. `argument_field_count` and `call_site_count` count all of them.
+- `parameter_name` is absent when the parameter is an object pattern. Use `parameter_index` in that case.
+- The optional count `summary.unused_argument_keys` contributes to `total_findings`. Fallow omits the count when it is zero.
+- Only this rule offers the manual action `review-unused-argument-key`. The value of a key can have side effects.
+- Fallow rebuilds the parse cache and the duplication cache one time.
+- The dead-code report keeps its current `schema_version`. The SARIF catalog includes the rule even when the project disables it.
 
 ## Unused return keys
 

@@ -55,15 +55,20 @@ impl Returned {
             FunctionShape::Function(function) => function.return_type.is_some(),
             FunctionShape::Arrow(arrow) => arrow.return_type.is_some(),
         };
-        let nodes = semantic.nodes();
-        let declaration = nodes.kind(semantic.scoping().symbol_declaration(symbol));
-        if typed
-            || matches!(declaration, AstKind::VariableDeclarator(var) if var.type_annotation.is_some() || var.init.as_ref().is_some_and(|init| untyped(init).is_none()))
-        {
-            return None;
-        }
-        Some(*id)
+        (!typed && !has_typed_binding(semantic, symbol)).then_some(*id)
     }
+}
+
+/// `true` when the variable that holds a function has a type annotation, or
+/// when a type assertion or constraint applies to the function.
+pub(super) fn has_typed_binding(semantic: &Semantic<'_>, symbol: SymbolId) -> bool {
+    let declaration = semantic.scoping().symbol_declaration(symbol);
+    matches!(
+        semantic.nodes().kind(declaration),
+        AstKind::VariableDeclarator(var)
+            if var.type_annotation.is_some()
+                || var.init.as_ref().is_some_and(|init| untyped(init).is_none())
+    )
 }
 
 /// The keys of the returned literal, empty when the rule cannot read each one.
@@ -80,7 +85,7 @@ pub(super) fn keys(
 
 /// A type assertion or constraint can require a key. An `as const`
 /// assertion only preserves the literal types of the properties.
-fn untyped<'s, 'a>(value: &'s Expression<'a>) -> Option<&'s Expression<'a>> {
+pub(super) fn untyped<'s, 'a>(value: &'s Expression<'a>) -> Option<&'s Expression<'a>> {
     let mut value = value;
     loop {
         value = match value.without_parentheses() {
@@ -582,7 +587,7 @@ impl ResultReader<'_, '_> {
 /// `true` when no type assertion or constraint between `value` and its
 /// ancestor `outer`, and no annotation of the declarator `outer`, can require
 /// a key.
-fn is_untyped_from(nodes: &AstNodes<'_>, value: NodeId, outer: NodeId) -> bool {
+pub(super) fn is_untyped_from(nodes: &AstNodes<'_>, value: NodeId, outer: NodeId) -> bool {
     if matches!(nodes.kind(outer), AstKind::VariableDeclarator(var) if var.type_annotation.is_some())
     {
         return false;
