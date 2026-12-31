@@ -262,3 +262,30 @@ fn namespace_scoped_forwarder_does_not_leak_to_module_scope() {
     ";
     assert!(commands(source).is_empty());
 }
+
+#[test]
+fn a_resolved_runner_cli_of_a_node_call_is_the_program() {
+    let info = parse_source(
+        "import { spawn } from 'node:child_process';\n\
+         spawn(process.execPath, [require.resolve('tsx/cli'), 'worker.ts', port], {});\n\
+         spawn('node', [require.resolve('ts-node/dist/bin.js'), 'a.ts']);\n\
+         spawn(process.execPath, [require.resolve('other/cli'), 'b.ts']);\n\
+         spawn('deno', [require.resolve('tsx/cli'), 'c.ts']);\n\
+         function local(require) { spawn('node', [require.resolve('tsx/cli'), 'd.ts']); }",
+    );
+    let found: Vec<(&str, &[String])> = info
+        .command_invocations()
+        .iter()
+        .map(|invocation| (invocation.command.as_str(), invocation.args.as_slice()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("tsx", &["worker.ts".to_string()][..]),
+            ("ts-node", &["a.ts".to_string()][..]),
+            ("node", &[][..]),
+            ("deno", &[][..]),
+            ("node", &[][..]),
+        ]
+    );
+}
