@@ -401,3 +401,101 @@ fn the_base_of_a_member_root_does_not_see_a_package_that_only_the_head_has() {
     assert_eq!(result.types, types(&[("Shape", true), ("Fresh", true)]));
     assert_eq!(result.notices, []);
 }
+
+/// A tsconfig path alias targeting a linked workspace package's ignored build
+/// output (such as `../types/dist/src/index.d.ts`) must resolve to the package
+/// source file in the base snapshot just as it does in the head checkout.
+/// Without snapshot remapping, the base snapshot leaves the source file
+/// unreachable and reports an existing unused enum member as newly introduced
+/// after an unrelated `package.json` version bump (issue #8127).
+#[cfg(unix)]
+#[test]
+fn audit_base_snapshot_maps_tsconfig_alias_to_linked_workspace_dist_output() {
+    use std::os::unix::fs::symlink;
+
+    let tmp = TempDir::new().unwrap();
+    let repo = tmp.path();
+    write(&repo.join(".gitignore"), "node_modules/\ndist/\n.fallow/\n");
+    write(
+        &repo.join("package.json"),
+        r#"{"name":"repro","version":"1.0.0","private":true,"workspaces":["packages/*"]}"#,
+    );
+    write(
+        &repo.join("packages/types/package.json"),
+        r#"{"name":"@repro/types","version":"1.0.0","type":"module","exports":{".":{"types":"./dist/src/index.d.ts","default":"./dist/src/index.js"}}}"#,
+    );
+    write(
+        &repo.join("packages/types/tsconfig.json"),
+        r#"{"compilerOptions":{"module":"NodeNext","target":"ESNext","strict":true,"declaration":true,"rootDir":".","outDir":"dist"},"include":["src"]}"#,
+    );
+    write(
+        &repo.join("packages/app/package.json"),
+        r#"{"name":"@repro/app","version":"1.0.0","type":"module","dependencies":{"@repro/types":"*"}}"#,
+    );
+    write(
+        &repo.join("packages/app/tsconfig.json"),
+        r#"{"compilerOptions":{"module":"NodeNext","target":"ESNext","strict":true,"types":[],"paths":{"@shared":["../types/dist/src/index.d.ts"]}},"include":["src"]}"#,
+    );
+    write(
+        &repo.join(".fallowrc.json"),
+        r#"{"entry":["packages/app/src/main.ts"],"production":{"deadCode":true},"includeEntryExports":true,"rules":{"unused-enum-member":"error"}}"#,
+    );
+    write(
+        &repo.join("packages/types/src/index.ts"),
+        "export const enum Kind { Open = 1, Closed = 2 }\n",
+    );
+    write(
+        &repo.join("packages/types/dist/src/index.d.ts"),
+        "export declare const enum Kind { Open = 1, Closed = 2 }\n",
+    );
+    write(
+        &repo.join("packages/types/dist/src/index.js"),
+        "export {};\n",
+    );
+    write(
+        &repo.join("packages/app/src/main.ts"),
+        "import { Kind } from \"@shared\";\nconsole.log(Kind.Open);\n",
+    );
+    write(
+        &repo.join("packages/app/src/main.spec.ts"),
+        "import { Kind } from \"../../types/src/index.js\";\nconsole.log(Kind.Closed);\n",
+    );
+    fs::create_dir_all(repo.join("node_modules/@repro")).unwrap();
+    symlink(
+        "../../packages/types",
+        repo.join("node_modules/@repro/types"),
+    )
+    .unwrap();
+    symlink("../../packages/app", repo.join("node_modules/@repro/app")).unwrap();
+
+    git(repo, &["init", "-b", "main"]);
+    git(repo, &["config", "core.autocrlf", "false"]);
+    commit_all(repo, "base");
+
+    // Version-only change triggers base snapshot analysis without changing code.
+    write(
+        &repo.join("package.json"),
+        r#"{"name":"repro","version":"1.0.1","private":true,"workspaces":["packages/*"]}"#,
+    );
+
+    let output = run_fallow_raw(&[
+        "audit",
+        "--root",
+        repo.to_str().unwrap(),
+        "--base",
+        "HEAD",
+        "--no-cache",
+        "--no-type-aware",
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(
+        output.code, 0,
+        "audit should pass on version-only change, stderr: {}",
+        output.stderr
+    );
+    let json = parse_analysis(&output);
+    assert_eq!(json["verdict"], "pass");
+    assert_eq!(json["attribution"]["dead_code_introduced"], 0);
+}
