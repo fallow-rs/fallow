@@ -1408,6 +1408,7 @@ impl ParallelDeadCodeDetectorResults {
             export_usages: self.export_usages,
             cascade: fallow_types::results::CascadeState {
                 suppressed_unused_files: self.suppressed_unused_files,
+                suppressed_unused_exports: self.export_results.cascade.suppressed_unused_exports,
                 ..fallow_types::results::CascadeState::default()
             },
             ..AnalysisResults::default()
@@ -1736,15 +1737,19 @@ fn run_export_detectors(
         return results;
     }
 
-    let (exports, types, stale_expected) = find_unused_exports_with_input(UnusedExportInput {
-        graph,
-        modules,
-        config,
-        plugin_result,
-        suppressions,
-        line_offsets_by_file,
-        contract_credits,
-    });
+    let (exports, types, stale_expected, suppressed_exports) =
+        find_unused_exports_with_input(UnusedExportInput {
+            graph,
+            modules,
+            config,
+            plugin_result,
+            suppressions,
+            line_offsets_by_file,
+            contract_credits,
+        });
+    if config.rules.unused_exports != Severity::Off {
+        results.cascade.suppressed_unused_exports = suppressed_exports;
+    }
     populate_unused_type_findings(&mut results, config, graph, modules, types, &exports);
     populate_unused_export_findings(&mut results, config, exports);
     populate_private_type_leak_findings(

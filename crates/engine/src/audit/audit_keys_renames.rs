@@ -169,7 +169,7 @@ pub fn unescape_key_part(part: &str) -> String {
 }
 
 /// A path as a dead-code key part holds it: `%` is `%25` and `:` is `%3A`.
-fn escape_key_part(path: &str) -> String {
+pub fn escape_key_part(path: &str) -> String {
     path.replace('%', "%25").replace(':', "%3A")
 }
 

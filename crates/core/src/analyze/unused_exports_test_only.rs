@@ -273,7 +273,7 @@ pub fn find_test_only_export_candidates(input: UnusedExportInput<'_>) -> Vec<Tes
             asked
                 .par_iter()
                 .flat_map_iter(|(module, only)| {
-                    let (exports, types, _) =
+                    let (exports, types, _, _) =
                         find_unused_exports_for_module(module, ctx, Some(only));
                     // Effect schemas can be reported as unused types but are runtime values.
                     let type_exports = types.into_iter().filter(|finding| finding.is_type_only);

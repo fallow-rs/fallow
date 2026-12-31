@@ -20,8 +20,9 @@ pub(crate) use compared::{
 };
 pub use compared::{append_compared_findings, hiding_compared_findings};
 pub(crate) use renames::{
-    key_omits_use_site, remap_dead_code_key, remap_dead_code_keys, remap_key_for_renames,
-    remap_keys_for_renames, remap_public_export_key, set_members, unescape_key_part,
+    escape_key_part, key_omits_use_site, remap_dead_code_key, remap_dead_code_keys,
+    remap_key_for_renames, remap_keys_for_renames, remap_public_export_key, set_members,
+    unescape_key_part,
 };
 pub(crate) use styling::{
     styling_finding_is_introduced, styling_keys, styling_ledger_keys, styling_ledger_keys_with_diff,

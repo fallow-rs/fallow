@@ -75,7 +75,12 @@ pub(super) type PluginMatchers<'a> = crate::plugins::PathRuleIndex<Vec<&'a str>>
 
 const TANSTACK_ROUTER_PLUGIN_NAME: &str = "tanstack-router";
 
-type UnusedExportModuleResult = (Vec<UnusedExport>, Vec<UnusedExport>, Vec<StaleSuppression>);
+type UnusedExportModuleResult = (
+    Vec<UnusedExport>,
+    Vec<UnusedExport>,
+    Vec<StaleSuppression>,
+    Vec<(std::path::PathBuf, String)>,
+);
 
 /// Lazy per-file cache of exports used inside their own file.
 ///
@@ -538,7 +543,7 @@ pub(super) struct UnusedExportInput<'a> {
 /// OpenAPI `contractConsumers` export credits.
 pub(super) fn find_unused_exports_with_input(
     input: UnusedExportInput<'_>,
-) -> (Vec<UnusedExport>, Vec<UnusedExport>, Vec<StaleSuppression>) {
+) -> UnusedExportModuleResult {
     let graph = input.graph;
     let config = input.config;
     // Only an `@expected-unused` export reads the test-side set, so a run
@@ -568,12 +573,19 @@ pub(super) fn find_unused_exports_with_input(
             let mut unused_exports = Vec::new();
             let mut unused_types = Vec::new();
             let mut stale_expected_unused = Vec::new();
-            for (exports, types, stale_expected) in module_results {
+            let mut suppressed_unused_exports = Vec::new();
+            for (exports, types, stale_expected, suppressed_exports) in module_results {
                 unused_exports.extend(exports);
                 unused_types.extend(types);
                 stale_expected_unused.extend(stale_expected);
+                suppressed_unused_exports.extend(suppressed_exports);
             }
-            (unused_exports, unused_types, stale_expected_unused)
+            (
+                unused_exports,
+                unused_types,
+                stale_expected_unused,
+                suppressed_unused_exports,
+            )
         },
     )
 }
@@ -653,11 +665,17 @@ fn find_unused_exports_for_module(
     only: Option<&FxHashSet<usize>>,
 ) -> UnusedExportModuleResult {
     let mut stale_expected_unused = Vec::new();
+    let mut suppressed_unused_exports = Vec::new();
 
     if (module.exports.is_empty() && !module.has_cjs_exports())
         || ctx.config.markdown_sources.rule(&module.path).is_some()
     {
-        return (Vec::new(), Vec::new(), stale_expected_unused);
+        return (
+            Vec::new(),
+            Vec::new(),
+            stale_expected_unused,
+            suppressed_unused_exports,
+        );
     }
 
     let (matching_ignore, mut matching_plugin) = matchers_for_module(
@@ -671,7 +689,12 @@ fn find_unused_exports_for_module(
         !matching_plugin.is_empty(),
         module.is_consumer_checked() || ctx.config.include_entry_exports_for(&module.path),
     ) {
-        return (Vec::new(), Vec::new(), stale_expected_unused);
+        return (
+            Vec::new(),
+            Vec::new(),
+            stale_expected_unused,
+            suppressed_unused_exports,
+        );
     }
     // A `usedExports` rule on `lib.mjs` also names the exports of `lib.d.mts`,
     // which types the same module.
@@ -703,11 +726,17 @@ fn find_unused_exports_for_module(
         matching_plugin: &matching_plugin,
         config_credited_exports: &config_credited_exports,
         stale_expected_unused: &mut stale_expected_unused,
+        suppressed_unused_exports: &mut suppressed_unused_exports,
     };
     let (unused_exports, unused_types) =
         collect_module_unused_export_findings(module, ctx, &mut match_ctx, only);
 
-    (unused_exports, unused_types, stale_expected_unused)
+    (
+        unused_exports,
+        unused_types,
+        stale_expected_unused,
+        suppressed_unused_exports,
+    )
 }
 
 fn collect_module_unused_export_findings(
@@ -744,6 +773,7 @@ fn collect_module_unused_export_findings(
                 matching_plugin: match_ctx.matching_plugin,
                 config_credited_exports: match_ctx.config_credited_exports,
                 stale_expected_unused: &mut *match_ctx.stale_expected_unused,
+                suppressed_unused_exports: &mut *match_ctx.suppressed_unused_exports,
             },
         ) {
             if export.is_type_only || is_schema {
@@ -793,6 +823,7 @@ struct UnusedExportMatchContext<'a> {
     matching_plugin: &'a [&'a [&'a str]],
     config_credited_exports: &'a [&'a [String]],
     stale_expected_unused: &'a mut Vec<StaleSuppression>,
+    suppressed_unused_exports: &'a mut Vec<(std::path::PathBuf, String)>,
 }
 
 fn export_name_str(name: &ExportName) -> &str {
@@ -887,6 +918,11 @@ fn unused_export_for_module(
                 ))
     };
     if suppressed {
+        if !is_type {
+            match_ctx
+                .suppressed_unused_exports
+                .push((module.path.clone(), export_str.to_owned()));
+        }
         return None;
     }
 
@@ -943,6 +979,11 @@ fn unused_export_candidate_is_skipped(
             used_outside_tests,
             match_ctx.stale_expected_unused,
         );
+        if !is_referenced && !export.is_type_only {
+            match_ctx
+                .suppressed_unused_exports
+                .push((module.path.clone(), export_str.to_owned()));
+        }
         return true;
     }
 

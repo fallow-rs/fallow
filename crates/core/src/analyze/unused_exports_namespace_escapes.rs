@@ -148,7 +148,7 @@ fn hidden_exports(
                 .filter_map(|&(&file_id, only)| {
                     let module = graph.module(file_id)?;
                     let rules = input.config.resolve_rules_for_path(&module.path);
-                    let (exports, types, _) =
+                    let (exports, types, _, _) =
                         find_unused_exports_for_module(module, ctx, Some(only));
                     let indexes: Vec<(FileId, usize)> =
                         [(rules.unused_exports, exports), (rules.unused_types, types)]

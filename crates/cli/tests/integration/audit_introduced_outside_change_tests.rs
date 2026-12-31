@@ -1628,3 +1628,150 @@ fn a_merged_default_branch_commit_compares_with_its_own_config() {
         ["unused-type src/lib.ts Shape"]
     );
 }
+
+/// Issue #7980: inline file suppressions, inline export suppressions, and
+/// `@expected-unused` tags hide base declarations and members during a config
+/// change, so those pre-existing findings must stay inherited while genuinely
+/// new findings and newly stale suppressions stay introduced.
+#[test]
+fn inline_and_expected_unused_suppressions_do_not_introduce_old_findings_after_config_change() {
+    // Case 1: `fallow-ignore-file unused-file` becomes reachable via config.
+    let case1 = change(
+        &[
+            (".fallowrc.json", r#"{"entry": ["src/index.ts"]}"#),
+            ("src/index.ts", "export const start = 1;\n"),
+            (
+                "src/lib.ts",
+                concat!(
+                    "// fallow-ignore-file unused-file\n",
+                    "export const used = 1;\n",
+                    "export const extra = 2;\n",
+                    "export type Extra = { x: number };\n",
+                    "export enum Color { Red, Blue }\n",
+                ),
+            ),
+            (
+                "src/other.ts",
+                "import { used, Color } from \"./lib\";\nconsole.log(used, Color.Red);\n",
+            ),
+        ],
+        &[],
+        &[(
+            ".fallowrc.json",
+            r#"{"entry": ["src/index.ts", "src/other.ts"]}"#,
+        )],
+    );
+    let r1 = audit(case1.path(), &[]);
+    assert_eq!(
+        r1.code, 0,
+        "case 1 should not fail on old findings: {:?}",
+        r1.introduced
+    );
+    assert_eq!(
+        r1.introduced,
+        ["stale-suppression src/lib.ts "],
+        "case 1 should introduce only the newly stale suppression"
+    );
+    assert_eq!(
+        audit(case1.path(), &[]).introduced,
+        ["stale-suppression src/lib.ts "],
+        "case 1 warm cache should match cold cache"
+    );
+
+    // Case 2: `fallow-ignore-next-line unused-export` hides an unreferenced
+    // parent enum on base while `unused-file` is off and `ignorePatterns`
+    // hides its importer.
+    let case2 = change(
+        &[
+            (
+                ".fallowrc.json",
+                r#"{"entry": ["src/index.ts"], "rules": {"unused-file": "off"}, "ignorePatterns": ["src/other.ts"]}"#,
+            ),
+            (
+                "src/index.ts",
+                "import { used } from \"./lib\";\nexport const start = used;\n",
+            ),
+            (
+                "src/lib.ts",
+                concat!(
+                    "export const used = 1;\n",
+                    "// fallow-ignore-next-line unused-export\n",
+                    "export enum Color { Red, Blue }\n",
+                ),
+            ),
+            (
+                "src/other.ts",
+                "import { Color } from \"./lib\";\nconsole.log(Color.Red);\n",
+            ),
+        ],
+        &[],
+        &[(
+            ".fallowrc.json",
+            r#"{"entry": ["src/index.ts", "src/other.ts"], "rules": {"unused-file": "off"}}"#,
+        )],
+    );
+    let r2 = audit(case2.path(), &[]);
+    assert_eq!(
+        r2.introduced,
+        ["stale-suppression src/lib.ts "],
+        "case 2 should keep Color.Blue inherited while reporting the stale suppression"
+    );
+    assert_eq!(
+        audit(case2.path(), &[]).introduced,
+        ["stale-suppression src/lib.ts "],
+        "case 2 warm cache should match cold cache"
+    );
+}
+
+/// Issue #7980 (case 3): `@expected-unused` on an unreferenced parent enum on
+/// base stays inherited after an unrelated config edit imports a member
+/// (positive control: a newly unused member in a used enum is still introduced).
+#[test]
+fn expected_unused_parent_export_does_not_introduce_old_members_after_config_change() {
+    let case3 = change(
+        &[
+            (".fallowrc.json", r#"{"entry": ["src/index.ts"]}"#),
+            (
+                "src/index.ts",
+                "import { used, Active } from \"./lib\";\nexport const start = used + Active.One + Active.Two;\n",
+            ),
+            (
+                "src/lib.ts",
+                concat!(
+                    "export const used = 1;\n",
+                    "/** @expected-unused */\n",
+                    "export enum Color { Red, Blue }\n",
+                    "export enum Active { One, Two }\n",
+                ),
+            ),
+        ],
+        &[],
+        &[
+            (
+                ".fallowrc.json",
+                r#"{"entry": ["src/index.ts"], "ignoreDependencies": ["foo"]}"#,
+            ),
+            (
+                "src/index.ts",
+                "import { used, Color, Active } from \"./lib\";\nexport const start = used + Color.Red + Active.One;\n",
+            ),
+        ],
+    );
+    let r3 = audit(case3.path(), &[]);
+    assert_eq!(
+        r3.introduced,
+        [
+            "stale-suppression src/lib.ts ",
+            "unused-enum-member src/lib.ts Two",
+        ],
+        "case 3 should keep Color.Blue inherited while introducing Active.Two and the stale tag"
+    );
+    assert_eq!(
+        audit(case3.path(), &[]).introduced,
+        [
+            "stale-suppression src/lib.ts ",
+            "unused-enum-member src/lib.ts Two",
+        ],
+        "case 3 warm cache should match cold cache"
+    );
+}
