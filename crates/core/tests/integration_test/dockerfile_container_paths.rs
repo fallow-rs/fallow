@@ -68,6 +68,7 @@ CMD ["sh", "-c", "export PATH=/data/node_modules/.bin:$PATH && exec concurrently
 "#,
         "COPY . /data\nRUN cd /data/apps/web && cd /data/apps/worker && tsx worker.ts\n",
         "COPY . /data\nRUN cd /data/apps/web && tsx /data/apps/worker/worker.ts\n",
+        "COPY . /data\nRUN (tsx /data/apps/worker/worker.ts)\n",
         "COPY . /data\nRUN <<EOF\ncd /data/apps/web\ncd /data/apps/worker\ntsx worker.ts\nEOF\n",
         "COPY . /data\nRUN <<EOF\ncd /data/apps/web\nsh -c \"cd /data/apps/worker && tsx worker.ts\"\nEOF\n",
         "WORKDIR /data\nCOPY . .\nWORKDIR apps/worker\nCMD [\"tsx\", \"worker.ts\"]\n",
