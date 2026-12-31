@@ -396,26 +396,27 @@ fn rule_row(
     })
 }
 
-/// The comment marker of a suppression comment. Unused catalog entries live
-/// in `pnpm-workspace.yaml`, where a comment starts with `#`, and a dropped
-/// column in a SQL migration.
-fn suppress_comment_marker(bare_id: &str) -> &'static str {
+/// The text before and after the directive of a suppression comment. Unused
+/// catalog entries live in `pnpm-workspace.yaml`, where a comment starts with
+/// `#`, a dropped column in a SQL migration, and a slot outlet in markup.
+fn suppress_comment_delimiters(bare_id: &str) -> (&'static str, &'static str) {
     match bare_id {
-        "unused-catalog-entry" => "#",
-        "dropped-mapped-column" => "--",
-        _ => "//",
+        "unused-catalog-entry" => ("# ", ""),
+        "dropped-mapped-column" => ("-- ", ""),
+        "absent-component-slot" => ("<!-- ", " -->"),
+        _ => ("// ", ""),
     }
 }
 
 /// The paste-ready suppression comment of a rule.
 fn suppress_comment(bare_id: &str, token: &str, file_level: bool) -> String {
-    let marker = suppress_comment_marker(bare_id);
+    let (open, close) = suppress_comment_delimiters(bare_id);
     let directive = if file_level {
         "fallow-ignore-file"
     } else {
         "fallow-ignore-next-line"
     };
-    format!("{marker} {directive} {token}")
+    format!("{open}{directive} {token}{close}")
 }
 
 fn rule_meta(rule: &RuleDef, command: &str) -> RuleMeta {
@@ -544,6 +545,11 @@ fn apply_opt_in_review_finding_meta(bare_id: &str, m: &mut RuleMeta) -> bool {
         "constant-parameter" => {
             m.note = Some(
                 "Opt-in manual review candidate; defaults to off. Inspect the calls and the intent of the parameter before changing the function. No automatic fix.",
+            );
+        }
+        "absent-component-slot" => {
+            m.note = Some(
+                "Off by default. Manual review: keep the fallback content when you remove a slot. No automatic fix.",
             );
         }
         "prop-drilling" => {
@@ -1015,7 +1021,7 @@ mod tests {
                 covered.insert(kind);
             }
             if let Some(comment) = row["suppress_comment"].as_str() {
-                let token = comment.split_whitespace().last().unwrap();
+                let token = comment.split_whitespace().nth(2).unwrap();
                 if let Some(kind) = Rule::parse(token) {
                     covered.insert(kind);
                 }
@@ -1055,13 +1061,15 @@ mod tests {
                 row["id"]
             );
             if let Some(comment) = comment.as_str() {
-                let marker = suppress_comment_marker(row["id"].as_str().unwrap());
-                assert!(
-                    comment.starts_with(&format!("{marker} fallow-ignore-next-line "))
-                        || comment.starts_with(&format!("{marker} fallow-ignore-file ")),
-                    "unexpected suppress_comment shape: {comment}"
-                );
-                let token = comment.split_whitespace().last().unwrap();
+                let (open, close) = suppress_comment_delimiters(row["id"].as_str().unwrap());
+                let directive = comment
+                    .strip_prefix(open)
+                    .and_then(|rest| rest.strip_suffix(close))
+                    .unwrap_or_else(|| panic!("unexpected suppress_comment shape: {comment}"));
+                let token = directive
+                    .strip_prefix("fallow-ignore-next-line ")
+                    .or_else(|| directive.strip_prefix("fallow-ignore-file "))
+                    .unwrap_or_else(|| panic!("unexpected suppress_comment shape: {comment}"));
                 assert!(
                     Rule::parse(token).is_some(),
                     "suppress_comment token '{token}' on row {} does not parse; agents would copy a no-op suppression",

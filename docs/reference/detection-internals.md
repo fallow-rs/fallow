@@ -2896,6 +2896,33 @@ The finding is on the property in the parameter type, or on the parameter when i
 `argument_fields` lists the properties at the calls. A suppression on the line of the property, the parameter or the function hides the finding.
 `--changed-since` uses the file of the finding. When a change adds an unread key only at a call, and the function is in an unchanged file, the scope hides the finding. `fallow audit` compares both sides of the change, so it reports the finding as introduced.
 
+### Absent component slots
+
+`absent-component-slot` and `absent-component-prop` use one caller review in
+`crates/core/src/analyze/component_callers.rs`. The review resolves each
+rendered tag to a component, and collects the components with a use that can
+hide a caller.
+The two rules read a dynamic `<component :is>` in different ways:
+
+- For props, one dynamic tag makes every Vue component ineligible.
+- For slots, the tag makes the components that its file imports ineligible.
+  Any other component that the tag can render is a script value, a lazy import
+  or a glob import, and the review already excludes those. Vue can also find a
+  component by name. `app.component(name, Component)` is a script value too.
+  Nuxt registers names from `components/global/`, `*.global.vue` and
+  `global: true`, so the rule excludes these components.
+
+Almost every Vue application has a dynamic tag. A block on every component
+would leave the slot rule without findings.
+
+The extraction gives each slot to the nearest component tag above it. An
+element without a closing tag makes the slots of the open components unknown.
+A native element, or a tag in `v-pre`, is not a caller. An unresolved tag makes
+each component with that file name, directory name or `name` option ineligible,
+because a component can render itself by its `name` option.
+A read of one slot (`$slots.footer`) keeps a component eligible. A use of the
+whole slots object does not.
+
 ### Unused return keys
 
 `unused-return-key` uses the caller checks of `constant-parameter` before the minimum call count applies.

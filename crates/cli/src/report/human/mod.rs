@@ -355,6 +355,10 @@ fn section_component_footer_text(title: &str) -> Option<(&'static str, &'static 
             "The called function never reads these keys; check each value for side effects before you remove a key",
             "https://fallow.tools/docs/rules/unused-argument-key/",
         )),
+        "Absent component slots" => Some((
+            "A named Vue slot that no inspected reachable caller fills (keep the fallback content when you remove the slot); opt-in, off by default",
+            "https://fallow.tools/docs/rules/absent-component-slot/",
+        )),
         "Constant parameters" => Some((
             "Each visible call passes this parameter in one way; review the parameter and its callers manually",
             "https://fallow.tools/docs/rules/constant-parameter/",

@@ -219,6 +219,9 @@ pub struct CheckSummary {
     /// Keys of object arguments that the called function never reads.
     #[serde(default, skip_serializing_if = "zero_count")]
     pub unused_argument_keys: usize,
+    /// Named Vue slots that no inspected reachable caller fills.
+    #[serde(default, skip_serializing_if = "zero_count")]
+    pub absent_component_slots: usize,
     /// Vue `<script setup>` emits emitted nowhere inside their own SFC.
     #[serde(default)]
     pub unused_component_emits: usize,

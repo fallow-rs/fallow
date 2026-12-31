@@ -317,6 +317,9 @@ pub struct RulesConfig {
     /// to `off`.
     #[serde(default = "Severity::default_off", rename = "unused-argument-key")]
     pub unused_argument_keys: Severity,
+    /// Named slots of internal Vue components that no reachable caller fills. Defaults to `off`.
+    #[serde(default = "Severity::default_off", rename = "absent-component-slot")]
+    pub absent_component_slots: Severity,
     /// Events declared with `defineEmits` in Vue `<script setup>` that are
     /// never emitted inside the component (no matching `emit('<name>')` call).
     ///
@@ -811,6 +814,7 @@ impl Default for RulesConfig {
             constant_parameters: Severity::Off,
             unused_return_keys: Severity::Off,
             unused_argument_keys: Severity::Off,
+            absent_component_slots: Severity::Off,
             unused_component_emits: Severity::Warn,
             unused_component_inputs: Severity::Warn,
             unused_component_outputs: Severity::Warn,
@@ -994,6 +998,7 @@ rule_severities! {
     Rule::ConstantParameter => constant_parameters,
     Rule::UnusedReturnKey => unused_return_keys,
     Rule::UnusedArgumentKey => unused_argument_keys,
+    Rule::AbsentComponentSlot => absent_component_slots,
     Rule::UnusedComponentEmit => unused_component_emits,
     Rule::UnusedComponentInput => unused_component_inputs,
     Rule::UnusedComponentOutput => unused_component_outputs,
@@ -1176,6 +1181,7 @@ impl RulesConfig {
                 constant_parameters,
                 unused_return_keys,
                 unused_argument_keys,
+                absent_component_slots,
                 unused_component_emits,
                 unused_component_inputs,
                 unused_component_outputs,
@@ -1199,6 +1205,12 @@ impl RulesConfig {
                 complexity_file_lines,
             ]
         );
+        self.apply_partial_graph(partial);
+        self.apply_partial_security(partial);
+        self.apply_partial_audit(partial);
+    }
+
+    const fn apply_partial_graph(&mut self, partial: &PartialRulesConfig) {
         apply_partial_rules!(
             self,
             partial,
@@ -1232,8 +1244,6 @@ impl RulesConfig {
                 misconfigured_dependency_overrides,
             ]
         );
-        self.apply_partial_security(partial);
-        self.apply_partial_audit(partial);
     }
 
     const fn apply_partial_security(&mut self, partial: &PartialRulesConfig) {
@@ -1596,6 +1606,13 @@ pub struct PartialRulesConfig {
         rename = "unused-argument-key"
     )]
     pub unused_argument_keys: Option<Severity>,
+    /// Override severity for `absent-component-slot` on matching files. Omit to inherit from top-level `rules`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "absent-component-slot"
+    )]
+    pub absent_component_slots: Option<Severity>,
     /// Override severity for `unused-component-emit` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,

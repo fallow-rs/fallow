@@ -41,6 +41,7 @@ pub mod angular;
 mod angular_pipes;
 mod angular_text;
 pub mod component_contracts;
+mod component_slots;
 pub mod glimmer;
 mod non_html_text;
 mod recovery;

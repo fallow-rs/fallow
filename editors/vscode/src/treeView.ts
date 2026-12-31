@@ -49,6 +49,7 @@ const CATEGORY_ICONS: Record<FindingCategory, string> = {
   "constant-parameter": "symbol-parameter",
   "unused-return-key": "symbol-key",
   "unused-argument-key": "symbol-key",
+  "absent-component-slot": "symbol-property",
   "unused-component-emit": "symbol-event",
   "unused-component-input": "symbol-property",
   "unused-component-output": "symbol-event",
@@ -604,6 +605,22 @@ export class DeadCodeTreeProvider implements vscode.TreeDataProvider<DeadCodeIte
               p.line,
               p.col,
               "unused-argument-key",
+            ),
+        ),
+      );
+    }
+
+    if (this.result.absent_component_slots) {
+      addCategory(
+        "absent-component-slot",
+        this.result.absent_component_slots.map(
+          (p) =>
+            new FindingItem(
+              `${p.component_name}#${p.slot_name} (review)`,
+              p.path,
+              p.line,
+              p.col,
+              "absent-component-slot",
             ),
         ),
       );

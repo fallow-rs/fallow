@@ -75,7 +75,10 @@ use crate::MemberKind;
 /// record opaque frozen-object member uses.
 /// 4109: record the complete property reads of an object parameter, and the
 /// position of each key of an object literal argument.
-pub const CACHE_VERSION: u32 = 4109;
+/// 4110: record the named slots of Vue components and the slots that each
+/// caller fills, and mark pug and external Vue templates and components that
+/// `resolveComponent` finds as unknown callers.
+pub const CACHE_VERSION: u32 = 4110;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
@@ -83,7 +86,8 @@ pub const CACHE_VERSION: u32 = 4109;
 /// 4019: store the hashes that keep the names of module-level references.
 /// 4020: adding `unused-frozen-object-member` shifts cached rule indexes.
 /// 4021: the `unused-argument-key` rule changes the indexes of stored suppressions.
-pub const DUPLICATION_CACHE_VERSION: u32 = 4021;
+/// 4022: the `absent-component-slot` rule changes the indexes of stored suppressions.
+pub const DUPLICATION_CACHE_VERSION: u32 = 4022;
 
 /// Default maximum cache size (256 MB). Overridable per-project via
 /// `cache.maxSizeMb` in the config file or `FALLOW_CACHE_MAX_SIZE` env var.

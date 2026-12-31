@@ -277,6 +277,9 @@ pub enum FixActionType {
     ReviewUnusedFrozenObjectMember,
     /// Check the values of an unread argument key for side effects.
     ReviewUnusedArgumentKey,
+    /// Replace the outlet with its fallback content, or remove an empty outlet
+    /// (manual; used by absent-component-slot findings).
+    ReviewAbsentComponentSlot,
     /// Emit a declared component event or remove it from the component API
     /// (manual; used by unused-component-emit findings).
     EmitComponentEvent,

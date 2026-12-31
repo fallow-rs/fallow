@@ -449,6 +449,14 @@ pub const CHECK_RULES: &[RuleDef] = &[
         docs_path: "rules/absent-component-prop",
     },
     RuleDef {
+        id: "fallow/absent-component-slot",
+        category: "Dead code",
+        name: "Absent component slots",
+        short: "Known reachable callers never fill a named slot of a Vue component",
+        full: "Set `absent-component-slot` to `warn` or `error` to enable this rule. The default is `off`. A Vue single-file component has a `<slot name=\"...\">` tag, but none of its inspected reachable callers fills that slot. Each finding lists every tag of the slot, whether it has fallback content, and the callers. Fallow reads `#name`, `v-slot:name` and the Vue 2 `slot` attribute. It skips the default slot and slots with a bound name. It also skips a component that is public API or an entry point, that code uses outside a template, or that passes on all of its slots. A caller with a dynamic slot name or a JSX caller makes the component ineligible. A dynamic `<component :is>` makes each component ineligible that its file imports, or that Nuxt registers by name. One Pug or external template, or one file with a parse error in reachable code, makes every Vue component ineligible. So does a dependency that compiles Markdown to Vue, such as `vitepress` or `@nuxt/content`. No findings can therefore mean that fallow could not see every caller. A caller in a test does not count.",
+        docs_path: "rules/absent-component-slot",
+    },
+    RuleDef {
         id: "fallow/unused-return-key",
         category: "Dead code",
         name: "Unused return keys",
@@ -777,6 +785,10 @@ fn source_dead_code_rule_guide(id: &str) -> Option<RuleGuide> {
         "fallow/unused-argument-key" => RuleGuide {
             example: "Each call of `describe` passes `name` and `source`. The function reads only `input.name`, so fallow reports `source`.",
             how_to_fix: "Check the value of the key in each call for side effects. Then remove the key from the parameter type and from each call. Fallow offers no automatic fix. To keep the key, put `// fallow-ignore-next-line unused-argument-key` above the reported line.",
+        },
+        "fallow/absent-component-slot" => RuleGuide {
+            example: "`Notice.vue` has `<slot name=\"footer\">End</slot>`, yet every inspected reachable caller renders `<Notice />` without `#footer`.",
+            how_to_fix: "When the slot has fallback content, put that content in the place of the `<slot>` tag. When it has none, remove the tag and the `$slots` checks that only serve it. To keep an intentional extension point, put `<!-- fallow-ignore-next-line absent-component-slot -->` above the tag. No automatic fix is available.",
         },
         "fallow/unused-file" => RuleGuide {
             example: "`src/old-widget.ts` is not imported by any entry point, route, script, or config file.",

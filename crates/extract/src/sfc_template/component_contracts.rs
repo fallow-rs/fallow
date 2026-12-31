@@ -1,8 +1,9 @@
 //! Caller facts from the shared quote-aware markup scanner.
 
+use super::component_slots::SlotScan;
 use super::recovery::RecoveryScanner;
 use super::scanners::is_html_tag_start;
-use super::shared::{ParsedAttr, kebab_to_camel_case, parse_tag_attrs};
+use super::shared::{ParsedAttr, ParsedTag, kebab_to_camel_case, parse_tag_attrs};
 use crate::js_text::JsText;
 use fallow_types::extract::{
     ComponentContractFacts, ComponentFramework, ComponentInvocation, ComponentReference, ImportInfo,
@@ -20,6 +21,7 @@ pub fn collect(
     let mut scanner = RecoveryScanner::new(source);
     let interpolation = interpolation_brace_len(framework);
     let mut vue_binding_exprs: Vec<String> = Vec::new();
+    let mut slots = SlotScan::default();
     let mut cursor = 0;
     while cursor < source.len() {
         let Some(relative) = source[cursor..]
@@ -28,16 +30,27 @@ pub fn collect(
             break;
         };
         let start = cursor + relative;
+        if source.as_bytes()[start] == b'{' && slots.is_in_pre() {
+            cursor = start + 1;
+            continue;
+        }
         if let Some(next) = skip_non_tag(source, start, interpolation, framework, &mut scanner) {
             cursor = next;
             continue;
         }
         let Some((tag, end)) = scanner.html_tag(start) else {
             facts.incomplete_frameworks.push(framework);
+            facts.has_unreadable_vue_markup |= framework == ComponentFramework::Vue;
             break;
         };
         cursor = end;
-        if tag.starts_with("</") || tag.starts_with("<!") {
+        if let Some(name) = tag.strip_prefix("</") {
+            if framework == ComponentFramework::Vue {
+                slots.close_tag(name.trim_end_matches('>').trim(), start, source, &mut facts);
+            }
+            continue;
+        }
+        if tag.starts_with("<!") {
             continue;
         }
         let parsed = parse_tag_attrs(tag, true);
@@ -51,13 +64,24 @@ pub fn collect(
         }
         if framework == ComponentFramework::Vue {
             collect_vue_tag_bindings(&parsed.attrs, &mut vue_binding_exprs);
+            if slots.is_outside_root_tags() && is_unreadable_vue_template(&parsed) {
+                facts.has_unreadable_vue_markup = true;
+                facts.incomplete_frameworks.push(framework);
+            }
         }
         collect_attribute_escapes(&parsed.attrs, imports, aliases, framework, &mut facts);
+        if framework == ComponentFramework::Vue && slots.is_text_tag(&parsed) {
+            slots.open_tag(&parsed, start, cursor, None, &mut facts);
+            continue;
+        }
         let dynamic = is_dynamic_tag(name, &parsed.attrs, framework);
         if dynamic {
             facts.incomplete_frameworks.push(framework);
+            facts
+                .invocations
+                .extend(named_dynamic_component(&parsed, start as u32 + offset));
         }
-        let Some(TagTarget { target, binding }) = resolve_tag(
+        let Some(target) = resolve_tag(
             name,
             imports,
             aliases,
@@ -65,47 +89,104 @@ pub fn collect(
             start as u32 + offset,
             &mut facts,
         ) else {
+            if framework == ComponentFramework::Vue {
+                slots.open_tag(&parsed, start, cursor, None, &mut facts);
+                if name == "textarea" && !parsed.self_closing {
+                    cursor = textarea_end(source, cursor);
+                }
+            }
             continue;
         };
-        let mut supplied = Vec::new();
-        let mut supplied_properties = Vec::new();
-        let mut unknown_props = dynamic;
-        for attr in &parsed.attrs {
-            if framework == ComponentFramework::Lit && attr.name.starts_with('.') {
-                supplied_properties.push(attr.name[1..].to_string());
-                continue;
-            }
-            unknown_props |= attribute_supply(attr, framework, &mut supplied, bindings, source);
-        }
-        // Template scope and dynamic aliases require the framework's compiler.
-        // Retaining caller uncertainty prevents a shadowed tag from proving absence.
-        if binding.is_some_and(|binding| {
-            template_binding_may_shadow(framework, source, binding, &vue_binding_exprs)
-        }) {
-            unknown_props = true;
-        }
-        if framework == ComponentFramework::Svelte && !parsed.self_closing {
-            let closing = format!("</{}>", parsed.name);
-            if let Some(end) = source[cursor..].find(&closing) {
-                if !source[cursor..cursor + end].trim().is_empty() {
-                    supplied.push("children".to_string());
-                }
-            } else {
-                unknown_props = true;
-            }
-        }
-        supplied.sort_unstable();
-        supplied.dedup();
-        facts.invocations.push(ComponentInvocation {
-            target,
-            span_start: start as u32 + offset,
-            supplied,
-            supplied_properties,
-            unknown_props,
+        let markup = Markup {
+            source,
             framework,
-        });
+            bindings,
+            vue_binding_exprs: &vue_binding_exprs,
+        };
+        let span = (start as u32 + offset, cursor);
+        facts
+            .invocations
+            .push(read_invocation(&markup, &parsed, span, target, dynamic));
+        if framework == ComponentFramework::Vue {
+            let invocation = facts.invocations.len() - 1;
+            slots.open_tag(&parsed, start, cursor, Some(invocation), &mut facts);
+        }
+    }
+    if framework == ComponentFramework::Vue {
+        facts.slots = Some(slots.finish(offset, &mut facts.invocations));
     }
     facts
+}
+
+/// The position of the closing tag after `start`. Vue reads the content of a
+/// `<textarea>` as text.
+fn textarea_end(source: &str, start: usize) -> usize {
+    source[start..]
+        .find("</textarea")
+        .map_or(source.len(), |end| start + end)
+}
+
+/// The template facts that decide which props a tag supplies.
+struct Markup<'a> {
+    source: &'a str,
+    framework: ComponentFramework,
+    bindings: &'a [fallow_types::extract::ComponentSpreadBinding],
+    vue_binding_exprs: &'a [String],
+}
+
+/// The caller for a component tag. `span_start` is its position in the
+/// original source, and `content_start` is the end of the tag in the markup.
+fn read_invocation(
+    markup: &Markup<'_>,
+    tag: &ParsedTag,
+    (span_start, content_start): (u32, usize),
+    TagTarget { target, binding }: TagTarget<'_>,
+    dynamic: bool,
+) -> ComponentInvocation {
+    let Markup {
+        source,
+        framework,
+        bindings,
+        ..
+    } = *markup;
+    let mut supplied = Vec::new();
+    let mut supplied_properties = Vec::new();
+    let mut unknown_props = dynamic;
+    for attr in &tag.attrs {
+        if framework == ComponentFramework::Lit && attr.name.starts_with('.') {
+            supplied_properties.push(attr.name[1..].to_string());
+            continue;
+        }
+        unknown_props |= attribute_supply(attr, framework, &mut supplied, bindings, source);
+    }
+    // Template scope and dynamic aliases require the framework's compiler.
+    // Retaining caller uncertainty prevents a shadowed tag from proving absence.
+    let shadowed = binding.is_some_and(|binding| {
+        template_binding_may_shadow(framework, source, binding, markup.vue_binding_exprs)
+    });
+    unknown_props |= shadowed;
+    if framework == ComponentFramework::Svelte && !tag.self_closing {
+        let closing = format!("</{}>", tag.name);
+        if let Some(end) = source[content_start..].find(&closing) {
+            if !source[content_start..content_start + end].trim().is_empty() {
+                supplied.push("children".to_string());
+            }
+        } else {
+            unknown_props = true;
+        }
+    }
+    supplied.sort_unstable();
+    supplied.dedup();
+    ComponentInvocation {
+        target,
+        span_start,
+        supplied,
+        supplied_properties,
+        unknown_props,
+        framework,
+        filled_slots: (framework == ComponentFramework::Vue && !dynamic && !shadowed)
+            .then(Vec::new),
+    }
 }
 
 /// The cursor after the text at `start` when it is not a tag to read: a text
@@ -200,6 +281,49 @@ fn collect_attribute_escapes(
             }
         }
     }
+}
+
+/// The caller for `<component is="Name">` or `<component :is="'Name'">`. Vue
+/// finds the component by this name.
+fn named_dynamic_component(tag: &ParsedTag, span_start: u32) -> Option<ComponentInvocation> {
+    let attr = tag
+        .attrs
+        .iter()
+        .find(|attr| matches!(attr.name.as_str(), "is" | ":is" | "v-bind:is"))?;
+    let value = attr.value.as_deref()?.trim();
+    let quoted = value.trim_matches(['\'', '"', '`']);
+    // A native element needs the prefix: `<tr is="vue:Notice">`.
+    let name = quoted.strip_prefix("vue:").unwrap_or(quoted);
+    let is_name = !name.is_empty()
+        && name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'));
+    ((attr.name == "is" || quoted != value) && is_name).then(|| ComponentInvocation {
+        target: ComponentReference::Import {
+            local: name.to_string(),
+            span_start,
+        },
+        span_start,
+        supplied: Vec::new(),
+        supplied_properties: Vec::new(),
+        unknown_props: true,
+        framework: ComponentFramework::Vue,
+        filled_slots: None,
+    })
+}
+
+/// Whether a root `<template>` of a Vue component has markup that this scan
+/// cannot read: another language (`lang="pug"`) or another file (`src`).
+fn is_unreadable_vue_template(tag: &ParsedTag) -> bool {
+    tag.name == "template"
+        && tag.attrs.iter().any(|attr| match attr.name.as_str() {
+            "src" => true,
+            "lang" => attr.value.as_deref().is_some_and(|lang| {
+                let lang = lang.trim();
+                !lang.is_empty() && !lang.eq_ignore_ascii_case("html")
+            }),
+            _ => false,
+        })
 }
 
 fn collect_vue_tag_bindings(attrs: &[ParsedAttr], bindings: &mut Vec<String>) {
@@ -731,6 +855,11 @@ fn resolve_tag<'a>(
     anchor: u32,
     facts: &mut ComponentContractFacts,
 ) -> Option<TagTarget<'a>> {
+    // Vue renders `<dialog>` as an element, also when the file imports a
+    // component with the name `Dialog`. Vue does not know the `search` element.
+    if framework == ComponentFramework::Vue && name != "search" && is_native_html_or_svg_tag(name) {
+        return None;
+    }
     let imported = imports.iter().find(|import| {
         !import.local_name().is_empty()
             && (import.local_name() == name

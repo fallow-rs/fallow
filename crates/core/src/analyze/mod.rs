@@ -1,4 +1,5 @@
 mod absent_component_prop;
+mod absent_component_slot;
 mod constant_parameter;
 pub(crate) mod contract_consumers;
 mod cycle_allow;
@@ -846,6 +847,7 @@ fn populate_component_contract_findings(input: &mut FrameworkSpecificFindingsInp
     populate_unrendered_component_findings(input);
     populate_unused_component_prop_findings(input);
     absent_component_prop::populate(input);
+    absent_component_slot::populate(input);
     populate_unused_component_emit_findings(input);
     populate_unused_component_input_findings(input);
     populate_unused_component_output_findings(input);

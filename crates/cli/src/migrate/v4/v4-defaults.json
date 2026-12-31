@@ -1,5 +1,6 @@
 {
   "absent-component-prop": "off",
+  "absent-component-slot": "off",
   "added-dependency": "off",
   "added-suppression": "warn",
   "angular-trusted-html": "warn",

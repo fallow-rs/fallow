@@ -464,6 +464,11 @@ fn check_summary_framework_categories(
             severity_to_level(rules.unused_argument_keys),
         ),
         (
+            "Absent component slots",
+            results.absent_component_slots.len(),
+            severity_to_level(rules.absent_component_slots),
+        ),
+        (
             "Unused component emits",
             results.unused_component_emits.len(),
             severity_to_level(rules.unused_component_emits),

@@ -169,13 +169,17 @@ fn push_component_contract_findings(results: &mut AnalysisResults, path: &Path) 
         .unused_component_props
         .push(UnusedComponentPropFinding::with_actions(
             UnusedComponentProp {
-                path: path.clone(),
+                path,
                 component_name: "Card".to_owned(),
                 prop_name: "title".to_owned(),
                 line: REAL_LINE,
                 col: 0,
             },
         ));
+}
+
+fn push_caller_review_findings(results: &mut AnalysisResults, path: &Path) {
+    let path = path.to_path_buf();
     results
         .absent_component_props
         .push(AbsentComponentPropFinding::with_actions(
@@ -204,6 +208,21 @@ fn push_caller_findings(results: &mut AnalysisResults, path: PathBuf) {
             line: REAL_LINE,
             col: 0,
         }));
+    results.absent_component_slots.push(
+        fallow_types::results::AbsentComponentSlotFinding::with_actions(
+            fallow_types::results::AbsentComponentSlot::new(
+                path.clone(),
+                "Notice".to_string(),
+                "footer".to_string(),
+                vec![fallow_types::results::ComponentSlotOutletSite {
+                    line: REAL_LINE,
+                    col: 0,
+                    has_fallback: true,
+                }],
+                Vec::new(),
+            ),
+        ),
+    );
     results
         .unused_argument_keys
         .push(UnusedArgumentKeyFinding::with_actions(UnusedArgumentKey {
@@ -771,6 +790,7 @@ fn populated(inside: &Path, outside: &Path) -> AnalysisResults {
         let path = source(root);
         push_source_findings(&mut results, &path);
         push_component_contract_findings(&mut results, &path);
+        push_caller_review_findings(&mut results, &path);
         push_component_io_findings(&mut results, &path);
         push_effect_and_server_findings(&mut results, &path);
         push_route_and_policy_findings(&mut results, &path);
@@ -876,6 +896,7 @@ fn changed_file_scope_keeps_the_expected_arrays() {
             ("unused_protected_class_members", 1),
             ("unused_return_keys", 1),
             ("unused_argument_keys", 1),
+            ("absent_component_slots", 1),
             ("unused_server_actions", 1),
             ("unused_store_members", 1),
             ("unused_svelte_events", 1),
@@ -959,6 +980,7 @@ fn diff_scope_keeps_the_expected_arrays() {
             ("unused_protected_class_members", 1),
             ("unused_return_keys", 1),
             ("unused_argument_keys", 1),
+            ("absent_component_slots", 1),
             ("unused_server_actions", 1),
             ("unused_store_members", 1),
             ("unused_svelte_events", 1),
@@ -1033,6 +1055,7 @@ fn workspace_scope_keeps_the_expected_arrays() {
             ("unused_protected_class_members", 1),
             ("unused_return_keys", 1),
             ("unused_argument_keys", 1),
+            ("absent_component_slots", 1),
             ("unused_server_actions", 1),
             ("unused_store_members", 1),
             ("unused_svelte_events", 1),

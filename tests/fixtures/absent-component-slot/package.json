@@ -1,0 +1,1 @@
+{ "name": "absent-component-slot-fixture", "private": true, "main": "src/index.ts", "dependencies": { "vue": "^3.5.0" } }

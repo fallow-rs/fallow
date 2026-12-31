@@ -55,6 +55,7 @@ const CASES: &[Case] = &[
     ),
     ("rules.unused-return-key", r#""warn""#, "dead-code"),
     ("rules.unused-argument-key", r#""warn""#, "dead-code"),
+    ("rules.absent-component-slot", r#""warn""#, "dead-code"),
     ("rules.write-outside-transaction", r#""off""#, "dead-code"),
 ];
 
@@ -221,7 +222,8 @@ fn project() -> Project {
                 "test": "vitest"
             },
             "dependencies": {
-                "left-pad": "^1.3.0"
+                "left-pad": "^1.3.0",
+                "vue": "^3.5.0"
             },
             "devDependencies": {
                 "vitest": "^5.1.2"
@@ -239,11 +241,21 @@ fn project() -> Project {
          import { closeB } from './far/b';\n\
          import { branchy } from './branchy';\n\
          import { pay } from './pay';\n\
+         import App from './App.vue';\n\
          const stats = () => ({ used, extra: 1 });\n\
          console.log(stats().used, palette.used);\n\
          const name = (input) => input.name;\n\
          console.log(name({ name: used, extra: 1 }));\n\
-         export const run = () => [used, greet, copyA, copyB, closeA, closeB, branchy, pay];\n",
+         export const run = () => [used, greet, copyA, copyB, closeA, closeB, branchy, pay, App];\n",
+    );
+    project.file(
+        "src/App.vue",
+        "<script setup>import Notice from './Notice.vue';</script>\n\
+         <template><Notice /></template>\n",
+    );
+    project.file(
+        "src/Notice.vue",
+        "<template><p><slot name=\"footer\">End</slot></p></template>\n",
     );
     project.file(
         "src/greet.ts",

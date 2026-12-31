@@ -25,6 +25,18 @@ fn inspected_call_sites<'a, 'm>(
         .collect()
 }
 
+/// Push the caller review results that follow the component contracts.
+pub(super) fn push_caller_review_sarif_results(
+    sarif_results: &mut SarifResultSink<'_>,
+    ctx: &SarifCtx<'_>,
+    snippets: &mut SourceSnippetCache,
+) {
+    push_constant_parameter_sarif_results(sarif_results, ctx, snippets);
+    push_unused_return_key_sarif_results(sarif_results, ctx, snippets);
+    push_unused_argument_key_sarif_results(sarif_results, ctx, snippets);
+    push_absent_component_slot_sarif_results(sarif_results, ctx, snippets);
+}
+
 pub(super) fn push_absent_component_prop_sarif_results(
     sarif_results: &mut SarifResultSink<'_>,
     ctx: &SarifCtx<'_>,
@@ -62,7 +74,7 @@ pub(super) fn push_absent_component_prop_sarif_results(
     }
 }
 
-pub(super) fn push_constant_parameter_sarif_results(
+fn push_constant_parameter_sarif_results(
     sarif_results: &mut SarifResultSink<'_>,
     ctx: &SarifCtx<'_>,
     snippets: &mut SourceSnippetCache,
@@ -108,16 +120,6 @@ pub(super) fn push_constant_parameter_sarif_results(
             )
         });
     }
-}
-
-/// The unread keys of returned objects and of object arguments.
-pub(super) fn push_unused_key_sarif_results(
-    sarif_results: &mut SarifResultSink<'_>,
-    ctx: &SarifCtx<'_>,
-    snippets: &mut SourceSnippetCache,
-) {
-    push_unused_return_key_sarif_results(sarif_results, ctx, snippets);
-    push_unused_argument_key_sarif_results(sarif_results, ctx, snippets);
 }
 
 fn push_unused_return_key_sarif_results(
@@ -168,6 +170,41 @@ fn push_unused_argument_key_sarif_results(
                 &relative_uri(&key.path, ctx.root),
                 Some((key.line, key.col + 1)),
                 snippets.line_text(&key.path, key.line),
+            )
+        });
+    }
+}
+
+fn push_absent_component_slot_sarif_results(
+    sarif_results: &mut SarifResultSink<'_>,
+    ctx: &SarifCtx<'_>,
+    snippets: &mut SourceSnippetCache,
+) {
+    for finding in &ctx.results.absent_component_slots {
+        let slot = &finding.slot;
+        let related = inspected_call_sites(
+            slot.inspected_call_sites
+                .iter()
+                .map(|site| (site.path.as_path(), site.line, site.col)),
+            "Inspected caller does not fill this slot",
+            ctx.root,
+            snippets,
+        );
+        sarif_results.push(SarifFindingInput {
+            omit_unconfirmed_column: true,
+            properties: Some(serde_json::json!({
+                "framework": "vue",
+                "hasFallback": slot.has_fallback(),
+            })),
+            related_locations: Some(related),
+            finding_id: finding.finding_id(),
+            ..SarifFindingInput::new(
+                "fallow/absent-component-slot",
+                finding_level(finding, ctx.rules.absent_component_slots),
+                &slot.message(),
+                &relative_uri(&slot.path, ctx.root),
+                Some((slot.line, slot.col + 1)),
+                snippets.line_text(&slot.path, slot.line),
             )
         });
     }

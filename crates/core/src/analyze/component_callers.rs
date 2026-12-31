@@ -9,11 +9,12 @@ use crate::graph::{
 use crate::resolve::{ResolveResult, ResolvedImport, ResolvedModule};
 use crate::results::ComponentPropCallSite;
 use fallow_types::extract::{
-    ComponentFramework, ComponentPropDeclaration, ComponentReference, ExportName, ImportedName,
-    ModuleInfo, angular_template_member_names,
+    ComponentContractFacts, ComponentFramework, ComponentPropDeclaration, ComponentReference,
+    ComponentSlotFacts, ExportName, ImportedName, ModuleInfo, angular_template_member_names,
 };
 use fallow_types::sort_rows;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct ComponentId {
@@ -28,6 +29,33 @@ pub(super) struct Consumer<'a> {
     pub(super) supplied: &'a [String],
     pub(super) properties: &'a [String],
     pub(super) unknown: bool,
+    /// The slots that the caller fills, when all of them are known.
+    pub(super) filled_slots: Option<&'a [String]>,
+}
+
+/// The part of the component contract that a rule reviews.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ReviewedContract {
+    /// A dynamic tag makes each component of its framework ineligible.
+    Props,
+    /// A dynamic `<component :is>` tag renders a component that script code
+    /// uses as a value, that the same file imports, or that Vue registers by
+    /// name. The review makes only those components ineligible.
+    VueSlots,
+}
+
+/// The reviewed inputs of one component.
+#[derive(Default)]
+pub(super) struct DeclaredInputs<'a> {
+    pub(super) props: Vec<&'a ComponentPropDeclaration>,
+    pub(super) slots: Option<&'a ComponentSlotFacts>,
+}
+
+impl DeclaredInputs<'_> {
+    fn has_framework(&self, matches: impl Fn(ComponentFramework) -> bool) -> bool {
+        self.props.iter().any(|prop| matches(prop.framework))
+            || (self.slots.is_some() && matches(ComponentFramework::Vue))
+    }
 }
 
 /// Inputs of the caller review.
@@ -44,33 +72,137 @@ pub(super) struct ContractIndex<'a> {
     pub(super) input: &'a CallerInput<'a>,
     modules: FxHashMap<FileId, &'a ModuleInfo>,
     resolved: FxHashMap<FileId, &'a ResolvedModule>,
-    pub(super) declarations: FxHashMap<ComponentId, Vec<&'a ComponentPropDeclaration>>,
+    pub(super) declarations: FxHashMap<ComponentId, DeclaredInputs<'a>>,
     selectors: FxHashMap<String, Vec<ComponentId>>,
+    contract: ReviewedContract,
+    vue_names: FxHashMap<String, Vec<ComponentId>>,
+}
+
+const REACT_PACKAGES: &[&str] = &[
+    "react",
+    "react-dom",
+    "react-native",
+    "next",
+    "@remix-run/react",
+];
+
+/// The frameworks that use JSX without React.
+const JSX_ALTERNATIVES: &[ComponentFramework] = &[
+    ComponentFramework::Preact,
+    ComponentFramework::Solid,
+    ComponentFramework::Qwik,
+];
+
+/// The packages that show that a project uses the framework.
+fn framework_packages(framework: ComponentFramework) -> &'static [&'static str] {
+    match framework {
+        ComponentFramework::React => REACT_PACKAGES,
+        ComponentFramework::Preact => &["preact"],
+        ComponentFramework::Solid => &["solid-js", "@solidjs/start"],
+        ComponentFramework::Qwik => &["@builder.io/qwik", "@qwik.dev/core"],
+        ComponentFramework::Vue => &["vue", "@vue/runtime-core", "nuxt"],
+        ComponentFramework::Svelte => &["svelte", "@sveltejs/kit"],
+        ComponentFramework::Astro => &["astro"],
+        ComponentFramework::Angular => &["@angular/core"],
+        ComponentFramework::Lit => &["lit", "lit-element", "@lit/reactive-element"],
+        ComponentFramework::Ember => &["ember-source", "@glimmer/component", "@glimmer/core"],
+    }
+}
+
+/// Each name that can find a Vue component without an import: the file or
+/// directory name, and the `name` option. The names are in lowercase, without
+/// hyphens.
+fn vue_names(
+    input: &CallerInput<'_>,
+    declarations: &FxHashMap<ComponentId, DeclaredInputs<'_>>,
+) -> FxHashMap<String, Vec<ComponentId>> {
+    let option_names: FxHashMap<FileId, &[String]> = input
+        .modules
+        .iter()
+        .filter_map(|module| {
+            let facts = module.component_contracts.as_ref()?;
+            Some((module.file_id, facts.vue_component_names.as_slice()))
+        })
+        .collect();
+    let mut names: FxHashMap<String, Vec<ComponentId>> = FxHashMap::default();
+    for (id, inputs) in declarations {
+        if !inputs.has_framework(|declared| declared == ComponentFramework::Vue) {
+            continue;
+        }
+        let name = if id.name.is_empty() {
+            input
+                .graph
+                .module(id.file)
+                .and_then(|node| file_component_name(&node.path))
+        } else {
+            Some(id.name.as_str())
+        };
+        let options = option_names.get(&id.file).copied().unwrap_or_default();
+        for name in name.into_iter().chain(options.iter().map(String::as_str)) {
+            if !name.is_empty() {
+                names
+                    .entry(kebab_to_camel(name).to_ascii_lowercase())
+                    .or_default()
+                    .push(id.clone());
+            }
+        }
+    }
+    names
+}
+
+/// The name of a single-file component: the file stem, or the directory name
+/// of an `index` file.
+fn file_component_name(path: &Path) -> Option<&str> {
+    let stem = strip_vue_mode_suffix(path.file_stem()?.to_str()?);
+    if stem.eq_ignore_ascii_case("index") {
+        path.parent()?.file_name()?.to_str()
+    } else {
+        Some(stem)
+    }
 }
 
 impl<'a> ContractIndex<'a> {
-    pub(super) fn new(input: &'a CallerInput<'a>) -> Self {
+    pub(super) fn new(input: &'a CallerInput<'a>, contract: ReviewedContract) -> Self {
         let modules = input.modules.iter().map(|m| (m.file_id, m)).collect();
         let resolved = input
             .resolved_modules
             .iter()
             .map(|m| (m.file_id, m))
             .collect();
-        let mut declarations: FxHashMap<ComponentId, Vec<&ComponentPropDeclaration>> =
-            FxHashMap::default();
+        let mut declarations: FxHashMap<ComponentId, DeclaredInputs<'a>> = FxHashMap::default();
         for module in input.modules {
             let Some(facts) = &module.component_contracts else {
                 continue;
             };
-            for prop in &facts.declarations {
-                declarations
-                    .entry(ComponentId {
-                        file: module.file_id,
-                        name: prop.component.clone(),
-                        span: prop.component_span,
-                    })
-                    .or_default()
-                    .push(prop);
+            match contract {
+                ReviewedContract::Props => {
+                    for prop in &facts.declarations {
+                        declarations
+                            .entry(ComponentId {
+                                file: module.file_id,
+                                name: prop.component.clone(),
+                                span: prop.component_span,
+                            })
+                            .or_default()
+                            .props
+                            .push(prop);
+                    }
+                }
+                // A component without a named slot is also an entry. Its
+                // callers then resolve, and do not make the other exports of
+                // the same barrel file ineligible.
+                ReviewedContract::VueSlots => {
+                    if let Some(slots) = &facts.slots {
+                        declarations
+                            .entry(ComponentId {
+                                file: module.file_id,
+                                name: String::new(),
+                                span: 0,
+                            })
+                            .or_default()
+                            .slots = Some(slots);
+                    }
+                }
             }
         }
         let mut identities: FxHashMap<(FileId, &str), Vec<ComponentId>> = FxHashMap::default();
@@ -121,12 +253,15 @@ impl<'a> ContractIndex<'a> {
             ids.sort_by_key(|id| (id.file.0, id.span));
             ids.dedup();
         }
+        let vue_names = vue_names(input, &declarations);
         Self {
             input,
             modules,
             resolved,
             declarations,
             selectors,
+            contract,
+            vue_names,
         }
     }
 
@@ -155,10 +290,8 @@ impl<'a> ContractIndex<'a> {
                     return self
                         .declarations
                         .get(id)
-                        .is_some_and(|props| {
-                            props
-                                .iter()
-                                .any(|prop| prop.framework == ComponentFramework::Lit)
+                        .is_some_and(|inputs| {
+                            inputs.has_framework(|declared| declared == ComponentFramework::Lit)
                         })
                         .then(|| id.clone());
                 };
@@ -332,88 +465,56 @@ impl<'a> ContractIndex<'a> {
         file: FileId,
         framework: ComponentFramework,
     ) -> Option<ComponentFramework> {
-        let deps = self.input.declared_deps;
-        let has = |names: &[&str]| names.iter().any(|name| deps.contains(*name));
         match framework {
-            ComponentFramework::React
-                if has(&[
-                    "react",
-                    "react-dom",
-                    "react-native",
-                    "next",
-                    "@remix-run/react",
-                ]) =>
-            {
-                let mixed = has(&[
-                    "preact",
-                    "solid-js",
-                    "@solidjs/start",
-                    "@builder.io/qwik",
-                    "@qwik.dev/core",
-                ]);
-                let proven = self.resolved.get(&file).is_some_and(|module| {
-                    module.resolved_imports.iter().any(|import| {
-                        matches!(
-                            import.info.source.as_str(),
-                            "react"
-                                | "react-dom"
-                                | "react-native"
-                                | "react/jsx-runtime"
-                                | "react/jsx-dev-runtime"
-                        )
-                    })
-                });
-                (!mixed || proven).then_some(framework)
+            ComponentFramework::React if self.declares(REACT_PACKAGES) => {
+                let mixed = JSX_ALTERNATIVES
+                    .iter()
+                    .any(|alternative| self.declares(framework_packages(*alternative)));
+                (!mixed || self.imports_react(file)).then_some(framework)
             }
             ComponentFramework::React => {
-                let alternatives = [
-                    (ComponentFramework::Preact, has(&["preact"])),
-                    (
-                        ComponentFramework::Solid,
-                        has(&["solid-js", "@solidjs/start"]),
-                    ),
-                    (
-                        ComponentFramework::Qwik,
-                        has(&["@builder.io/qwik", "@qwik.dev/core"]),
-                    ),
-                ];
-                let mut enabled = alternatives
-                    .into_iter()
-                    .filter(|(_, enabled)| *enabled)
-                    .map(|(framework, _)| framework);
+                let mut enabled = JSX_ALTERNATIVES
+                    .iter()
+                    .copied()
+                    .filter(|alternative| self.declares(framework_packages(*alternative)));
                 let candidate = enabled.next()?;
                 enabled.next().is_none().then_some(candidate)
             }
-            ComponentFramework::Preact if has(&["preact"]) => Some(framework),
-            ComponentFramework::Solid if has(&["solid-js", "@solidjs/start"]) => Some(framework),
-            ComponentFramework::Qwik if has(&["@builder.io/qwik", "@qwik.dev/core"]) => {
-                Some(framework)
-            }
-            ComponentFramework::Vue if has(&["vue", "@vue/runtime-core", "nuxt"]) => {
-                Some(framework)
-            }
-            ComponentFramework::Svelte if has(&["svelte", "@sveltejs/kit"]) => Some(framework),
-            ComponentFramework::Astro if has(&["astro"]) => Some(framework),
-            ComponentFramework::Angular if has(&["@angular/core"]) => Some(framework),
-            ComponentFramework::Lit if has(&["lit", "lit-element", "@lit/reactive-element"]) => {
-                Some(framework)
-            }
-            ComponentFramework::Ember
-                if has(&["ember-source", "@glimmer/component", "@glimmer/core"]) =>
-            {
-                Some(framework)
-            }
-            _ => None,
+            _ => self
+                .declares(framework_packages(framework))
+                .then_some(framework),
         }
     }
 
+    /// Whether the project declares one of `packages`.
+    fn declares(&self, packages: &[&str]) -> bool {
+        packages
+            .iter()
+            .any(|package| self.input.declared_deps.contains(*package))
+    }
+
+    fn imports_react(&self, file: FileId) -> bool {
+        self.resolved.get(&file).is_some_and(|module| {
+            module.resolved_imports.iter().any(|import| {
+                matches!(
+                    import.info.source.as_str(),
+                    "react"
+                        | "react-dom"
+                        | "react-native"
+                        | "react/jsx-runtime"
+                        | "react/jsx-dev-runtime"
+                )
+            })
+        })
+    }
+
     fn block_framework(&self, framework: ComponentFramework, blocked: &mut FxHashSet<ComponentId>) {
-        for (id, props) in &self.declarations {
-            if props.iter().any(|prop| {
-                self.framework(id.file, prop.framework) == self.framework(id.file, framework)
+        for (id, inputs) in &self.declarations {
+            if inputs.has_framework(|declared| {
+                self.framework(id.file, declared) == self.framework(id.file, framework)
                     || (framework == ComponentFramework::React
                         && matches!(
-                            prop.framework,
+                            declared,
                             ComponentFramework::React
                                 | ComponentFramework::Preact
                                 | ComponentFramework::Solid
@@ -440,10 +541,8 @@ impl<'a> ContractIndex<'a> {
         let mut surfaces = FxHashSet::default();
         self.block_imported_surfaces(file, &mut surfaces);
         blocked.extend(surfaces.into_iter().filter(|id| {
-            self.declarations.get(id).is_some_and(|props| {
-                props
-                    .iter()
-                    .any(|prop| prop.framework == ComponentFramework::Svelte)
+            self.declarations.get(id).is_some_and(|inputs| {
+                inputs.has_framework(|declared| declared == ComponentFramework::Svelte)
             })
         }));
     }
@@ -465,27 +564,7 @@ impl<'a> ContractIndex<'a> {
                 local, span_start, ..
             } => {
                 if let Some(import) = self.import(file, local, *span_start) {
-                    if let Some(target) = import.target.internal_file_id() {
-                        let name = match reference {
-                            ComponentReference::NamespaceMember { member, .. } => {
-                                Some(member.as_str())
-                            }
-                            _ => match import.info.imported_name() {
-                                ImportedName::Default => Some("default"),
-                                ImportedName::Named(name) => Some(name),
-                                _ => None,
-                            },
-                        };
-                        if name.is_some_and(|name| {
-                            self.input
-                                .graph
-                                .resolve_export(target, name, ExportNamespace::Value)
-                                == EffectiveExportResolution::Ambiguous
-                        }) {
-                            self.block_framework(framework, blocked);
-                        }
-                        self.surface(target, blocked);
-                    }
+                    self.block_import(import, reference, framework, blocked);
                 } else if let Some(row) = self.shared_target_row(file, local, *span_start) {
                     if let Some(target) = row.target.internal_file_id() {
                         self.surface(target, blocked);
@@ -497,13 +576,7 @@ impl<'a> ContractIndex<'a> {
                     self.block_vue_unresolved_tag(local, blocked);
                 } else {
                     self.block_framework(framework, blocked);
-                    if let Some(module) = self.resolved.get(&file) {
-                        for import in &module.resolved_imports {
-                            if let Some(target) = import.target.internal_file_id() {
-                                self.surface(target, blocked);
-                            }
-                        }
-                    }
+                    self.block_imported_surfaces(file, blocked);
                 }
             }
             ComponentReference::Selector(tag) => {
@@ -518,6 +591,38 @@ impl<'a> ContractIndex<'a> {
         }
     }
 
+    /// Block the components of an imported module whose reference has no single
+    /// declaration. An ambiguous export can be any component of the framework.
+    fn block_import(
+        &self,
+        import: &ResolvedImport,
+        reference: &ComponentReference,
+        framework: ComponentFramework,
+        blocked: &mut FxHashSet<ComponentId>,
+    ) {
+        let Some(target) = import.target.internal_file_id() else {
+            return;
+        };
+        let name = match reference {
+            ComponentReference::NamespaceMember { member, .. } => Some(member.as_str()),
+            _ => match import.info.imported_name() {
+                ImportedName::Default => Some("default"),
+                ImportedName::Named(name) => Some(name),
+                _ => None,
+            },
+        };
+        let ambiguous = name.is_some_and(|name| {
+            self.input
+                .graph
+                .resolve_export(target, name, ExportNamespace::Value)
+                == EffectiveExportResolution::Ambiguous
+        });
+        if ambiguous {
+            self.block_framework(framework, blocked);
+        }
+        self.surface(target, blocked);
+    }
+
     /// Constrain an unresolved Vue template tag (such as `<router-view />` or
     /// an auto-imported tag) to matching custom-element selectors and Vue
     /// components whose normalized file or directory name matches the tag.
@@ -525,30 +630,12 @@ impl<'a> ContractIndex<'a> {
         if let Some(ids) = self.selectors.get(&tag.to_ascii_lowercase()) {
             blocked.extend(ids.iter().cloned());
         }
-        let tag_camel = kebab_to_camel(tag);
-        for (id, props) in &self.declarations {
-            if !props
-                .iter()
-                .any(|prop| prop.framework == ComponentFramework::Vue)
+        let tag = kebab_to_camel(tag);
+        for (start, first) in tag.char_indices() {
+            if (start == 0 || first.is_ascii_uppercase())
+                && let Some(ids) = self.vue_names.get(&tag[start..].to_ascii_lowercase())
             {
-                continue;
-            }
-            let comp_name = if id.name.is_empty() {
-                self.input.graph.module(id.file).and_then(|node| {
-                    let stem = strip_vue_mode_suffix(node.path.file_stem()?.to_str()?);
-                    if stem.eq_ignore_ascii_case("index") {
-                        node.path.parent()?.file_name()?.to_str()
-                    } else {
-                        Some(stem)
-                    }
-                })
-            } else {
-                Some(id.name.as_str())
-            };
-            if let Some(comp_name) = comp_name
-                && vue_tag_matches_component_name(&tag_camel, &kebab_to_camel(comp_name))
-            {
-                blocked.insert(id.clone());
+                blocked.extend(ids.iter().cloned());
             }
         }
     }
@@ -689,26 +776,7 @@ pub(super) fn inspect_callers<'a>(index: &ContractIndex<'a>) -> CallerReview<'a>
         let Some(facts) = &module.component_contracts else {
             continue;
         };
-        for framework in &facts.incomplete_frameworks {
-            index.block_framework(*framework, &mut blocked);
-        }
-        // A DOM query, `innerHTML`, or an unsafe Lit directive marks only Lit as
-        // incomplete. Such a call can reach custom elements. The Lit block
-        // covers Lit elements. A Svelte component can compile to a custom
-        // element through `<svelte:options>`, so imported Svelte surfaces stay
-        // blocked. Such a call cannot supply props to other imported components.
-        if facts
-            .incomplete_frameworks
-            .iter()
-            .any(|framework| *framework != ComponentFramework::Lit)
-        {
-            index.block_imported_surfaces(module.file_id, &mut blocked);
-        } else if !facts.incomplete_frameworks.is_empty() {
-            index.block_imported_svelte_surfaces(module.file_id, &mut blocked);
-        }
-        if !facts.incomplete_frameworks.is_empty() {
-            index.block_framework(ComponentFramework::Lit, &mut blocked);
-        }
+        block_incomplete_frameworks(index, module.file_id, facts, &mut blocked);
         for escape in &facts.escapes {
             index.block_reference(
                 module.file_id,
@@ -726,33 +794,82 @@ pub(super) fn inspect_callers<'a>(index: &ContractIndex<'a>) -> CallerReview<'a>
                 index.surface(target, &mut blocked);
             }
         }
-        for invocation in &facts.invocations {
-            if let Some(id) = index.rendered(module.file_id, &invocation.target) {
-                consumers.entry(id.clone()).or_default().push(Consumer {
-                    file: module.file_id,
-                    span: invocation.span_start,
-                    supplied: &invocation.supplied,
-                    properties: &invocation.supplied_properties,
-                    unknown: invocation.unknown_props
-                        || (invocation.framework != ComponentFramework::Lit
-                            && index.declarations.get(&id).is_some_and(|props| {
-                                props
-                                    .iter()
-                                    .any(|prop| prop.framework == ComponentFramework::Lit)
-                            })),
-                });
-            } else {
-                index.block_reference(
-                    module.file_id,
-                    &invocation.target,
-                    invocation.framework,
-                    &mut blocked,
-                );
-            }
+        collect_invocations(index, module.file_id, facts, &mut consumers, &mut blocked);
+    }
+    block_lazy_imports(index, &mut blocked);
+    CallerReview { consumers, blocked }
+}
+
+/// Block the components that a module can render in a way that Fallow does
+/// not read.
+fn block_incomplete_frameworks(
+    index: &ContractIndex<'_>,
+    file: FileId,
+    facts: &ComponentContractFacts,
+    blocked: &mut FxHashSet<ComponentId>,
+) {
+    for framework in &facts.incomplete_frameworks {
+        if index.contract == ReviewedContract::Props
+            || *framework != ComponentFramework::Vue
+            || facts.has_unreadable_vue_markup
+        {
+            index.block_framework(*framework, blocked);
         }
     }
-    for resolved in input.resolved_modules {
-        if !input
+    // A DOM query, `innerHTML`, or an unsafe Lit directive marks only Lit as
+    // incomplete. Such a call can reach custom elements. The Lit block
+    // covers Lit elements. A Svelte component can compile to a custom
+    // element through `<svelte:options>`, so imported Svelte surfaces stay
+    // blocked. Such a call cannot supply props to other imported components.
+    if facts
+        .incomplete_frameworks
+        .iter()
+        .any(|framework| *framework != ComponentFramework::Lit)
+    {
+        index.block_imported_surfaces(file, blocked);
+    } else if !facts.incomplete_frameworks.is_empty() {
+        index.block_imported_svelte_surfaces(file, blocked);
+    }
+    if !facts.incomplete_frameworks.is_empty() {
+        index.block_framework(ComponentFramework::Lit, blocked);
+    }
+}
+
+/// Record each caller of a declared component, and block the components that
+/// an unresolved tag can render.
+fn collect_invocations<'a>(
+    index: &ContractIndex<'a>,
+    file: FileId,
+    facts: &'a ComponentContractFacts,
+    consumers: &mut FxHashMap<ComponentId, Vec<Consumer<'a>>>,
+    blocked: &mut FxHashSet<ComponentId>,
+) {
+    for invocation in &facts.invocations {
+        if let Some(id) = index.rendered(file, &invocation.target) {
+            consumers.entry(id.clone()).or_default().push(Consumer {
+                file,
+                span: invocation.span_start,
+                supplied: &invocation.supplied,
+                properties: &invocation.supplied_properties,
+                filled_slots: invocation.filled_slots.as_deref(),
+                unknown: invocation.unknown_props
+                    || (invocation.framework != ComponentFramework::Lit
+                        && index.declarations.get(&id).is_some_and(|inputs| {
+                            inputs.has_framework(|declared| declared == ComponentFramework::Lit)
+                        })),
+            });
+        } else {
+            index.block_reference(file, &invocation.target, invocation.framework, blocked);
+        }
+    }
+}
+
+/// Block the components that a reachable module loads with `import()` or a
+/// glob.
+fn block_lazy_imports(index: &ContractIndex<'_>, blocked: &mut FxHashSet<ComponentId>) {
+    for resolved in index.input.resolved_modules {
+        if !index
+            .input
             .graph
             .modules()
             .get(resolved.file_id.0 as usize)
@@ -762,16 +879,15 @@ pub(super) fn inspect_callers<'a>(index: &ContractIndex<'a>) -> CallerReview<'a>
         }
         for import in &resolved.resolved_dynamic_imports {
             if let Some(target) = import.target.internal_file_id() {
-                index.surface(target, &mut blocked);
+                index.surface(target, blocked);
             }
         }
         for (_, targets) in &resolved.resolved_dynamic_patterns {
             for target in targets {
-                index.surface(*target, &mut blocked);
+                index.surface(*target, blocked);
             }
         }
     }
-    CallerReview { consumers, blocked }
 }
 
 fn block_public_and_entries(index: &ContractIndex<'_>, blocked: &mut FxHashSet<ComponentId>) {
@@ -836,23 +952,4 @@ fn kebab_to_camel(tag: &str) -> String {
         }
     }
     out
-}
-
-fn vue_tag_matches_component_name(tag_camel: &str, comp_name: &str) -> bool {
-    if comp_name.is_empty() {
-        return false;
-    }
-    if tag_camel.eq_ignore_ascii_case(comp_name) {
-        return true;
-    }
-    if tag_camel.len() > comp_name.len() {
-        let prefix_len = tag_camel.len() - comp_name.len();
-        if tag_camel.is_char_boundary(prefix_len)
-            && tag_camel.as_bytes()[prefix_len].is_ascii_uppercase()
-            && tag_camel[prefix_len..].eq_ignore_ascii_case(comp_name)
-        {
-            return true;
-        }
-    }
-    false
 }

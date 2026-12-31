@@ -31,12 +31,12 @@ use crate::report::sink::outln;
 mod rules;
 pub(crate) use rules::validate_saved_rules;
 
+#[path = "github_annotations_caller_review.rs"]
+mod caller_review;
+use caller_review::collect_caller_review;
 #[path = "github_annotations_members.rs"]
 mod members;
-use members::{
-    collect_check_members, collect_component_shapes, collect_prop_drilling,
-    collect_unused_argument_keys,
-};
+use members::{collect_check_members, collect_component_shapes, collect_prop_drilling};
 
 /// Which JSON envelope family is being rendered. Mirrors the `kind` field on
 /// the `--format json` root plus the two aggregate shapes.
@@ -930,42 +930,6 @@ fn collect_check_frameworks(env: &Value, out: &mut Vec<Annotation>) {
     );
 }
 
-fn collect_constant_parameters(env: &Value, out: &mut Vec<Annotation>) {
-    push_each(
-        out,
-        env,
-        "constant_parameters",
-        "Constant parameter",
-        Anchor::line_col,
-        |it| {
-            format!(
-                "Parameter '{}' of '{}' is passed in one way by each visible call ({}). {}",
-                crate::report::github::constant_parameter_label(it),
-                s(it, "function_name"),
-                s(it, "reason"),
-                s(it, "explanation")
-            )
-        },
-    );
-}
-
-fn collect_unused_return_keys(env: &Value, out: &mut Vec<Annotation>) {
-    push_each(
-        out,
-        env,
-        "unused_return_keys",
-        "Unused return key",
-        Anchor::line_col,
-        |it| {
-            format!(
-                "No caller of '{}' reads the returned key '{}'. Check the value for side effects before removal.",
-                s(it, "function_name"),
-                s(it, "key_name")
-            )
-        },
-    );
-}
-
 fn collect_check_components(env: &Value, out: &mut Vec<Annotation>) {
     push_each(
         out,
@@ -981,24 +945,7 @@ fn collect_check_components(env: &Value, out: &mut Vec<Annotation>) {
             )
         },
     );
-    collect_constant_parameters(env, out);
-    collect_unused_return_keys(env, out);
-    collect_unused_argument_keys(env, out);
-    push_each(
-        out,
-        env,
-        "absent_component_props",
-        "Absent optional component prop",
-        Anchor::line_col,
-        |it| {
-            format!(
-                "Optional prop '{}.{}' is absent from inspected callers. {}",
-                s(it, "component_name"),
-                s(it, "prop_name"),
-                s(it, "explanation")
-            )
-        },
-    );
+    collect_caller_review(env, out);
     push_each(
         out,
         env,

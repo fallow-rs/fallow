@@ -1,0 +1,219 @@
+//! Slot outlets of a Vue template, and the slots that each component tag
+//! fills.
+
+use super::shared::{ParsedAttr, ParsedTag};
+use fallow_types::extract::{
+    ComponentContractFacts, ComponentInvocation, ComponentSlotFacts, ComponentSlotOutlet,
+};
+
+/// HTML elements without a closing tag.
+const VOID_TAGS: &[&str] = &[
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
+    "track", "wbr",
+];
+
+/// One open tag.
+struct OpenTag {
+    name: String,
+    /// End byte of the opening tag.
+    content_start: usize,
+    /// Index of the component invocation of this tag.
+    invocation: Option<usize>,
+    /// Index of the outlet of this tag.
+    outlet: Option<usize>,
+    /// The tag has `v-pre`, so Vue does not compile its content.
+    pre: bool,
+}
+
+/// The slot that an attribute fills.
+enum SlotTarget<'a> {
+    Named(&'a str),
+    /// A name that only the runtime knows.
+    Dynamic,
+}
+
+/// The open tags at the scan position, and the outlets before it.
+#[derive(Default)]
+pub(super) struct SlotScan {
+    open: Vec<OpenTag>,
+    outlets: Vec<ComponentSlotOutlet>,
+    /// A tag has `v-pre` (its content is text) or `functional` (the slots of
+    /// the parent pass through the render context).
+    opaque: bool,
+}
+
+impl SlotScan {
+    pub(super) fn is_outside_root_tags(&self) -> bool {
+        self.open.is_empty()
+    }
+
+    /// Whether the scan position is in the content of a `v-pre` tag.
+    pub(super) fn is_in_pre(&self) -> bool {
+        self.open.iter().any(|open| open.pre)
+    }
+
+    /// Whether Vue renders the tag as it is, without a component.
+    pub(super) fn is_text_tag(&self, tag: &ParsedTag) -> bool {
+        has_pre(tag) || self.is_in_pre()
+    }
+
+    /// Record the opening tag from `start` to `end`.
+    pub(super) fn open_tag(
+        &mut self,
+        tag: &ParsedTag,
+        start: usize,
+        end: usize,
+        invocation: Option<usize>,
+        facts: &mut ComponentContractFacts,
+    ) {
+        let parent = self.open.iter().rev().find_map(|open| open.invocation);
+        for attr in &tag.attrs {
+            // `v-slot` on a component tag fills a slot of that component. The
+            // Vue 2 `slot` attribute always fills a slot of the parent.
+            let (target, owner) = if let Some(target) = directive_target(attr) {
+                (target, invocation.or(parent))
+            } else if let Some(target) = legacy_attribute_target(attr) {
+                (target, parent)
+            } else {
+                self.opaque |= matches!(attr.name.as_str(), "v-pre" | "functional");
+                continue;
+            };
+            let Some(owner) = owner else { continue };
+            match target {
+                SlotTarget::Named(name) => fill(&mut facts.invocations[owner], name),
+                SlotTarget::Dynamic => facts.invocations[owner].filled_slots = None,
+            }
+        }
+        let outlet = self.record_outlet(tag, start);
+        if tag.self_closing || VOID_TAGS.contains(&tag.name.as_str()) {
+            return;
+        }
+        self.open.push(OpenTag {
+            name: tag.name.clone(),
+            content_start: end,
+            invocation,
+            outlet,
+            pre: has_pre(tag),
+        });
+    }
+
+    fn record_outlet(&mut self, tag: &ParsedTag, start: usize) -> Option<usize> {
+        // A custom block such as `<docs>` can hold example markup, and an HTML
+        // `<title>` holds text.
+        if tag.name != "slot"
+            || self.open.first()?.name != "template"
+            || self.open.iter().any(|open| open.name == "title")
+        {
+            return None;
+        }
+        let name = tag
+            .attrs
+            .iter()
+            .find(|attr| attr.name == "name")?
+            .value
+            .as_deref()?;
+        let dynamic = tag
+            .attrs
+            .iter()
+            .any(|attr| binds(&attr.name, "name") || attr.name.contains('['));
+        if dynamic || name.is_empty() || name == "default" || name.contains("{{") {
+            return None;
+        }
+        self.outlets.push(ComponentSlotOutlet {
+            name: name.to_string(),
+            span_start: start as u32,
+            has_fallback: false,
+        });
+        Some(self.outlets.len() - 1)
+    }
+
+    /// Record the closing tag at `start`. An open tag that has no closing tag
+    /// of its own hides which component owns the content after it.
+    pub(super) fn close_tag(
+        &mut self,
+        name: &str,
+        start: usize,
+        source: &str,
+        facts: &mut ComponentContractFacts,
+    ) {
+        let Some(index) = self.open.iter().rposition(|open| open.name == name) else {
+            hide_slots(&self.open, &mut facts.invocations);
+            return;
+        };
+        hide_slots(&self.open[index + 1..], &mut facts.invocations);
+        if let Some(outlet) = self.open[index].outlet {
+            let content = &source[self.open[index].content_start..start];
+            self.outlets[outlet].has_fallback = !content.trim().is_empty();
+        }
+        self.open.truncate(index);
+    }
+
+    /// The slot facts of the component. `offset` is the position of the
+    /// scanned text in the original source.
+    pub(super) fn finish(
+        mut self,
+        offset: u32,
+        invocations: &mut [ComponentInvocation],
+    ) -> ComponentSlotFacts {
+        hide_slots(&self.open, invocations);
+        for outlet in &mut self.outlets {
+            outlet.span_start += offset;
+        }
+        ComponentSlotFacts {
+            outlets: self.outlets,
+            forwarded: self.opaque,
+        }
+    }
+}
+
+fn has_pre(tag: &ParsedTag) -> bool {
+    tag.attrs.iter().any(|attr| attr.name == "v-pre")
+}
+
+fn hide_slots(open: &[OpenTag], invocations: &mut [ComponentInvocation]) {
+    for invocation in open.iter().filter_map(|open| open.invocation) {
+        invocations[invocation].filled_slots = None;
+    }
+}
+
+fn fill(invocation: &mut ComponentInvocation, name: &str) {
+    if let Some(filled) = &mut invocation.filled_slots
+        && let Err(position) = filled.binary_search_by(|slot| slot.as_str().cmp(name))
+    {
+        filled.insert(position, name.to_string());
+    }
+}
+
+/// The slot of `v-slot`, `v-slot:name` or `#name`. Vue reads a dot as a part
+/// of the name (`#item.actions`), not as a modifier.
+fn directive_target(attr: &ParsedAttr) -> Option<SlotTarget<'_>> {
+    let name = match attr.name.strip_prefix('#') {
+        Some(name) => name,
+        None => match attr.name.strip_prefix("v-slot")? {
+            "" => "default",
+            rest => rest.strip_prefix(':')?,
+        },
+    };
+    Some(if name.contains('[') {
+        SlotTarget::Dynamic
+    } else {
+        SlotTarget::Named(name)
+    })
+}
+
+/// The slot of the Vue 2 `slot` attribute.
+fn legacy_attribute_target(attr: &ParsedAttr) -> Option<SlotTarget<'_>> {
+    if attr.name == "slot" {
+        return Some(SlotTarget::Named(
+            attr.value.as_deref().unwrap_or("default"),
+        ));
+    }
+    binds(&attr.name, "slot").then_some(SlotTarget::Dynamic)
+}
+
+/// Whether the attribute binds `target` to an expression.
+fn binds(attr: &str, target: &str) -> bool {
+    attr.strip_prefix("v-bind:")
+        .or_else(|| attr.strip_prefix(':'))
+        .is_some_and(|name| name.split('.').next() == Some(target))
+}

@@ -1,7 +1,9 @@
 //! Conservative optional-input review over cached component facts and canonical exports.
 
 use super::byte_offset_to_line_col;
-use super::component_callers::{CallerInput, CallerReview, ContractIndex, inspect_callers};
+use super::component_callers::{
+    CallerInput, CallerReview, ContractIndex, ReviewedContract, inspect_callers,
+};
 use crate::results::AbsentComponentProp;
 use crate::suppress::Rule;
 use fallow_types::extract::ComponentFramework;
@@ -11,20 +13,20 @@ const EXPLANATION: &str = "Known reachable callers do not supply this optional p
 
 /// Find optional inputs with a closed, known set of reachable static callers.
 fn find_absent_component_props(input: &CallerInput<'_>) -> Vec<AbsentComponentProp> {
-    let index = ContractIndex::new(input);
+    let index = ContractIndex::new(input, ReviewedContract::Props);
     emit_findings(&index, &inspect_callers(&index))
 }
 
 fn emit_findings(index: &ContractIndex<'_>, review: &CallerReview<'_>) -> Vec<AbsentComponentProp> {
     let mut findings = Vec::new();
-    for (id, props) in &index.declarations {
+    for (id, inputs) in &index.declarations {
         let Some((node, callers)) = review.closed_callers(index, id) else {
             continue;
         };
         if callers.iter().any(|caller| caller.unknown) {
             continue;
         }
-        for prop in props {
+        for prop in &inputs.props {
             let Some(framework) = index.framework(id.file, prop.framework) else {
                 continue;
             };
@@ -93,8 +95,7 @@ fn framework_name(framework: ComponentFramework) -> &'static str {
 
 /// Run the rule when it is on for any path, and store the findings.
 pub(super) fn populate(input: &mut super::FrameworkSpecificFindingsInput<'_>) {
-    // The parse collects the contracts under the same predicate.
-    if !input.config.reads_component_contracts() {
+    if !input.config.absent_component_props_enabled() {
         return;
     }
     let findings = find_absent_component_props(&CallerInput {

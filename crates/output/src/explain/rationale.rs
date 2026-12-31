@@ -65,6 +65,10 @@ const RULE_RATIONALES: &[(&str, &str)] = &[
         "No caller passes this prop, so the component always falls back to its default value. The alternate branch goes unexercised in app code, and the component looks more configurable than it is.",
     ),
     (
+        "fallow/absent-component-slot",
+        "No caller uses this extension point, so the component always renders its fallback content or nothing. The slot makes the component look more configurable than it is.",
+    ),
+    (
         "fallow/unused-component-prop",
         "Callers pass a value the component ignores, misleading them into thinking it affects behavior. The unused prop also clutters the component's type signature and call sites.",
     ),

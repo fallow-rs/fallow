@@ -106,6 +106,30 @@ pub struct ComponentInvocation {
     pub unknown_props: bool,
     /// Framework syntax of this caller.
     pub framework: ComponentFramework,
+    /// Sorted names of the slots that this caller fills. `None` when the
+    /// caller can fill a slot that the scan does not name.
+    pub filled_slots: Option<Vec<String>>,
+}
+
+/// The named slots of a Vue single-file component.
+#[derive(Debug, Clone, Default, PartialEq, Eq, bitcode::Encode, bitcode::Decode)]
+pub struct ComponentSlotFacts {
+    /// `<slot>` tags with a static name other than `default`, in source order.
+    pub outlets: Vec<ComponentSlotOutlet>,
+    /// The component uses its slots object as a whole value, so another
+    /// component can receive the slots.
+    pub forwarded: bool,
+}
+
+/// One `<slot name="...">` tag.
+#[derive(Debug, Clone, PartialEq, Eq, bitcode::Encode, bitcode::Decode)]
+pub struct ComponentSlotOutlet {
+    /// Slot name as the template spells it.
+    pub name: String,
+    /// Start byte of the tag in the original source.
+    pub span_start: u32,
+    /// Whether the tag has content for a caller that does not fill the slot.
+    pub has_fallback: bool,
 }
 
 /// Persisted syntactic evidence for conservative component-input analysis.
@@ -129,6 +153,18 @@ pub struct ComponentContractFacts {
     pub escapes: Vec<ComponentReference>,
     /// Frameworks with a dynamic consumer whose affected target is unknowable.
     pub incomplete_frameworks: Vec<ComponentFramework>,
+    /// This module has Vue markup that the scan cannot read, so each Vue
+    /// component can have a caller that no fact names. A dynamic
+    /// `<component :is>` is not such markup: it is in `incomplete_frameworks`.
+    pub has_unreadable_vue_markup: bool,
+    /// An object has `global: true`, which a Nuxt configuration or module
+    /// uses to register each component of a directory by name.
+    pub registers_global_components: bool,
+    /// The `name` option of each component object in this module, such as
+    /// `defineOptions({ name: "TreeNode" })`.
+    pub vue_component_names: Vec<String>,
+    /// Named slots. `Some` for each Vue single-file component.
+    pub slots: Option<ComponentSlotFacts>,
 }
 
 /// An immutable, unescaped local object with statically known own keys.

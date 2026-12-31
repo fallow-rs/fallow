@@ -533,6 +533,17 @@ pub const FINDING_RESULT_META: &[FindingResultMeta] = &[
         counts_in_total: true,
     },
     FindingResultMeta {
+        code: "absent-component-slot",
+        sarif_description: "No inspected reachable caller fills this named Vue slot. Callers see its fallback content, or nothing when it has none.",
+        meta_description: "No inspected reachable caller fills this named Vue slot. Callers see its fallback content, or nothing when it has none.",
+        meta_docs_path: "rules/absent-component-slot",
+        meta_name: "Absent component slots",
+        summary_label: "Absent component slots",
+        docs_anchor: "absent-component-slots",
+        result_key: "absent_component_slots",
+        counts_in_total: true,
+    },
+    FindingResultMeta {
         code: "unused-component-emit",
         sarif_description: "A Vue <script setup> defineEmits event is emitted nowhere in its own component",
         meta_description: "A Vue script setup defineEmits event is emitted nowhere in its own component.",

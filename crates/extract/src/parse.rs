@@ -461,6 +461,8 @@ fn assemble_module_info(input: ModuleAssemblyInput) -> ModuleInfo {
         || !contracts.escapes.is_empty()
         || !contracts.incomplete_frameworks.is_empty()
         || !contracts.spread_bindings.is_empty()
+        || contracts.has_unreadable_vue_markup
+        || contracts.registers_global_components
     {
         info.component_contracts = Some(Box::new(contracts));
     }

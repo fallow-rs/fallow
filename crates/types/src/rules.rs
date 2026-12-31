@@ -198,6 +198,8 @@ selectors! {
             "Only report keys of returned objects that no caller reads (enables this opt-in rule).",
         UnusedArgumentKeys unused_argument_keys "unused-argument-keys" true
             "Only report keys of object arguments that the called function never reads (enables this opt-in rule).",
+        AbsentComponentSlots absent_component_slots "absent-component-slots" true
+            "Only report named Vue slots that no reachable caller fills (enables this opt-in rule).",
         UnusedComponentEmits unused_component_emits "unused-component-emits" false
             "Only report unused component emits.",
         UnusedComponentInputs unused_component_inputs "unused-component-inputs" false
@@ -647,6 +649,10 @@ rules! {
     }
     UnusedArgumentKey = 161, "unused-argument-key", "Unused Argument Keys", "source" {
         selector: Some(Selector::UnusedArgumentKeys), shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    AbsentComponentSlot = 162, "absent-component-slot", "Absent Component Slots", "framework" {
+        selector: Some(Selector::AbsentComponentSlots), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     UnusedComponentEmit = 132, "unused-component-emit", "Unused Component Emits", "framework" {

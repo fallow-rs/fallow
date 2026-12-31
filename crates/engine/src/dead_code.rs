@@ -1142,23 +1142,9 @@ fn apply_core_dead_code_override_rules(results: &mut AnalysisResults, config: &R
     });
 }
 
-/// Retain component-shaped dead-code findings whose per-file rule is not Off.
-fn apply_component_dead_code_override_rules(
-    results: &mut AnalysisResults,
-    config: &ResolvedConfig,
-) {
-    results.unrendered_components.retain(|c| {
-        config
-            .resolve_rules_for_path(&c.component.path)
-            .unrendered_components
-            != Severity::Off
-    });
-    results.unused_component_props.retain(|p| {
-        config
-            .resolve_rules_for_path(&p.prop.path)
-            .unused_component_props
-            != Severity::Off
-    });
+/// Retain the findings that list the inspected callers and whose per-file rule
+/// is not Off.
+fn apply_caller_review_override_rules(results: &mut AnalysisResults, config: &ResolvedConfig) {
     results.absent_component_props.retain(|p| {
         config
             .resolve_rules_for_path(&p.prop.path)
@@ -1183,6 +1169,32 @@ fn apply_component_dead_code_override_rules(
             .unused_argument_keys
             != Severity::Off
     });
+    results.absent_component_slots.retain(|p| {
+        config
+            .resolve_rules_for_path(&p.slot.path)
+            .absent_component_slots
+            != Severity::Off
+    });
+}
+
+/// Retain component-shaped dead-code findings whose per-file rule is not Off.
+fn apply_component_dead_code_override_rules(
+    results: &mut AnalysisResults,
+    config: &ResolvedConfig,
+) {
+    results.unrendered_components.retain(|c| {
+        config
+            .resolve_rules_for_path(&c.component.path)
+            .unrendered_components
+            != Severity::Off
+    });
+    results.unused_component_props.retain(|p| {
+        config
+            .resolve_rules_for_path(&p.prop.path)
+            .unused_component_props
+            != Severity::Off
+    });
+    apply_caller_review_override_rules(results, config);
     results.unused_component_emits.retain(|e| {
         config
             .resolve_rules_for_path(&e.emit.path)
@@ -1421,6 +1433,9 @@ fn clear_base_component_dead_code(results: &mut AnalysisResults, rules: &RulesCo
     }
     if rules.unused_argument_keys == Severity::Off {
         results.unused_argument_keys.clear();
+    }
+    if rules.absent_component_slots == Severity::Off {
+        results.absent_component_slots.clear();
     }
     if rules.unused_component_emits == Severity::Off {
         results.unused_component_emits.clear();

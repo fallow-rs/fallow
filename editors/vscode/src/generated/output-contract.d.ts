@@ -2190,6 +2190,19 @@ attribution?: {
 }
 details: UnusedArgumentKeyFindingDetails
 } | {
+rule: "absent-component-slot"
+finding_id: string
+location: FindingLocation
+severity: EffectiveSeverity
+/**
+ * Manual review and line suppression.
+ */
+actions: FindingAction[]
+attribution?: {
+
+}
+details: AbsentComponentSlotFindingDetails
+} | {
 rule: "unused-component-emit"
 finding_id: string
 location: FindingLocation
@@ -2555,7 +2568,7 @@ export type FindingAction = (FixAction | SuppressLineAction | SuppressFileAction
  * Discriminant string for [`FixAction`]. Kebab-case per the JSON output
  * contract.
  */
-export type FixActionType = ("remove-export" | "delete-file" | "remove-dependency" | "move-dependency" | "remove-enum-member" | "remove-class-member" | "resolve-import" | "install-dependency" | "remove-duplicate" | "move-to-dev" | "move-to-prod" | "refactor-cycle" | "refactor-re-export-cycle" | "refactor-boundary" | "export-type" | "migrate-deprecated-export" | "remove-catalog-entry" | "remove-empty-catalog-group" | "update-catalog-reference" | "add-catalog-entry" | "remove-catalog-reference" | "remove-dependency-override" | "fix-dependency-override" | "resolve-policy-violation" | "move-to-server-module" | "split-mixed-barrel" | "hoist-directive" | "wire-server-action" | "provide-inject" | "use-transaction-client" | "use-load-data" | "render-component" | "use-component-prop" | "review-component-prop" | "review-constant-parameter" | "review-unused-return-key" | "review-unused-frozen-object-member" | "review-unused-argument-key" | "emit-component-event" | "wire-svelte-event" | "compose-effect-layer" | "fail-tagged-error" | "remove-catch-tag-handler" | "resolve-route-collision" | "resolve-dynamic-segment-name-conflict" | "remove-export-and-tests" | "test-through-interface" | "add-unique-constraint" | "add-suppression-reason" | "remove-stale-suppression")
+export type FixActionType = ("remove-export" | "delete-file" | "remove-dependency" | "move-dependency" | "remove-enum-member" | "remove-class-member" | "resolve-import" | "install-dependency" | "remove-duplicate" | "move-to-dev" | "move-to-prod" | "refactor-cycle" | "refactor-re-export-cycle" | "refactor-boundary" | "export-type" | "migrate-deprecated-export" | "remove-catalog-entry" | "remove-empty-catalog-group" | "update-catalog-reference" | "add-catalog-entry" | "remove-catalog-reference" | "remove-dependency-override" | "fix-dependency-override" | "resolve-policy-violation" | "move-to-server-module" | "split-mixed-barrel" | "hoist-directive" | "wire-server-action" | "provide-inject" | "use-transaction-client" | "use-load-data" | "render-component" | "use-component-prop" | "review-component-prop" | "review-constant-parameter" | "review-unused-return-key" | "review-unused-frozen-object-member" | "review-unused-argument-key" | "review-absent-component-slot" | "emit-component-event" | "wire-svelte-event" | "compose-effect-layer" | "fail-tagged-error" | "remove-catch-tag-handler" | "resolve-route-collision" | "resolve-dynamic-segment-name-conflict" | "remove-export-and-tests" | "test-through-interface" | "add-unique-constraint" | "add-suppression-reason" | "remove-stale-suppression")
 /**
  * Singleton discriminant for [`SuppressLineAction`].
  */
@@ -6932,6 +6945,10 @@ unused_return_keys?: number
  */
 unused_argument_keys?: number
 /**
+ * Named Vue slots that no inspected reachable caller fills.
+ */
+absent_component_slots?: number
+/**
  * Vue `<script setup>` emits emitted nowhere inside their own SFC.
  */
 unused_component_emits?: number
@@ -10308,6 +10325,70 @@ line: number
  * 0-based byte column of the property.
  */
 col: number
+}
+/**
+ * Wire-shape envelope for an [`AbsentComponentSlot`] finding. There is no
+ * automatic fix: a removed outlet also removes the fallback content that
+ * each caller renders.
+ */
+export interface AbsentComponentSlotFindingDetails {
+/**
+ * Source path of the component.
+ */
+path: string
+/**
+ * Filename stem of the component.
+ */
+component_name: string
+/**
+ * Slot name as the template spells it.
+ */
+slot_name: string
+/**
+ * 1-based line of the first `<slot>` tag with this name.
+ */
+line: number
+/**
+ * 0-based byte column of the first `<slot>` tag with this name.
+ */
+col: number
+/**
+ * Every `<slot>` tag with this name, in source order.
+ */
+outlets: ComponentSlotOutletSite[]
+/**
+ * Every inspected reachable caller, sorted by position.
+ */
+inspected_call_sites: ComponentPropCallSite[]
+/**
+ * What the finding means, and the limits of the static evidence.
+ */
+explanation: string
+/**
+ * Audit evidence for a new finding.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Severity after file overrides.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * One `<slot>` tag of a finding.
+ */
+export interface ComponentSlotOutletSite {
+/**
+ * 1-based line of the `<slot>` tag.
+ */
+line: number
+/**
+ * 0-based byte column of the `<slot>` tag.
+ */
+col: number
+/**
+ * Whether the tag has fallback content. Each inspected caller renders it.
+ */
+has_fallback: boolean
 }
 /**
  * Wire-shape envelope for an [`UnusedComponentEmit`] finding. There is no safe
@@ -38033,6 +38114,61 @@ argument_field_count: number
 argument_fields: ArgumentField[]
 /**
  * Stable identity of the file, function, parameter and key.
+ */
+finding_id?: (string | null)
+/**
+ * Manual review and line suppression.
+ */
+actions: FindingAction[]
+/**
+ * Audit evidence for a new finding.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Severity after file overrides.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`AbsentComponentSlot`] finding. There is no
+ * automatic fix: a removed outlet also removes the fallback content that
+ * each caller renders.
+ */
+export interface AbsentComponentSlotFinding {
+/**
+ * Source path of the component.
+ */
+path: string
+/**
+ * Filename stem of the component.
+ */
+component_name: string
+/**
+ * Slot name as the template spells it.
+ */
+slot_name: string
+/**
+ * 1-based line of the first `<slot>` tag with this name.
+ */
+line: number
+/**
+ * 0-based byte column of the first `<slot>` tag with this name.
+ */
+col: number
+/**
+ * Every `<slot>` tag with this name, in source order.
+ */
+outlets: ComponentSlotOutletSite[]
+/**
+ * Every inspected reachable caller, sorted by position.
+ */
+inspected_call_sites: ComponentPropCallSite[]
+/**
+ * What the finding means, and the limits of the static evidence.
+ */
+explanation: string
+/**
+ * Stable identity of the file, component and slot name.
  */
 finding_id?: (string | null)
 /**

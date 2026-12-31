@@ -103,6 +103,17 @@ The `unused-return-key` rule defaults to `off`. Set it in `rules`, in a file ove
 - The parse cache stores the keys and their reads. Fallow rebuilds this cache and the duplication cache, which stores suppression indexes.
 - The dead-code report keeps its current `schema_version`. The SARIF catalog includes the rule even when the project disables it.
 
+## Absent component slots
+
+The `absent-component-slot` rule defaults to `off`. Set it in `rules`, in a file override, or with `--only-rules`.
+
+- Each finding has the rule ID `fallow/absent-component-slot`. Its `details` include `component_name`, `slot_name`, `path`, `line`, `col`, `outlets`, `inspected_call_sites` and `explanation`.
+- `outlets` lists every `<slot>` tag of the name, with `has_fallback`. `line` and `col` give the position of the first tag.
+- The optional count `summary.absent_component_slots` contributes to `total_findings`. Fallow omits the count when it is zero.
+- Only this rule offers the manual action `review-absent-component-slot`. The suppression comment is an HTML comment.
+- The parse cache stores the slots and the callers. Fallow rebuilds this cache and the duplication cache, which stores suppression indexes.
+- The dead-code report keeps its current `schema_version`. The SARIF catalog includes the rule even when the project disables it.
+
 ## Missing unique constraints in v4.2 (2026-12-28)
 
 The new rule `missing-unique-constraint` reports a Prisma or Drizzle create that runs only when a read of the same table finds no row, while no unique constraint covers the checked fields.

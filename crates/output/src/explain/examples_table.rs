@@ -37,6 +37,18 @@ pub(super) const RULE_EXAMPLES: &[RuleExample] = &[
         ],
     },
     RuleExample {
+        rule: "absent-component-slot",
+        args: &[],
+        anchor: ExampleAnchor::Line,
+        base: &[],
+        files: &[
+            file!("absent-component-slot", "files", ".fallowrc.json", false),
+            file!("absent-component-slot", "files", "package.json", true),
+            file!("absent-component-slot", "files", "src/App.vue", false),
+            file!("absent-component-slot", "files", "src/Notice.vue", false),
+        ],
+    },
+    RuleExample {
         rule: "added-dependency",
         args: &[],
         anchor: ExampleAnchor::Line,

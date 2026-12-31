@@ -421,6 +421,11 @@ where
                 .unused_argument_keys
                 .push(item.clone());
         }
+        for item in &results.absent_component_slots {
+            self.entry_for_path(&item.slot.path)
+                .absent_component_slots
+                .push(item.clone());
+        }
         for item in &results.absent_component_props {
             self.entry_for_path(&item.prop.path)
                 .absent_component_props

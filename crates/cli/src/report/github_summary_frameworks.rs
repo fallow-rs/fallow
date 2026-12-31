@@ -71,6 +71,31 @@ pub(super) fn check_sections_frameworks_and_hygiene() -> Vec<SectionSpec> {
             },
         },
         SectionSpec {
+            name: "Absent component slots",
+            key: "absent_component_slots",
+            header: "No inspected reachable caller fills these named Vue slots. Keep the fallback content when you remove a slot.\n\n| File | Component slot | Fallback | Inspected callers |\n|------|----------------|----------|-------------------|\n",
+            row: |it| {
+                let callers = arr(it, "inspected_call_sites")
+                    .map(path_line_cell)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let has_fallback = arr(it, "outlets").any(|outlet| {
+                    outlet.get("has_fallback").and_then(Value::as_bool) == Some(true)
+                });
+                format!(
+                    "| {} | {} | {} | {} |",
+                    path_line_cell(it),
+                    markdown_table_code_span(&format!(
+                        "{}#{}",
+                        s(it, "component_name"),
+                        s(it, "slot_name")
+                    )),
+                    if has_fallback { "present" } else { "absent" },
+                    callers
+                )
+            },
+        },
+        SectionSpec {
             name: "Constant parameters",
             key: "constant_parameters",
             header: "Each visible call passes this parameter in one way. Review the parameter and its callers manually; static analysis does not prove that no caller outside the project exists.\n\n| File | Parameter | Reason | Value | Calls |\n|------|-----------|--------|-------|-------|\n",

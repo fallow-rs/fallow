@@ -213,23 +213,8 @@ fn push_summary_graph_parts(parts: &mut Vec<String>, results: &AnalysisResults) 
     push_summary_part(parts, results.policy_violations.len(), "policy violations");
 }
 
-/// Appends the framework-specific summary parts.
-fn push_summary_framework_parts(parts: &mut Vec<String>, results: &AnalysisResults) {
-    push_summary_part(
-        parts,
-        results.unprovided_injects.len(),
-        "unprovided injects",
-    );
-    push_summary_part(
-        parts,
-        results.unrendered_components.len(),
-        "unrendered components",
-    );
-    push_summary_part(
-        parts,
-        results.unused_component_props.len(),
-        "unused component props",
-    );
+/// Appends the summary parts of the rules that list the inspected callers.
+fn push_summary_caller_review_parts(parts: &mut Vec<String>, results: &AnalysisResults) {
     push_summary_part(
         parts,
         results.absent_component_props.len(),
@@ -250,6 +235,31 @@ fn push_summary_framework_parts(parts: &mut Vec<String>, results: &AnalysisResul
         results.unused_argument_keys.len(),
         "unused argument keys",
     );
+    push_summary_part(
+        parts,
+        results.absent_component_slots.len(),
+        "absent component slots",
+    );
+}
+
+/// Appends the framework-specific summary parts.
+fn push_summary_framework_parts(parts: &mut Vec<String>, results: &AnalysisResults) {
+    push_summary_part(
+        parts,
+        results.unprovided_injects.len(),
+        "unprovided injects",
+    );
+    push_summary_part(
+        parts,
+        results.unrendered_components.len(),
+        "unrendered components",
+    );
+    push_summary_part(
+        parts,
+        results.unused_component_props.len(),
+        "unused component props",
+    );
+    push_summary_caller_review_parts(parts, results);
     push_summary_part(
         parts,
         results.unused_component_emits.len(),

@@ -1930,3 +1930,30 @@ declare const extra: Record<string, unknown>;
         );
     }
 }
+
+#[test]
+fn a_vue_caller_that_the_template_scan_cannot_read_keeps_the_prop() {
+    let app = "<script setup>import Card from './Card.vue';import Second from './Second.vue';</script><template><Card/><Second/></template>";
+    let card = "<script setup lang='ts'>const {flag=false}=defineProps<{flag?:boolean}>();</script><template><p v-if='flag'/></template>";
+    let report = |second: &str| {
+        analyze_project(
+            serde_json::json!({"vue": "*"}),
+            "src/App.vue",
+            &[
+                ("src/App.vue", app),
+                ("src/Card.vue", card),
+                ("src/Second.vue", second),
+            ],
+        )
+        .absent_component_props
+        .len()
+    };
+    assert_eq!(report("<template><p/></template>"), 1);
+    for second in [
+        "<script setup>import Card from './Card.vue';</script>\n<template lang=\"pug\">\nCard(:flag=\"true\")\n</template>",
+        "<script setup>import Card from './Card.vue';</script>\n<template src=\"./second.html\"></template>",
+        "<script setup>const Card=resolveComponent('Card');const View=()=>h(Card,{flag:true});</script>\n<template><View/></template>",
+    ] {
+        assert_eq!(report(second), 0, "{second}");
+    }
+}
