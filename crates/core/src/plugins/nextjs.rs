@@ -246,6 +246,14 @@ fn config_dir_scope(config_path: &std::path::Path, root: &std::path::Path) -> Op
     Some(scope)
 }
 
+/// The options that list packages by name. Next.js 15 renamed
+/// `serverComponentsExternalPackages`.
+const PACKAGE_LISTS: &[&[&str]] = &[
+    &["transpilePackages"],
+    &["serverExternalPackages"],
+    &["experimental", "serverComponentsExternalPackages"],
+];
+
 /// The options that name one module, which Next.js loads at build or run time.
 const CONFIG_MODULE_PATHS: &[&[&str]] = &[
     &["images", "loaderFile"],
@@ -483,11 +491,12 @@ define_plugin!(
                 result.accumulate_config_entry_patterns = true;
             }
 
-            let transpile_packages = ast.string_array(&["transpilePackages"]);
-            for package in &transpile_packages {
-                result
-                    .referenced_dependencies
-                    .push(crate::resolve::extract_package_name(package));
+            for key_path in PACKAGE_LISTS {
+                for package in ast.string_array(key_path) {
+                    result
+                        .referenced_dependencies
+                        .push(crate::resolve::extract_package_name(&package));
+                }
             }
 
             // Next.js loads each SWC plugin package named in this tuple list.
@@ -1269,6 +1278,23 @@ mod tests {
             !deps.iter().any(|dep| dep.contains("local-plugin")),
             "a relative SWC plugin path is not a package: {deps:?}"
         );
+    }
+
+    #[test]
+    fn server_external_packages_are_referenced_dependencies() {
+        for source in [
+            r#"export default { serverExternalPackages: ["shiki", "@acme/db/client"] };"#,
+            r#"module.exports = {
+                experimental: { serverComponentsExternalPackages: ["shiki", "@acme/db/client"] },
+            };"#,
+        ] {
+            let result = NextJsPlugin.resolve_fixture(
+                Path::new("next.config.js"),
+                source,
+                Path::new("/project"),
+            );
+            assert_eq!(result.referenced_dependencies, ["shiki", "@acme/db"]);
+        }
     }
 
     #[test]
