@@ -214,7 +214,7 @@ jobs:
 
       - name: Pack the build output
         # An artifact does not keep file times and modes. A tar file does.
-        run: tar --zstd -cf "$RUNNER_TEMP/bench-dependencies.tar.zst" target
+        run: tar -I 'zstd -T0' -cf "$RUNNER_TEMP/bench-dependencies.tar.zst" target
 
       - name: Upload the build output
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -259,9 +259,9 @@ jobs:
           persist-credentials: false
 
       - name: Set a fixed time on the sources
-        # Cargo compiles a workspace crate again when a source file is newer
-        # than its build output. A checkout sets the current time, so the
-        # shards could not use the output of "benchmark-dependencies".
+        # The same step as in "benchmark-dependencies". The other shards keep
+        # the checkout time, so Cargo never accepts an old output for them.
+        if: matrix.package == 'fallow-benchmarks'
         run: find . -path ./.git -prune -o -exec touch -h -d '2000-01-01T00:00:00Z' {} +
 
       - uses: ./.github/actions/setup-rust
@@ -300,6 +300,7 @@ jobs:
         env:
           CARGO_BUILD_JOBS: "1"
         run: |
+          rm -rf target
           tar --zstd -xf "$RUNNER_TEMP/bench-dependencies.tar.zst"
           rm "$RUNNER_TEMP/bench-dependencies.tar.zst"
           bash scripts/ci-with-resource-log.sh cargo codspeed build -p fallow-benchmarks --bench dependencies --features codspeed 2>&1 | tee "$RUNNER_TEMP/dependencies.log"

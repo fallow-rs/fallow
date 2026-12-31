@@ -4185,6 +4185,10 @@ test("bench.yml compiles the shared benchmark dependencies once, with one Cargo 
   assert.equal(dependencies["runs-on"], shard["runs-on"]);
   const times = "Set a fixed time on the sources";
   assert.equal(step(dependencies, times).run, step(shard, times).run);
+  // A shard that restores a Rust cache must keep the checkout time.
+  assert.equal(step(shard, times).if, "matrix.package == 'fallow-benchmarks'");
+  const tool = "Install cargo-codspeed";
+  assert.equal(step(dependencies, tool).with.tool, step(shard, tool).with.tool);
   const command =
     "cargo codspeed build -p fallow-benchmarks --bench dependencies --features codspeed";
   const build = step(dependencies, "Build the shared dependencies");
@@ -4202,6 +4206,20 @@ test("bench.yml compiles the shared benchmark dependencies once, with one Cargo 
   assert.equal(jobsFor("fallow-benchmarks"), "2");
   assert.equal(jobsFor("fallow-core"), "1");
   assert.equal(jobsFor("fallow-engine"), "1");
+
+  const dependenciesRun = (targets) =>
+    runInNewContext(
+      dependencies.if
+        .replaceAll("needs.determine-matrix", "needs.matrix")
+        .replace("contains(", "__contains("),
+      {
+        __contains: (text, value) => text.includes(value),
+        needs: { matrix: { outputs: { fast_matrix: JSON.stringify(targets) } } },
+      },
+    );
+  assert.equal(dependenciesRun([{ package: "fallow-benchmarks" }]), true);
+  assert.equal(dependenciesRun([{ package: "fallow-core" }]), false);
+  assert.ok(shard.needs.includes("benchmark-dependencies"));
 
   // The core and engine shards also run when the shared job is skipped.
   const shardRuns = (matrixResult, dependenciesResult, fastMatrix = '[{"a":1}]') =>

@@ -196,7 +196,9 @@ the artifact and compiles only its own bench with thin LTO. That step uses
 `CARGO_BUILD_JOBS=2`, because one crate with two LTO threads stays inside the
 memory limit. Both jobs set the same fixed time on the sources, because Cargo
 compares file times to find changed crates. When Cargo compiles a dependency
-again in a shard, the shard shows a warning and still completes, but slower.
+again in a shard, the shard shows a warning and builds with one job, so it is
+slow. The artifact expires after one day. After that, a rerun of only the
+failed shards cannot find it, so rerun the full workflow.
 A Rust cache cannot replace this job: `Swatinem/rust-cache` does not keep the
 workspace crates, and they take most of the build time.
 
