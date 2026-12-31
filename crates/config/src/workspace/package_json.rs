@@ -233,6 +233,7 @@ pub const INLINE_TOOL_CONFIG_KEYS: &[&str] = &[
     "release-it",
     "remarkConfig",
     "schematics",
+    "steiger",
     "stylelint",
     "textlint",
     "tsd",

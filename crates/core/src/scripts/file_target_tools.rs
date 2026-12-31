@@ -122,6 +122,11 @@ const FILE_TARGET_TOOLS: &[FileTargetTool] = &[
         directory_flags: &[],
     },
     FileTargetTool {
+        names: &["steiger"],
+        loading_flags: &[],
+        directory_flags: &[],
+    },
+    FileTargetTool {
         names: &["stylelint"],
         loading_flags: &["--custom-formatter", "--custom-syntax"],
         directory_flags: &[],
