@@ -17962,7 +17962,7 @@ export interface ToolingCredit {
  * `known-tooling` for a library from the tooling catalogue,
  * `known-tooling-config` when a command-line tool from the catalogue has
  * its own config file, `own-peer` when the same manifest lists the
- * devDependency in `peerDependencies`, `virtual-module-import` when
+ * devDependency as a peer, `virtual-module-import` when
  * a source file imports a virtual module that the package provides, such
  * as the SvelteKit `$app/state`, `jsx-runtime` when a file with JSX
  * and no runtime pragma uses the automatic JSX runtime,
