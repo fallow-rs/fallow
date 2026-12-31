@@ -23,8 +23,12 @@ const PROVIDE_PLUGIN: &str = "ProvidePlugin";
 const MAX_CONSTANT_HOPS: u8 = 4;
 
 /// Credit each module that a `ProvidePlugin` call of the config names: the
-/// package, or the file of a path that starts at `__dirname`. A call is read wherever it sits, because a
-/// config can push the plugin under a condition.
+/// package, or the file of a path that starts at `__dirname`. A call is read
+/// wherever it sits, because a config can push the plugin under a condition.
+///
+/// The named export of a file is an entry export credit, not a `used_exports`
+/// rule. Such a rule reports the other exports of an entry point, and the file
+/// can also be a webpack entry or the public entry of the package.
 pub(in crate::plugins) fn add_provided_modules(
     result: &mut PluginResult,
     ast: &ParsedConfigAst<'_, '_>,
@@ -62,15 +66,7 @@ pub(in crate::plugins) fn add_provided_modules(
                 // webpack resolves a relative request from each module that
                 // uses the variable, and the config does not name that module.
                 None if is_local_module_specifier(&module) && !from_config => {}
-                None => {
-                    credit_module(result, config_dir, root, &module, &[export]);
-                    // The other exports of the file stay reported.
-                    if export != "*" {
-                        result
-                            .used_exports
-                            .extend(result.entry_export_credits.last().cloned());
-                    }
-                }
+                None => credit_module(result, config_dir, root, &module, &[export]),
             }
         }
     }
@@ -296,7 +292,7 @@ mod tests {
     }
 
     #[test]
-    fn a_local_file_keeps_only_the_export_that_the_value_names() {
+    fn a_local_file_gets_an_entry_credit_for_the_export_that_the_value_names() {
         let source = r#"
             const path = require("path");
             module.exports = { plugins: [new webpack.ProvidePlugin({
@@ -313,8 +309,10 @@ mod tests {
         };
         let one = ("src/a.js".to_owned(), vec!["one".to_owned()]);
         let whole = ("src/b.js".to_owned(), vec!["*".to_owned()]);
-        assert_eq!(rules(&result.entry_export_credits), [one.clone(), whole]);
-        assert_eq!(rules(&result.used_exports), [one]);
+        assert_eq!(rules(&result.entry_export_credits), [one, whole]);
+        // A `used_exports` rule would report the public exports of a file that is
+        // also an entry of the package.
+        assert!(result.used_exports.is_empty());
     }
 
     #[test]
