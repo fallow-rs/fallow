@@ -4190,7 +4190,7 @@ export interface AuditConfig {
    *
    * `manifest` reports each package that the changed `package.json` did not declare at the audit base. `repository` reports only external packages that are new to the project: it skips workspace dependencies, and packages that the root manifest or a workspace manifest had in `dependencies`, `devDependencies`, or `optionalDependencies` at the base. The section and the version do not count, so a package that is a development dependency in one workspace can become a runtime dependency in another without a finding. When two workspaces add the same new package, each manifest gets a finding.
    *
-   * `repository` compares the package that an entry installs: `"x": "npm:y@1"` counts as `y`, also when it replaces an existing `"x": "^1.0.0"`. A `catalog:` entry counts by its key. The lockfile does not count, so a transitive package is new when a manifest first declares it.
+   * `repository` compares the package that an entry installs: `"x": "npm:y@1"` counts as `y`, also when it replaces an existing `"x": "^1.0.0"`, and `audit.approvedDependencies` must then name `y`. A `catalog:` entry counts by its key. The lockfile does not count, so a transitive package is new when a manifest first declares it.
    *
    * The project is the analysis root and its workspaces, without `ignoreWorkspaces`. A workspace name with a plain version range counts as a workspace dependency. The audit still lists new workspace dependencies in `workspace_changes`. The key has no effect while `rules.added-dependency` is `off`, its default. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
    */
@@ -7075,7 +7075,7 @@ export interface AuditConfig1 {
    *
    * `manifest` reports each package that the changed `package.json` did not declare at the audit base. `repository` reports only external packages that are new to the project: it skips workspace dependencies, and packages that the root manifest or a workspace manifest had in `dependencies`, `devDependencies`, or `optionalDependencies` at the base. The section and the version do not count, so a package that is a development dependency in one workspace can become a runtime dependency in another without a finding. When two workspaces add the same new package, each manifest gets a finding.
    *
-   * `repository` compares the package that an entry installs: `"x": "npm:y@1"` counts as `y`, also when it replaces an existing `"x": "^1.0.0"`. A `catalog:` entry counts by its key. The lockfile does not count, so a transitive package is new when a manifest first declares it.
+   * `repository` compares the package that an entry installs: `"x": "npm:y@1"` counts as `y`, also when it replaces an existing `"x": "^1.0.0"`, and `audit.approvedDependencies` must then name `y`. A `catalog:` entry counts by its key. The lockfile does not count, so a transitive package is new when a manifest first declares it.
    *
    * The project is the analysis root and its workspaces, without `ignoreWorkspaces`. A workspace name with a plain version range counts as a workspace dependency. The audit still lists new workspace dependencies in `workspace_changes`. The key has no effect while `rules.added-dependency` is `off`, its default. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
    */

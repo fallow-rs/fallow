@@ -452,6 +452,13 @@ fn repository_scope_reports_only_packages_new_to_the_repository() {
             "packages/group/shared/package.json zod@^4.0.0 (devDependencies)",
         ]
     );
+    // An approval of the key `typescript` does not cover the package `other`.
+    assert_eq!(
+        added(
+            r#"{"rules":{"added-dependency":"warn"},"audit":{"addedDependencyScope":"repository","approvedDependencies":[{"package":"@acme/old"},{"package":"left-pad"},{"package":"vue"},{"package":"zod"},{"package":"typescript"}]}}"#
+        ),
+        ["packages/group/shared/package.json typescript@npm:other@5 (devDependencies)"]
+    );
     assert_eq!(
         added(r#"{"rules":{"added-dependency":"warn"}}"#),
         [

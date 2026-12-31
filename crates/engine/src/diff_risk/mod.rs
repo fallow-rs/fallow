@@ -782,21 +782,27 @@ fn detect_added_dependencies(
         None => packages_added_to_manifest(base, head, ws_names),
         Some(packages) => packages.new_packages(base, head, ws_names),
     };
-    let is_approved = |name: &str, section: &str| {
+    let is_approved = |name: &str, section: &str, to: &str| {
+        // The repository scope compares installed packages, so an approval of
+        // the key does not cover another package behind that key.
+        let alias = input
+            .base_packages
+            .and_then(|_| dependency_scope::aliased_package(name, to));
+        let package = alias.as_deref().unwrap_or(name);
         input
             .approved
             .iter()
-            .any(|rule| rule.matches(rel, name, section))
+            .any(|rule| rule.matches(rel, package, section))
     };
     for (name, occurrences) in added {
         // An unapproved first section gives the one finding of the package.
         // An approved one does not cover the other sections.
         let reported = match occurrences.first() {
-            Some((section, ..)) if !is_approved(&name, section) => 1,
+            Some((section, to, _)) if !is_approved(&name, section, to) => 1,
             _ => occurrences.len(),
         };
         for (section, to, line) in occurrences.into_iter().take(reported) {
-            if is_approved(&name, &section) {
+            if is_approved(&name, &section, &to) {
                 continue;
             }
             let kind = match input.base_packages {

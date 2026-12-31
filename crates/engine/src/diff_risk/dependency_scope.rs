@@ -90,16 +90,46 @@ impl<'a> Specifier<'a> {
 /// The package in the part of a specifier after `npm:` or `jsr:`. `None` when
 /// that part is only a range, as in the Yarn form `npm:^1.0.0`.
 fn target_package(rest: &str) -> Option<&str> {
-    let name = match rest.char_indices().skip(1).find(|(_, c)| *c == '@') {
-        Some((at, _)) => &rest[..at],
-        None => rest,
-    };
-    name.starts_with(|c: char| c == '@' || c.is_ascii_alphabetic())
-        .then_some(name)
+    // The first character can be the `@` of a scope.
+    if let Some((at, _)) = rest.char_indices().skip(1).find(|(_, c)| *c == '@') {
+        return Some(&rest[..at]);
+    }
+    // A package name can start with a digit (`7zip-bin`), a version starts
+    // with a number (`1`, `1.0.0-beta`).
+    let is_version = rest
+        .split('.')
+        .next()
+        .is_some_and(|major| major.chars().all(|c| c.is_ascii_digit()));
+    let is_name = rest.starts_with(|c: char| c == '@' || c.is_ascii_alphanumeric());
+    (is_name && !is_version).then_some(rest)
+}
+
+/// The package and the specifier that a Yarn `patch:` entry changes:
+/// `patch:zod@npm%3A4.0.0#./zod.patch` changes `zod` at `npm:4.0.0`.
+fn patched_entry(specifier: &str) -> Option<(String, String)> {
+    let patched = specifier.trim().strip_prefix("patch:")?.split('#').next()?;
+    let (at, _) = patched.char_indices().skip(1).find(|(_, c)| *c == '@')?;
+    let source = percent_encoding::percent_decode_str(&patched[at + 1..]).decode_utf8_lossy();
+    Some((patched[..at].to_owned(), source.into_owned()))
+}
+
+/// The host and the first two folders of a tarball URL. The other parts can
+/// hold the version. `None` for each other source.
+fn tarball_origin(source: &str) -> Option<Vec<&str>> {
+    let address = source
+        .strip_prefix("https://")
+        .or_else(|| source.strip_prefix("http://"))?;
+    let address = address.split('?').next().unwrap_or(address);
+    let is_tarball = [".tgz", ".tar.gz"].iter().any(|end| address.ends_with(end));
+    let (folders, _) = address.rsplit_once('/')?;
+    is_tarball.then(|| folders.split('/').take(3).collect())
 }
 
 impl PackageIdentity {
     fn new(name: &str, specifier: &str) -> Self {
+        if let Some((package, source)) = patched_entry(specifier) {
+            return Self::new(&package, &source);
+        }
         match Specifier::parse(specifier) {
             Specifier::Keyed => Self::Npm(name.to_owned()),
             Specifier::Npm(target) => Self::Npm(target.unwrap_or(name).to_owned()),
@@ -110,13 +140,16 @@ impl PackageIdentity {
     }
 
     /// Whether an entry can go from this package to `head` without a new
-    /// package. A tarball URL holds the version, so another URL is an update.
-    /// A local file or folder is code of the repository.
-    const fn can_become(&self, head: &Self) -> bool {
-        matches!(
-            (self, head),
-            (Self::Remote(_), Self::Remote(_)) | (_, Self::Local(_))
-        )
+    /// package. A tarball URL holds the version, so another URL of the same
+    /// origin is an update. A local file or folder is code of the repository.
+    fn can_become(&self, head: &Self) -> bool {
+        match (self, head) {
+            (_, Self::Local(_)) => true,
+            (Self::Remote(from), Self::Remote(to)) => {
+                tarball_origin(from).is_some_and(|origin| tarball_origin(to) == Some(origin))
+            }
+            _ => false,
+        }
     }
 }
 
@@ -237,7 +270,8 @@ fn read_base_packages(
     config: &ResolvedConfig,
     source: &mut BaseSource,
 ) -> Option<FxHashSet<PackageIdentity>> {
-    let paths = discovery_inputs(root, source)?;
+    let root = dunce::canonicalize(root).ok()?;
+    let paths = discovery_inputs(&root, source)?;
     let copy = tempfile::Builder::new()
         .prefix("fallow-base-manifests-")
         .tempdir()
@@ -292,11 +326,10 @@ fn read_base_packages(
 /// workspace discovery reads.
 fn discovery_inputs(root: &Path, source: &BaseSource) -> Option<Vec<PathBuf>> {
     let tree = list_base_tree_files(&source.git_root, &source.commit, root)?;
-    let base_root = dunce::canonicalize(root).ok()?;
     Some(
         tree.regular_files
             .iter()
-            .filter_map(|file| file.strip_prefix(&base_root).ok())
+            .filter_map(|file| file.strip_prefix(root).ok())
             .filter(|relative| is_discovery_input(relative))
             .map(Path::to_path_buf)
             .collect(),
@@ -337,7 +370,12 @@ mod tests {
             ("react17", "npm:react@17", npm("react")),
             ("react17", "npm:@scope/react@^17", npm("@scope/react")),
             ("zod", "npm:^4.0.0", npm("zod")),
+            ("zod", "npm:1.0.0-beta", npm("zod")),
             ("zod", "npm:other", npm("other")),
+            ("zip", "npm:7zip-bin@^5.0.0", npm("7zip-bin")),
+            ("zip", "npm:7zip-bin", npm("7zip-bin")),
+            ("zod", "patch:zod@npm%3A4.0.0#./zod.patch", npm("zod")),
+            ("zod", "patch:zod@npm%3Aother@4.0.0#./a.patch", npm("other")),
             (
                 "path",
                 "jsr:@std/path@^1",
@@ -390,6 +428,12 @@ mod tests {
         for (base, head) in [
             ("^1.0.0", "npm:other@1.0.0"),
             ("^1.0.0", "github:other/x"),
+            ("github:acme/x#v1", "github:other/x#v1"),
+            ("https://host/x-1.tgz", "https://other/x-1.tgz"),
+            (
+                "https://host/acme/x/v1/x.tgz",
+                "https://host/other/x/v1/x.tgz",
+            ),
             ("workspace:*", "^1.0.0"),
             ("file:./x", "^1.0.0"),
         ] {
@@ -399,7 +443,13 @@ mod tests {
             ("^1.0.0", "^2.0.0"),
             ("^1.0.0", "catalog:"),
             ("npm:other@1", "npm:other@2"),
+            ("github:acme/x#v1", "github:acme/x#v2"),
             ("https://host/x-1.tgz", "https://host/x-2.tgz"),
+            (
+                "https://host/acme/x/v1/x.tgz",
+                "https://host/acme/x/v2/x.tgz",
+            ),
+            ("^1.0.0", "patch:x@npm%3A1.0.0#./x.patch"),
             ("^1.0.0", "file:./x"),
         ] {
             assert!(new_names(base, head).is_empty(), "{base} -> {head}");
