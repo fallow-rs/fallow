@@ -281,11 +281,11 @@ fn asset_path(item: &Expression) -> Option<String> {
 /// package.
 fn global_file_package(value: &str, workspace: &Path, root: &Path) -> Option<String> {
     node_modules_package(value).or_else(|| {
-        let file = workspace.join(value);
-        let is_workspace_file = config_parser::is_inside_root(&file, root)
-            && crate::discover::project_read::is_probed_file(&file);
-        (crate::resolve::is_bare_specifier(value) && !is_workspace_file)
-            .then(|| crate::resolve::extract_package_name(value))
+        // The probe also traces a missing file, so a later file at that path
+        // invalidates the plugin cache.
+        (crate::resolve::is_bare_specifier(value)
+            && !crate::discover::project_read::is_probed_project_file(root, &workspace.join(value)))
+        .then(|| crate::resolve::extract_package_name(value))
     })
 }
 
@@ -829,6 +829,28 @@ mod tests {
                 "primeicons",
                 "zone.js",
             ]
+        );
+    }
+
+    #[test]
+    fn resolve_config_traces_a_missing_global_file() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        // The trace compares paths with the resolved root.
+        let root = &dunce::canonicalize(tmp.path()).unwrap();
+        std::fs::create_dir_all(root.join("ngx-toastr")).unwrap();
+        let source = r#"{ "projects": { "app": { "architect": { "build": {
+            "options": { "styles": ["ngx-toastr/toastr.styl"] }
+        } } } } }"#;
+
+        let scope = crate::discover::project_read::ReadTraceScope::open(root);
+        let result = AngularPlugin.resolve_fixture(&root.join("angular.json"), source, root);
+        let trace = scope.finish();
+
+        assert_eq!(sorted_packages(&result), ["ngx-toastr"]);
+        // An open directory listing answers the probe and traces the directory.
+        assert!(
+            trace.missing.contains(&root.join("ngx-toastr/toastr.styl"))
+                || trace.dirs.contains(&root.join("ngx-toastr"))
         );
     }
 
