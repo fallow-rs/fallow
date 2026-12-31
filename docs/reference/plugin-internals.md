@@ -274,9 +274,13 @@ A plugin with more detail also has its own section in this file.
   - The request config path in a `createNextIntlPlugin` call of `next-intl/plugin` is a used file.
   - The string plugins of the `@next/mdx` factory are used dependencies with `@mdx-js/loader`. They get no credit when `experimental.mdxRs` is on or not static, because the Rust compiler loads no JavaScript plugin. A package in `options.providerImportSource` is a used dependency. Without that option, `@mdx-js/react` gets credit when the project has no `mdx-components` file.
   - `experimental.adapterPath` replaces `adapterPath`. A string names a package. A local file needs an absolute path, such as `path.join(__dirname, "adapter.js")`. The modules in `instrumentationClientInject` and `instrumentationInject` are used packages or files.
-- **Astro**: `srcDir`, `fetchFile`, Starlight `components`, `customCss` and `routeMiddleware`, and `vite.resolve.alias`.
+- **Astro**: `srcDir`, `fetchFile`, `fonts`, Starlight `components`, `customCss` and `routeMiddleware`, and `vite.resolve.alias`.
   - `srcDir` moves each static pattern below `src`. See "Source locations that a config moves".
   - The default export of `fetch.*` in the source directory is the request handler of Astro 7. `fetchFile` names another file, and `null` turns it off. Astro 6 uses `experimental.advancedRouting`, with `app.*` as the default. Earlier versions have no request handler.
+  - `fonts` credits the packages that a font provider reads (`astro_fonts.rs`). A config often builds the list with `map`, a helper or a condition, so the plugin reads each object of the config file. An object with a `cssVariable` is a font. A config without one has no fonts.
+    - A `src` of a font file names a package when it is `<package>/<file>` or a path below `node_modules`, also as a template literal or a `+` expression that starts with the package. The `options.package` of a font names a package too.
+    - A font without `options.package` credits the names that `fontProviders.npm()` finds for its `name`, such as `@fontsource/inter` for "Inter" and `@fontsource-variable/inter` for "Inter Variable". It does not when the provider is another built-in one. An imported or wrapped provider can be the npm provider.
+    - A `name` that a function parameter supplies and a list of fonts from another file stay unread.
   - The `layout` in the frontmatter of a Markdown or MDX page is a used file. Without a config file, the package hook reads the pages in `src`.
   - Each `routeMiddleware` path of Starlight, a string or an array item, is a runtime entry that credits `onRequest`. Another export of that file is still reported. A package specifier is a used dependency.
   - `ec.config.mjs` at the package root and its default export are used when the `package.json` of that package depends on `@astrojs/starlight` or `astro-expressive-code`.

@@ -4,8 +4,9 @@
 //! as entry points. Parses astro.config to extract referenced dependencies,
 //! the Vite aliases, and the Starlight options that name a module:
 //! `components`, `customCss` and `routeMiddleware`. Reads the `layout` of
-//! Markdown pages and the request handler. `srcDir` moves each source
-//! location. Credits `ec.config.mjs` for the packages that load it.
+//! Markdown pages, the request handler and the packages of `fonts`. `srcDir`
+//! moves each source location. Credits `ec.config.mjs` for the packages that
+//! load it.
 
 use std::path::Path;
 
@@ -20,6 +21,8 @@ use super::source_locations::{SourceLocations, is_active_config};
 use super::{Plugin, PluginResult, UsedExportRule, config_parser};
 use crate::discover::project_read;
 
+#[path = "astro_fonts.rs"]
+mod fonts;
 #[path = "astro_frontmatter_layout.rs"]
 mod frontmatter_layout;
 #[path = "astro_request_handler.rs"]
@@ -178,6 +181,7 @@ impl Plugin for AstroPlugin {
                 .referenced_dependencies
                 .push(DEFAULT_IMAGE_SERVICE_PACKAGE.to_string());
         }
+        fonts::credit(&mut result, ast);
         credit_starlight_options(&mut result, ast, root);
         self.apply_source_locations(&mut result, ast, root);
         credit_image_endpoint(&mut result, ast, root);
