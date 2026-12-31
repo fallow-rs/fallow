@@ -277,10 +277,12 @@ impl<'a> SegmentSink<'a, '_> {
         });
     }
 
-    /// Push the subshell changes that no segment after them carries.
-    fn finish(mut self) -> Vec<ShellSegment<'a>> {
+    /// Push the subshell changes that no segment after them carries. `end` is
+    /// the empty end of the script, because a caller reads the position of each
+    /// segment in its script.
+    fn finish(mut self, end: &'a str) -> Vec<ShellSegment<'a>> {
         if self.closed > 0 || self.opened > 0 {
-            self.push("");
+            self.push(end);
         }
         self.segments
     }
@@ -491,7 +493,7 @@ pub(super) fn split_shell_commands<'a>(
 
     sink.state.in_single_quote = quotes.single;
     sink.state.in_double_quote = quotes.double;
-    sink.finish()
+    sink.finish(&script[len..])
 }
 
 /// The quote state of [`split_shell_commands`].
