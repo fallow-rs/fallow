@@ -32,10 +32,13 @@ mod files;
 mod framework_findings;
 #[path = "viz_path_keys.rs"]
 mod path_keys;
+#[path = "viz_styling.rs"]
+mod styling;
 use dependency_findings::build_dependencies;
 use files::build_files;
 use framework_findings::build_framework_findings;
 use path_keys::{is_path_collection_key, is_path_key};
+use styling::styling_availability;
 
 /// A file counts as a complexity hotspot at or above this cyclomatic score.
 const HOTSPOT_CYCLOMATIC_FLOOR: u16 = 10;
@@ -1865,16 +1868,7 @@ fn apply_styling_data(
     let truncated = count.checked_sub(findings.len()).filter(|value| *value > 0);
     let styling = report.styling_health.as_ref();
     data.styling = VizStylingData {
-        availability: report.css_analytics.as_ref().map_or_else(
-            || VizAvailability {
-                state: VizAvailabilityState::NotApplicable,
-                count: 0,
-                unit: "findings",
-                reason: Some("No supported CSS or component styling was detected".to_string()),
-                truncated: None,
-            },
-            |_| VizAvailability::complete(count, "findings", truncated),
-        ),
+        availability: styling_availability(report, count, truncated),
         findings_truncated: truncated,
         findings,
         score: styling.map(|health| health.score),

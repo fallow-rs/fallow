@@ -525,6 +525,16 @@ fn skipped_scoped_block_alone_reports_coverage_without_a_grade() {
             output.stdout
         );
     }
+
+    let page = dir.path().join("viz.html");
+    let out = page.to_str().expect("utf-8 path");
+    let output = run_fallow_in_root("viz", dir.path(), &["--no-open", "--out", out]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let html = std::fs::read_to_string(&page).expect("viz output");
+    assert!(
+        html.contains(r#""styling":{"availability":{"state":"unavailable""#),
+        "a skipped check must not read as a complete styling analysis"
+    );
 }
 
 #[test]
