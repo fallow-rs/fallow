@@ -123,7 +123,8 @@ the same workflow on one commit are fine.
   dispatch never waits on a macro runner, so the dispatch of
   `scripts/verify-release-ci.mjs --dispatch-missing` cannot hold a release.
 
-Only the release push saves the Rust caches of these jobs. The repository
+Only the release push saves the Rust caches of these jobs. The
+`fallow-benchmarks` shards save none. The repository
 cache is over its limit, and a nightly cache is gone before the next night.
 
 Simulation jobs run with `RAYON_NUM_THREADS=1`. Rayon splits work adaptively
@@ -182,10 +183,28 @@ changes, so CodSpeed records a one-time baseline shift.
 
 The `cargo-codspeed` tool adds full debug information (`-Cdebuginfo=2`).
 Two concurrent compilers can use more than the 16 GB of memory on the runner.
-Each fast simulation shard uses `CARGO_BUILD_JOBS=1` to limit peak memory.
-The shards still run in parallel. The full simulation uses `CARGO_BUILD_JOBS=2`.
+The fast simulation compiles the large crates with `CARGO_BUILD_JOBS=1` to
+limit peak memory. The shards still run in parallel. The full simulation uses
+`CARGO_BUILD_JOBS=2`.
 Each shard adds 8 GiB of swap on the temporary disk (`scripts/ci-add-swap.sh`)
 before the build.
+
+The `fallow-benchmarks` shards share one dependency graph. The
+`benchmark-dependencies` job compiles that graph once: it builds the empty
+`dependencies` bench and uploads `target/` as an artifact. Each shard unpacks
+the artifact and compiles only its own bench with thin LTO. That step uses
+`CARGO_BUILD_JOBS=2`, because one crate with two LTO threads stays inside the
+memory limit. Both jobs set the same fixed time on the sources, because Cargo
+compares file times to find changed crates. When Cargo compiles a dependency
+again in a shard, the shard shows a warning and builds with one job, so it is
+slow. The artifact expires after one day. After that, a rerun of only the
+failed shards cannot find it, so rerun the full workflow.
+
+The `fallow-core` and `fallow-engine` shards run in the `benchmark-crates` job.
+They compile their own dependencies and do not wait for the shared job. A Rust
+cache cannot replace the shared job: `Swatinem/rust-cache` does not keep the
+workspace crates, and they take most of the build time.
+
 The job count does not change the instruction counts, because each
 crate compiles to the same code. The build runs through
 `scripts/ci-with-resource-log.sh`, which prints the available memory, the used

@@ -8,6 +8,12 @@ documentation.workspace = true
 publish = false
 description = "CodSpeed benchmark suites for fallow"
 
+# An empty target. A build of it compiles only the dependencies that all
+# benches of this crate share. See docs/benchmarking.md.
+[[bench]]
+name = "dependencies"
+harness = false
+
 [[bench]]
 name = "programmatic_commands"
 harness = false

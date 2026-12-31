@@ -149,6 +149,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       fast_matrix: ${{ steps.matrix.outputs.fast_matrix }}
+      crates_matrix: ${{ steps.matrix.outputs.crates_matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -161,21 +162,83 @@ jobs:
           BENCH_EVENT_BEFORE: ${{ github.event.before }}
         run: |
           MATRIX=$(node .github/scripts/generate-benchmark-matrix.mjs)
-          echo "fast_matrix=$MATRIX" >> "$GITHUB_OUTPUT"
+          # Only the fallow-benchmarks shards wait for the shared dependencies.
+          echo "fast_matrix=$(jq -c 'map(select(.package == "fallow-benchmarks"))' <<< "$MATRIX")" >> "$GITHUB_OUTPUT"
+          echo "crates_matrix=$(jq -c 'map(select(.package != "fallow-benchmarks"))' <<< "$MATRIX")" >> "$GITHUB_OUTPUT"
           echo "Fast benchmark matrix: $MATRIX"
+
+  benchmark-dependencies:
+    name: Build benchmark dependencies
+    needs: determine-matrix
+    # The shards of fallow-benchmarks share one dependency graph, and that
+    # graph is most of a cold build. This job compiles it once.
+    if: needs.determine-matrix.outputs.fast_matrix != '[]'
+    # The shards reuse the output, so the image must be the same.
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set a fixed time on the sources
+        # Cargo compiles a workspace crate again when a source file is newer
+        # than its build output. A checkout sets the current time, so the
+        # shards could not use the output of "benchmark-dependencies".
+        run: find . -path ./.git -prune -o -exec touch -h -d '2000-01-01T00:00:00Z' {} +
+
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: bench-dependencies
+          # Only the release push saves. A nightly cache is evicted before the
+          # next night and pushes out the caches that pull requests restore.
+          save-if: ${{ github.event_name == 'push' }}
+
+      - name: Install cargo-codspeed
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-codspeed@4.7.0
+
+      - name: Add swap for the build
+        # A cold build compiles several large crates at once with full debug
+        # info. Without extra swap, a memory peak can stop the hosted runner
+        # with exit code 143 and no compiler error (#4605). The temporary
+        # disk at /mnt has the free space.
+        run: bash scripts/ci-add-swap.sh /mnt/bench.swap 8
+
+      - name: Build the shared dependencies
+        env:
+          # CodSpeed needs full debug information. Two concurrent compilers
+          # can exhaust the memory of the runner and force it to use swap.
+          CARGO_BUILD_JOBS: "1"
+        run: bash scripts/ci-with-resource-log.sh cargo codspeed build -p fallow-benchmarks --bench dependencies --features codspeed
+
+      - name: Pack the build output
+        # An artifact does not keep file times and modes. A tar file does.
+        run: tar -I 'zstd -T0' -cf "$RUNNER_TEMP/bench-dependencies.tar.zst" target
+
+      - name: Upload the build output
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bench-dependencies
+          path: ${{ runner.temp }}/bench-dependencies.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
 
   benchmark:
     name: CodSpeed fast simulation (${{ matrix.label }})
     needs:
-      - benchmark-harness
       - determine-matrix
-    if: needs.determine-matrix.outputs.fast_matrix != '[]'
+      - benchmark-dependencies
     # CodSpeed simulation currently rejects Ubuntu 26.04.
     runs-on: ubuntu-24.04
     permissions:
       contents: read
       id-token: write
-    # Allow time for a cold build with one compiler job.
+    # Allow time to compile the dependencies again with one compiler job.
     timeout-minutes: 45
     env:
       # One rayon thread keeps simulated instruction counts stable: adaptive
@@ -185,6 +248,94 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.determine-matrix.outputs.fast_matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set a fixed time on the sources
+        # The same step as in "benchmark-dependencies".
+        run: find . -path ./.git -prune -o -exec touch -h -d '2000-01-01T00:00:00Z' {} +
+
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: bench-${{ matrix.cache_key }}
+          # The dependencies come from the artifact, not from a cache.
+          save-if: 'false'
+
+      - name: Install cargo-codspeed
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-codspeed@4.7.0
+
+      - name: Add swap for the build
+        # A cold build compiles several large crates at once with full debug
+        # info. Without extra swap, a memory peak can stop the hosted runner
+        # with exit code 143 and no compiler error (#4605). The temporary
+        # disk at /mnt has the free space.
+        run: bash scripts/ci-add-swap.sh /mnt/bench.swap 8
+
+      - name: Download the shared dependencies
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bench-dependencies
+          path: ${{ runner.temp }}
+
+      - name: Unpack the shared dependencies
+        # When Cargo does not accept the output, this step compiles the
+        # dependencies again with one job. The next step uses two jobs, which
+        # is not safe for the large crates.
+        shell: bash
+        env:
+          CARGO_BUILD_JOBS: "1"
+        run: |
+          rm -rf target
+          tar --zstd -xf "$RUNNER_TEMP/bench-dependencies.tar.zst"
+          rm "$RUNNER_TEMP/bench-dependencies.tar.zst"
+          bash scripts/ci-with-resource-log.sh cargo codspeed build -p fallow-benchmarks --bench dependencies --features codspeed 2>&1 | tee "$RUNNER_TEMP/dependencies.log"
+          if grep -q Compiling "$RUNNER_TEMP/dependencies.log"; then
+            echo "::warning::Cargo compiled the shared dependencies again. See the log of this step for the crates."
+          fi
+
+      - name: Build benchmark shard
+        # Keep PR feedback focused on deterministic API/session/cache paths.
+        # The resource log shows the cause when the runner stops mid-build.
+        env:
+          # Only the last crate compiles here. Two jobs give its thin LTO two
+          # threads and stay inside the memory of the runner.
+          CARGO_BUILD_JOBS: "2"
+        run: bash scripts/ci-with-resource-log.sh cargo codspeed build -p ${{ matrix.package }} --bench ${{ matrix.bench }} --features codspeed
+
+      - name: Run benchmark shard
+        uses: CodSpeedHQ/action@01e9a8a1ba73bc29137fe35fcee980e6c565fe16 # v5.8.3
+        with:
+          mode: simulation
+          run: cargo codspeed run -p ${{ matrix.package }} --bench ${{ matrix.bench }}
+          # Charge each instruction the same cost. The cycle estimate uses the
+          # cache model of the physical CPU, and the hosted runners change CPU
+          # between runs, so the estimate moves on the same code.
+          cycle-estimation: 'false'
+
+  benchmark-crates:
+    name: CodSpeed fast simulation (${{ matrix.label }})
+    needs: determine-matrix
+    if: needs.determine-matrix.outputs.crates_matrix != '[]'
+    # CodSpeed simulation currently rejects Ubuntu 26.04.
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    # A cold build with one compiler job took up to 37 minutes, and the build
+    # time differs by more than 10 minutes between runners.
+    timeout-minutes: 60
+    env:
+      # One rayon thread keeps simulated instruction counts stable: adaptive
+      # work splitting on steals changes them between runs of the same code.
+      RAYON_NUM_THREADS: "1"
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.determine-matrix.outputs.crates_matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

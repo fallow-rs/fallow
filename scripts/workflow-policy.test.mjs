@@ -3991,6 +3991,7 @@ test("CodSpeed simulation keeps its compatible runner without downgrading wallti
   }
 
   assert.ok(simulationJobs.includes("bench.yml/benchmark"));
+  assert.ok(simulationJobs.includes("bench.yml/benchmark-crates"));
   assert.ok(simulationJobs.includes("bench.yml/benchmark-full"));
   assert.ok(simulationJobs.includes("bench.yml/cli-instructions"));
   const benchmark = readWorkflow(".github/workflows/bench.yml");
@@ -4168,6 +4169,69 @@ test("bench.yml measures main nightly and a push only for the release commit", a
     /^    runs-on: ubuntu-22\.04-arm$/mu,
   );
   assert.match(indentedBlock(benchmark, "walltime-cli", 2), /^    needs: walltime-build-cli$/mu);
+});
+
+test("bench.yml compiles the shared benchmark dependencies once, with one Cargo job", () => {
+  const { jobs } = readParsedWorkflow(".github/workflows/bench.yml");
+  const dependencies = jobs["benchmark-dependencies"];
+  const shard = jobs.benchmark;
+  const step = (job, name) => {
+    const found = job.steps.find((candidate) => candidate.name === name);
+    assert.ok(found, name);
+    return found;
+  };
+
+  // Cargo reuses the output only for the same image, flags and source times.
+  assert.equal(dependencies["runs-on"], shard["runs-on"]);
+  const times = "Set a fixed time on the sources";
+  assert.equal(step(dependencies, times).run, step(shard, times).run);
+  const tool = "Install cargo-codspeed";
+  assert.equal(step(dependencies, tool).with.tool, step(shard, tool).with.tool);
+  const command =
+    "cargo codspeed build -p fallow-benchmarks --bench dependencies --features codspeed";
+  const build = step(dependencies, "Build the shared dependencies");
+  const unpack = step(shard, "Unpack the shared dependencies");
+  for (const { run, env } of [build, unpack]) {
+    assert.ok(run.includes(command));
+    // Two concurrent compilers of the large crates exhaust the runner memory.
+    assert.equal(env.CARGO_BUILD_JOBS, "1");
+  }
+  assert.equal(step(shard, "Build benchmark shard").env.CARGO_BUILD_JOBS, "2");
+  assert.deepEqual(shard.needs, ["determine-matrix", "benchmark-dependencies"]);
+
+  // The core and engine shards compile the large crates themselves. They do
+  // not wait for the shared job, and their sources keep the checkout time, so
+  // Cargo never accepts an old output from a restored Rust cache.
+  const crates = jobs["benchmark-crates"];
+  assert.equal(crates.needs, "determine-matrix");
+  assert.equal(step(crates, "Build benchmark shard").env.CARGO_BUILD_JOBS, "1");
+  assert.ok(!crates.steps.some(({ name }) => name === times));
+  assert.deepEqual(
+    crates.steps.find(({ name }) => name === "Run benchmark shard"),
+    shard.steps.find(({ name }) => name === "Run benchmark shard"),
+  );
+
+  // Each selected shard belongs to one of the two matrices. A job with an
+  // empty matrix fails the run, so its condition must skip it.
+  const split = step(jobs["determine-matrix"], "Determine affected benchmark shards").run;
+  assert.match(
+    split,
+    /"fast_matrix=\$\(jq -c 'map\(select\(\.package == "fallow-benchmarks"\)\)'/u,
+  );
+  assert.match(
+    split,
+    /"crates_matrix=\$\(jq -c 'map\(select\(\.package != "fallow-benchmarks"\)\)'/u,
+  );
+  const output = (name) => `needs.determine-matrix.outputs.${name}`;
+  assert.equal(dependencies.needs, "determine-matrix");
+  assert.equal(dependencies.if, `${output("fast_matrix")} != '[]'`);
+  assert.equal(crates.if, `${output("crates_matrix")} != '[]'`);
+  assert.equal(shard.strategy.matrix.include, `\${{ fromJSON(${output("fast_matrix")}) }}`);
+  assert.equal(crates.strategy.matrix.include, `\${{ fromJSON(${output("crates_matrix")}) }}`);
+  for (const name of ["fast_matrix", "crates_matrix"]) {
+    assert.equal(jobs["determine-matrix"].outputs[name], `\${{ steps.matrix.outputs.${name} }}`);
+  }
+  assert.match(unpack.run, /^rm -rf target\ntar /u);
 });
 
 test("failed selector steps discard partial Blacksmith output despite continue-on-error", async () => {
