@@ -15,6 +15,16 @@ fn write_file(path: &Path, content: &str) {
 /// The unused dev dependencies of a `tooling/typescript` workspace package
 /// that declares two config packages and keeps `source` in `file_name`.
 fn unused_with_config(file_name: &str, source: &str) -> Vec<String> {
+    unused_of(
+        &["@tsconfig/node22", "@acme/base-config"],
+        file_name,
+        source,
+    )
+}
+
+/// The unused ones of the `declared` dev dependencies of a
+/// `tooling/typescript` workspace package that keeps `source` in `file_name`.
+fn unused_of(declared: &[&str], file_name: &str, source: &str) -> Vec<String> {
     let dir = tempfile::tempdir().expect("temp dir");
     let root = dir.path();
     write_file(
@@ -24,7 +34,14 @@ fn unused_with_config(file_name: &str, source: &str) -> Vec<String> {
     let package = root.join("tooling/typescript");
     write_file(
         &package.join("package.json"),
-        r#"{"name":"@repro/typescript","private":true,"devDependencies":{"@tsconfig/node22":"22.0.0","@acme/base-config":"1.0.0"}}"#,
+        &format!(
+            r#"{{"name":"@repro/typescript","private":true,"devDependencies":{{{}}}}}"#,
+            declared
+                .iter()
+                .map(|name| format!(r#""{name}":"1.0.0""#))
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
     );
     write_file(&package.join(file_name), source);
 
@@ -73,5 +90,38 @@ fn the_extends_of_another_tool_credits_no_package() {
             r#"{"extends":["@acme/base-config","@tsconfig/node22"],"rules":{}}"#,
         ),
         both
+    );
+}
+
+/// Issue #8076: a shared config credits the packages that its compiler options
+/// name, as a `tsconfig.*.json` does.
+#[test]
+fn compiler_options_of_a_shared_config_credit_their_packages() {
+    let declared = [
+        "@types/node",
+        "vitest",
+        "preact",
+        "typescript-plugin-css-modules",
+        "@acme/unread",
+    ];
+    let source = r#"{"compilerOptions":{"types":["node","vitest/globals"],"jsxImportSource":"preact","plugins":[{"name":"typescript-plugin-css-modules"},{"name":"./local.js"}]}}"#;
+    for file_name in ["node.json", "tsconfig.node.json"] {
+        assert_eq!(
+            unused_of(&declared, file_name, source),
+            ["@acme/unread"],
+            "{file_name}"
+        );
+    }
+}
+
+/// Another tool can have `compilerOptions` too.
+#[test]
+fn compiler_options_of_another_tool_credit_no_package() {
+    assert_eq!(
+        unused_with_config(
+            "build.json",
+            r#"{"generator":"docs","compilerOptions":{"types":["@tsconfig/node22"]}}"#,
+        ),
+        ["@acme/base-config", "@tsconfig/node22"]
     );
 }

@@ -1231,4 +1231,13 @@ fn the_fingerprint_tracks_shared_tsconfigs_next_to_package_json() {
     .expect("edit node.json");
     let after = analysis_fingerprint_for_version(&config, "1.0.0");
     assert_ne!(after, before);
+
+    // So does a package that only a compiler option names.
+    std::fs::write(
+        pkg_dir.join("node.json"),
+        r#"{"compilerOptions":{"types":["node"]}}"#,
+    )
+    .expect("edit node.json");
+    let with_types = analysis_fingerprint_for_version(&config, "1.0.0");
+    assert!(with_types != after && with_types != before);
 }
