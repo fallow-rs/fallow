@@ -222,3 +222,34 @@ fn a_join_of_a_local_path_binding_is_a_reference_and_not_a_fork() {
         "a local path binding is not node:path, so the call is not a fork of the file"
     );
 }
+
+#[test]
+fn an_import_of_a_dynamic_segment_loads_the_files_of_the_directory() {
+    let prefixes = |source: &str| -> Vec<String> {
+        parse_source(source)
+            .dynamic_import_patterns
+            .iter()
+            .map(|pattern| pattern.prefix.clone())
+            .collect()
+    };
+    let named = "import path, { dirname } from 'node:path';\n\
+         import { fileURLToPath, pathToFileURL } from 'node:url';\n\
+         const DIR = dirname(fileURLToPath(import.meta.url));\n\
+         export const load = (file) => import(path.join(DIR, file));\n\
+         export const nested = (file) => import(pathToFileURL(path.join(DIR, 'jobs', file)).href);\n";
+    assert_eq!(prefixes(named), ["./", "./jobs/"]);
+
+    let common_js = "import path from 'node:path';\n\
+         const DIR = path.join(__dirname, '..', 'migrations');\n\
+         export const load = (file) => import(path.join(DIR, file));\n";
+    assert_eq!(prefixes(common_js), ["../migrations/"]);
+
+    let other = "import path from 'node:path';\n\
+         import { dirname } from './paths';\n\
+         import { fileURLToPath } from 'node:url';\n\
+         const DIR = dirname(fileURLToPath(import.meta.url));\n\
+         export const a = (file) => import(path.join(DIR, file));\n\
+         export const b = (dir, file) => import(path.join(dir, file));\n\
+         export const c = (dir) => import(path.join(__dirname, dir, 'index.js'));\n";
+    assert!(prefixes(other).is_empty());
+}

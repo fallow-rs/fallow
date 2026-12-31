@@ -390,6 +390,19 @@ impl ModuleInfoExtractor {
                     && !self.nested_scope_shadows(object.name.as_str()))
     }
 
+    /// Whether `callee` is a named import of `dirname` from `node:path`.
+    fn is_imported_dirname(&self, callee: &Expression<'_>) -> bool {
+        let Expression::Identifier(ident) = callee else {
+            return false;
+        };
+        let name = ident.name.as_str();
+        !self.nested_scope_shadows(name)
+            && self.imports_for_local(name).any(|import| {
+                is_node_path_source(&import.source)
+                    && matches!(import.imported_name(), ImportedName::Named("dirname"))
+            })
+    }
+
     /// Whether `expr` is the file path of the current module: `__filename`,
     /// `import.meta.filename`, `import.meta.path`,
     /// `fileURLToPath(import.meta.url)`, or a binding of one of them.
@@ -437,7 +450,8 @@ impl ModuleInfoExtractor {
                     && matches!(&member.object, Expression::ImportMeta(_))
             }
             Expression::CallExpression(call) => {
-                self.is_node_path_call(&call.callee, &["dirname"])
+                (self.is_node_path_call(&call.callee, &["dirname"])
+                    || self.is_imported_dirname(&call.callee))
                     && call.arguments.len() == 1
                     && call
                         .arguments

@@ -64,7 +64,9 @@ use crate::MemberKind;
 /// with a trailing line comment.
 /// 4101: record whether an import came from a JSDoc type comment.
 /// 4103: a Node call of `require.resolve("tsx/cli")` is a command of that runner.
-pub const CACHE_VERSION: u32 = 4103;
+/// 4104: an `import()` of a join on the module directory loads the files of
+/// that directory, and a named import of `dirname` gives the module directory.
+pub const CACHE_VERSION: u32 = 4104;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the

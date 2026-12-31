@@ -553,6 +553,45 @@ impl ModuleInfoExtractor {
         }
     }
 
+    /// Record `import(path.join(<module directory>, file))` as a glob over the
+    /// files of that directory, the same as an `import()` of `./${file}`.
+    pub(in crate::visitor) fn record_joined_import_pattern(
+        &mut self,
+        source: &Expression<'_>,
+        span: Span,
+    ) {
+        let Some(call) = file_url_path_argument(source).filter(|call| is_join_callee(&call.callee))
+        else {
+            return;
+        };
+        let Some((file, [base, segments @ ..])) = call.arguments.split_last() else {
+            return;
+        };
+        if static_segment(file).is_some() || file.is_spread() {
+            return;
+        }
+        let Some(mut path) = base
+            .as_expression()
+            .and_then(|base| self.module_relative_path(base))
+        else {
+            return;
+        };
+        if !segments
+            .iter()
+            .all(|segment| static_segment(segment).is_some_and(|text| path.push(&text)))
+        {
+            return;
+        }
+        self.dynamic_import_patterns.push(DynamicImportPattern {
+            prefix: path.folder_glob_prefix(),
+            suffix: None,
+            excludes: Vec::new(),
+            span,
+            mechanism: ModuleLoadMechanism::EsModule,
+            imported_name: ImportedName::Namespace,
+        });
+    }
+
     /// Record `require(path.join(__dirname, "tasks.js"))`.
     pub(super) fn try_record_require_of_module_path(&mut self, call: &CallExpression<'_>) {
         let is_require =
