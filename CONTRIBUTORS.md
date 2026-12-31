@@ -5,6 +5,7 @@ Thank you to everyone who contributes code, bug reports and ideas.
 This list includes commit contributors and authors of open and closed issues and pull requests. It is updated daily. Bots and deleted accounts are excluded.
 
 - [1abdala](https://github.com/1abdala)
+- [1RB](https://github.com/1RB)
 - [abrahamguo](https://github.com/abrahamguo)
 - [AceCodePt](https://github.com/AceCodePt)
 - [Ados12](https://github.com/Ados12)
@@ -69,6 +70,7 @@ This list includes commit contributors and authors of open and closed issues and
 - [devmax128](https://github.com/devmax128)
 - [DiefBell](https://github.com/DiefBell)
 - [digulla](https://github.com/digulla)
+- [Divyanshu-kumar14](https://github.com/Divyanshu-kumar14)
 - [Djkde01](https://github.com/Djkde01)
 - [djradium](https://github.com/djradium)
 - [dkarlovi](https://github.com/dkarlovi)
@@ -129,6 +131,7 @@ This list includes commit contributors and authors of open and closed issues and
 - [jpike88](https://github.com/jpike88)
 - [jrparish](https://github.com/jrparish)
 - [jsgoldman](https://github.com/jsgoldman)
+- [JuanMCanchala](https://github.com/JuanMCanchala)
 - [jwenger-notion](https://github.com/jwenger-notion)
 - [kamalsprasad](https://github.com/kamalsprasad)
 - [KamilDev](https://github.com/KamilDev)
@@ -272,6 +275,7 @@ This list includes commit contributors and authors of open and closed issues and
 - [VidhyaKumar](https://github.com/VidhyaKumar)
 - [Vladimir-Pirotskiy](https://github.com/Vladimir-Pirotskiy)
 - [voslartomas](https://github.com/voslartomas)
+- [vovanmix](https://github.com/vovanmix)
 - [waldoluisribeiro](https://github.com/waldoluisribeiro)
 - [wouterkroes](https://github.com/wouterkroes)
 - [x7ddf74479jn5](https://github.com/x7ddf74479jn5)
