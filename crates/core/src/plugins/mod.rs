@@ -1795,7 +1795,7 @@ pub(crate) use tooling::{
     cli_tooling_config_patterns, is_ambient_types_package, is_known_tooling_dependency,
 };
 pub use trace_provenance::ExportCredits;
-pub use typescript::{has_shared_tsconfig_extends_packages, is_shared_config_candidate};
+pub use typescript::{has_shared_tsconfig_packages, is_shared_config_candidate};
 pub use used_export_names::UsedExportNames;
 pub(crate) use used_export_rule::{ConfigExportCredit, is_export_ignored};
 pub use used_export_rule::{PluginUsedExportRule, UsedExportRule};

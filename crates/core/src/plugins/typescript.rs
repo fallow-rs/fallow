@@ -242,7 +242,7 @@ impl Plugin for TypeScriptPlugin {
 }
 
 /// The dependencies of `pkg` that a shared config next to its `package.json`
-/// extends. The file name of a shared config, such as `node.json`, does not
+/// names. The file name of a shared config, such as `node.json`, does not
 /// have to start with `tsconfig`, so the shape of the file identifies it.
 fn shared_config_dependencies(pkg: &PackageJson, root: &Path) -> Vec<String> {
     let declared = pkg.all_dependency_names();
@@ -255,7 +255,7 @@ fn shared_config_dependencies(pkg: &PackageJson, root: &Path) -> Vec<String> {
     let mut dependencies: Vec<String> = entries
         .flatten()
         .filter_map(|entry| read_shared_config_candidate(root, &entry))
-        .flat_map(|source| tsconfig_extends_packages(&source))
+        .flat_map(|source| shared_tsconfig_packages(&source))
         .filter(|package| declared.contains(package))
         .collect();
     dependencies.sort_unstable();
@@ -306,17 +306,19 @@ pub fn is_shared_config_candidate(path: &Path) -> bool {
             })
 }
 
-/// Whether `source` has the shape of a shared TypeScript config that extends
-/// at least one package.
-pub fn has_shared_tsconfig_extends_packages(source: &str) -> bool {
-    !tsconfig_extends_packages(source).is_empty()
+/// Whether `source` has the shape of a shared TypeScript config that names at
+/// least one package.
+pub fn has_shared_tsconfig_packages(source: &str) -> bool {
+    !shared_tsconfig_packages(source).is_empty()
 }
 
-/// The packages that the TypeScript config `source` extends. Empty for the
-/// config of another tool: a TypeScript config has only [`TSCONFIG_KEYS`], and
-/// it sets `compilerOptions` or extends a package or file named `tsconfig`.
-fn tsconfig_extends_packages(source: &str) -> Vec<String> {
-    if !source.contains("\"extends\"") {
+/// The packages that the TypeScript config `source` names in `extends`,
+/// `types`, `jsxImportSource` and `plugins`. Empty for the config of another
+/// tool: a TypeScript config has only [`TSCONFIG_KEYS`], and it sets
+/// `compilerOptions` or extends a package or file named `tsconfig`.
+fn shared_tsconfig_packages(source: &str) -> Vec<String> {
+    // Key names, not reads of the options. tsconfig-reads: allow
+    if !source.contains("\"extends\"") && !source.contains("\"compilerOptions\"") {
         return Vec::new();
     }
     let Ok(serde_json::Value::Object(config)) =
@@ -330,25 +332,39 @@ fn tsconfig_extends_packages(source: &str) -> Vec<String> {
     {
         return Vec::new();
     }
-    let extends: Vec<&str> = match config.get("extends") {
-        Some(serde_json::Value::String(target)) => vec![target],
-        Some(serde_json::Value::Array(targets)) => targets
-            .iter()
-            .filter_map(serde_json::Value::as_str)
-            .collect(),
-        _ => return Vec::new(),
+    let extends = match config.get("extends") {
+        Some(serde_json::Value::String(target)) => vec![target.as_str()],
+        targets => json_strings(targets).collect(),
     };
-    // The key identifies the file, no option is read. tsconfig-reads: allow
-    if !config.contains_key("compilerOptions")
-        && !extends.iter().any(|target| target.contains("tsconfig"))
-    {
+    // Each shared config next to a `package.json` gets its own pass, so the
+    // options of a parent config do not count here. tsconfig-reads: allow
+    let options = config.get("compilerOptions");
+    if options.is_none() && !extends.iter().any(|target| target.contains("tsconfig")) {
         return Vec::new();
     }
+    let option = |name: &str| options.and_then(|options| options.get(name));
+    let plugins = option("plugins")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|plugin| plugin.get("name")?.as_str());
+    let jsx_import_source = option("jsxImportSource").and_then(serde_json::Value::as_str);
     extends
         .into_iter()
+        .chain(plugins)
+        .chain(jsx_import_source)
         .filter(|target| !target.starts_with(['.', '/']))
         .map(crate::resolve::extract_package_name)
+        .chain(json_strings(option("types")).flat_map(type_packages))
         .collect()
+}
+
+fn json_strings(value: Option<&serde_json::Value>) -> impl Iterator<Item = &str> {
+    value
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
 }
 
 /// Read `config_path` and its `extends` chain with every parent guarded to
@@ -387,15 +403,17 @@ fn parse_tsconfig_types(merged: &fallow_config::MergedTsconfig, result: &mut Plu
     else {
         return;
     };
-    for ty in types {
-        let base = crate::resolve::extract_package_name(ty);
-        if !base.starts_with('@') {
-            result
-                .referenced_dependencies
-                .push(format!("@types/{base}"));
-        }
-        result.referenced_dependencies.push(base);
-    }
+    result
+        .referenced_dependencies
+        .extend(types.into_iter().flat_map(type_packages));
+}
+
+/// The packages that a `types` entry can name: the package itself, and the
+/// `@types/` package of an unscoped name.
+fn type_packages(entry: &str) -> impl Iterator<Item = String> + use<> {
+    let base = crate::resolve::extract_package_name(entry);
+    let definitions = (!base.starts_with('@')).then(|| format!("@types/{base}"));
+    definitions.into_iter().chain([base])
 }
 
 /// Read the merged JSX settings of a tsconfig: credit a `jsxImportSource`
@@ -1479,7 +1497,7 @@ mod tests {
         assert!(is_shared_config_candidate(Path::new("node.json")));
 
         assert_eq!(
-            tsconfig_extends_packages(
+            shared_tsconfig_packages(
                 r#"{"extends":"@tsconfig/node22/tsconfig.json","contentMappers":[],"mdx":{"checkMdx":true}}"#
             ),
             vec!["@tsconfig/node22".to_string()]

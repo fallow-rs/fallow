@@ -434,7 +434,7 @@ fn input_files_digest(config: &ResolvedConfig) -> String {
     fallow_types::identity::fnv1a64_parts(&parts)
 }
 
-/// Hash each shared TypeScript config next to a `package.json` that extends a
+/// Hash each shared TypeScript config next to a `package.json` that names a
 /// package.
 fn add_shared_tsconfigs(
     root: &Path,
@@ -463,7 +463,7 @@ fn add_shared_tsconfigs(
             continue;
         };
         let text = normalized_text(&content);
-        if crate::core_backend::has_shared_tsconfig_extends_packages(&text) {
+        if crate::core_backend::has_shared_tsconfig_packages(&text) {
             files.insert(key, text);
         }
     }

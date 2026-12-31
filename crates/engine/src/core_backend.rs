@@ -33,7 +33,7 @@ pub use fallow_core::plugins::registry::builtin_plugin_names;
 pub use fallow_core::plugins::registry::is_external_plugin_active;
 pub use fallow_core::plugins::registry::workspace_activation_dependencies;
 pub use fallow_core::plugins::types_package_target;
-pub use fallow_core::plugins::{has_shared_tsconfig_extends_packages, is_shared_config_candidate};
+pub use fallow_core::plugins::{has_shared_tsconfig_packages, is_shared_config_candidate};
 
 // Discovery vocabulary owned by the surviving core walk, re-exported so the
 // engine boundary keeps one definition per constant.
