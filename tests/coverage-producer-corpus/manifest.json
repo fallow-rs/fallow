@@ -1,11 +1,11 @@
 {
   "$schema": "fallow-coverage-producer-conformance/v1",
   "recorded": {
-    "node_pin": "v24.18.0",
-    "platform": "linux-x64",
+    "node_pin": "v26.15.1",
+    "platform": "darwin-arm64",
     "coverage_root": "/fallow/corpus",
     "producers_lock_file": "producers/package-lock.json",
-    "producers_lock_sha256": "8b7ca5c0e1cd3ced6f46493a9a198df141399268f897fdc2d9f08c6294d5c84a"
+    "producers_lock_sha256": "7be1f1178a375ee79a44fbff756e0b6fa386dc8cc8641eabb32dfd8a78f6b7c0"
   },
   "invariants": [
     {
@@ -78,7 +78,7 @@
     {
       "id": "ast-v8-to-istanbul",
       "package": "ast-v8-to-istanbul",
-      "version": "1.0.8",
+      "version": "1.1.1",
       "profile": "default",
       "driver": "producers/drivers/ast-v8-to-istanbul.mjs",
       "consumers": "vitest default v8 provider",
@@ -298,7 +298,7 @@
       "producer": "ast-v8-to-istanbul",
       "fixture": "accessors",
       "file": "maps/ast-v8-to-istanbul/accessors.json",
-      "sha256": "a6753e7aae4854bb9417a84d5ba537f9fa70cb37b34643f35fe06aa3ae02db52"
+      "sha256": "625294e25c9449ea2d62d4d295b2d2d3d379723a86eb44d8d65cbf78c7593fba"
     },
     {
       "producer": "ast-v8-to-istanbul",
