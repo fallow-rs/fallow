@@ -299,7 +299,7 @@ fn resolve_vitest_config(
         add_vitest_jsx_import_sources(&mut result, ast, project_root, jsx);
         add_vitest_project_config_files(&mut result, ast, (root, project_root), &dirs.root, jsx);
     }
-    add_vitest_setup_files(&mut result, ast, &dirs.root);
+    add_vitest_setup_files(&mut result, ast, &dirs.root, run_dir);
 
     add_vitest_environment_dependency(&mut result, ast);
     add_vitest_reporter_dependencies(&mut result, ast, root, &dirs.root);
@@ -1329,7 +1329,7 @@ fn add_project_file_includes(
     {
         push_vitest_include_entries(result, &[VITEST_DEFAULT_INCLUDE], &includes.prefix, root);
     }
-    add_vitest_setup_files(result, ast, &dirs.root);
+    add_vitest_setup_files(result, ast, &dirs.root, project_dir);
 }
 
 /// Credit the packages and the local modules that the options of a project
@@ -1706,11 +1706,12 @@ fn add_vitest_setup_files(
     result: &mut PluginResult,
     ast: &config_parser::ParsedConfigAst<'_, '_>,
     vitest_root: &Path,
+    run_dir: &Path,
 ) {
     for key in ["setupFiles", "globalSetup"] {
         for SetupEntry { value, path } in root_and_project_entries(ast, vitest_root, key) {
             if config_parser::is_package_specifier(&value)
-                && !crate::discover::project_read::probed_exists_if_cached(&path)
+                && !is_setup_file(&path, run_dir, ast.path)
             {
                 result
                     .referenced_dependencies
@@ -1719,6 +1720,29 @@ fn add_vitest_setup_files(
             result.setup_files.push(path);
         }
     }
+}
+
+/// Whether `path`, a setup value of a Vitest run in `run_dir`, is a file of the
+/// project.
+///
+/// Each workspace also reads the config of the project root, and a script can
+/// run Vitest in a directory above the config. So the file can also be below
+/// the config directory or a directory above it.
+fn is_setup_file(path: &Path, run_dir: &Path, config_path: &Path) -> bool {
+    use crate::discover::project_read::{config_project_root, probed_exists_if_cached};
+
+    if probed_exists_if_cached(path) {
+        return true;
+    }
+    let (Ok(relative), Some(config_dir)) = (path.strip_prefix(run_dir), config_path.parent())
+    else {
+        return false;
+    };
+    let project_root = config_project_root(config_dir);
+    config_dir
+        .ancestors()
+        .take_while(|dir| dir.starts_with(&project_root))
+        .any(|dir| dir != run_dir && probed_exists_if_cached(&dir.join(relative)))
 }
 
 fn add_vitest_environment_dependency(

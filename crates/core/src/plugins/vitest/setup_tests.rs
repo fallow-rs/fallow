@@ -64,3 +64,29 @@ fn a_project_file_and_a_replaced_value_credit_no_package() {
             .contains(&dir.path().join("tests/setup.ts"))
     );
 }
+
+/// A workspace reads the config of the project root, and a script can run
+/// Vitest above the config directory. The file is then not below the
+/// directory that the plugin takes as the run directory.
+#[test]
+fn a_file_below_another_run_directory_credits_no_package() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    std::fs::create_dir(root.join("tests")).expect("create folder");
+    std::fs::write(root.join("tests/setup.ts"), "").expect("write file");
+    let source =
+        r#"export default { test: { setupFiles: ["tests/setup.ts", "fake-indexeddb/auto"] } };"#;
+    for (config, package) in [
+        ("vitest.config.ts", root.join("packages/a")),
+        ("config/vitest.config.ts", root.to_path_buf()),
+    ] {
+        let result = crate::discover::project_read::with_project_root(root, || {
+            VitestPlugin.resolve_fixture(&root.join(config), source, &package)
+        });
+        assert_eq!(
+            result.referenced_dependencies,
+            ["fake-indexeddb"],
+            "{config}"
+        );
+    }
+}
