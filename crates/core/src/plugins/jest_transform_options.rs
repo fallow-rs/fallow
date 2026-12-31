@@ -189,12 +189,12 @@ mod tests {
     use super::super::super::JestPlugin;
     use crate::plugins::{Plugin, PluginResult};
 
+    fn resolve_in(root: &Path, file: &str, source: &str) -> PluginResult {
+        JestPlugin.resolve_fixture(&root.join(file), source, root)
+    }
+
     fn resolve(file: &str, source: &str) -> PluginResult {
-        JestPlugin.resolve_fixture(
-            &Path::new("/project").join(file),
-            source,
-            Path::new("/project"),
-        )
+        resolve_in(Path::new("/project"), file, source)
     }
 
     fn packages(config: &str) -> Vec<String> {
@@ -293,6 +293,8 @@ mod tests {
     /// replaces only the `<rootDir>` token with the root directory.
     #[test]
     fn local_ast_transformers_are_used_files() {
+        // An absolute path on each platform, as `/project` is not on Windows.
+        let root = std::env::temp_dir().join("fallow-jest-transform-options");
         let transform = r#"transform: { "\\.ts$": ["ts-jest", { astTransformers: {
             before: ["./jest/relative.js", { path: "<rootDir>/token.js" }],
             after: [path.join(__dirname, "joined.js")],
@@ -301,14 +303,15 @@ mod tests {
             format!(r#"{{ rootDir: "../src", {transform} }}"#),
             format!(r#"{{ projects: [{{ rootDir: "../src", {transform} }}] }}"#),
         ] {
-            let result = resolve(
+            let result = resolve_in(
+                &root,
                 "config/jest.config.js",
                 &format!(r#"const path = require("node:path"); module.exports = {config};"#),
             );
             assert_eq!(
                 result.setup_files,
                 ["jest/relative.js", "src/token.js", "config/joined.js"]
-                    .map(|file| Path::new("/project").join(file)),
+                    .map(|file| root.join(file)),
                 "{config}"
             );
         }
