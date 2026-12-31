@@ -21,7 +21,7 @@
   "dependencies": {
     "dpdm": "^5.0.0",
     "jscpd": "^5.4.4",
-    "knip": "^6.57.0",
+    "knip": "^6.58.0",
     "madge": "^8.0.0"
   },
   "overrides": {
