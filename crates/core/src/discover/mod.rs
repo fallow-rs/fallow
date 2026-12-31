@@ -1,5 +1,6 @@
 mod bin_scripts;
 mod default_index;
+mod dockerfile_paths;
 mod dotdir_scan;
 mod entry_points;
 mod entry_report;

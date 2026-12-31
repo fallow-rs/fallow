@@ -4,9 +4,13 @@
 //! a plain list: commands that `&&` joins, and nothing else. There, a command
 //! runs only when each `cd` before it succeeded, so its directory is certain.
 //!
+//! A quoted command (`concurrently "cd app && node a.js"`, `sh -c "cd app"`) runs
+//! in a shell of its own. Its `cd` moves only the commands in the same quotes, so
+//! the quoted command is a script of its own here.
+//!
 //! Any other form in the script (`;`, a pipe, a group, a subshell, `||`, `&`, a
-//! substitution, a nested command with a `cd`, `cd "$DIR"`) makes the paths of
-//! the whole script resolve as if it had no `cd`. Fallow does not simulate a
+//! substitution, `eval`, `cd "$DIR"`) makes the paths of the whole script resolve
+//! as if it had no `cd`. Fallow does not simulate a
 //! shell: a wrong directory reports a used file as unused, and the start
 //! directory does not.
 
@@ -18,7 +22,10 @@ use rustc_hash::FxHashMap;
 
 use super::shell_helpers::{HelperBase, has_known_parent};
 use super::workspace_selection::{PackageSelector, WorkspacePackage, join_dir, relative_dir};
-use super::{ParsedScript, RunLocation, ScriptCatalog, rebase_location_slice, shell};
+use super::{
+    ParsedScript, RunLocation, ScriptAnalysis, ScriptCatalog, inline_commands, invoked_command,
+    rebase_location_slice, shell,
+};
 use crate::discover::project_read;
 
 /// Words that change the directory of a shell, or that run text which can.
@@ -53,10 +60,33 @@ pub(super) fn locate_in_package<'a>(
     package_dir: &Path,
 ) -> Option<Vec<LocatedCommand<'a>>> {
     let root = project_read::canonicalize_cached(package_dir)?;
-    locate(script, &|dir| match join_dir("", dir) {
-        Some(dir) if is_real_dir(&root, &dir) => Target::Project,
-        _ => Target::Unknown,
-    })
+    locate(
+        script,
+        &ScriptCatalog::default(),
+        &|dir| match join_dir("", dir) {
+            Some(dir) if is_real_dir(&root, &dir) => Target::Project,
+            _ => Target::Unknown,
+        },
+    )
+}
+
+/// The directory of each command of `script`, which starts in `start`, when
+/// it is a plain list with a `cd` that Fallow follows. The directories are
+/// relative to the project root `root`.
+pub fn followed_dirs(script: &str, root: &Path, start: &str) -> Option<Vec<String>> {
+    let root = project_read::canonicalize_cached(root)?;
+    let commands = locate(
+        script,
+        &ScriptCatalog::default(),
+        &|dir| match join_dir(start, dir) {
+            Some(dir) if is_real_dir(&root, &dir) => Target::Project,
+            _ => Target::Unknown,
+        },
+    )?;
+    commands
+        .iter()
+        .map(|command| join_dir(start, &command.dir))
+        .collect()
 }
 
 /// Whether `dir` is a directory below the canonical `root`, with no symbolic
@@ -79,6 +109,36 @@ fn directory_changers(text: &str) -> impl Iterator<Item = &str> {
         .filter(|word| DIRECTORY_CHANGERS.contains(word))
 }
 
+/// How many words of [`directory_changers`] the quoted commands of a command
+/// hold. A child shell runs each of them, so they do not move the caller.
+fn child_shell_changers(tokens: &[&str], catalog: &ScriptCatalog) -> usize {
+    let Some(invoked) = invoked_command(tokens, 0, catalog) else {
+        return 0;
+    };
+    let (binary, args) = (tokens[invoked.index], &tokens[invoked.index + 1..]);
+    inline_commands(binary, args, catalog).map_or(0, |inline| {
+        let changers = |command: &&str| directory_changers(command).count();
+        inline.commands.iter().map(changers).sum()
+    })
+}
+
+/// Whether the shell that runs `script` can change its own directory.
+fn changes_own_directory(script: &str, catalog: &ScriptCatalog) -> bool {
+    let changers = directory_changers(script).count();
+    if changers == 0 {
+        return false;
+    }
+    let in_child_shells: usize = shell::split_shell_operators(script)
+        .into_iter()
+        .map(|text| {
+            let words = shell::split_words(text);
+            let tokens: Vec<&str> = words.iter().map(|word| word.value.as_ref()).collect();
+            child_shell_changers(&tokens, catalog)
+        })
+        .sum();
+    changers != in_child_shells
+}
+
 /// The directory that a `cd` enters.
 #[derive(PartialEq, Eq)]
 enum Target {
@@ -93,7 +153,11 @@ enum Target {
 /// The commands of `script` when it is a plain list with a `cd`, and `target`
 /// knows the directory that each `cd` enters. `target` gets the directory
 /// relative to the start of the script.
-fn locate<'a>(script: &'a str, target: &dyn Fn(&str) -> Target) -> Option<Vec<LocatedCommand<'a>>> {
+fn locate<'a>(
+    script: &'a str,
+    catalog: &ScriptCatalog,
+    target: &dyn Fn(&str) -> Target,
+) -> Option<Vec<LocatedCommand<'a>>> {
     let changers = directory_changers(script).count();
     if changers == 0 || script.contains(NOT_PLAIN) {
         return None;
@@ -105,6 +169,7 @@ fn locate<'a>(script: &'a str, target: &dyn Fn(&str) -> Target) -> Option<Vec<Lo
     let mut dir = String::new();
     let mut is_outside = false;
     let mut followed = 0;
+    let mut in_child_shells = 0;
     let mut commands = Vec::with_capacity(texts.len());
     for text in texts {
         let words = shell::split_words(text);
@@ -131,10 +196,12 @@ fn locate<'a>(script: &'a str, target: &dyn Fn(&str) -> Target) -> Option<Vec<Lo
                 }
             }
             followed += 1;
+        } else {
+            in_child_shells += child_shell_changers(&tokens, catalog);
         }
     }
     // Another mention can be a `cd` that Fallow does not read as one.
-    (followed == changers).then_some(commands)
+    (followed > 0 && followed + in_child_shells == changers).then_some(commands)
 }
 
 fn is_compound(tokens: &[&str]) -> bool {
@@ -223,6 +290,44 @@ pub(super) fn parse_in_dir(
     }
 }
 
+/// Join a path argument to the directory a command runs in
+/// (`packages/web` and `./src/a.ts` give `packages/web/src/a.ts`).
+#[must_use]
+pub fn rebase_path(dir: &str, path: &str) -> String {
+    let dir = dir.trim_end_matches('/');
+    let path = path.trim_start_matches("./");
+    match dir.trim_start_matches("./") {
+        "" | "." => path.to_string(),
+        _ => format!("{dir}/{path}"),
+    }
+}
+
+impl ScriptAnalysis {
+    /// The analysis of commands that run in `dir`, with each path relative to
+    /// the directory in which `dir` starts.
+    #[must_use]
+    pub fn rebased(mut self, dir: &str) -> Self {
+        if dir.is_empty() {
+            return self;
+        }
+        let paths = [
+            &mut self.config_files,
+            &mut self.entry_files,
+            &mut self.test_entry_files,
+            &mut self.module_entry_files,
+        ];
+        let configs = self.binary_config_files.iter_mut();
+        for path in paths
+            .into_iter()
+            .flatten()
+            .chain(configs.map(|config| &mut config.path))
+        {
+            *path = rebase_path(dir, path);
+        }
+        self
+    }
+}
+
 /// The current directory of a catalog, and the package whose scripts it holds.
 ///
 /// A package manager runs a script in the directory of its package, also when
@@ -267,7 +372,7 @@ impl ScriptCatalog {
             project_read::canonicalize_cached(start)
                 .is_none_or(|real| has_known_parent(start, &real))
         });
-        locate(script, &|dir| match join_dir(&self.base_dir, dir) {
+        locate(script, self, &|dir| match join_dir(&self.base_dir, dir) {
             _ if !can_climb && dir.split('/').next() == Some("..") => Target::Unknown,
             Some(dir) if is_real_dir(root, &dir) => Target::Project,
             None if start.is_some() => {
@@ -279,10 +384,10 @@ impl ScriptCatalog {
     }
 
     /// The catalog for the parts of `script`, which is not a plain list. When
-    /// it can change its directory, no nested command follows a `cd`.
+    /// its shell can change its directory, no quoted command follows a `cd`.
     #[must_use]
     pub fn within(&self, script: &str) -> Cow<'_, Self> {
-        if self.ignores_cd || !mentions_directory_change(script) {
+        if self.ignores_cd || !changes_own_directory(script, self) {
             return Cow::Borrowed(self);
         }
         Cow::Owned(self.clone().without_cd())

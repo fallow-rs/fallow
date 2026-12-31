@@ -166,7 +166,7 @@ fn collect_script_file_refs(
 }
 
 /// Collect references with `collect`, and rebase them from `dir`.
-fn collect_rebased(
+pub(super) fn collect_rebased(
     dir: &str,
     refs: &mut ScriptFileRefs,
     collect: impl FnOnce(&mut ScriptFileRefs),

@@ -1,0 +1,4 @@
+### Fixed
+
+- **A script that a `Dockerfile` starts by its path in the container is no longer an unused file.** fallow now follows `WORKDIR`, `COPY` and `COPY --from`. With `WORKDIR /data` and `COPY . .`, the command `cd /data/apps/worker && exec tsx worker.ts` credits `apps/worker/worker.ts` and the `tsx` dependency of that workspace. A `WORKDIR` in a workspace and a file argument such as `node /data/apps/worker/worker.ts` work too. (Closes [#8095](https://github.com/fallow-rs/fallow/issues/8095))
+- **fallow follows a `cd` in a quoted command, and reads the command after `exec`.** `concurrently "cd apps/worker && tsx worker.ts"` and `sh -c "cd apps/worker && tsx worker.ts"` now credit `apps/worker/worker.ts`. `exec tsx worker.ts` now credits `tsx`. This applies to `package.json` scripts and to the command files that fallow reads.
