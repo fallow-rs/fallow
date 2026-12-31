@@ -48,7 +48,7 @@ pub use store::{GRAPH_CACHE_FILE, GraphCacheStore};
 /// Never reuse a version number that a published build wrote, even from a
 /// development commit. Git history and the CHANGELOG record the reason for
 /// each bump.
-pub const GRAPH_CACHE_VERSION: u32 = 4066;
+pub const GRAPH_CACHE_VERSION: u32 = 4067;
 
 /// Cached form of a resolved target.
 ///
@@ -246,6 +246,8 @@ pub struct CachedImportInfo {
     is_type_only: bool,
     /// Whether this whole-module import only carries the target's type meanings.
     is_type_only_star: bool,
+    /// Whether this import came from a JSDoc type comment.
+    is_jsdoc: bool,
     /// The stylesheet syntax of this import.
     style: StyleImport,
     /// Span of the full import declaration.
@@ -264,6 +266,7 @@ impl From<&ImportInfo> for CachedImportInfo {
             local_name: info.explicit_local_name().map(str::to_owned),
             is_type_only: info.is_type_only,
             is_type_only_star: info.is_type_only_star,
+            is_jsdoc: info.is_jsdoc(),
             style: info.style,
             span: span_to_pair(info.span),
             source_span: span_to_pair(info.source_span),
@@ -287,6 +290,7 @@ impl From<CachedImportInfo> for ImportInfo {
         )
         .with_type_only(info.is_type_only)
         .with_type_only_star(info.is_type_only_star)
+        .with_jsdoc(info.is_jsdoc)
         .with_style(info.style)
     }
 }
@@ -1250,6 +1254,7 @@ mod tests {
         )
         .with_type_only(true)
         .with_type_only_star(true)
+        .with_jsdoc(true)
         .with_style(fallow_types::extract::StyleImport::Sass);
 
         let restored = ImportInfo::from(CachedImportInfo::from(&original));

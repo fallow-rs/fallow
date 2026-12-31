@@ -62,7 +62,8 @@ use crate::MemberKind;
 /// 4099: credit reads, types and local bindings of Svelte `{let ...}` and `{const ...}` tags.
 /// 4100: credit the types of generic Svelte snippets, and of snippet parameters
 /// with a trailing line comment.
-pub const CACHE_VERSION: u32 = 4100;
+/// 4101: record whether an import came from a JSDoc type comment.
+pub const CACHE_VERSION: u32 = 4101;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
@@ -431,6 +432,8 @@ pub struct CachedImport<S = String> {
     /// Whether this whole-module import forwards type meanings only
     /// (`export type *` inside a `declare module '...'` body).
     pub(crate) is_type_only_star: bool,
+    /// Whether this import came from a JSDoc type comment.
+    pub(crate) is_jsdoc: bool,
     /// The stylesheet syntax of this import.
     pub(crate) style: fallow_types::extract::StyleImport,
     /// Import kind: 0=Named, 1=Default, 2=Namespace, 3=SideEffect.

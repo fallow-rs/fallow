@@ -57,7 +57,9 @@ use peer_closure::{
 pub use peer_closure::{peer_closure_seeds, peer_dependency_hosts};
 pub use production_only::{credit_production_ignores, find_type_only_dependencies};
 pub use unresolved_facts::{UnresolvedImportInput, UnresolvedImports, find_unresolved_imports};
-use workspace_scope::{collect_unlisted_dependencies, drop_workspace_ignored};
+use workspace_scope::{
+    collect_unlisted_dependencies, drop_workspace_ignored, import_spans_by_file,
+};
 
 /// Return `true` if a virtual-module `prefix` from the active plugin set covers
 /// `spec`. Two shapes are recognised:
@@ -1965,36 +1967,6 @@ fn add_source_package_manifests(
             });
         }
     }
-}
-
-fn import_spans_by_file<'a>(
-    resolved_modules: &'a [ResolvedModule],
-    modules: &'a [ModuleInfo],
-) -> FxHashMap<FileId, Vec<(&'a str, &'a str, u32)>> {
-    let mut import_spans_by_file: FxHashMap<FileId, Vec<(&str, &str, u32)>> = FxHashMap::default();
-    for rm in resolved_modules {
-        for edge in rm.all_resolved_source_edges() {
-            if let Some(name) = edge.target().package_usage_name() {
-                import_spans_by_file.entry(rm.file_id).or_default().push((
-                    name,
-                    edge.source_specifier(),
-                    edge.span().start,
-                ));
-            }
-        }
-    }
-    // A direct `require.resolve('pkg')` call names the package at a known
-    // location, so it is an unlisted-dependency site like an import. The
-    // package name stands in for the specifier.
-    for module in modules {
-        for (package_name, span_start) in module.package_resolve_sites() {
-            import_spans_by_file
-                .entry(module.file_id)
-                .or_default()
-                .push((package_name.as_str(), package_name.as_str(), *span_start));
-        }
-    }
-    import_spans_by_file
 }
 
 #[derive(Clone, Copy)]

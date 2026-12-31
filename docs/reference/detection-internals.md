@@ -1319,6 +1319,14 @@ error by suppressing a downstream detector.
   reachability. It is a build-time use, so it gives no
   `dev-dependency-in-production` finding. The tooling catalogue always credits
   `sass`.
+- A JSDoc type comment (`/** @type {import("pkg").Config} */`, `@typedef`,
+  `@param`, `@returns`, `@template`, `@import`) sets `ImportInfo::is_jsdoc`.
+  The graph still records the package in `package_usage`, so declared packages
+  stay credited as used. `find_unlisted_dependencies` skips JSDoc edges when it
+  collects import sites. A JSDoc comment does not load the package at run time.
+  This exemption also applies when `checkJs` or `@ts-check` is on. Real
+  TypeScript `import type` statements and runtime imports keep
+  `is_jsdoc() == false` and still report `unlisted-dependency`.
 
 ## Value references and test reach
 
