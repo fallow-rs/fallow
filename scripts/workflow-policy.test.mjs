@@ -4211,13 +4211,27 @@ test("bench.yml compiles the shared benchmark dependencies once, with one Cargo 
     shard.steps.find(({ name }) => name === "Run benchmark shard"),
   );
 
-  // Each selected shard belongs to one of the two matrices.
+  // Each selected shard belongs to one of the two matrices. A job with an
+  // empty matrix fails the run, so its condition must skip it.
   const split = step(jobs["determine-matrix"], "Determine affected benchmark shards").run;
-  const filters = [...split.matchAll(/select\(\.package (==|!=) "fallow-benchmarks"\)/gu)];
-  assert.deepEqual(
-    filters.map((match) => match[1]),
-    ["==", "!="],
+  assert.match(
+    split,
+    /"fast_matrix=\$\(jq -c 'map\(select\(\.package == "fallow-benchmarks"\)\)'/u,
   );
+  assert.match(
+    split,
+    /"crates_matrix=\$\(jq -c 'map\(select\(\.package != "fallow-benchmarks"\)\)'/u,
+  );
+  const output = (name) => `needs.determine-matrix.outputs.${name}`;
+  assert.equal(dependencies.needs, "determine-matrix");
+  assert.equal(dependencies.if, `${output("fast_matrix")} != '[]'`);
+  assert.equal(crates.if, `${output("crates_matrix")} != '[]'`);
+  assert.equal(shard.strategy.matrix.include, `\${{ fromJSON(${output("fast_matrix")}) }}`);
+  assert.equal(crates.strategy.matrix.include, `\${{ fromJSON(${output("crates_matrix")}) }}`);
+  for (const name of ["fast_matrix", "crates_matrix"]) {
+    assert.equal(jobs["determine-matrix"].outputs[name], `\${{ steps.matrix.outputs.${name} }}`);
+  }
+  assert.match(unpack.run, /^rm -rf target\ntar /u);
 });
 
 test("failed selector steps discard partial Blacksmith output despite continue-on-error", async () => {
