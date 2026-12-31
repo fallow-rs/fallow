@@ -612,7 +612,9 @@ fn resolve_jsdoc_import(
 /// `@import` tag. Spans are defaulted because JSDoc imports carry no real
 /// source position.
 fn jsdoc_type_import(source: &str, imported_name: ImportedName) -> ImportInfo {
-    ImportInfo::new(source.to_string(), imported_name, String::new()).with_type_only(true)
+    ImportInfo::new(source.to_string(), imported_name, String::new())
+        .with_type_only(true)
+        .with_jsdoc(true)
 }
 
 /// Returns true when byte index `pos` falls inside a JSDoc type-expression

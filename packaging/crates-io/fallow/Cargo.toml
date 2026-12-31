@@ -22,7 +22,7 @@ path = "src/main.rs"
 # `scripts/sync-npm-versions.sh` bumps both values.
 [dependencies]
 fallow-cli = "=4.2.0"
-mimalloc = { version = "0.1.52", default-features = false }
+mimalloc = { version = "3.7.3", default-features = false }
 
 # This crate is not a workspace member. A second `fallow` binary in the
 # workspace would collide with the binary of fallow-cli in `target/`.

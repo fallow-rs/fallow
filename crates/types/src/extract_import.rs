@@ -3,12 +3,28 @@
 use super::{ImportedName, Span};
 
 #[derive(Debug, Clone, Copy)]
+#[repr(u8)]
 enum ImportKind {
-    Named,
-    Aliased,
-    Default,
-    Namespace,
-    SideEffect,
+    Named = 0,
+    Aliased = 1,
+    Default = 2,
+    Namespace = 3,
+    SideEffect = 4,
+}
+
+const KIND_MASK: u8 = 0b0111;
+const FLAG_JSDOC: u8 = 1 << 3;
+
+impl ImportKind {
+    const fn from_bits(bits: u8) -> Self {
+        match bits & KIND_MASK {
+            0 => Self::Named,
+            1 => Self::Aliased,
+            2 => Self::Default,
+            3 => Self::Namespace,
+            _ => Self::SideEffect,
+        }
+    }
 }
 
 /// The stylesheet syntax of an import, when the file extension of the importer
@@ -81,7 +97,9 @@ pub struct ImportInfo {
     // follows the imported name in the same allocation.
     names: Box<str>,
     imported_len: u32,
-    kind: ImportKind,
+    // Low 3 bits store `ImportKind`; `FLAG_JSDOC` marks JSDoc type-comment imports.
+    // Packed into one byte so `ImportInfo` stays 72 bytes.
+    kind_flags: u8,
     /// Whether this is a type-only import (`import type`).
     pub is_type_only: bool,
     /// Whether this whole-module import forwards type meanings only.
@@ -142,7 +160,7 @@ impl ImportInfo {
         Self {
             source,
             names: names.into_boxed_str(),
-            kind,
+            kind_flags: kind as u8,
             imported_len,
             is_type_only: false,
             is_type_only_star: false,
@@ -160,10 +178,12 @@ impl ImportInfo {
     /// The imported name has the same length limit as in [`Self::new`].
     #[must_use]
     pub fn with_binding(self, imported: ImportedName, local: String) -> Self {
+        let is_jsdoc = self.is_jsdoc();
         Self::new(self.source, imported, local)
             .with_spans(self.span, self.source_span, self.statement_span)
             .with_type_only(self.is_type_only)
             .with_type_only_star(self.is_type_only_star)
+            .with_jsdoc(is_jsdoc)
             .with_style(self.style)
     }
 
@@ -190,6 +210,28 @@ impl ImportInfo {
         self
     }
 
+    /// Whether this import came from a JSDoc type comment (`@type`, `@param`,
+    /// `@typedef`, `@import`, and similar tags).
+    ///
+    /// JSDoc imports credit declared packages and referenced exports, but they
+    /// do not load the package at run time and do not report
+    /// `unlisted-dependency` (issue #8100).
+    #[must_use]
+    pub const fn is_jsdoc(&self) -> bool {
+        self.kind_flags & FLAG_JSDOC != 0
+    }
+
+    /// Mark whether this import came from a JSDoc type comment.
+    #[must_use]
+    pub const fn with_jsdoc(mut self, value: bool) -> Self {
+        if value {
+            self.kind_flags |= FLAG_JSDOC;
+        } else {
+            self.kind_flags &= !FLAG_JSDOC;
+        }
+        self
+    }
+
     /// Set the stylesheet syntax.
     #[must_use]
     pub const fn with_style(mut self, value: StyleImport) -> Self {
@@ -200,7 +242,7 @@ impl ImportInfo {
     /// The imported symbol, borrowed from the binding.
     #[must_use]
     pub fn imported_name(&self) -> ImportedName<&str> {
-        match self.kind {
+        match ImportKind::from_bits(self.kind_flags) {
             ImportKind::Named => ImportedName::Named(&self.names),
             ImportKind::Aliased => ImportedName::Named(&self.names[..self.imported_len as usize]),
             ImportKind::Default => ImportedName::Default,
@@ -218,7 +260,8 @@ impl ImportInfo {
     /// The spelling to store when the imported name does not supply it.
     #[must_use]
     pub fn explicit_local_name(&self) -> Option<&str> {
-        (!matches!(self.kind, ImportKind::Named)).then(|| self.local_name())
+        (!matches!(ImportKind::from_bits(self.kind_flags), ImportKind::Named))
+            .then(|| self.local_name())
     }
 }
 

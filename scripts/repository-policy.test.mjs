@@ -1164,6 +1164,10 @@ test("the fallow crate is published in lockstep with fallow-cli", () => {
   // with each release and pin the matching fallow-cli.
   assert.match(manifest, new RegExp(`^name = "fallow"\\nversion = "${version}"$`, "mu"));
   assert.match(manifest, new RegExp(`^fallow-cli = "=${version}"$`, "mu"));
+  // `libmimalloc-sys` declares `links = "mimalloc"`, so Cargo refuses two versions
+  // in one graph. A different requirement here makes the release publish fail.
+  const allocator = /^mimalloc = .+$/mu;
+  assert.equal(manifest.match(allocator)?.[0], workspace.match(allocator)?.[0]);
 
   const release = readFileSync(".github/workflows/release.yml", "utf8");
   const cli = release.indexOf("fallow-cli fallow-mcp; do");

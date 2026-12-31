@@ -251,6 +251,15 @@ impl<'a> ResolvedSourceEdge<'a> {
         }
     }
 
+    /// Return whether this edge came from a JSDoc type comment.
+    #[must_use]
+    pub const fn is_jsdoc(&self) -> bool {
+        match self {
+            Self::Import(import) => import.info.is_jsdoc(),
+            Self::ReExport(_) => false,
+        }
+    }
+
     /// Return the span of the full import or re-export declaration.
     #[must_use]
     pub const fn span(&self) -> oxc_span::Span {

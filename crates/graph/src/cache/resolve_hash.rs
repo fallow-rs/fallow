@@ -94,6 +94,7 @@ fn hash_import(hasher: &mut Xxh3, import: &ImportInfo) {
     import.local_name().hash(hasher);
     import.is_type_only.hash(hasher);
     import.is_type_only_star.hash(hasher);
+    import.is_jsdoc().hash(hasher);
     import.style.hash(hasher);
     hash_span(hasher, import.span);
     hash_span(hasher, import.source_span);
@@ -395,6 +396,9 @@ mod tests {
             )));
         assert!(changes_hash(|m| m.imports[0].is_type_only = true));
         assert!(changes_hash(|m| m.imports[0].is_type_only_star = true));
+        assert!(changes_hash(
+            |m| m.imports[0] = m.imports[0].clone().with_jsdoc(true)
+        ));
         assert!(changes_hash(|m| m.imports[0].style = StyleImport::Sass));
         assert!(changes_hash(|m| m.imports[0].span = Span::new(1, 31)));
         assert!(changes_hash(

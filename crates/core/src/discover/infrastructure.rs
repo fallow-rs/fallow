@@ -1,11 +1,13 @@
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use fallow_types::discover::{EntryPoint, EntryPointSource};
 
+use super::dockerfile_paths::DockerfilePaths;
 use super::entry_points::{EntryProbe, resolve_script_entry_path};
 use super::parse_scripts::{
-    CommandRefContext, ScriptFileRefs, extract_script_file_refs_with_modules,
+    CommandRefContext, ScriptFileRefs, collect_rebased, extract_script_file_refs_with_modules,
     looks_like_script_file,
 };
 use crate::scripts::shell_helpers::{
@@ -82,14 +84,20 @@ fn read_dockerfiles(root: &Path) -> impl Iterator<Item = String> {
         .filter_map(move |entry| super::project_read::read_project_file(root, &entry.path()))
 }
 
-/// Call `read` with the commands of each infrastructure file of the project.
-pub fn read_infrastructure_commands(root: &Path, mut read: impl FnMut(&[String])) {
+/// Call `read` with the commands of each infrastructure file of the project,
+/// once for each project directory in which commands of the file start.
+pub fn read_infrastructure_commands(root: &Path, mut read: impl FnMut(&str, &[String])) {
     read_infrastructure_files(root, |format, content| {
         let commands: Vec<String> = match format {
             InfrastructureFormat::Dockerfile => {
-                dockerfile_instructions(content, DOCKERFILE_COMMANDS)
-                    .map(|command| command.text)
-                    .collect()
+                let mut commands: BTreeMap<String, Vec<String>> = BTreeMap::new();
+                for command in dockerfile_instructions(root, content, DOCKERFILE_COMMANDS) {
+                    commands.entry(command.dir).or_default().push(command.text);
+                }
+                for (dir, commands) in &commands {
+                    read(dir, commands);
+                }
+                return;
             }
             InfrastructureFormat::Procfile => {
                 procfile_commands(content).map(str::to_string).collect()
@@ -99,7 +107,7 @@ pub fn read_infrastructure_commands(root: &Path, mut read: impl FnMut(&[String])
                 .map(|command| command.text)
                 .collect(),
         };
-        read(&commands);
+        read("", &commands);
     });
 }
 
@@ -112,7 +120,7 @@ fn collect_infrastructure_file_refs(root: &Path, context: CommandRefContext<'_>)
     read_infrastructure_files(root, |format, content| {
         file_refs.append(match format {
             InfrastructureFormat::Dockerfile => {
-                extract_dockerfile_file_refs(content, context, words)
+                extract_dockerfile_file_refs(root, content, context, words)
             }
             InfrastructureFormat::Procfile => extract_procfile_file_refs(content, context),
             InfrastructureFormat::FlyToml => extract_fly_toml_file_refs(content, context, words),
@@ -182,13 +190,13 @@ fn is_dockerfile(name: &str) -> bool {
 /// production-only package install (`--prod`, `--production`, `--omit=dev`).
 #[must_use]
 pub fn has_production_only_install_dockerfile(root: &Path) -> bool {
-    read_dockerfiles(root).any(|content| dockerfile_installs_production_only(&content))
+    read_dockerfiles(root).any(|content| dockerfile_installs_production_only(root, &content))
 }
 
 /// Return `true` when any `RUN` instruction in `content` runs a production-only
 /// package install.
-fn dockerfile_installs_production_only(content: &str) -> bool {
-    dockerfile_instructions(content, &["RUN "])
+fn dockerfile_installs_production_only(root: &Path, content: &str) -> bool {
+    dockerfile_instructions(root, content, &["RUN "])
         .any(|cmd| crate::scripts::command_args::script_installs_production_only(&cmd.text))
 }
 
@@ -222,6 +230,9 @@ struct InfrastructureCommand {
     words: Option<String>,
     /// Whether the text is the script of a here-document.
     is_heredoc: bool,
+    /// The project directory in which the command starts. Empty for the
+    /// project root.
+    dir: String,
 }
 
 impl InfrastructureCommand {
@@ -234,7 +245,22 @@ impl InfrastructureCommand {
         Self {
             words: words.filter(|words| !is_script_only && *words != text),
             text,
-            is_heredoc: false,
+            ..Self::default()
+        }
+    }
+
+    /// This command with project paths for its container paths, when it starts
+    /// in the project directory `dir`.
+    fn started_in(&self, dir: &str, paths: &DockerfilePaths<'_>) -> Self {
+        Self {
+            text: if self.is_heredoc {
+                paths.localize_lines(&self.text, dir)
+            } else {
+                paths.localize(&self.text, dir)
+            },
+            words: self.words.as_ref().map(|text| paths.localize(text, dir)),
+            is_heredoc: self.is_heredoc,
+            dir: dir.to_string(),
         }
     }
 
@@ -252,43 +278,72 @@ const DOCKERFILE_FILE_INSTRUCTIONS: &[&str] = &["COPY ", "ADD "];
 /// Joins `\` line continuations, strips BuildKit `RUN` flags, and decodes JSON
 /// exec form (`["cmd", "arg"]`). The here-document of `RUN <<EOF` is a script,
 /// and any other here-document is data.
+///
+/// A command that starts in a subdirectory of the project comes twice. The first
+/// one starts in the project root, because the image can hold other files than
+/// the `COPY` instructions tell.
 fn dockerfile_instructions<'a>(
+    root: &'a Path,
     content: &'a str,
     keywords: &'a [&'a str],
 ) -> impl Iterator<Item = InfrastructureCommand> + 'a {
     let lines: Vec<&'a str> = content.lines().collect();
     let mut i = 0;
+    let mut paths = DockerfilePaths::new(root);
     std::iter::from_fn(move || {
-        while i < lines.len() {
-            let line = lines[i].trim();
-            let command = strip_dockerfile_keywords(line, keywords);
-            let Some(start) =
-                command.or_else(|| strip_dockerfile_keywords(line, DOCKERFILE_FILE_INSTRUCTIONS))
-            else {
-                i += 1;
-                continue;
-            };
-            let text = join_dockerfile_lines(start, &lines, &mut i);
-            let body = skip_heredocs(&text, &lines, &mut i);
-            if command.is_none() {
-                continue;
-            }
-            let text = strip_dockerfile_run_flags(text.trim());
-            let script = body.filter(|_| runs_heredoc(text));
-            if text.starts_with('[') {
-                return Some(InfrastructureCommand::from_exec_form(text));
-            }
-            return Some(InfrastructureCommand {
-                is_heredoc: script.is_some(),
-                text: script.map_or_else(
-                    || without_shell_comment(text).to_string(),
-                    |script| script_text(&script.join("\n")),
-                ),
-                words: None,
-            });
-        }
-        None
+        let command = next_dockerfile_command(&lines, &mut i, &mut paths, keywords)?;
+        let dir = paths.start_dir();
+        let moved = (!dir.is_empty()).then(|| command.started_in(&dir, &paths));
+        Some(std::iter::once(command.started_in("", &paths)).chain(moved))
     })
+    .flatten()
+}
+
+/// The next command from line `i`. `paths` follows the instructions before it.
+fn next_dockerfile_command(
+    lines: &[&str],
+    i: &mut usize,
+    paths: &mut DockerfilePaths<'_>,
+    keywords: &[&str],
+) -> Option<InfrastructureCommand> {
+    while *i < lines.len() {
+        let line = lines[*i].trim();
+        if let Some(start) = strip_dockerfile_keywords(line, &["FROM "]) {
+            paths.from(&join_dockerfile_lines(start, lines, i));
+            continue;
+        }
+        if let Some(start) = strip_dockerfile_keywords(line, &["WORKDIR "]) {
+            paths.workdir(&join_dockerfile_lines(start, lines, i));
+            continue;
+        }
+        let command = strip_dockerfile_keywords(line, keywords);
+        let Some(start) =
+            command.or_else(|| strip_dockerfile_keywords(line, DOCKERFILE_FILE_INSTRUCTIONS))
+        else {
+            *i += 1;
+            continue;
+        };
+        let text = join_dockerfile_lines(start, lines, i);
+        let body = skip_heredocs(&text, lines, i);
+        if command.is_none() {
+            paths.copy(&text);
+            continue;
+        }
+        let text = strip_dockerfile_run_flags(text.trim());
+        let script = body.filter(|_| runs_heredoc(text));
+        if text.starts_with('[') {
+            return Some(InfrastructureCommand::from_exec_form(text));
+        }
+        return Some(InfrastructureCommand {
+            is_heredoc: script.is_some(),
+            text: script.map_or_else(
+                || without_shell_comment(text).to_string(),
+                |script| script_text(&script.join("\n")),
+            ),
+            ..InfrastructureCommand::default()
+        });
+    }
+    None
 }
 
 /// The instruction that starts with `start` at line `i`, with the lines that
@@ -368,19 +423,26 @@ fn script_text(script: &str) -> String {
 /// Multi-line commands with `\` continuation are joined. `words` is the context of
 /// [`InfrastructureCommand::words`].
 fn extract_dockerfile_file_refs(
+    root: &Path,
     content: &str,
     context: CommandRefContext<'_>,
     words: CommandRefContext<'_>,
 ) -> ScriptFileRefs {
     let mut refs = ScriptFileRefs::default();
-    for command in dockerfile_instructions(content, DOCKERFILE_COMMANDS) {
+    for command in dockerfile_instructions(root, content, DOCKERFILE_COMMANDS) {
         // `analyze_ci_scripts` follows each `cd` of a script and finds its files.
         if command.is_heredoc {
             continue;
         }
         for (text, context) in command.texts().zip([context, words]) {
-            refs.append(extract_script_file_refs_with_modules(text, context));
-            refs.extend(extract_flag_value_file_refs(text, context), false);
+            let context = CommandRefContext {
+                ignored: context.ignored,
+                scripts: &context.scripts.in_dir(&command.dir),
+            };
+            collect_rebased(&command.dir, &mut refs, |refs| {
+                refs.append(extract_script_file_refs_with_modules(text, context));
+                refs.extend(extract_flag_value_file_refs(text, context), false);
+            });
         }
     }
     refs
@@ -820,7 +882,7 @@ mod tests {
     use super::*;
 
     fn extract_dockerfile_file_refs(content: &str, context: CommandRefContext<'_>) -> Vec<String> {
-        super::extract_dockerfile_file_refs(content, context, context).paths
+        super::extract_dockerfile_file_refs(Path::new("absent"), content, context, context).paths
     }
 
     fn extract_procfile_file_refs(content: &str, context: CommandRefContext<'_>) -> Vec<String> {

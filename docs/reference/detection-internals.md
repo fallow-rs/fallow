@@ -1319,6 +1319,14 @@ error by suppressing a downstream detector.
   reachability. It is a build-time use, so it gives no
   `dev-dependency-in-production` finding. The tooling catalogue always credits
   `sass`.
+- A JSDoc type comment (`/** @type {import("pkg").Config} */`, `@typedef`,
+  `@param`, `@returns`, `@template`, `@import`) sets `ImportInfo::is_jsdoc`.
+  The graph still records the package in `package_usage`, so declared packages
+  stay credited as used. `find_unlisted_dependencies` skips JSDoc edges when it
+  collects import sites. A JSDoc comment does not load the package at run time.
+  This exemption also applies when `checkJs` or `@ts-check` is on. Real
+  TypeScript `import type` statements and runtime imports keep
+  `is_jsdoc() == false` and still report `unlisted-dependency`.
 
 ## Value references and test reach
 
@@ -1637,9 +1645,13 @@ records where the command runs as a `RunLocation` in
   each `cd` before it succeeded. The target must be a literal directory that
   exists in the project, with no symbolic link on the way.
 - Any other form in the script (`;`, a pipe, a group, a subshell, `||`, `&`, a
-  substitution, `cd "$DIR"`, a nested command with a `cd`) makes each command
+  substitution, `eval`, `cd "$DIR"`) makes each command
   resolve in the directory in which the script starts. Fallow does not simulate
   the shell, because a wrong directory reports a used file as unused.
+- A quoted command (`concurrently "cd app && node a.js"`, `sh -c "cd app && b"`)
+  runs in a shell of its own. Its `cd` moves only the commands in the same
+  quotes, and it does not change how the other commands of the script resolve.
+- The shell builtin `exec` is a prefix, so `exec tsx worker.ts` runs `tsx`.
 - A `cd` in a GitHub or GitLab CI command does not move the commands after it, and Fallow reads
   no shell helper that a script with a `cd` names.
 - A script can run a copy that another script of the package made. When the file
@@ -1774,6 +1786,23 @@ sections of a `fly.toml` are data. A shell in an exec form with arguments can ta
 a file from them in many ways, so the file references of the words, read as a plain
 command, count too. The here-document of a Dockerfile `RUN <<EOF`
 is a script, and the one of a `COPY` or an `ADD` is data.
+
+A Dockerfile command names files by their path in the container.
+`discover/dockerfile_paths.rs` follows `FROM`, `WORKDIR`, `COPY` and `ADD`, and
+replaces each container path of a command with the project path behind it. With
+`WORKDIR /data` and `COPY . .`, `cd /data/apps/worker` becomes
+`cd ./apps/worker`. The rules are:
+
+- The build context is the project root. Only a `COPY` of a directory maps a
+  path, and `COPY --from` reads the map of an earlier stage.
+- A path with a variable or a glob, a relative path without a known `WORKDIR`, and
+  a directory of another image have no project path. The command then stays as
+  it is.
+- When more than one `COPY` can write a path, the path that exists in the
+  project wins, then the deepest and the last `COPY`.
+- A command whose `WORKDIR` is a subdirectory of the project counts in that
+  directory and in the project root. The image can hold files that the `COPY`
+  instructions do not show.
 
 Three CI forms name a script outside a plain `run:` value
 (`crates/core/src/scripts/ci_references.rs` and `ci.rs`):

@@ -279,12 +279,14 @@ fn docusaurus_scope_packages_are_not_virtual_client_modules() {
         .iter()
         .map(|finding| finding.dep.package_name.as_str())
         .collect();
-    for package in ["@docusaurus/theme-common", "@docusaurus/types"] {
-        assert!(
-            unlisted.contains(&package),
-            "{package} is an npm package that the site does not list, unlisted: {unlisted:?}"
-        );
-    }
+    assert!(
+        unlisted.contains(&"@docusaurus/theme-common"),
+        "@docusaurus/theme-common is an npm package that the site does not list, unlisted: {unlisted:?}"
+    );
+    assert!(
+        !unlisted.contains(&"@docusaurus/types"),
+        "@docusaurus/types is only referenced in a JSDoc type comment in docusaurus.config.js, unlisted: {unlisted:?}"
+    );
     for client_module in [
         "@docusaurus/Link",
         "@docusaurus/Head",

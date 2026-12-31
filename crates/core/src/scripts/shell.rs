@@ -2,6 +2,7 @@
 
 use super::ENV_WRAPPERS;
 use std::borrow::Cow;
+use std::ops::Range;
 
 /// A literal shell argument with its original position for script forwarding.
 pub(super) struct ShellWord<'a> {
@@ -27,6 +28,15 @@ pub(super) fn split_words(source: &str) -> Vec<ShellWord<'_>> {
         rest = rest[end..].trim_start();
     }
     words
+}
+
+/// The words of `source`, each with its value and its place in `source`. The
+/// list ends at a word with a command substitution.
+pub fn shell_word_ranges(source: &str) -> Vec<(Cow<'_, str>, Range<usize>)> {
+    split_words(source)
+        .into_iter()
+        .map(|word| (word.value, word.start..word.end))
+        .collect()
 }
 
 fn shell_word_end(source: &str) -> Option<usize> {
@@ -826,6 +836,8 @@ pub(super) fn command_start(tokens: &[&str]) -> Option<usize> {
             tokens[idx..].iter().position(|word| *word == "in")? + 1
         } else if ends_case_pattern(token) {
             1
+        } else if let Some(taken) = exec_tokens(&tokens[idx..]) {
+            taken
         } else if let Some(taken) = redirection_tokens(&tokens[idx..]) {
             taken
         } else {
@@ -834,6 +846,24 @@ pub(super) fn command_start(tokens: &[&str]) -> Option<usize> {
     }
     let token = tokens.get(idx)?;
     (!NON_COMMAND_WORDS.contains(token)).then_some(idx)
+}
+
+/// The tokens of the shell builtin `exec` and its options at the start of
+/// `tokens`. The shell replaces itself with the command after them
+/// (`exec node server.js`).
+fn exec_tokens(tokens: &[&str]) -> Option<usize> {
+    if tokens.first() != Some(&"exec") {
+        return None;
+    }
+    let mut idx = 1;
+    while let Some(option) = tokens.get(idx).filter(|token| token.starts_with('-')) {
+        if *option == "--" {
+            return Some(idx + 1);
+        }
+        // `-a` takes the name of the process.
+        idx += if option.ends_with('a') { 2 } else { 1 };
+    }
+    Some(idx)
 }
 
 /// Package-manager commands that download and run a package that the project
@@ -846,7 +876,7 @@ pub(super) fn downloads_its_command(segment: &str) -> bool {
     };
     let mut tokens = words[start..].iter().copied().skip_while(|token| {
         super::ENV_WRAPPERS.contains(token)
-            || *token == "--"
+            || matches!(*token, "--" | "exec")
             || (token.contains('=') && !token.starts_with('-'))
     });
     let Some(manager) = tokens.next() else {
@@ -864,17 +894,21 @@ pub(super) fn downloads_its_command(segment: &str) -> bool {
     }
 }
 
-/// Skip shell reserved words, env var assignments (`KEY=value`) and env
+/// Skip shell reserved words, `exec`, env var assignments (`KEY=value`) and env
 /// wrapper commands (`cross-env`, `dotenv`, `env`) at the start of a token
 /// list. Returns the index of the first real command token, or `None` if all
-/// tokens were consumed. Reserved words count only at index 0, the start of a
-/// segment: after a wrapper, `for` is the name of a command.
+/// tokens were consumed. Reserved words and `exec` count only at index 0, the
+/// start of a segment: after a wrapper, `for` is the name of a command.
 pub fn skip_initial_wrappers(tokens: &[&str], mut idx: usize) -> Option<usize> {
-    if idx == 0 {
+    let is_segment_start = idx == 0;
+    if is_segment_start {
         idx = command_start(tokens)?;
     }
     while idx < tokens.len() && super::is_env_assignment(tokens[idx]) {
         idx += 1;
+    }
+    if is_segment_start && tokens.get(idx) == Some(&"exec") {
+        idx += command_start(&tokens[idx..])?;
     }
     if idx >= tokens.len() {
         return None;
