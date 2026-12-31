@@ -6,7 +6,7 @@
 //! helper, so a file that resolves outside the read scope of the project (see
 //! [`fallow_config::project_scope_base`]), is not a regular file or is too large counts
 //! as a missing file. A linked pnpm store package is the exception (see
-//! [`fallow_io::pnpm_store`]). No message names the content of a file.
+//! [`fallow_io::global_store`]). No message names the content of a file.
 
 use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 
 use dashmap::{DashMap, DashSet};
 use fallow_config::PackageJson;
-use fallow_io::pnpm_store::{linked_package_file, read_linked_package_file};
+use fallow_io::global_store::{linked_package_file, read_linked_package_file};
 use fallow_io::read_guard::{
     DEFAULT_MAX_READ_BYTES, is_inside_resolved_root, is_inside_root, read_bytes_inside_resolved,
 };

@@ -9,14 +9,14 @@
 //! its `..` segments applied to the root, must stay inside one of those
 //! directories. The companion also reads the packages of a pnpm global virtual
 //! store that a dependency link of the project leads into (see
-//! [`pnpm_store`]). The caller drops each entry with another path.
+//! [`global_store`]). The caller drops each entry with another path.
 
 use std::cell::RefCell;
 use std::path::{Component, Path, PathBuf};
 
 use rustc_hash::FxHashMap;
 
-mod pnpm_store;
+mod global_store;
 
 /// The directories that a returned path may name for one analysis root.
 pub(super) struct ResponseScope {
@@ -24,7 +24,7 @@ pub(super) struct ResponseScope {
     base: PathBuf,
     allowed: Vec<PathBuf>,
     /// Whether the project links to each pnpm store directory seen so far.
-    pnpm_stores: RefCell<FxHashMap<PathBuf, bool>>,
+    linked_stores: RefCell<FxHashMap<PathBuf, bool>>,
 }
 
 impl ResponseScope {
@@ -47,7 +47,7 @@ impl ResponseScope {
             root,
             base,
             allowed,
-            pnpm_stores: RefCell::default(),
+            linked_stores: RefCell::default(),
         }
     }
 
@@ -77,15 +77,15 @@ impl ResponseScope {
     fn in_linked_store(&self, path: &Path) -> bool {
         let Some(links) = dunce::canonicalize(path)
             .ok()
-            .and_then(|real| fallow_config::pnpm_store_links_dir(&real))
+            .and_then(|real| fallow_config::global_store_links_dir(&real))
         else {
             return false;
         };
-        if let Some(&known) = self.pnpm_stores.borrow().get(&links) {
+        if let Some(&known) = self.linked_stores.borrow().get(&links) {
             return known;
         }
-        let linked = pnpm_store::project_links_to(&links, &self.root, &self.base);
-        self.pnpm_stores.borrow_mut().insert(links, linked);
+        let linked = global_store::project_links_to(&links, &self.root, &self.base);
+        self.linked_stores.borrow_mut().insert(links, linked);
         linked
     }
 }

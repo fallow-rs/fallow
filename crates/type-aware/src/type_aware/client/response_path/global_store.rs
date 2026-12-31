@@ -3,7 +3,7 @@
 //! The companion reads the declaration files of such a store only when a
 //! dependency link of the project leads into it (see `read-scope.mjs` of the
 //! companion). This module applies the same rule to the paths that the
-//! companion returns. [`fallow_config::pnpm_store_links_dir`] recognizes the
+//! companion returns. [`fallow_config::global_store_links_dir`] recognizes the
 //! store.
 
 use std::ffi::OsStr;

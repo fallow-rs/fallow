@@ -63,7 +63,7 @@ pub use project_read::{
 };
 mod rule_pack;
 mod schemas;
-pub use fallow_io::pnpm_store::links_dir as pnpm_store_links_dir;
+pub use fallow_io::global_store::links_dir as global_store_links_dir;
 pub use fallow_io::snapshot_checkout::{
     SnapshotCheckout, SnapshotLink, forget_snapshot_checkout, register_snapshot_checkout,
     snapshot_checkout,
