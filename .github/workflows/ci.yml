@@ -714,8 +714,10 @@ jobs:
 
       # The MCP tests sign a private installation of both executables.
       # Building the unit test harness for a binary does not build the executable.
+      # `--tests` selects the features of the test step, so that step reuses this
+      # build. Without it, Cargo compiles most workspace crates a second time.
       - name: Build extensions for the MCP tests
-        run: cargo build --locked --workspace --bin fallow-connect --bin fallow-coverage
+        run: cargo build --locked --workspace --tests --bin fallow-connect --bin fallow-coverage
 
       - name: Run tests
         # Benchmark targets exceed this job's timeout and are covered by the

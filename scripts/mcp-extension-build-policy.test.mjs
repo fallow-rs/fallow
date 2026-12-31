@@ -3,9 +3,14 @@ import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 const BUILD = "build --locked --workspace --bin fallow-connect --bin fallow-coverage";
+// `--tests` selects the features of a workspace test run, so the test step of the
+// job reuses this build. The coverage jobs run their tests in another target
+// directory and cannot reuse it.
+const TESTS_BUILD = BUILD.replace("--workspace", "--workspace --tests");
+const buildArgs = (id) => (id === "ci.yml/check" ? TESTS_BUILD : BUILD);
 // The step has no other key, so an `if` or a comment does not pass the check.
-const buildStep = (cargo) =>
-  `\n      - name: Build extensions for the MCP tests\n        run: ${cargo} ${BUILD}\n\n`;
+const buildStep = (command) =>
+  `\n      - name: Build extensions for the MCP tests\n        run: ${command}\n\n`;
 // A job on a pinned toolchain must build the extensions with that toolchain.
 const NIGHTLY_CARGO = 'cargo +"$NIGHTLY_TOOLCHAIN"';
 // The `surface_differential` tests do not use the extensions.
@@ -52,10 +57,11 @@ test("each job builds the MCP extensions before the MCP tests", () => {
     const cargo = text.slice(testsAt).split("\n", 1)[0].includes(NIGHTLY_CARGO)
       ? NIGHTLY_CARGO
       : "cargo";
-    const buildAt = text.indexOf(buildStep(cargo));
+    const command = `${cargo} ${buildArgs(id)}`;
+    const buildAt = text.indexOf(buildStep(command));
     assert.ok(
       buildAt !== -1 && buildAt < testsAt,
-      `${id} must run \`${cargo} ${BUILD}\` before its tests`,
+      `${id} must run \`${command}\` before its tests`,
     );
   }
 });
