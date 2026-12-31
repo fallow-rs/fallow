@@ -120,11 +120,12 @@ async fn cancel_tool_call(name: &str, arguments: serde_json::Value) -> (u32, boo
     let (client, server_io) = tokio::io::duplex(64 * 1024);
     let (server_read, server_write) = tokio::io::split(server_io);
     let running = tokio::spawn(async move {
-        let service = server
+        let _ = server
             .serve((server_read, server_write))
             .await
-            .expect("the server starts");
-        let _ = service.waiting().await;
+            .expect("the server starts")
+            .waiting()
+            .await;
     });
     let (client_read, mut client_write) = tokio::io::split(client);
     let mut client_read = BufReader::new(client_read);
