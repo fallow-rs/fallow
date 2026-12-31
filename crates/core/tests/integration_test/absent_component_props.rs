@@ -1771,3 +1771,162 @@ fn commonjs_callers_that_do_not_supply_a_prop_keep_the_finding() {
         );
     }
 }
+
+#[test]
+fn vue_define_model_checks_independent_optional_props() {
+    let deps = serde_json::json!({"vue":"*"});
+    let app_default_model = r#"<script setup lang="ts">
+import Notice from "./Notice.vue";
+import { ref } from "vue";
+const text = ref("");
+</script>
+<template><Notice v-model="text" /></template>"#;
+
+    // Issue #7906: unnamed `defineModel({ required: true })` alongside an independent
+    // optional prop `detail` still reports `detail` when no caller supplies it.
+    let notice_unnamed = r#"<script setup lang="ts">
+const { detail } = defineProps<{ detail?: boolean }>();
+const value = defineModel<string>({ required: true });
+</script>
+<template><input v-model="value" /><span v-if="detail">Details</span></template>"#;
+    let prop_names = |app: &str, notice: &str| -> Vec<String> {
+        analyze_project(
+            deps.clone(),
+            "src/App.vue",
+            &[("src/App.vue", app), ("src/Notice.vue", notice)],
+        )
+        .absent_component_props
+        .into_iter()
+        .map(|f| f.prop.prop_name)
+        .collect()
+    };
+    assert_eq!(prop_names(app_default_model, notice_unnamed), ["detail"]);
+
+    // Supplying `detail` alongside `v-model` stays quiet.
+    let app_with_detail = app_default_model.replace(
+        "<Notice v-model=\"text\" />",
+        "<Notice v-model=\"text\" detail />",
+    );
+    assert!(prop_names(&app_with_detail, notice_unnamed).is_empty());
+
+    // Named `defineModel('title')` reports `detail` and skips `title`/`titleModifiers`.
+    let app_named_model = r#"<script setup lang="ts">
+import Notice from "./Notice.vue";
+import { ref } from "vue";
+const heading = ref("");
+</script>
+<template><Notice v-model:title="heading" /></template>"#;
+    let notice_named = r#"<script setup lang="ts">
+const { detail, title, titleModifiers } = defineProps<{
+  detail?: boolean;
+  title?: string;
+  titleModifiers?: Record<string, boolean>;
+}>();
+const model = defineModel<string>("title");
+</script>
+<template><input v-model="model" /><span v-if="detail">{{ title }}{{ titleModifiers }}</span></template>"#;
+    assert_eq!(prop_names(app_named_model, notice_named), ["detail"]);
+
+    // Overlapping `modelValue` and `modelModifiers` with unnamed `defineModel()` are skipped.
+    let notice_unnamed_overlap = r#"<script setup lang="ts">
+const { detail, modelValue, modelModifiers } = defineProps<{
+  detail?: boolean;
+  modelValue?: string;
+  modelModifiers?: Record<string, boolean>;
+}>();
+const [value, mods] = defineModel<string>();
+</script>
+<template><input v-model="value" /><span v-if="detail">{{ modelValue }}{{ modelModifiers }}{{ mods }}</span></template>"#;
+    assert_eq!(
+        prop_names(app_default_model, notice_unnamed_overlap),
+        ["detail"]
+    );
+
+    // `useAttrs()` without `defineModel` still reports independent absent props.
+    let notice_use_attrs = r#"<script setup lang="ts">
+import { useAttrs } from "vue";
+const attrs = useAttrs();
+const { detail } = defineProps<{ detail?: boolean }>();
+</script>
+<template><div :class="attrs.class"><span v-if="detail">Details</span></div></template>"#;
+    assert_eq!(prop_names(app_default_model, notice_use_attrs), ["detail"]);
+}
+
+#[test]
+fn vue_define_model_guards_dynamic_and_uncertain_forwarding_paths() {
+    let deps = serde_json::json!({"vue":"*"});
+    let app_default_model = r#"<script setup lang="ts">
+import Notice from "./Notice.vue";
+import { ref } from "vue";
+const text = ref("");
+</script>
+<template><Notice v-model="text" /></template>"#;
+    let notice_unnamed = r#"<script setup lang="ts">
+const { detail } = defineProps<{ detail?: boolean }>();
+const value = defineModel<string>({ required: true });
+</script>
+<template><input v-model="value" /><span v-if="detail">Details</span></template>"#;
+
+    let conservative_cases = [
+        (
+            "dynamic defineModel name",
+            app_default_model,
+            r#"<script setup lang="ts">
+const name = "title";
+const { detail } = defineProps<{ detail?: boolean }>();
+const value = defineModel<string>(name);
+</script>
+<template><input v-model="value" /><span v-if="detail">Details</span></template>"#,
+        ),
+        (
+            "v-bind $attrs forwarding",
+            app_default_model,
+            r#"<script setup lang="ts">
+const { detail } = defineProps<{ detail?: boolean }>();
+const value = defineModel<string>();
+</script>
+<template><input v-bind="$attrs" v-model="value" /><span v-if="detail">Details</span></template>"#,
+        ),
+        (
+            "rest destructured props",
+            app_default_model,
+            r#"<script setup lang="ts">
+const { detail, ...rest } = defineProps<{ detail?: boolean; extra?: string }>();
+const value = defineModel<string>();
+</script>
+<template><input v-bind="rest" v-model="value" /><span v-if="detail">Details</span></template>"#,
+        ),
+        (
+            "defineExpose alongside defineModel",
+            app_default_model,
+            r#"<script setup lang="ts">
+const { detail } = defineProps<{ detail?: boolean }>();
+const value = defineModel<string>();
+defineExpose({ detail });
+</script>
+<template><input v-model="value" /><span v-if="detail">Details</span></template>"#,
+        ),
+        (
+            "caller spread props",
+            r#"<script setup lang="ts">
+import Notice from "./Notice.vue";
+import { ref } from "vue";
+const text = ref("");
+declare const extra: Record<string, unknown>;
+</script>
+<template><Notice v-model="text" v-bind="extra" /></template>"#,
+            notice_unnamed,
+        ),
+    ];
+    for (label, app, notice) in conservative_cases {
+        let results = analyze_project(
+            deps.clone(),
+            "src/App.vue",
+            &[("src/App.vue", app), ("src/Notice.vue", notice)],
+        );
+        assert!(
+            results.absent_component_props.is_empty(),
+            "{label} must bail out conservatively"
+        );
+    }
+}

@@ -25,7 +25,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 #[path = "sfc_prop_harvest.rs"]
 mod harvest;
-pub use harvest::{DefinePropsHarvest, PropFlags};
+pub use harvest::{DefineModelHarvest, DefinePropsHarvest, PropFlags};
 
 /// Harvest `defineProps` declared props and abstain flags from a `<script setup>`
 /// program. The byte spans returned are RELATIVE to the script body; the caller
@@ -48,6 +48,7 @@ struct DefinePropsScan {
 pub fn harvest_define_props(program: &Program<'_>) -> DefinePropsHarvest {
     let mut harvest = DefinePropsHarvest::default();
     let mut scan = DefinePropsScan::default();
+    harvest::visit_setup_macros(program, &mut harvest);
     for stmt in &program.body {
         scan_define_props_statement(stmt, &mut scan, &mut harvest);
     }
@@ -60,7 +61,7 @@ pub fn harvest_define_props(program: &Program<'_>) -> DefinePropsHarvest {
 }
 
 /// Process one top-level statement of a `<script setup>` program, folding any
-/// `defineProps` / `defineExpose` / `defineModel` findings into `scan`/`harvest`.
+/// `defineProps` findings into `scan`/`harvest`.
 fn scan_define_props_statement(
     stmt: &Statement<'_>,
     scan: &mut DefinePropsScan,
@@ -72,11 +73,6 @@ fn scan_define_props_statement(
                 let Some(init) = &declarator.init else {
                     continue;
                 };
-                // `const m = defineModel(...)` / `const e = defineExpose(...)`:
-                // detect the macro on the assigned-call form too.
-                if let Expression::CallExpression(call) = init {
-                    inspect_macro_call(call, harvest);
-                }
                 let Some(call) = unwrap_define_props_call(init) else {
                     continue;
                 };
@@ -100,20 +96,18 @@ fn scan_define_props_statement(
             }
         }
         Statement::ExpressionStatement(expr_stmt) => {
-            // Bare `defineProps(...)` / `defineExpose(...)` / `defineModel(...)`.
-            if let Expression::CallExpression(call) = &expr_stmt.expression {
-                inspect_macro_call(call, harvest);
-                if scan.prop_names.is_empty()
-                    && !harvest.flags.contains(PropFlags::HAS_UNHARVESTABLE_PROPS)
-                    && let Some(inner) = unwrap_define_props_call(&expr_stmt.expression)
-                {
-                    collect_define_props_names(
-                        inner,
-                        &mut scan.prop_names,
-                        &mut scan.prop_array_element_types,
-                        harvest,
-                    );
-                }
+            // Bare `defineProps(...)`.
+            if matches!(expr_stmt.expression, Expression::CallExpression(_))
+                && scan.prop_names.is_empty()
+                && !harvest.flags.contains(PropFlags::HAS_UNHARVESTABLE_PROPS)
+                && let Some(inner) = unwrap_define_props_call(&expr_stmt.expression)
+            {
+                collect_define_props_names(
+                    inner,
+                    &mut scan.prop_names,
+                    &mut scan.prop_array_element_types,
+                    harvest,
+                );
             }
         }
         _ => {}
@@ -322,21 +316,6 @@ fn simple_callee_name<'a>(callee: &Expression<'a>) -> Option<&'a str> {
     match callee {
         Expression::Identifier(ident) => Some(ident.name.as_str()),
         _ => None,
-    }
-}
-
-/// Record `defineExpose` / `defineModel` presence from any call expression.
-fn inspect_macro_call(call: &CallExpression<'_>, harvest: &mut DefinePropsHarvest) {
-    if let Some(name) = simple_callee_name(&call.callee) {
-        match name {
-            "defineExpose" => {
-                harvest.flags = harvest.flags.with(PropFlags::HAS_DEFINE_EXPOSE);
-            }
-            "defineModel" => {
-                harvest.flags = harvest.flags.with(PropFlags::HAS_DEFINE_MODEL);
-            }
-            _ => {}
-        }
     }
 }
 

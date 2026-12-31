@@ -9,6 +9,7 @@ pub(super) fn apply_component_contracts(
     source: &str,
     props_return_binding: Option<&str>,
     vue_script_declared_names: &FxHashSet<String>,
+    define_model: &crate::sfc_props::DefineModelHarvest,
     combined: &mut ModuleInfo,
 ) {
     let framework = match kind {
@@ -43,7 +44,7 @@ pub(super) fn apply_component_contracts(
     }
     if let (Some(facts), Some(sfc)) = (&mut combined.component_contracts, &combined.sfc_facts) {
         let incomplete_sfc =
-            sfc.has_props_attrs_fallthrough || sfc.has_define_expose || sfc.has_define_model;
+            sfc.has_props_attrs_fallthrough || sfc.has_define_expose || define_model.has_dynamic;
         for declaration in &mut facts.declarations {
             if let Some(prop) = sfc
                 .component_props
@@ -53,7 +54,8 @@ pub(super) fn apply_component_contracts(
             {
                 declaration.is_used |= prop.used_in_template;
             }
-            declaration.incomplete |= incomplete_sfc;
+            declaration.incomplete |=
+                incomplete_sfc || define_model.overlaps_prop(&declaration.name);
         }
     }
 

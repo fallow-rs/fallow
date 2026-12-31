@@ -18,6 +18,7 @@ pub(super) struct SfcScriptMergeInput<'a> {
     pub(super) template_visible_iterable_types: &'a mut FxHashMap<String, String>,
     pub(super) props_return_binding: &'a mut Option<String>,
     pub(super) emit_return_binding: &'a mut Option<String>,
+    pub(super) define_model: &'a mut crate::sfc_props::DefineModelHarvest,
     /// Top-level Vue script bindings that shadow bare prop names in the template.
     pub(super) vue_script_declared_names: &'a mut FxHashSet<String>,
     /// The script bindings that the markup of the component can call.
@@ -534,4 +535,84 @@ pub fn translate_script_complexity(
     }
 
     complexity
+}
+
+/// Harvest Vue prop/emit declarations into `combined`, remapping body-relative
+/// spans onto the SFC source via the script byte offset. The `<script setup>`
+/// path harvests `defineProps` / `defineEmits` (and the `defineExpose` /
+/// `defineModel` abstain flags + return bindings); the non-setup path harvests
+/// the Options API `props:` / `emits:` (same IR, same abstain flags, same remap,
+/// only the harvest source differs).
+fn merge_vue_props_emits_into(
+    input: &mut SfcScriptMergeInput<'_>,
+    program: &oxc_ast::ast::Program<'_>,
+    extractor: &mut ModuleInfoExtractor,
+) {
+    let byte_offset = input.script.byte_offset as u32;
+    if input.script.flags.contains(SfcScriptFlags::IS_SETUP) {
+        apply_props_harvest(
+            input,
+            crate::sfc_props::harvest_define_props(program),
+            byte_offset,
+            extractor,
+        );
+        apply_emits_harvest(
+            input,
+            crate::sfc_props::harvest_define_emits(program),
+            byte_offset,
+        );
+    } else {
+        apply_props_harvest(
+            input,
+            crate::sfc_props::harvest_options_api_props(program),
+            byte_offset,
+            extractor,
+        );
+        apply_emits_harvest(
+            input,
+            crate::sfc_props::harvest_options_api_emits(program),
+            byte_offset,
+        );
+    }
+}
+
+/// Fold a prop harvest (setup `defineProps` or Options-API `props:`) into
+/// `combined`: copy the abstain flags and `defineProps` return binding, then push
+/// each prop with its span remapped onto the SFC source. The setup-only fields
+/// (`has_define_expose` / `has_define_model` / `props_return_binding`) default to
+/// `false`/`None` in the Options-API harvest, so the shared copy is inert there.
+fn apply_props_harvest(
+    input: &mut SfcScriptMergeInput<'_>,
+    harvest: crate::sfc_props::DefinePropsHarvest,
+    byte_offset: u32,
+    extractor: &mut ModuleInfoExtractor,
+) {
+    input.combined.update_sfc_facts(|facts| {
+        facts.has_unharvestable_props |= harvest.flags.contains(PropFlags::HAS_UNHARVESTABLE_PROPS);
+        facts.has_props_attrs_fallthrough |= harvest
+            .flags
+            .contains(PropFlags::HAS_PROPS_ATTRS_FALLTHROUGH);
+        facts.has_define_expose |= harvest.flags.contains(PropFlags::HAS_DEFINE_EXPOSE);
+        facts.has_define_model |= harvest.flags.contains(PropFlags::HAS_DEFINE_MODEL);
+        for mut prop in harvest.props {
+            prop.span_start += byte_offset;
+            facts.component_props.push(prop);
+        }
+    });
+    input.define_model.merge(harvest.define_model);
+    if let Some(binding) = harvest.props_return_binding {
+        *input.props_return_binding = Some(binding);
+    }
+    // Record each props array field's element class keyed `props.<field>` into the
+    // visitor's array-binding element-types map (issue #1711). This runs before
+    // `harvest_template_visible_bindings` reads that map into
+    // `template_visible_iterable_types`, so a `v-for="(util) of props.items"`
+    // matches the `"props.items"` key and types `util` to the element class.
+    // Over-credit only: the harvest records a field only when its type resolved
+    // to a non-builtin array element class, so this can never add a finding.
+    for (field_name, element_type) in harvest.props_array_element_types {
+        extractor
+            .array_binding_element_types_mut()
+            .insert(format!("props.{field_name}"), element_type);
+    }
 }

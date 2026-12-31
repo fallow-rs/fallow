@@ -68,7 +68,9 @@ use crate::MemberKind;
 /// that directory, and a named import of `dirname` gives the module directory.
 /// 4105: record import aliases of functions, and the return keys that a getter
 /// or an inherited method can read.
-pub const CACHE_VERSION: u32 = 4105;
+/// 4106: narrow Vue `defineModel` component-contract guards to overlapping model
+/// and modifier prop names instead of skipping independent optional props.
+pub const CACHE_VERSION: u32 = 4106;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
