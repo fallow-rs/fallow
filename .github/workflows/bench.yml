@@ -325,8 +325,9 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    # Allow time for a cold build with one compiler job.
-    timeout-minutes: 45
+    # A cold build with one compiler job took up to 37 minutes, and the build
+    # time differs by more than 10 minutes between runners.
+    timeout-minutes: 60
     env:
       # One rayon thread keeps simulated instruction counts stable: adaptive
       # work splitting on steals changes them between runs of the same code.
