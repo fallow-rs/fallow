@@ -968,29 +968,22 @@ mod tests {
         let _scope = crate::discover::project_read::ListingScope::open();
         let mut verified_cache_hit = false;
         for _ in 0..8 {
-            let epoch_before = active_cache_epoch();
             let first_opts = cached_tsconfig_module_options(dir.path(), &tsconfig);
             let second_opts = cached_tsconfig_module_options(dir.path(), &tsconfig);
             let first_refs = cached_referenced_tsconfigs(dir.path(), &tsconfig);
             let second_refs = cached_referenced_tsconfigs(dir.path(), &tsconfig);
             assert!(tsconfig_target("src/clock", &second_opts).is_some());
             assert_eq!(second_refs.as_ref(), std::slice::from_ref(&app_tsconfig));
-            if active_cache_epoch() == epoch_before {
-                assert!(
-                    Arc::ptr_eq(&first_opts, &second_opts),
-                    "calls inside one ListingScope epoch must share parsed tsconfig options"
-                );
-                assert!(
-                    Arc::ptr_eq(&first_refs, &second_refs),
-                    "calls inside one ListingScope epoch must share tsconfig references"
-                );
+            // Another test can replace the entries of the process-wide cache
+            // between two calls, so one attempt with a hit is enough.
+            if Arc::ptr_eq(&first_opts, &second_opts) && Arc::ptr_eq(&first_refs, &second_refs) {
                 verified_cache_hit = true;
                 break;
             }
         }
         assert!(
             verified_cache_hit,
-            "epoch did not stabilize across bounded retries"
+            "calls inside one ListingScope epoch must share parsed tsconfig files"
         );
         write(
             &tsconfig,
