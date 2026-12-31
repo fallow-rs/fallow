@@ -12,6 +12,7 @@ use fallow_config::PackageJson;
 use fallow_extract::JsText;
 use rustc_hash::FxHashSet;
 
+use super::config_modules::{config_dir, credit_module};
 use super::config_parser;
 use super::registry::{ConfigCandidateIndex, TsconfigJsxDir};
 use super::{Plugin, PluginResult, RequiredDependency};
@@ -217,6 +218,7 @@ impl Plugin for TypeScriptPlugin {
             parse_tsconfig_jsx(merged, config_path, &mut result);
             parse_tsconfig_import_helpers(merged, &mut result);
             parse_tsconfig_paths(merged, root, &mut result);
+            parse_tsconfig_ts_node(ast, merged, root, project_root, &mut result);
         }
 
         let plugin_site = TsconfigSite {
@@ -313,12 +315,16 @@ pub fn has_shared_tsconfig_packages(source: &str) -> bool {
 }
 
 /// The packages that the TypeScript config `source` names in `extends`,
-/// `types`, `jsxImportSource` and `plugins`. Empty for the config of another
-/// tool: a TypeScript config has only [`TSCONFIG_KEYS`], and it sets
-/// `compilerOptions` or extends a package or file named `tsconfig`.
+/// `types`, `jsxImportSource`, `plugins` and `ts-node`. Empty for the config
+/// of another tool: a TypeScript config has only [`TSCONFIG_KEYS`], and it sets
+/// `compilerOptions` or `ts-node`, or extends a package or file named
+/// `tsconfig`.
 fn shared_tsconfig_packages(source: &str) -> Vec<String> {
     // Key names, not reads of the options. tsconfig-reads: allow
-    if !source.contains("\"extends\"") && !source.contains("\"compilerOptions\"") {
+    if !["\"extends\"", "\"compilerOptions\"", "\"ts-node\""]
+        .iter()
+        .any(|key| source.contains(key))
+    {
         return Vec::new();
     }
     let Ok(serde_json::Value::Object(config)) =
@@ -339,7 +345,11 @@ fn shared_tsconfig_packages(source: &str) -> Vec<String> {
     // Each shared config next to a `package.json` gets its own pass, so the
     // options of a parent config do not count here. tsconfig-reads: allow
     let options = config.get("compilerOptions");
-    if options.is_none() && !extends.iter().any(|target| target.contains("tsconfig")) {
+    let ts_node = config.get("ts-node");
+    if options.is_none()
+        && ts_node.is_none()
+        && !extends.iter().any(|target| target.contains("tsconfig"))
+    {
         return Vec::new();
     }
     let option = |name: &str| options.and_then(|options| options.get(name));
@@ -349,10 +359,16 @@ fn shared_tsconfig_packages(source: &str) -> Vec<String> {
         .flatten()
         .filter_map(|plugin| plugin.get("name")?.as_str());
     let jsx_import_source = option("jsxImportSource").and_then(serde_json::Value::as_str);
+    let import_helpers = option("importHelpers").and_then(serde_json::Value::as_bool);
+    let helpers = ts_node.and_then(|options| {
+        ts_node_helpers_package(|name| options.get(name), import_helpers == Some(true))
+    });
     extends
         .into_iter()
         .chain(plugins)
         .chain(jsx_import_source)
+        .chain(ts_node.into_iter().flat_map(ts_node_modules))
+        .chain(helpers)
         .filter(|target| !target.starts_with(['.', '/']))
         .map(crate::resolve::extract_package_name)
         .chain(json_strings(option("types")).flat_map(type_packages))
@@ -775,6 +791,94 @@ fn parse_tsconfig_content_mappers(
             }
         }
     }
+}
+
+/// Credit the modules that the `ts-node` options of a config and of the
+/// configs that it extends name. `ts-node` resolves each module from the
+/// config that names it. An installed config names modules of its own package,
+/// but its other options still apply to the project.
+fn parse_tsconfig_ts_node(
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    merged: &fallow_config::MergedTsconfig,
+    root: &Path,
+    project_root: &Path,
+    result: &mut PluginResult,
+) {
+    let mut merged_options = serde_json::Map::new();
+    let mut read = |source: &str, dir: Option<&Path>| {
+        if !source.contains("\"ts-node\"") {
+            return;
+        }
+        let Ok(serde_json::Value::Object(mut config)) =
+            fallow_config::jsonc::parse_to_value(source.trim_start_matches('\u{FEFF}'))
+        else {
+            return;
+        };
+        let Some(options) = config.remove("ts-node") else {
+            return;
+        };
+        if let Some(dir) = dir {
+            for module in ts_node_modules(&options) {
+                credit_module(result, dir, module);
+            }
+        }
+        // `ts-node` replaces each option as a whole, also `compilerOptions`.
+        if let serde_json::Value::Object(options) = options {
+            for (name, value) in options {
+                merged_options.entry(name).or_insert(value);
+            }
+        }
+    };
+    read(ast.source, Some(config_dir(ast, root)));
+    // The nearest config wins, and the list starts at the farthest one.
+    for path in merged.extended_configs().iter().rev() {
+        let is_installed = path.iter().any(|part| part == "node_modules");
+        if let Some(source) = crate::discover::project_read::read_project_file(project_root, path) {
+            read(&source, path.parent().filter(|_| !is_installed));
+        }
+    }
+    if merged_options.is_empty() {
+        return;
+    }
+    let import_helpers = merged.compiler_option_bool("importHelpers") == Some(true);
+    result.referenced_dependencies.extend(
+        ts_node_helpers_package(|name| merged_options.get(name), import_helpers)
+            .map(ToOwned::to_owned),
+    );
+}
+
+/// The modules that `ts-node` options name: the `require` list, the
+/// `compiler` and the `transpiler`, which can be a `[name, options]` pair.
+fn ts_node_modules(options: &serde_json::Value) -> impl Iterator<Item = &str> {
+    json_strings(options.get("require"))
+        .chain(options.get("compiler").and_then(serde_json::Value::as_str))
+        .chain(options.get("transpiler").and_then(ts_node_transpiler))
+}
+
+fn ts_node_transpiler(transpiler: &serde_json::Value) -> Option<&str> {
+    transpiler.get(0).unwrap_or(transpiler).as_str()
+}
+
+/// The package that the output of `ts-node` imports its helpers from.
+/// `option` reads an option of the `ts-node` section. `import_helpers` is the
+/// value of the config, which the section can override.
+fn ts_node_helpers_package<'a>(
+    option: impl Fn(&str) -> Option<&'a serde_json::Value>,
+    import_helpers: bool,
+) -> Option<&'static str> {
+    // The options of the `ts-node` section, not of the config. tsconfig-reads: allow
+    let own_import_helpers = option("compilerOptions")
+        .and_then(|options| options.get("importHelpers"))
+        .and_then(serde_json::Value::as_bool);
+    if !own_import_helpers.unwrap_or(import_helpers) {
+        return None;
+    }
+    // A `transpiler` runs also when `swc` is `false`.
+    let runs_swc = match option("transpiler").and_then(ts_node_transpiler) {
+        Some(transpiler) => transpiler.starts_with("ts-node/transpilers/swc"),
+        None => option("swc").and_then(serde_json::Value::as_bool) == Some(true),
+    };
+    Some(if runs_swc { "@swc/helpers" } else { "tslib" })
 }
 
 /// Credit `tslib` when the merged `compilerOptions.importHelpers` is `true`.
@@ -1265,6 +1369,137 @@ mod tests {
             result
                 .referenced_dependencies
                 .contains(&"typescript-plugin-css-modules".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_config_ts_node_options_credit_modules() {
+        let root = &std::env::temp_dir().join("fallow-ts-node-options");
+        let resolve = |compiler_options: &str, options: &str| {
+            TypeScriptPlugin.resolve_fixture(
+                &root.join("config/tsconfig.json"),
+                &format!(r#"{{ "compilerOptions": {compiler_options}, "ts-node": {options} }}"#),
+                root,
+            )
+        };
+        let result = resolve(
+            "{}",
+            r#"{
+                "require": ["tsconfig-paths/register", "@scope/hooks", "./hook.js"],
+                "compiler": "ts-patch/compiler",
+                "transpiler": ["custom-transpiler", { "a": "option" }],
+                "scopeDir": "not-a-package",
+            }"#,
+        );
+        assert_eq!(
+            result.referenced_dependencies,
+            [
+                "tsconfig-paths",
+                "@scope/hooks",
+                "ts-patch",
+                "custom-transpiler"
+            ]
+        );
+        assert_eq!(result.setup_files, [root.join("config/hook.js")]);
+
+        let helpers = r#"{ "importHelpers": true }"#;
+        for (compiler_options, options, expected) in [
+            (helpers, r#"{ "swc": true }"#, "@swc/helpers"),
+            (
+                helpers,
+                r#"{ "transpiler": "ts-node/transpilers/swc" }"#,
+                "ts-node,@swc/helpers",
+            ),
+            (
+                "{}",
+                r#"{ "swc": true, "compilerOptions": { "importHelpers": true } }"#,
+                "@swc/helpers",
+            ),
+            (
+                "{}",
+                r#"{ "compilerOptions": { "importHelpers": true } }"#,
+                "tslib",
+            ),
+            (
+                helpers,
+                r#"{ "swc": true, "compilerOptions": { "importHelpers": false } }"#,
+                "",
+            ),
+            ("{}", r#"{ "swc": true }"#, ""),
+            (
+                helpers,
+                r#"{ "swc": false, "transpiler": "ts-node/transpilers/swc" }"#,
+                "ts-node,@swc/helpers",
+            ),
+        ] {
+            let mut packages = resolve(compiler_options, options).referenced_dependencies;
+            // Another reader credits `tslib` for the `compilerOptions` of the config.
+            packages.retain(|name| name != "tslib" || compiler_options == "{}");
+            assert_eq!(packages.join(","), expected, "{compiler_options} {options}");
+        }
+    }
+
+    /// The file name of a base config does not have to match the config
+    /// patterns of the plugin.
+    #[test]
+    fn ts_node_options_of_extended_and_shared_configs_credit_modules() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical temp dir");
+        for (folder, module) in [("config", "tsconfig-paths"), ("node_modules/base", "other")] {
+            std::fs::create_dir_all(root.join(folder)).expect("create folder");
+            std::fs::write(
+                root.join(folder).join("base.json"),
+                format!(r#"{{ "ts-node": {{ "require": ["{module}/register", "./hook.js"] }} }}"#),
+            )
+            .expect("write config");
+        }
+        let result = TypeScriptPlugin.resolve_fixture(
+            &root.join("tsconfig.json"),
+            r#"{ "extends": ["./config/base.json", "./node_modules/base/base.json"] }"#,
+            &root,
+        );
+        assert_eq!(result.referenced_dependencies, ["tsconfig-paths"]);
+        assert!(result.setup_files.contains(&root.join("config/hook.js")));
+
+        for (name, extends, helpers) in [("far", "", false), ("near", "./far.json", true)] {
+            std::fs::write(
+                root.join(name).with_extension("json"),
+                format!(
+                    r#"{{ "extends": "{extends}", "ts-node": {{ "swc": true, "compilerOptions": {{ "importHelpers": {helpers} }} }} }}"#
+                ),
+            )
+            .expect("write config");
+        }
+        std::fs::write(
+            root.join("node_modules/base/swc.json"),
+            r#"{ "ts-node": { "transpiler": "ts-node/transpilers/swc", "compilerOptions": { "importHelpers": true } } }"#,
+        )
+        .expect("write config");
+        for (extends, own, helpers) in [
+            ("./near.json", "{}", "@swc/helpers"),
+            ("./near.json", r#"{ "swc": false }"#, "tslib"),
+            ("./near.json", r#"{ "compilerOptions": {} }"#, ""),
+            ("./node_modules/base/swc.json", "{}", "@swc/helpers"),
+            (
+                "./node_modules/base/swc.json",
+                r#"{ "swc": false }"#,
+                "@swc/helpers",
+            ),
+        ] {
+            let result = TypeScriptPlugin.resolve_fixture(
+                &root.join("tsconfig.json"),
+                &format!(r#"{{ "extends": "{extends}", "ts-node": {own} }}"#),
+                &root,
+            );
+            let packages = result.referenced_dependencies.join(",");
+            assert_eq!(packages, helpers, "{extends} {own}");
+        }
+
+        assert_eq!(
+            shared_tsconfig_packages(
+                r#"{"ts-node": {"require": ["tsconfig-paths/register", "./hook.js"]}}"#
+            ),
+            ["tsconfig-paths"]
         );
     }
 
