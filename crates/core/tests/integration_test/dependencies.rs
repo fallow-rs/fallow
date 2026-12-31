@@ -1492,6 +1492,14 @@ fn source_only_sibling_credits_bundled_dependency_without_private() {
         ),
         (r#""exports": {"./button": "./src/index.ts"}"#, true),
         (
+            r#""exports": {"./button": "./src/index.ts", "./theme.css": "./src/theme.css", "./package.json": "./package.json"}"#,
+            true,
+        ),
+        (
+            r#""exports": {"./button": "./dist/index.js", "./raw": "./src/raw.ts"}"#,
+            false,
+        ),
+        (
             r#""main": "./src/index.ts", "publishConfig": {"access": "public"}"#,
             true,
         ),

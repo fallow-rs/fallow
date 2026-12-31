@@ -23,8 +23,10 @@ impl WorkspaceManifest<'_> {
 /// such a package.
 ///
 /// The `.` subpath of `exports` decides when there is one, because a package can
-/// add compiled files for some subpaths. A `publishConfig` that replaces the
-/// entry or the directory describes a different, published package.
+/// add compiled files for some subpaths. Without a `.` subpath, each subpath
+/// must name TypeScript, because a consumer can import a compiled one. A
+/// `publishConfig` that replaces the entry or the directory describes a
+/// different, published package.
 pub(super) fn is_source_only(pkg: &PackageJson) -> bool {
     if pkg.private == Some(true) {
         return true;
@@ -50,9 +52,14 @@ pub(super) fn is_source_only(pkg: &PackageJson) -> bool {
     match subpaths {
         Some(map) => match map.get(".") {
             Some(entry) => all_typescript(&runtime_targets(entry)),
-            None => map
-                .values()
-                .any(|entry| all_typescript(&runtime_targets(entry))),
+            None => {
+                let targets: Vec<&str> = map
+                    .values()
+                    .flat_map(runtime_targets)
+                    .filter(|target| !has_suffix(target, ASSET_SUFFIXES))
+                    .collect();
+                all_typescript(&targets)
+            }
         },
         None => all_typescript(&runtime_targets(exports)),
     }
@@ -73,9 +80,15 @@ fn runtime_targets(entry: &serde_json::Value) -> Vec<&str> {
     }
 }
 
+/// Files that a source-only package and a compiled package both export as they
+/// are, such as `./package.json`.
+const ASSET_SUFFIXES: &[&str] = &[".json", ".css", ".scss", ".sass", ".less"];
+
+fn has_suffix(target: &str, suffixes: &[&str]) -> bool {
+    suffixes.iter().any(|suffix| target.ends_with(suffix))
+}
+
 fn all_typescript(targets: &[&str]) -> bool {
-    let has_suffix =
-        |target: &str, suffixes: &[&str]| suffixes.iter().any(|suffix| target.ends_with(suffix));
     !targets.is_empty()
         && targets.iter().all(|target| {
             has_suffix(target, &[".ts", ".tsx", ".mts", ".cts"])
