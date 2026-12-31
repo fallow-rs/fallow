@@ -722,13 +722,14 @@ struct PreparedMemberScan<'a> {
     package_contracts: PackageContracts<'a>,
 }
 
-type MemberScanBuckets = (
-    Vec<UnusedMember>,
-    Vec<UnusedClassMemberCandidate>,
-    Vec<UnusedMember>,
-    Vec<UnusedMember>,
-    Vec<UnusedMember>,
-);
+#[derive(Default)]
+struct MemberScanBuckets {
+    enums: Vec<UnusedMember>,
+    classes: Vec<UnusedClassMemberCandidate>,
+    stores: Vec<UnusedMember>,
+    namespaces: Vec<UnusedMember>,
+    protected_classes: Vec<UnusedMember>,
+}
 
 struct MemberReportContext<'a, 'scan> {
     input: UnusedMemberScanInput<'a>,
@@ -767,14 +768,12 @@ pub(super) fn find_unused_members_with_public_api_entry_points(
     }
     .collect();
 
-    for (enum_members, class_members, store_members, namespace_members, protected_members) in
-        member_results
-    {
-        unused_enum_members.extend(enum_members);
-        unused_class_members.extend(class_members);
-        unused_store_members.extend(store_members);
-        unused_namespace_members.extend(namespace_members);
-        unused_protected_class_members.extend(protected_members);
+    for buckets in member_results {
+        unused_enum_members.extend(buckets.enums);
+        unused_class_members.extend(buckets.classes);
+        unused_store_members.extend(buckets.stores);
+        unused_namespace_members.extend(buckets.namespaces);
+        unused_protected_class_members.extend(buckets.protected_classes);
     }
 
     if input.report_unmatched_patterns {
@@ -802,7 +801,7 @@ impl MemberReportContext<'_, '_> {
     }
 
     fn collect_module(&self, module: &crate::graph::ModuleNode) -> MemberScanBuckets {
-        let mut buckets = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let mut buckets = MemberScanBuckets::default();
         if !module.is_reachable() {
             return buckets;
         }
@@ -987,7 +986,7 @@ impl MemberReportContext<'_, '_> {
             skip_context.ancestor_heritage,
         );
         if member.is_protected {
-            buckets.4.push(unused);
+            buckets.protected_classes.push(unused);
             return;
         }
         push_unused_member(buckets, unused, member.kind, semantic_only);
@@ -1009,15 +1008,15 @@ fn push_unused_member(
     semantic_only: bool,
 ) {
     match kind {
-        MemberKind::EnumMember => buckets.0.push(unused),
+        MemberKind::EnumMember => buckets.enums.push(unused),
         MemberKind::ClassMethod | MemberKind::ClassProperty => {
-            buckets.1.push(UnusedClassMemberCandidate {
+            buckets.classes.push(UnusedClassMemberCandidate {
                 member: unused,
                 semantic_only,
             });
         }
-        MemberKind::StoreMember => buckets.2.push(unused),
-        MemberKind::NamespaceMember => buckets.3.push(unused),
+        MemberKind::StoreMember => buckets.stores.push(unused),
+        MemberKind::NamespaceMember => buckets.namespaces.push(unused),
     }
 }
 
