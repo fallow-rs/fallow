@@ -74,6 +74,7 @@ movable_rules! {
     "unused-enum-member" => unused_enum_members.member,
     "unused-class-member" => unused_class_members.member,
     "unused-protected-class-member" => unused_protected_class_members.member,
+    "unused-frozen-object-member" => unused_frozen_object_members.member,
     "unused-namespace-member" => unused_namespace_members.member,
     "unused-store-member" => unused_store_members.member,
     "unrendered-component" => unrendered_components.component,

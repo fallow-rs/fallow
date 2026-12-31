@@ -1092,6 +1092,12 @@ fn apply_core_dead_code_override_rules(results: &mut AnalysisResults, config: &R
             .unused_protected_class_members
             != Severity::Off
     });
+    results.unused_frozen_object_members.retain(|m| {
+        config
+            .resolve_rules_for_path(&m.member.path)
+            .unused_frozen_object_members
+            != Severity::Off
+    });
     results.namespace_escapes.retain(|e| {
         config
             .resolve_rules_for_path(&e.escape.path)
@@ -1323,6 +1329,21 @@ fn apply_base_file_rules(results: &mut AnalysisResults, rules: &RulesConfig) {
 }
 
 /// Clear core (non-component) dead-code findings whose base rule is Off.
+fn clear_base_member_dead_code(results: &mut AnalysisResults, rules: &fallow_config::RulesConfig) {
+    if rules.unused_store_members == Severity::Off {
+        results.unused_store_members.clear();
+    }
+    if rules.unused_namespace_members == Severity::Off {
+        results.unused_namespace_members.clear();
+    }
+    if rules.unused_protected_class_members == Severity::Off {
+        results.unused_protected_class_members.clear();
+    }
+    if rules.unused_frozen_object_members == Severity::Off {
+        results.unused_frozen_object_members.clear();
+    }
+}
+
 fn clear_base_core_dead_code(results: &mut AnalysisResults, rules: &RulesConfig) {
     if rules.unused_files == Severity::Off {
         results.unused_files.clear();
@@ -1345,15 +1366,7 @@ fn clear_base_core_dead_code(results: &mut AnalysisResults, rules: &RulesConfig)
     if rules.unused_class_members == Severity::Off {
         results.unused_class_members.clear();
     }
-    if rules.unused_store_members == Severity::Off {
-        results.unused_store_members.clear();
-    }
-    if rules.unused_namespace_members == Severity::Off {
-        results.unused_namespace_members.clear();
-    }
-    if rules.unused_protected_class_members == Severity::Off {
-        results.unused_protected_class_members.clear();
-    }
+    clear_base_member_dead_code(results, rules);
     if rules.namespace_escapes == Severity::Off {
         results.namespace_escapes.clear();
     }

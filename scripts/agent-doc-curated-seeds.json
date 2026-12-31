@@ -664,6 +664,12 @@
     },
     {
       "section": "flags:dead-code-filters",
+      "row": "unused-frozen-object-member",
+      "column": "Description",
+      "seed": "Static key of an internal Object.freeze literal map is never read"
+    },
+    {
+      "section": "flags:dead-code-filters",
       "row": "unused-load-data-key",
       "column": "Description",
       "seed": "A SvelteKit load() or React Router / Remix loader return-object key is read by no consumer"
@@ -1627,6 +1633,12 @@
       "row": "unused-file",
       "column": "Description",
       "seed": "File is not reachable from any entry point"
+    },
+    {
+      "section": "rules",
+      "row": "unused-frozen-object-member",
+      "column": "Description",
+      "seed": "Static key of an internal Object.freeze literal map is never read"
     },
     {
       "section": "rules",

@@ -22,6 +22,7 @@ macro_rules! for_each_ledger_collection {
                 unused_class_members,
                 unused_namespace_members,
                 unused_protected_class_members,
+                unused_frozen_object_members,
                 namespace_escapes,
                 test_only_exports,
                 test_only_files,
@@ -122,6 +123,10 @@ macro_rules! for_each_ledger_collection {
             $apply!(
                 unused_protected_class_members,
                 "unused_protected_class_members"
+            );
+            $apply!(
+                unused_frozen_object_members,
+                "unused_frozen_object_members"
             );
             $apply!(namespace_escapes, "namespace_escapes");
             $apply!(test_only_exports, "test_only_exports");

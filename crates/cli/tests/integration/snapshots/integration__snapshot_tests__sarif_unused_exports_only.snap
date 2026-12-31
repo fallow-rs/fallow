@@ -157,6 +157,19 @@ expression: redact_sarif_version(&json_str)
               }
             },
             {
+              "id": "fallow/unused-frozen-object-member",
+              "shortDescription": {
+                "text": "Static key of an internal Object.freeze literal map is never read"
+              },
+              "fullDescription": {
+                "text": "Static keys of an exported `const` initialized from `Object.freeze({ ... })` that no code reads, while another key of the same map is read. Objects on a public package entry surface, typed or asserted maps, maps with spreads, computed keys, accessors, or `this` references, and maps that escape as values or are enumerated (`Object.keys`, `for..in`, `keyof typeof`, dynamic bracket access, member calls, or writes) are skipped. Defaults to `off`. No automatic fix is available because initializer expressions can have side effects."
+              },
+              "helpUri": "https://fallow.tools/docs/rules/unused-frozen-object-member/",
+              "defaultConfiguration": {
+                "level": "none"
+              }
+            },
+            {
               "id": "fallow/namespace-escape",
               "shortDescription": {
                 "text": "Namespace binding is used as a whole value, so its exports are not checked"

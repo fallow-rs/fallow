@@ -895,6 +895,9 @@ pub struct SemanticUsage {
     /// Namespace member uses that a plain member access does not record,
     /// and the values of object holders that can be exported.
     namespace_member_uses: Vec<fallow_types::extract::SemanticFact>,
+    /// Static keys of exported `Object.freeze({ ... })` literal maps, indexed
+    /// by position in `extractor.exports`.
+    pub(super) frozen_object_members: Vec<(usize, Vec<crate::frozen_objects::FrozenObjectKey>)>,
     /// Non-destructured `require()` bindings nothing in the file references.
     /// Moved into `import_binding_usage.unused` by
     /// [`compute_semantic_usage_for_extractor_with_mode`], which is the layer that knows
@@ -1164,12 +1167,25 @@ fn compute_semantic_usage_with_candidates(
         imported_call_facts(&semantic, imports, exports, candidates.imported_calls);
     let (auto_import_candidates, unresolved_type_names) = compute_root_unresolved_names(scoping);
     let flags = candidates.flags;
+    let skip_frozen_objects = program.source_type.is_typescript_definition()
+        || flags.contains(CandidateFlags::TEMPLATE_READS_ROOT)
+        || flags.contains(CandidateFlags::BLOCK_WRAPPERS);
+    let frozen_object_members = crate::frozen_objects::collect_frozen_object_members(
+        &semantic,
+        program,
+        exports,
+        skip_frozen_objects,
+    );
+    let frozen_export_indices: rustc_hash::FxHashSet<usize> =
+        frozen_object_members.iter().map(|(idx, _)| *idx).collect();
     let namespace_member_uses = crate::namespace_member_uses::collect(
         &semantic,
         crate::namespace_member_uses::UseRoots {
             imports,
             exports,
             loaded_bindings: candidates.loaded_bindings,
+            frozen_export_indices: &frozen_export_indices,
+            comments: &program.comments,
             template_reads_root: flags.contains(CandidateFlags::TEMPLATE_READS_ROOT),
         },
     );
@@ -1199,6 +1215,7 @@ fn compute_semantic_usage_with_candidates(
         imported_call_reference_spans,
         import_binding_references,
         namespace_member_uses,
+        frozen_object_members,
         unreferenced_import_equals_bindings: import_equals.unreferenced,
         component_contracts: if flags.contains(CandidateFlags::COMPONENT_CONTRACTS) {
             crate::component_contracts::collect(&semantic, imports, candidates.requires, exports)

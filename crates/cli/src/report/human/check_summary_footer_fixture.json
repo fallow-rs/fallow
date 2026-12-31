@@ -11,6 +11,7 @@
   "unused_class_members": {"path": "/f.ts", "parent_name": "C", "member_name": "m", "kind": "class_method", "line": 7, "col": 0, "actions": []},
   "unused_namespace_members": {"path": "/f.ts", "parent_name": "N", "member_name": "a", "kind": "namespace_member", "line": 7, "col": 0, "actions": []},
   "unused_protected_class_members": {"path": "/f.ts", "parent_name": "P", "member_name": "h", "kind": "class_method", "line": 7, "col": 0, "actions": []},
+  "unused_frozen_object_members": {"path": "/f.ts", "parent_name": "palette", "member_name": "divider", "kind": "frozen_object_member", "line": 8, "col": 0, "actions": []},
   "namespace_escapes": {"path": "/f.ts", "line": 7, "col": 0, "local_name": "Ns", "module": "/g.ts", "hidden_exports": 2, "reason": "whole-object-use", "actions": []},
   "test_only_exports": {"path": "/f.ts", "export_name": "seam", "line": 7, "col": 0, "test_importers": {"files": ["/f.test.ts"], "remaining": 0}, "colocated_only": true, "actions": []},
   "test_only_files": {"path": "/legacy.ts", "test_importers": {"files": ["/legacy.test.ts"], "remaining": 0}, "colocated_only": true, "actions": []},

@@ -55,10 +55,9 @@ impl AnalysisResults {
     pub fn sort_with<'a>(&'a mut self, runner: impl FnOnce(Vec<SortTask<'a>>)) {
         let mut tasks = Vec::new();
 
-        let contracts = &mut self.semantic_framework_contracts;
-        push_task_if_nonempty(&mut tasks, contracts, |rows| rows.sort());
         push_declaration_tasks(
             &mut tasks,
+            &mut self.semantic_framework_contracts,
             &mut self.unused_files,
             &mut self.unused_exports,
             &mut self.unused_types,
@@ -80,11 +79,12 @@ impl AnalysisResults {
             &mut self.missing_package_targets,
             &mut self.low_signal_tests,
             &mut self.unused_protected_class_members,
+            &mut self.unused_frozen_object_members,
             &mut self.unused_namespace_members,
             &mut self.unused_store_members,
             &mut self.unresolved_imports,
+            &mut self.missing_unique_constraints,
         );
-        push_missing_unique_constraint_task(&mut tasks, &mut self.missing_unique_constraints);
         push_framework_tasks(
             &mut tasks,
             &mut self.invalid_client_exports,
@@ -177,6 +177,7 @@ fn sort_stale_suppressions_slice(rows: &mut [super::StaleSuppression]) {
 )]
 fn push_declaration_tasks<'a>(
     tasks: &mut Vec<SortTask<'a>>,
+    semantic_framework_contracts: &'a mut [crate::semantic::SemanticFrameworkContract],
     unused_files: &'a mut [super::UnusedFileFinding],
     unused_exports: &'a mut [super::UnusedExportFinding],
     unused_types: &'a mut [super::UnusedTypeFinding],
@@ -186,6 +187,7 @@ fn push_declaration_tasks<'a>(
     unused_dev_dependencies: &'a mut [super::UnusedDevDependencyFinding],
     unused_optional_dependencies: &'a mut [super::UnusedOptionalDependencyFinding],
 ) {
+    push_task_if_nonempty(tasks, semantic_framework_contracts, |rows| rows.sort());
     push_sort_if_needed(tasks, unused_files, |a, b| {
         cmp_paths(&a.file.path, &b.file.path)
     });
@@ -227,6 +229,13 @@ fn push_declaration_tasks<'a>(
     });
 }
 
+fn cmp_unused_member(a: &super::UnusedMember, b: &super::UnusedMember) -> std::cmp::Ordering {
+    cmp_paths(&a.path, &b.path)
+        .then(a.line.cmp(&b.line))
+        .then(a.parent_name.cmp(&b.parent_name))
+        .then(a.member_name.cmp(&b.member_name))
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "disjoint mutable field borrows for parallel sort task collection"
@@ -243,40 +252,31 @@ fn push_member_tasks<'a>(
     missing_package_targets: &'a mut [super::MissingPackageTargetFinding],
     low_signal_tests: &'a mut [super::LowSignalTestFinding],
     unused_protected_class_members: &'a mut [super::UnusedProtectedClassMemberFinding],
+    unused_frozen_object_members: &'a mut [super::UnusedFrozenObjectMemberFinding],
     unused_namespace_members: &'a mut [super::UnusedNamespaceMemberFinding],
     unused_store_members: &'a mut [super::UnusedStoreMemberFinding],
     unresolved_imports: &'a mut [super::UnresolvedImportFinding],
+    missing_unique_constraints: &'a mut [super::MissingUniqueConstraintFinding],
 ) {
     push_sort_if_needed(tasks, unused_enum_members, |a, b| {
-        cmp_paths(&a.member.path, &b.member.path)
-            .then(a.member.line.cmp(&b.member.line))
-            .then(a.member.parent_name.cmp(&b.member.parent_name))
-            .then(a.member.member_name.cmp(&b.member.member_name))
+        cmp_unused_member(&a.member, &b.member)
     });
     push_sort_if_needed(tasks, unused_class_members, |a, b| {
-        cmp_paths(&a.member.path, &b.member.path)
-            .then(a.member.line.cmp(&b.member.line))
-            .then(a.member.parent_name.cmp(&b.member.parent_name))
-            .then(a.member.member_name.cmp(&b.member.member_name))
+        cmp_unused_member(&a.member, &b.member)
     });
     push_sort_if_needed(tasks, unused_protected_class_members, |a, b| {
-        cmp_paths(&a.member.path, &b.member.path)
-            .then(a.member.line.cmp(&b.member.line))
-            .then(a.member.parent_name.cmp(&b.member.parent_name))
-            .then(a.member.member_name.cmp(&b.member.member_name))
+        cmp_unused_member(&a.member, &b.member)
+    });
+    push_sort_if_needed(tasks, unused_frozen_object_members, |a, b| {
+        cmp_unused_member(&a.member, &b.member)
     });
     push_sort_if_needed(tasks, unused_namespace_members, |a, b| {
-        cmp_paths(&a.member.path, &b.member.path)
-            .then(a.member.line.cmp(&b.member.line))
-            .then(a.member.parent_name.cmp(&b.member.parent_name))
-            .then(a.member.member_name.cmp(&b.member.member_name))
+        cmp_unused_member(&a.member, &b.member)
     });
     push_sort_if_needed(tasks, unused_store_members, |a, b| {
-        cmp_paths(&a.member.path, &b.member.path)
-            .then(a.member.line.cmp(&b.member.line))
-            .then(a.member.parent_name.cmp(&b.member.parent_name))
-            .then(a.member.member_name.cmp(&b.member.member_name))
+        cmp_unused_member(&a.member, &b.member)
     });
+    push_missing_unique_constraint_task(tasks, missing_unique_constraints);
     push_sort_if_needed(tasks, namespace_escapes, |a, b| {
         (
             &a.escape.path,

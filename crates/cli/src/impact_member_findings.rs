@@ -42,6 +42,7 @@ pub(super) fn collect_member_findings(
             Some(member_id(&f.member)),
         );
     }
+    collect_frozen_object_member_findings(results, push);
     for f in &results.unprovided_injects {
         push(
             &f.inject.path,
@@ -108,4 +109,17 @@ pub(super) fn collect_member_findings(
 
 fn member_id(member: &fallow_types::results::UnusedMember) -> String {
     format!("{}{ID_SEP}{}", member.parent_name, member.member_name)
+}
+
+fn collect_frozen_object_member_findings(
+    results: &AnalysisResults,
+    push: &mut impl FnMut(&Path, &'static str, Option<String>),
+) {
+    for f in &results.unused_frozen_object_members {
+        push(
+            &f.member.path,
+            "unused-frozen-object-member",
+            Some(member_id(&f.member)),
+        );
+    }
 }

@@ -42,8 +42,8 @@ use fallow_types::extract::{
 };
 use oxc_ast::AstKind;
 use oxc_ast::ast::{
-    BinaryOperator, BindingPattern, Expression, ObjectPattern, PropertyKey, TSImportTypeQualifier,
-    VariableDeclarationKind,
+    BinaryOperator, BindingPattern, Comment, Expression, ObjectPattern, PropertyKey,
+    TSImportTypeQualifier, VariableDeclarationKind,
 };
 use oxc_semantic::{AstNodes, NodeId, ScopeId, Scoping, Semantic, SymbolId};
 use oxc_span::{GetSpan, Span};
@@ -77,6 +77,11 @@ pub struct UseRoots<'a> {
     /// The local names that `import()` and `require()` calls bind, in any
     /// scope.
     pub loaded_bindings: &'a FxHashSet<String>,
+    /// Export indices in `exports` that have newly collected frozen object
+    /// members not yet attached to `exports`.
+    pub frozen_export_indices: &'a FxHashSet<usize>,
+    /// Program comments for JSDoc `@type` / `typeof` contract detection.
+    pub comments: &'a [Comment],
     /// A component template can read the top-level bindings of the module.
     pub template_reads_root: bool,
 }
@@ -88,14 +93,19 @@ pub fn collect(semantic: &Semantic<'_>, roots: UseRoots<'_>) -> Vec<SemanticFact
         imports,
         exports,
         loaded_bindings,
+        frozen_export_indices,
+        comments,
         template_reads_root,
     } = roots;
     let scoping = semantic.scoping();
     let nodes = semantic.nodes();
+    let source = semantic.source_text();
     let root_scope = scoping.root_scope_id();
     let mut walk = ReferenceWalk {
         scoping,
         nodes,
+        comments,
+        source,
         template_reads_root,
         uses: Uses::default(),
         seen: FxHashSet::default(),
@@ -105,6 +115,13 @@ pub fn collect(semantic: &Semantic<'_>, roots: UseRoots<'_>) -> Vec<SemanticFact
     for import in imports {
         if import.local_name().is_empty() {
             continue;
+        }
+        if template_reads_root {
+            walk.uses.chains.insert((
+                import.local_name().to_string(),
+                NamespaceMemberUseFact::FROZEN_OPAQUE.to_string(),
+                false,
+            ));
         }
         let Some(symbol) =
             scoping.get_binding(root_scope, oxc_str::Ident::from(import.local_name()))
@@ -135,44 +152,8 @@ pub fn collect(semantic: &Semantic<'_>, roots: UseRoots<'_>) -> Vec<SemanticFact
         record_import_type_uses(nodes, &mut walk.uses.chains);
     }
 
-    for export in exports {
-        let is_namespace = export
-            .members()
-            .iter()
-            .any(|member| member.kind == MemberKind::NamespaceMember);
-        // An enum or a class that the module declares can escape in the
-        // same module (`takesEnum(Shape)`, `register(Adapter)`), as an
-        // imported one can. A class can also have a member read through
-        // `Class.prototype.member`.
-        let has_value_members = export.members().iter().any(|member| {
-            matches!(
-                member.kind,
-                MemberKind::EnumMember | MemberKind::ClassMethod | MemberKind::ClassProperty
-            )
-        });
-        if !is_namespace && !has_value_members {
-            continue;
-        }
-        let Some(local) = export.local_name() else {
-            continue;
-        };
-        let Some(symbol) = scoping.get_binding(root_scope, oxc_str::Ident::from(local)) else {
-            continue;
-        };
-        if walk.seen.insert(symbol) {
-            let root = Root {
-                symbol,
-                object: local,
-                prefix: String::new(),
-                re_export_escapes: false,
-                is_alias: false,
-            };
-            walk.record_root(&root);
-        }
-        if is_namespace {
-            record_body_references(semantic, symbol, local, export, &mut walk.uses.chains);
-        }
-    }
+    walk.record_local_exports(semantic, exports, frozen_export_indices);
+    record_jsdoc_typeof_uses(comments, source, imports, exports, &mut walk.uses.chains);
     let uses = walk.uses;
 
     let facts = namespace_use_facts(uses.chains, uses.class_fields);
@@ -301,6 +282,8 @@ struct Root<'a> {
 struct ReferenceWalk<'s, 'a> {
     scoping: &'s Scoping,
     nodes: &'s AstNodes<'a>,
+    comments: &'s [Comment],
+    source: &'s str,
     template_reads_root: bool,
     uses: Uses,
     seen: FxHashSet<SymbolId>,
@@ -324,6 +307,28 @@ impl ReferenceWalk<'_, '_> {
             }
             if self.is_template_visible(symbol) {
                 self.uses.chains.insert((name.clone(), String::new(), true));
+            }
+            let decl_id = self.scoping.symbol_declaration(symbol);
+            if let AstKind::VariableDeclarator(declarator) = self.nodes.kind(decl_id) {
+                let var_decl_span = self.nodes.parent_kind(decl_id).span();
+                if declarator.type_annotation.is_some()
+                    || crate::frozen_objects::has_leading_jsdoc_contract(
+                        self.comments,
+                        self.source,
+                        declarator.span.start,
+                    )
+                    || crate::frozen_objects::has_leading_jsdoc_contract(
+                        self.comments,
+                        self.source,
+                        var_decl_span.start,
+                    )
+                {
+                    self.uses.chains.insert((
+                        name.clone(),
+                        NamespaceMemberUseFact::MODULE_TYPE_QUERY.to_string(),
+                        false,
+                    ));
+                }
             }
             self.record_root(&Root {
                 symbol,
@@ -356,13 +361,11 @@ impl ReferenceWalk<'_, '_> {
             };
             let chain = member_chain(nodes, node_id, identifier.span);
             let path = join_path(&root.prefix, &chain.segments.join("."));
-            if let Some(alias) =
-                const_alias_symbol(nodes, &chain).or_else(|| import_alias_symbol(nodes, &chain))
-            {
-                self.record_alias(alias, object, path);
+            if self.try_record_alias(nodes, &chain, object, &path) {
                 continue;
             }
             record_any_key_prototype_read(nodes, &chain, object, &path, &mut self.uses);
+            self.record_frozen_opaque_use(&chain, object, &path);
             if self.enum_types.needs_every_member(chain.node, chain.span) {
                 let values = join_path(&path, NamespaceMemberUseFact::ENUM_VALUES);
                 self.uses.chains.insert((object.to_string(), values, false));
@@ -389,10 +392,172 @@ impl ReferenceWalk<'_, '_> {
                 }
                 ChainUse::Destructure(pattern) => {
                     let can_follow = is_unexported_const(nodes, &chain);
+                    self.record_destructure_type_contract(nodes, &chain, pattern, object, &path);
                     self.record_destructured(pattern, object, &path, can_follow);
                 }
             }
         }
+    }
+
+    fn record_local_exports(
+        &mut self,
+        semantic: &Semantic<'_>,
+        exports: &[ExportInfo],
+        frozen_export_indices: &FxHashSet<usize>,
+    ) {
+        let root_scope = self.scoping.root_scope_id();
+        for (idx, export) in exports.iter().enumerate() {
+            let is_namespace = export
+                .members()
+                .iter()
+                .any(|member| member.kind == MemberKind::NamespaceMember);
+            // An enum, class, or frozen object that the module declares can escape
+            // in the same module (`takesEnum(Shape)`, `register(Adapter)`,
+            // `Object.keys(palette)`), as an imported one can. A class can also
+            // have a member read through `Class.prototype.member`.
+            let has_value_members = frozen_export_indices.contains(&idx)
+                || export.members().iter().any(|member| {
+                    matches!(
+                        member.kind,
+                        MemberKind::EnumMember
+                            | MemberKind::ClassMethod
+                            | MemberKind::ClassProperty
+                            | MemberKind::FrozenObjectMember
+                    )
+                });
+            if !is_namespace && !has_value_members {
+                continue;
+            }
+            let Some(local) = export.local_name() else {
+                continue;
+            };
+            let Some(symbol) = self
+                .scoping
+                .get_binding(root_scope, oxc_str::Ident::from(local))
+            else {
+                continue;
+            };
+            if self.seen.insert(symbol) {
+                let root = Root {
+                    symbol,
+                    object: local,
+                    prefix: String::new(),
+                    re_export_escapes: false,
+                    is_alias: false,
+                };
+                self.record_root(&root);
+            }
+            if is_namespace {
+                record_body_references(semantic, symbol, local, export, &mut self.uses.chains);
+            }
+        }
+    }
+
+    /// Record [`NamespaceMemberUseFact::FROZEN_OPAQUE`] for uses that can read
+    /// arbitrary members of a frozen object map or enforce a type contract on it:
+    /// - a non-const type assertion or `satisfies` wrapper on the object before
+    ///   member access or destructuring (`(p as Contract).a`, `const { a } = p as T`);
+    /// - a direct member call or tagged template (`p.run()`, `p.tag\`...\``), which
+    ///   passes `p` as `this`;
+    /// - a member write, `delete`, or update (`p.a = x`, `delete p.a`, `p.a++`).
+    fn record_frozen_opaque_use(&mut self, chain: &Chain, object: &str, path: &str) {
+        let (outer, outer_span) = unwrap_upward(self.nodes, chain.node, chain.span);
+        if has_non_const_type_wrapper(self.nodes, chain.node, chain.span)
+            || crate::frozen_objects::has_leading_jsdoc_contract(
+                self.comments,
+                self.source,
+                chain.span.start,
+            )
+            || crate::frozen_objects::has_leading_jsdoc_contract(
+                self.comments,
+                self.source,
+                outer_span.start,
+            )
+        {
+            let opaque = join_path(path, NamespaceMemberUseFact::FROZEN_OPAQUE);
+            self.uses.chains.insert((object.to_string(), opaque, false));
+        }
+
+        let parent = self.nodes.parent_id(outer);
+        if parent == outer || path.is_empty() {
+            return;
+        }
+        let parent_kind = self.nodes.kind(parent);
+        let is_opaque_member_use = match parent_kind {
+            AstKind::CallExpression(call) => call.callee.span() == outer_span,
+            AstKind::TaggedTemplateExpression(tagged) => tagged.tag.span() == outer_span,
+            AstKind::AssignmentExpression(assignment) => assignment.right.span() != outer_span,
+            AstKind::UpdateExpression(_) => true,
+            AstKind::UnaryExpression(unary) => {
+                unary.operator == oxc_syntax::operator::UnaryOperator::Delete
+            }
+            _ => false,
+        };
+        if is_opaque_member_use {
+            let parent_path = path.rsplit_once('.').map_or("", |(prefix, _)| prefix);
+            let opaque = join_path(parent_path, NamespaceMemberUseFact::FROZEN_OPAQUE);
+            self.uses.chains.insert((object.to_string(), opaque, false));
+        }
+    }
+
+    fn record_destructure_type_contract(
+        &mut self,
+        nodes: &AstNodes<'_>,
+        chain: &Chain,
+        pattern: &ObjectPattern<'_>,
+        object: &str,
+        path: &str,
+    ) {
+        if !destructure_has_type_contract(nodes, self.comments, self.source, chain) {
+            return;
+        }
+        let opaque = join_path(path, NamespaceMemberUseFact::FROZEN_OPAQUE);
+        self.uses.chains.insert((object.to_string(), opaque, false));
+        for key in static_pattern_keys(pattern).unwrap_or_default() {
+            let key_opaque = join_path(
+                &join_path(path, &key),
+                NamespaceMemberUseFact::FROZEN_OPAQUE,
+            );
+            self.uses
+                .chains
+                .insert((object.to_string(), key_opaque, false));
+        }
+    }
+
+    /// Follow a `const` or `import =` alias if `chain` initializes one,
+    /// returning `true` when the reference was handled as an alias.
+    fn try_record_alias(
+        &mut self,
+        nodes: &AstNodes<'_>,
+        chain: &Chain,
+        object: &str,
+        path: &str,
+    ) -> bool {
+        if let Some(alias) = const_alias_info(nodes, chain) {
+            if alias.has_type_annotation
+                || has_non_const_type_wrapper(nodes, chain.node, chain.span)
+                || crate::frozen_objects::has_leading_jsdoc_contract(
+                    self.comments,
+                    self.source,
+                    alias.decl_start,
+                )
+                || crate::frozen_objects::has_leading_jsdoc_contract(
+                    self.comments,
+                    self.source,
+                    alias.var_decl_start,
+                )
+            {
+                let opaque = join_path(path, NamespaceMemberUseFact::FROZEN_OPAQUE);
+                self.uses.chains.insert((object.to_string(), opaque, false));
+            }
+            self.record_alias(alias.symbol, object, path.to_string());
+            return true;
+        }
+        if let Some(alias) = import_alias_symbol(nodes, chain) {
+            self.record_alias(alias, object, path.to_string());
+            return true;
+        }
+        false
     }
 
     /// Record the uses of the binding `alias`, which holds the value at
@@ -635,12 +800,12 @@ fn holder_value_access(
     selects_key.then(|| (parent, nodes.kind(parent).span()))
 }
 
-/// The symbol of the `const` alias that `chain` initializes:
-/// `const A = N` or `const I = N.Inner`. An exported declaration is not an
-/// alias that the pass can follow, because other modules read it.
-fn const_alias_symbol(nodes: &AstNodes<'_>, chain: &Chain) -> Option<SymbolId> {
+/// The `const` alias that `chain` initializes: `const A = N` or
+/// `const I = N.Inner`. An exported declaration is not an alias that the pass
+/// can follow, because other modules read it.
+fn const_alias_info(nodes: &AstNodes<'_>, chain: &Chain) -> Option<ConstDeclarator> {
     let declarator = const_declarator(nodes, chain)?;
-    (!declarator.is_exported).then_some(declarator.symbol)
+    (!declarator.is_exported).then_some(declarator)
 }
 
 /// The symbol of the import alias that `chain` gives: `import A = N.Inner`.
@@ -684,6 +849,12 @@ struct ConstDeclarator {
     /// The declaration is at the top of the module, directly or behind
     /// `export`.
     is_module_level: bool,
+    /// The declarator carries an explicit type annotation (`const q: T = p`).
+    has_type_annotation: bool,
+    /// Start offset of the `VariableDeclarator`.
+    decl_start: u32,
+    /// Start offset of the enclosing `VariableDeclaration`.
+    var_decl_start: u32,
 }
 
 /// The `const` binding that `chain` initializes: `const A = chain` or
@@ -715,6 +886,9 @@ fn const_declarator(nodes: &AstNodes<'_>, chain: &Chain) -> Option<ConstDeclarat
         name: id.name.to_string(),
         is_exported,
         is_module_level,
+        has_type_annotation: declarator.type_annotation.is_some(),
+        decl_start: declarator.span.start,
+        var_decl_start: declaration.span.start,
     })
 }
 
@@ -742,6 +916,13 @@ fn record_import_type_uses(nodes: &AstNodes<'_>, uses: &mut FxHashSet<(String, S
             continue;
         };
         let Some(qualifier) = &import_type.qualifier else {
+            if matches!(nodes.parent_kind(node.id()), AstKind::TSTypeQuery(_)) {
+                uses.insert((
+                    NamespaceMemberUseFact::import_type_object(&import_type.source.value.text()),
+                    NamespaceMemberUseFact::MODULE_TYPE_QUERY.to_string(),
+                    false,
+                ));
+            }
             continue;
         };
         let mut segments = Vec::new();
@@ -919,6 +1100,124 @@ pub fn unwrap_upward(nodes: &AstNodes<'_>, node_id: NodeId, span: Span) -> (Node
         current_span = parent_span;
     }
     (current, current_span)
+}
+
+/// Whether `unwrap_upward` from `node_id` crosses a type assertion (`as T`,
+/// `<T>x`) other than `as const`, or a `satisfies` expression.
+fn has_non_const_type_wrapper(nodes: &AstNodes<'_>, node_id: NodeId, span: Span) -> bool {
+    let mut current = node_id;
+    let mut current_span = span;
+    loop {
+        let parent = nodes.parent_id(current);
+        if parent == current {
+            return false;
+        }
+        let parent_span = match nodes.kind(parent) {
+            AstKind::ParenthesizedExpression(node) => node.span,
+            AstKind::TSAsExpression(node) if node.expression.span() == current_span => {
+                if !node.type_annotation.is_const_type_reference() {
+                    return true;
+                }
+                node.span
+            }
+            AstKind::TSTypeAssertion(node) if node.expression.span() == current_span => {
+                if !node.type_annotation.is_const_type_reference() {
+                    return true;
+                }
+                node.span
+            }
+            AstKind::TSSatisfiesExpression(node) if node.expression.span() == current_span => {
+                return true;
+            }
+            AstKind::TSNonNullExpression(node) => node.span,
+            AstKind::TSInstantiationExpression(node) if node.expression.span() == current_span => {
+                node.span
+            }
+            _ => return false,
+        };
+        current = parent;
+        current_span = parent_span;
+    }
+}
+
+fn destructure_has_type_contract(
+    nodes: &AstNodes<'_>,
+    comments: &[Comment],
+    source: &str,
+    chain: &Chain,
+) -> bool {
+    let (outer, _) = unwrap_upward(nodes, chain.node, chain.span);
+    let decl_id = nodes.parent_id(outer);
+    let AstKind::VariableDeclarator(declarator) = nodes.kind(decl_id) else {
+        return false;
+    };
+    if declarator.type_annotation.is_some() {
+        return true;
+    }
+    let var_decl_span = nodes.parent_kind(decl_id).span();
+    crate::frozen_objects::has_leading_jsdoc_contract(comments, source, declarator.span.start)
+        || crate::frozen_objects::has_leading_jsdoc_contract(comments, source, var_decl_span.start)
+}
+
+/// Scan JSDoc block comments for `typeof <binding>` and `typeof import("...")`
+/// contracts so JavaScript `keyof typeof` annotations bail out cleanly.
+fn record_jsdoc_typeof_uses(
+    comments: &[Comment],
+    source: &str,
+    imports: &[ImportInfo],
+    exports: &[ExportInfo],
+    chains: &mut FxHashSet<(String, String, bool)>,
+) {
+    let has_typeof = comments
+        .iter()
+        .any(|c| c.is_block() && c.content_span().source_text(source).contains("typeof "));
+    if !has_typeof {
+        return;
+    }
+    let tracked_names: FxHashSet<&str> = imports
+        .iter()
+        .map(ImportInfo::local_name)
+        .filter(|name| !name.is_empty())
+        .chain(exports.iter().filter_map(ExportInfo::local_name))
+        .collect();
+    for comment in comments {
+        if !comment.is_block() {
+            continue;
+        }
+        let mut rest = comment.content_span().source_text(source);
+        while let Some(pos) = rest.find("typeof ") {
+            rest = &rest[pos + "typeof ".len()..];
+            let trimmed = rest.trim_start();
+            if let Some(after_import) = trimmed.strip_prefix("import(") {
+                let q = after_import.trim_start();
+                if let Some(quote) = q.as_bytes().first().filter(|&&b| b == b'\'' || b == b'"')
+                    && let Some(end) = q[1..].find(*quote as char)
+                {
+                    let specifier = &q[1..=end];
+                    chains.insert((
+                        NamespaceMemberUseFact::import_type_object(specifier),
+                        NamespaceMemberUseFact::MODULE_TYPE_QUERY.to_string(),
+                        false,
+                    ));
+                }
+                continue;
+            }
+            let ident_len = trimmed
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'$')
+                .count();
+            if ident_len > 0 {
+                let ident = &trimmed[..ident_len];
+                if tracked_names.contains(ident) {
+                    chains.insert((
+                        ident.to_string(),
+                        NamespaceMemberUseFact::FROZEN_OPAQUE.to_string(),
+                        false,
+                    ));
+                }
+            }
+        }
+    }
 }
 
 fn is_export_specifier(nodes: &AstNodes<'_>, chain: &Chain) -> bool {

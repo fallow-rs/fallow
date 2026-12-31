@@ -336,6 +336,10 @@ fn prune_base_core_rules_for_head(rules: &mut fallow_config::RulesConfig, head: 
         head.unused_protected_class_members.is_empty(),
     );
     off_if_empty(
+        &mut rules.unused_frozen_object_members,
+        head.unused_frozen_object_members.is_empty(),
+    );
+    off_if_empty(
         &mut rules.namespace_escapes,
         head.namespace_escapes.is_empty(),
     );

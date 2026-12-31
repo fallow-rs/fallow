@@ -71,13 +71,16 @@ use crate::MemberKind;
 /// 4106: narrow Vue `defineModel` component-contract guards to overlapping model
 /// and modifier prop names instead of skipping independent optional props.
 /// 4107: record the keys that a function reads as static properties of a named parameter.
-pub const CACHE_VERSION: u32 = 4107;
+/// 4108: extract static keys of exported `Object.freeze` literal maps and
+/// record opaque frozen-object member uses.
+pub const CACHE_VERSION: u32 = 4108;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
 /// reason in the commit message and the CHANGELOG.
 /// 4019: store the hashes that keep the names of module-level references.
-pub const DUPLICATION_CACHE_VERSION: u32 = 4019;
+/// 4020: adding `unused-frozen-object-member` shifts cached rule indexes.
+pub const DUPLICATION_CACHE_VERSION: u32 = 4020;
 
 /// Default maximum cache size (256 MB). Overridable per-project via
 /// `cache.maxSizeMb` in the config file or `FALLOW_CACHE_MAX_SIZE` env var.

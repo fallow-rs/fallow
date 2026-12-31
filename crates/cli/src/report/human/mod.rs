@@ -201,6 +201,10 @@ fn section_dead_code_footer_text(title: &str) -> Option<(&'static str, &'static 
             "Protected class members that neither the class nor a subclass reads",
             "https://fallow.tools/docs/rules/unused-protected-class-member/",
         )),
+        "Unused frozen object members" => Some((
+            "Static keys of internal Object.freeze literal maps that no code reads",
+            "https://fallow.tools/docs/rules/unused-frozen-object-member/",
+        )),
         "Namespace escapes" => Some((
             "Namespace imports used as a whole value, so fallow does not check the exports of the target",
             "https://fallow.tools/docs/rules/namespace-escape/",

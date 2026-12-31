@@ -126,6 +126,17 @@ pub const FINDING_RESULT_META: &[FindingResultMeta] = &[
         counts_in_total: true,
     },
     FindingResultMeta {
+        code: "unused-frozen-object-member",
+        sarif_description: "Static key of an internal Object.freeze literal map is never read",
+        meta_description: "Static keys of internal Object.freeze literal maps that no code reads.",
+        meta_docs_path: "rules/unused-frozen-object-member",
+        meta_name: "Unused Frozen Object Members",
+        summary_label: "Unused frozen object members",
+        docs_anchor: "unused-frozen-object-members",
+        result_key: "unused_frozen_object_members",
+        counts_in_total: true,
+    },
+    FindingResultMeta {
         code: "namespace-escape",
         sarif_description: "Namespace binding is used as a whole value, so its exports are not checked",
         meta_description: "Namespace imports that the code uses as a whole value. Fallow credits every export of the target module, so it does not check them.",

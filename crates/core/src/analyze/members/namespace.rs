@@ -77,6 +77,17 @@ pub(super) fn credit_namespace_member_uses(
                     .flat_map(|key| namespace_re_export_targets(graph, key)),
             );
         }
+        if namespace_use.path == NamespaceMemberUseFact::MODULE_TYPE_QUERY {
+            if !namespace_files.is_empty() {
+                credit_whole_modules(
+                    graph,
+                    &namespace_files,
+                    &[NamespaceMemberUseFact::FROZEN_OPAQUE],
+                    accessed_members,
+                );
+            }
+            continue;
+        }
         let targets: Vec<(ExportKey, &str)> = if namespace_files.is_empty() {
             local_to_export_keys
                 .get(namespace_use.object.as_str())
@@ -279,6 +290,53 @@ pub(super) fn enum_member_credited(accessed: &FxHashSet<String>, name: &str) -> 
     accessed.contains(name)
         || accessed.contains(VALUE_ESCAPE_USE)
         || accessed.contains(NamespaceMemberUseFact::ENUM_VALUES)
+}
+
+/// Whether the frozen object member `name` counts as used.
+pub(super) fn frozen_object_member_credited(accessed: &FxHashSet<String>, name: &str) -> bool {
+    accessed.contains(name)
+        || accessed.contains(NAMESPACE_WHOLE_USE)
+        || accessed.contains(VALUE_ESCAPE_USE)
+        || accessed.contains(NamespaceMemberUseFact::FROZEN_OPAQUE)
+}
+
+/// Whether a frozen object map has sufficient positive evidence and no
+/// disqualifying escapes or unknown member accesses to report unread keys.
+pub(super) fn frozen_object_can_report(
+    accessed: Option<&FxHashSet<String>>,
+    members: &[MemberInfo],
+) -> bool {
+    let Some(accessed) = accessed else {
+        return false;
+    };
+    if accessed.contains(NAMESPACE_WHOLE_USE)
+        || accessed.contains(VALUE_ESCAPE_USE)
+        || accessed.contains(NamespaceMemberUseFact::FROZEN_OPAQUE)
+    {
+        return false;
+    }
+    let declared: FxHashSet<&str> = members
+        .iter()
+        .filter(|member| member.kind == MemberKind::FrozenObjectMember)
+        .map(|member| member.name.as_str())
+        .collect();
+    if !declared.iter().any(|key| accessed.contains(*key)) {
+        return false;
+    }
+    !accessed.iter().any(|entry| {
+        if matches!(
+            entry.as_str(),
+            NAMESPACE_WHOLE_USE
+                | VALUE_ESCAPE_USE
+                | NamespaceMemberUseFact::FROZEN_OPAQUE
+                | NamespaceMemberUseFact::ENUM_VALUES
+                | NamespaceMemberUseFact::MODULE_TYPE_QUERY
+        ) {
+            return false;
+        }
+        let root = entry.split('.').next().unwrap_or(entry.as_str());
+        !declared.contains(root)
+    })
 }
 
 /// Whether a use of the class value credits `member`. Code that receives

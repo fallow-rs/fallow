@@ -678,6 +678,10 @@ pub fn push_member_diagnostics(
         .unused_protected_class_members
         .iter()
         .map(|f| (&f.member, f.reachability_caveats(), f.finding_id.as_deref()));
+    let frozen_iter = results
+        .unused_frozen_object_members
+        .iter()
+        .map(|f| (&f.member, f.reachability_caveats(), f.finding_id.as_deref()));
     type MemberRows<'a> = Box<
         dyn Iterator<
                 Item = (
@@ -712,6 +716,11 @@ pub fn push_member_diagnostics(
             Box::new(protected_iter) as MemberRows<'_>,
             "unused-protected-class-member",
             "Protected class member",
+        ),
+        (
+            Box::new(frozen_iter) as MemberRows<'_>,
+            "unused-frozen-object-member",
+            "Frozen object member",
         ),
     ] {
         for (member, caveats, finding_id) in members {

@@ -114,6 +114,7 @@ fn empty_rules_object_preserves_non_error_defaults() {
     assert_eq!(rules.untested_file, Severity::Off);
     assert_eq!(rules.unused_namespace_members, Severity::Warn);
     assert_eq!(rules.unused_protected_class_members, Severity::Off);
+    assert_eq!(rules.unused_frozen_object_members, Severity::Off);
     assert_eq!(rules.namespace_escapes, Severity::Off);
     assert_eq!(rules.test_only_exports, Severity::Off);
     assert_eq!(rules.unused_store_members, Severity::Warn);
@@ -359,6 +360,7 @@ fn apply_partial_all_fields_set() {
         unused_class_members: Some(Severity::Off),
         unused_namespace_members: Some(Severity::Off),
         unused_protected_class_members: Some(Severity::Off),
+        unused_frozen_object_members: Some(Severity::Off),
         namespace_escapes: Some(Severity::Off),
         test_only_exports: Some(Severity::Off),
         test_only_files: Some(Severity::Off),

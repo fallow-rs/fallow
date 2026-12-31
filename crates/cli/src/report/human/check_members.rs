@@ -9,6 +9,7 @@ pub(super) fn has_unused_member_or_test_findings(results: &AnalysisResults) -> b
         || !results.unused_store_members.is_empty()
         || !results.unused_namespace_members.is_empty()
         || !results.unused_protected_class_members.is_empty()
+        || !results.unused_frozen_object_members.is_empty()
         || !results.namespace_escapes.is_empty()
         || !results.test_only_exports.is_empty()
         || !results.test_only_files.is_empty()
@@ -115,6 +116,18 @@ pub(super) fn build_unused_member_sections(
         max_files: max_grouped_files,
         get_path: |m| m.member.path.as_path(),
         format_detail: &|m: &UnusedProtectedClassMemberFinding| {
+            format_unused_member(&m.member, &m.reachability_caveats)
+        },
+    });
+    build_human_grouped_section(GroupedSectionInput {
+        lines,
+        items: &results.unused_frozen_object_members,
+        title: "Unused frozen object members",
+        level: severity_to_level(rules.unused_frozen_object_members),
+        root,
+        max_files: max_grouped_files,
+        get_path: |m| m.member.path.as_path(),
+        format_detail: &|m: &UnusedFrozenObjectMemberFinding| {
             format_unused_member(&m.member, &m.reachability_caveats)
         },
     });
@@ -285,6 +298,12 @@ pub(super) fn collect_test_and_package_rules(
     root: &Path,
     resolver: &crate::report::grouping::OwnershipResolver,
 ) {
+    for m in &results.unused_protected_class_members {
+        insert_matching_rule(rules, &m.member.path, root, resolver);
+    }
+    for m in &results.unused_frozen_object_members {
+        insert_matching_rule(rules, &m.member.path, root, resolver);
+    }
     for t in &results.test_only_files {
         insert_matching_rule(rules, &t.file.path, root, resolver);
     }
@@ -413,6 +432,11 @@ pub(super) fn check_summary_member_categories(
             "Unused protected class members",
             results.unused_protected_class_members.len(),
             severity_to_level(rules.unused_protected_class_members),
+        ),
+        (
+            "Unused frozen object members",
+            results.unused_frozen_object_members.len(),
+            severity_to_level(rules.unused_frozen_object_members),
         ),
         (
             "Namespace escapes",

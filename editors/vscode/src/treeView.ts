@@ -32,6 +32,7 @@ const CATEGORY_ICONS: Record<FindingCategory, string> = {
   "unused-class-members": "symbol-field",
   "unused-namespace-member": "symbol-namespace",
   "unused-protected-class-member": "symbol-field",
+  "unused-frozen-object-member": "symbol-field",
   "namespace-escape": "symbol-namespace",
   "test-only-export": "beaker",
   "test-only-file": "beaker",
@@ -390,6 +391,21 @@ export class DeadCodeTreeProvider implements vscode.TreeDataProvider<DeadCodeIte
               m.line,
               m.col,
               "unused-protected-class-member",
+            ),
+        ),
+      );
+    }
+    if (this.result.unused_frozen_object_members) {
+      addCategory(
+        "unused-frozen-object-member",
+        this.result.unused_frozen_object_members.map(
+          (m) =>
+            new FindingItem(
+              `${m.parent_name}.${m.member_name}`,
+              m.path,
+              m.line,
+              m.col,
+              "unused-frozen-object-member",
             ),
         ),
       );

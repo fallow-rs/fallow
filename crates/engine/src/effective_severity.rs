@@ -46,10 +46,10 @@ use fallow_types::output_dead_code::{
     UnusedComponentEmitFinding, UnusedComponentInputFinding, UnusedComponentOutputFinding,
     UnusedComponentPropFinding, UnusedDependencyFinding, UnusedDependencyOverrideFinding,
     UnusedDevDependencyFinding, UnusedEnumMemberFinding, UnusedExportFinding, UnusedFileFinding,
-    UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding, UnusedOptionalDependencyFinding,
-    UnusedPackageImportFinding, UnusedProtectedClassMemberFinding, UnusedServerActionFinding,
-    UnusedStoreMemberFinding, UnusedSvelteEventFinding, UnusedTypeFinding,
-    WriteOutsideTransactionFinding,
+    UnusedFrozenObjectMemberFinding, UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding,
+    UnusedOptionalDependencyFinding, UnusedPackageImportFinding, UnusedProtectedClassMemberFinding,
+    UnusedServerActionFinding, UnusedStoreMemberFinding, UnusedSvelteEventFinding,
+    UnusedTypeFinding, WriteOutsideTransactionFinding,
 };
 use fallow_types::output_dead_code::{
     UnproducedCatchTagFinding, UnusedEffectLayerFinding, UnusedTaggedErrorFinding,
@@ -266,6 +266,7 @@ file_scoped_caveated! {
     UnusedEnumMemberFinding => member.path, unused_enum_members;
     UnusedNamespaceMemberFinding => member.path, unused_namespace_members;
     UnusedProtectedClassMemberFinding => member.path, unused_protected_class_members;
+    UnusedFrozenObjectMemberFinding => member.path, unused_frozen_object_members;
     UnusedStoreMemberFinding => member.path, unused_store_members;
 }
 
@@ -727,6 +728,7 @@ fn for_each_gated_finding(
         unused_class_members,
         unused_namespace_members,
         unused_protected_class_members,
+        unused_frozen_object_members,
         namespace_escapes,
         test_only_exports,
         test_only_files,
@@ -826,6 +828,7 @@ fn for_each_gated_finding(
     visit(unused_class_members, f);
     visit(unused_namespace_members, f);
     visit(unused_protected_class_members, f);
+    visit(unused_frozen_object_members, f);
     visit(namespace_escapes, f);
     visit(test_only_exports, f);
     visit(test_only_files, f);
@@ -902,6 +905,7 @@ fn tally_gated_findings(results: &AnalysisResults, tally: &mut SeverityTally<'_,
         unused_class_members,
         unused_namespace_members,
         unused_protected_class_members,
+        unused_frozen_object_members,
         namespace_escapes,
         test_only_exports,
         test_only_files,
@@ -997,6 +1001,7 @@ fn tally_gated_findings(results: &AnalysisResults, tally: &mut SeverityTally<'_,
         || tally.add(unused_class_members)
         || tally.add(unused_namespace_members)
         || tally.add(unused_protected_class_members)
+        || tally.add(unused_frozen_object_members)
         || tally.add(namespace_escapes)
         || tally.add(test_only_exports)
         || tally.add(test_only_files)
@@ -1077,6 +1082,7 @@ pub fn promote_warns_to_errors(rules: &mut RulesConfig) {
         &mut rules.unused_class_members,
         &mut rules.unused_namespace_members,
         &mut rules.unused_protected_class_members,
+        &mut rules.unused_frozen_object_members,
         &mut rules.namespace_escapes,
         &mut rules.test_only_exports,
         &mut rules.test_only_files,

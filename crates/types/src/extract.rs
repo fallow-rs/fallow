@@ -854,6 +854,8 @@ pub enum MemberKind {
     /// `actions` key, or a setup-store returned key). Cross-graph dead-member
     /// detection: a store member never accessed by any consumer project-wide.
     StoreMember,
+    /// A static key of an exported `Object.freeze({ ... })` literal map.
+    FrozenObjectMember,
 }
 
 /// A static member access expression (e.g., `Status.Active`, `MyClass.create()`).

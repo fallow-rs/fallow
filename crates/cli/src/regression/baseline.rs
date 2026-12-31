@@ -611,6 +611,7 @@ mod tests {
             unused_class_members: 0,
             unused_namespace_members: 0,
             unused_protected_class_members: 0,
+            unused_frozen_object_members: 0,
             namespace_escapes: 0,
             test_only_exports: 0,
             test_only_files: 0,

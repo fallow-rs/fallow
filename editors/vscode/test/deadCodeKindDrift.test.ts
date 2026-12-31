@@ -184,6 +184,11 @@ const DEAD_CODE_WIRING = {
     category: "unused-protected-class-member",
     finding: { ...member, actions: [] },
   },
+  "unused-frozen-object-member": {
+    field: "unused_frozen_object_members",
+    category: "unused-frozen-object-member",
+    finding: { ...member, actions: [] },
+  },
   "namespace-escape": {
     field: "namespace_escapes",
     category: "namespace-escape",

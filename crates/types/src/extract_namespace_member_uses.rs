@@ -35,6 +35,18 @@ impl NamespaceMemberUseFact {
     /// contain `(`, so no member has this name.
     pub const ENUM_VALUES: &'static str = "(values)";
 
+    /// The path segment for an opaque use of an exported frozen object map,
+    /// such as a direct member call (`p.run()`), a write or delete
+    /// (`p.a = x`), or a typed alias or assertion (`(p as Contract).a`).
+    /// Credits frozen object members only. An identifier cannot contain `(`,
+    /// so no member has this name.
+    pub const FROZEN_OPAQUE: &'static str = "(opaque)";
+
+    /// The path segment for an inline `typeof import("./x")` with no member
+    /// qualifier. Credits frozen object exports of `./x` only so test mocks
+    /// that use this form do not hide enum or namespace findings.
+    pub const MODULE_TYPE_QUERY: &'static str = "(type-query)";
+
     /// The `object` of a use through the inline import type
     /// `import("./x").N.a`. An identifier cannot contain `(`, so the key
     /// never matches a local binding.

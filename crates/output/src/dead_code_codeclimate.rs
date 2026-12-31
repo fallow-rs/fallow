@@ -1627,85 +1627,61 @@ impl CodeClimateBuilder<'_> {
     }
 
     fn push_member_findings(&mut self) {
-        push_unused_member_findings(
-            &mut self.cc_rows,
-            self.results.unused_enum_members.iter().map(|m| {
-                (
-                    &m.member,
-                    m.reachability_caveats.as_slice(),
-                    m.effective_severity,
-                    m.finding_id.as_deref(),
-                    m.introduced,
-                )
-            }),
-            self.root,
+        macro_rules! push_kind {
+            ($slice:expr, $id:expr, $label:expr, $sev:expr) => {
+                push_unused_member_findings(
+                    &mut self.cc_rows,
+                    $slice.iter().map(|m| {
+                        (
+                            &m.member,
+                            m.reachability_caveats.as_slice(),
+                            m.effective_severity,
+                            m.finding_id.as_deref(),
+                            m.introduced,
+                        )
+                    }),
+                    self.root,
+                    $id,
+                    $label,
+                    $sev,
+                );
+            };
+        }
+        push_kind!(
+            self.results.unused_enum_members,
             "fallow/unused-enum-member",
             "Enum",
-            self.rules.unused_enum_members,
+            self.rules.unused_enum_members
         );
-        push_unused_member_findings(
-            &mut self.cc_rows,
-            self.results.unused_class_members.iter().map(|m| {
-                (
-                    &m.member,
-                    m.reachability_caveats.as_slice(),
-                    m.effective_severity,
-                    m.finding_id.as_deref(),
-                    m.introduced,
-                )
-            }),
-            self.root,
+        push_kind!(
+            self.results.unused_class_members,
             "fallow/unused-class-member",
             "Class",
-            self.rules.unused_class_members,
+            self.rules.unused_class_members
         );
-        push_unused_member_findings(
-            &mut self.cc_rows,
-            self.results.unused_store_members.iter().map(|m| {
-                (
-                    &m.member,
-                    m.reachability_caveats.as_slice(),
-                    m.effective_severity,
-                    m.finding_id.as_deref(),
-                    m.introduced,
-                )
-            }),
-            self.root,
+        push_kind!(
+            self.results.unused_store_members,
             "fallow/unused-store-member",
             "Store",
-            self.rules.unused_store_members,
+            self.rules.unused_store_members
         );
-        push_unused_member_findings(
-            &mut self.cc_rows,
-            self.results.unused_namespace_members.iter().map(|m| {
-                (
-                    &m.member,
-                    m.reachability_caveats.as_slice(),
-                    m.effective_severity,
-                    m.finding_id.as_deref(),
-                    m.introduced,
-                )
-            }),
-            self.root,
+        push_kind!(
+            self.results.unused_namespace_members,
             "fallow/unused-namespace-member",
             "Namespace",
-            self.rules.unused_namespace_members,
+            self.rules.unused_namespace_members
         );
-        push_unused_member_findings(
-            &mut self.cc_rows,
-            self.results.unused_protected_class_members.iter().map(|m| {
-                (
-                    &m.member,
-                    m.reachability_caveats.as_slice(),
-                    m.effective_severity,
-                    m.finding_id.as_deref(),
-                    m.introduced,
-                )
-            }),
-            self.root,
+        push_kind!(
+            self.results.unused_protected_class_members,
             "fallow/unused-protected-class-member",
             "Protected class",
-            self.rules.unused_protected_class_members,
+            self.rules.unused_protected_class_members
+        );
+        push_kind!(
+            self.results.unused_frozen_object_members,
+            "fallow/unused-frozen-object-member",
+            "Frozen object",
+            self.rules.unused_frozen_object_members
         );
         namespace_escape::push_namespace_escape_findings(
             &mut self.cc_rows,

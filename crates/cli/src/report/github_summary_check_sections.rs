@@ -139,6 +139,12 @@ pub(super) fn check_sections_core() -> Vec<SectionSpec> {
             row: member_row,
         },
         SectionSpec {
+            name: "Unused frozen object members",
+            key: "unused_frozen_object_members",
+            header: "Static keys of internal `Object.freeze` literal maps that no code reads.\n\n| File | Line | Object | Key |\n|------|-----:|--------|-----|\n",
+            row: member_row,
+        },
+        SectionSpec {
             name: "Namespace escapes",
             key: "namespace_escapes",
             header: "Namespace imports used as a whole value, so fallow does not check the exports of the module.\n\n| File | Line | Binding | Module | Hidden exports |\n|------|-----:|---------|--------|---------------:|\n",
@@ -445,6 +451,11 @@ pub(super) const DEAD_CODE_CATEGORIES: &[(&str, &str, &str)] = &[
         "Unused protected class members",
         "unused_protected_class_members",
         "unused-protected-class-member",
+    ),
+    (
+        "Unused frozen object members",
+        "unused_frozen_object_members",
+        "unused-frozen-object-member",
     ),
     ("Namespace escapes", "namespace_escapes", "namespace-escape"),
     ("Test-only exports", "test_only_exports", "test-only-export"),

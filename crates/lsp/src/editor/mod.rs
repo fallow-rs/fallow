@@ -139,8 +139,9 @@ pub mod editor_results {
         UnusedCatalogEntryFinding, UnusedClassMemberFinding, UnusedComponentEmitFinding,
         UnusedComponentInputFinding, UnusedComponentOutputFinding, UnusedComponentPropFinding,
         UnusedDependencyFinding, UnusedDependencyOverrideFinding, UnusedDevDependencyFinding,
-        UnusedEnumMemberFinding, UnusedExportFinding, UnusedFileFinding, UnusedLoadDataKeyFinding,
-        UnusedNamespaceMemberFinding, UnusedOptionalDependencyFinding, UnusedPackageImportFinding,
+        UnusedEnumMemberFinding, UnusedExportFinding, UnusedFileFinding,
+        UnusedFrozenObjectMemberFinding, UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding,
+        UnusedOptionalDependencyFinding, UnusedPackageImportFinding,
         UnusedProtectedClassMemberFinding, UnusedServerActionFinding, UnusedStoreMemberFinding,
         UnusedSvelteEventFinding, UnusedTypeFinding, WriteOutsideTransactionFinding,
     };

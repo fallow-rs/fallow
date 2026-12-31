@@ -324,6 +324,9 @@ impl PublicSurface<'_> {
         results
             .unused_namespace_members
             .retain(|e| !self.contains(&e.member.path, &e.member.parent_name));
+        results
+            .unused_frozen_object_members
+            .retain(|e| !self.contains(&e.member.path, &e.member.parent_name));
     }
 
     /// The number of `findings` on the surface.
@@ -657,6 +660,10 @@ fn reported_surface_findings<'a>(
         .chain(
             (results.unused_namespace_members.iter())
                 .filter_map(|e| member(&e.member, |rules| rules.unused_namespace_members)),
+        )
+        .chain(
+            (results.unused_frozen_object_members.iter())
+                .filter_map(|e| member(&e.member, |rules| rules.unused_frozen_object_members)),
         );
     exports.chain(members).collect()
 }

@@ -2,6 +2,16 @@
 
 Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 
+## Unused frozen object members (2026-12-31)
+
+The `unused-frozen-object-member` rule defaults to `off`. Set it in `rules`, in a file override, or with `--only-rules`.
+
+- Each finding has the rule ID `fallow/unused-frozen-object-member` and `kind: "frozen_object_member"`.
+- The optional count `summary.unused_frozen_object_members` contributes to `total_findings`. Fallow omits the count when it is zero.
+- This rule offers the manual action `review-unused-frozen-object-member` and a line suppression action. No automatic fix is available because initializer expressions can have side effects.
+- The parse cache stores the extracted keys and opaque-use markers (`CACHE_VERSION` bump). The duplication cache rebuilds because the new rule shifts cached rule indexes (`DUPLICATION_CACHE_VERSION` bump).
+- The dead-code report keeps its current `schema_version`. The SARIF catalog includes the rule even when the project disables it.
+
 ## Guardrail gates of an agent setup (2026-12-31)
 
 A new `fallow setup agent install` turns on two audit gates in the project config ([#8051](https://github.com/fallow-rs/fallow/issues/8051)).
@@ -14,7 +24,6 @@ A new `fallow setup agent install` turns on two audit gates in the project confi
 - **An agent cannot approve its own suppression.** With `--gate-marker agent`, a new `added-suppression` comment counts only after a commit has it. Other runs accept it as before.
 - **`policy_changes[]` has new `key` values**: `audit.failOnBaselineGrowth`, `baselines.deadCode`, `baselines.health` and `baselines.duplication`. To turn the growth key off or to replace a baseline path is a `relaxed` record. If the base config arms `policy-relaxed`, the gate also fails a change that removes the gate from the config.
 - **`fallow setup agent`** adds the step `guardrails`, the reasons `existing_setup`, `fallow_too_old` and `config_not_editable`, the status array `gates[]`, and the action `enable-guardrails`. No `schema_version` moves.
-
 ## `dynamicallyLoaded` scopes computed imports for caller-closed rules (2026-12-31)
 
 This change applies when `dynamicallyLoaded` matches at least one non-excluded

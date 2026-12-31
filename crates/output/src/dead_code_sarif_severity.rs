@@ -19,6 +19,7 @@ pub(super) fn dead_code_rule_severity(rules: &RulesConfig, finding_code: &str) -
         "unused-class-member" => rules.unused_class_members,
         "unused-namespace-member" => rules.unused_namespace_members,
         "unused-protected-class-member" => rules.unused_protected_class_members,
+        "unused-frozen-object-member" => rules.unused_frozen_object_members,
         "namespace-escape" => rules.namespace_escapes,
         "test-only-export" => rules.test_only_exports,
         "test-only-file" => rules.test_only_files,

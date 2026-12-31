@@ -191,6 +191,7 @@ impl OwnConfigKeys {
             "unused-enum-member"
                 | "unused-class-member"
                 | "unused-protected-class-member"
+                | "unused-frozen-object-member"
                 | "unused-namespace-member"
                 | "unused-store-member"
         );
@@ -342,6 +343,7 @@ pub fn own_config_unused_code_keys(
         unused_enum_members: false,
         unused_class_members: true,
         unused_protected_class_members: true,
+        unused_frozen_object_members: false,
         unused_namespace_members: false,
         unused_store_members: false
     );

@@ -1724,6 +1724,19 @@ impl ResolvedConfig {
             })
     }
 
+    /// Whether the `unused-frozen-object-member` rule is on, globally or in
+    /// an override.
+    #[must_use]
+    pub fn unused_frozen_object_members_enabled(&self) -> bool {
+        self.rules.unused_frozen_object_members != crate::Severity::Off
+            || self.overrides.iter().any(|overrides| {
+                overrides
+                    .rules
+                    .unused_frozen_object_members
+                    .is_some_and(|severity| severity != crate::Severity::Off)
+            })
+    }
+
     /// Default the opt-in `private-type-leak` rule to `warn` when
     /// `type_aware.enabled` is set, because semantic confirmation makes the
     /// findings trustworthy. An explicit rule in the config always wins, so

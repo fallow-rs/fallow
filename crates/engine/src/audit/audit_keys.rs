@@ -557,6 +557,7 @@ impl DeadCodeKeyCollector<'_> {
             unused_class_members,
             unused_namespace_members,
             unused_protected_class_members,
+            unused_frozen_object_members,
             namespace_escapes,
             test_only_exports,
             test_only_files,
@@ -686,6 +687,7 @@ impl DeadCodeKeyCollector<'_> {
             unused_protected_class_members,
             unused_store_members,
         );
+        self.add_unused_frozen_object_members(unused_frozen_object_members);
         self.add_items(AuditCollection::NamespaceEscapes, namespace_escapes);
         self.add_items(AuditCollection::TestOnlyExports, test_only_exports);
         self.add_items(AuditCollection::TestOnlyFiles, test_only_files);
@@ -1234,6 +1236,13 @@ impl<'a> DeadCodeKeyCollector<'a> {
         self.add_items(AuditCollection::UnusedProtectedClassMembers, items);
     }
 
+    fn add_unused_frozen_object_members(
+        &mut self,
+        items: &[fallow_types::output_dead_code::UnusedFrozenObjectMemberFinding],
+    ) {
+        self.add_items(AuditCollection::UnusedFrozenObjectMembers, items);
+    }
+
     fn add_unused_store_members(
         &mut self,
         items: &[fallow_types::output_dead_code::UnusedStoreMemberFinding],
@@ -1439,6 +1448,7 @@ pub fn retain_introduced_dead_code(
         unused_class_members,
         unused_namespace_members,
         unused_protected_class_members,
+        unused_frozen_object_members,
         namespace_escapes,
         test_only_exports,
         test_only_files,
@@ -1578,6 +1588,7 @@ pub fn annotate_dead_code_json(
         unused_class_members,
         unused_namespace_members,
         unused_protected_class_members,
+        unused_frozen_object_members,
         namespace_escapes,
         test_only_exports,
         test_only_files,

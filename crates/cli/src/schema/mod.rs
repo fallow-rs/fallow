@@ -512,6 +512,7 @@ fn apply_source_finding_meta(bare_id: &str, m: &mut RuleMeta) -> bool {
         | "deprecated-export-in-use"
         | "unused-namespace-member"
         | "unused-protected-class-member"
+        | "unused-frozen-object-member"
         | "unused-store-member"
         | "unprovided-inject"
         | "unrendered-component"

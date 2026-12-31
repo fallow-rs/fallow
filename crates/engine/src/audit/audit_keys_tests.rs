@@ -1976,6 +1976,18 @@ fn absent_component_prop_results(root: &Path) -> AnalysisResults {
             col: 4,
         }));
     results
+        .unused_frozen_object_members
+        .push(UnusedFrozenObjectMemberFinding::with_actions(
+            UnusedMember {
+                path: root.join("src/palette.ts"),
+                parent_name: "palette".to_owned(),
+                member_name: "divider".to_owned(),
+                kind: MemberKind::FrozenObjectMember,
+                line: 3,
+                col: 2,
+            },
+        ));
+    results
         .constant_parameters
         .push(ConstantParameterFinding::with_actions(ConstantParameter {
             path: root.join("src/format.ts"),

@@ -210,6 +210,10 @@ fn apply_rules_warn_preserves_findings() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "explicit all-off RulesConfig literal covers every rule field"
+)]
 fn apply_rules_all_off_clears_everything() {
     let mut results = make_results();
     let rules = RulesConfig {
@@ -228,6 +232,7 @@ fn apply_rules_all_off_clears_everything() {
         unused_class_members: Severity::Off,
         unused_namespace_members: Severity::Off,
         unused_protected_class_members: Severity::Off,
+        unused_frozen_object_members: Severity::Off,
         namespace_escapes: Severity::Off,
         test_only_exports: Severity::Off,
         test_only_files: Severity::Off,

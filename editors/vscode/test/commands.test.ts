@@ -311,6 +311,7 @@ describe("runAnalysis retry backoff", () => {
       ["unused-class-member", ["unused_class_members"]],
       ["unused-namespace-member", ["unused_namespace_members"]],
       ["unused-protected-class-member", ["unused_protected_class_members"]],
+      ["unused-frozen-object-member", ["unused_frozen_object_members"]],
       ["namespace-escape", ["namespace_escapes"]],
       ["test-only-export", ["test_only_exports"]],
       ["low-signal-test", ["low_signal_tests"]],

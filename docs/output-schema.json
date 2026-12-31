@@ -7025,6 +7025,10 @@
           "type": "integer",
           "description": "Unused protected class members. Omitted when zero, because the rule\nis `off` by default."
         },
+        "unused_frozen_object_members": {
+          "type": "integer",
+          "description": "Unread static keys of internal `Object.freeze` literal maps. Omitted\nwhen zero, because the rule is `off` by default."
+        },
         "namespace_escapes": {
           "type": "integer",
           "description": "Namespace bindings that the code uses as a whole value. Omitted when\nzero, because the rule is `off` by default."
@@ -7968,6 +7972,13 @@
           },
           "description": "`protected` class members that neither the class nor a subclass\nreads. Wrapped in [`UnusedProtectedClassMemberFinding`]: same inner\n[`UnusedMember`] struct as `unused_class_members`. The rule is `off`\nby default, so this array is empty unless a config turns it on."
         },
+        "unused_frozen_object_members": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/UnusedFrozenObjectMemberFinding"
+          },
+          "description": "Unread static keys of internal `Object.freeze({ ... })` literal maps.\nWrapped in [`UnusedFrozenObjectMemberFinding`]. The rule is `off` by\ndefault, so this array is empty unless a config turns it on."
+        },
         "namespace_escapes": {
           "type": "array",
           "items": {
@@ -8426,6 +8437,11 @@
           "type": "string",
           "const": "store_member",
           "description": "A member declared by a store object (Pinia `state` / `getters` /\n`actions` key, or a setup-store returned key). Cross-graph dead-member\ndetection: a store member never accessed by any consumer project-wide."
+        },
+        {
+          "type": "string",
+          "const": "frozen_object_member",
+          "description": "A static key of an exported `Object.freeze({ ... })` literal map."
         }
       ],
       "description": "The kind of member."
@@ -8913,6 +8929,11 @@
           "type": "string",
           "const": "review-unused-return-key",
           "description": "Check the value of an unread key for side effects."
+        },
+        {
+          "type": "string",
+          "const": "review-unused-frozen-object-member",
+          "description": "Check the initializer of an unread frozen object key for side effects\nbefore removing it (manual; used by unused-frozen-object-member findings)."
         },
         {
           "type": "string",
@@ -57226,6 +57247,88 @@
       ],
       "description": "Whether the project config turns a gate on."
     },
+    "UnusedFrozenObjectMemberFinding": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "File containing the unused member."
+        },
+        "parent_name": {
+          "type": "string",
+          "description": "Name of the parent enum, class, store, or exported namespace."
+        },
+        "member_name": {
+          "type": "string",
+          "description": "Name of the unused member. A member of a nested namespace has the dotted\npath from the exported namespace (`Inner.x`)."
+        },
+        "kind": {
+          "description": "The kind of member: enum member, class method, class property, store\nmember, or namespace member.",
+          "$ref": "#/definitions/MemberKind"
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line number."
+        },
+        "col": {
+          "type": "integer",
+          "description": "0-based byte column offset."
+        },
+        "finding_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a\n`~<k>` suffix when several findings of one type share an identity.\nLine and column are not inputs, so the id survives line shifts,\nreformats and reorders. A rename of the file or the symbol gives a\nnew id. Absent in output from older versions."
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FindingAction"
+          },
+          "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
+        },
+        "introduced": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuditIntroduced"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set by the audit pass when this finding is introduced relative to\nthe merge-base."
+        },
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Gate severity of this finding after `rules` and `overrides[].rules`\nresolve for its path. CI formats read it for the annotation, SARIF\nand CodeClimate level. Absent in output from older versions. Not\npart of the finding identity, baseline keys or fingerprints."
+        },
+        "reachability_caveats": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ReachabilityCaveat"
+          },
+          "description": "Advisory caveats on the verdict behind this finding. Sorted,\ndeduplicated, and omitted from the wire when empty."
+        }
+      },
+      "required": [
+        "path",
+        "parent_name",
+        "member_name",
+        "kind",
+        "line",
+        "col",
+        "actions"
+      ],
+      "description": "Wire-shape envelope for an [`UnusedMember`] finding consumed under the\n`unused_frozen_object_members` key (an unread static key of an internal\n`Object.freeze({ ... })` literal map). Emits a manual review action and\na line-level suppress action: initializer expressions can have side\neffects, so removal is never auto-applied."
+    },
     "FindingLocation": {
       "type": "object",
       "properties": {
@@ -58174,6 +58277,73 @@
         "col"
       ],
       "description": "Wire-shape envelope for an [`UnusedMember`] finding consumed under the\n`unused_protected_class_members` key (a `protected` class method or\nproperty that neither its class nor a subclass reads). Emits only a\nline-level suppress action: a subclass outside the project can read the\nmember, so removal is a decision for the user."
+    },
+    "UnusedFrozenObjectMemberFindingDetails": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "File containing the unused member."
+        },
+        "parent_name": {
+          "type": "string",
+          "description": "Name of the parent enum, class, store, or exported namespace."
+        },
+        "member_name": {
+          "type": "string",
+          "description": "Name of the unused member. A member of a nested namespace has the dotted\npath from the exported namespace (`Inner.x`)."
+        },
+        "kind": {
+          "description": "The kind of member: enum member, class method, class property, store\nmember, or namespace member.",
+          "$ref": "#/definitions/MemberKind"
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line number."
+        },
+        "col": {
+          "type": "integer",
+          "description": "0-based byte column offset."
+        },
+        "introduced": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuditIntroduced"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set by the audit pass when this finding is introduced relative to\nthe merge-base."
+        },
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Gate severity of this finding after `rules` and `overrides[].rules`\nresolve for its path. CI formats read it for the annotation, SARIF\nand CodeClimate level. Absent in output from older versions. Not\npart of the finding identity, baseline keys or fingerprints."
+        },
+        "reachability_caveats": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ReachabilityCaveat"
+          },
+          "description": "Advisory caveats on the verdict behind this finding. Sorted,\ndeduplicated, and omitted from the wire when empty."
+        }
+      },
+      "required": [
+        "path",
+        "parent_name",
+        "member_name",
+        "kind",
+        "line",
+        "col"
+      ],
+      "description": "Wire-shape envelope for an [`UnusedMember`] finding consumed under the\n`unused_frozen_object_members` key (an unread static key of an internal\n`Object.freeze({ ... })` literal map). Emits a manual review action and\na line-level suppress action: initializer expressions can have side\neffects, so removal is never auto-applied."
     },
     "NamespaceEscapeFindingDetails": {
       "type": "object",
@@ -61895,6 +62065,45 @@
             },
             "details": {
               "$ref": "#/definitions/UnusedProtectedClassMemberFindingDetails"
+            }
+          },
+          "required": [
+            "rule",
+            "finding_id",
+            "severity",
+            "location",
+            "actions",
+            "details"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "rule": {
+              "const": "unused-frozen-object-member"
+            },
+            "finding_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "location": {
+              "$ref": "#/definitions/FindingLocation"
+            },
+            "severity": {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            "actions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/FindingAction"
+              },
+              "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
+            },
+            "attribution": {
+              "type": "object"
+            },
+            "details": {
+              "$ref": "#/definitions/UnusedFrozenObjectMemberFindingDetails"
             }
           },
           "required": [

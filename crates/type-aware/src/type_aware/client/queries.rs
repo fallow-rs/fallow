@@ -423,6 +423,7 @@ const fn member_kind_name(kind: MemberKind) -> &'static str {
         MemberKind::EnumMember => "enum_member",
         MemberKind::NamespaceMember => "namespace_member",
         MemberKind::StoreMember => "store_member",
+        MemberKind::FrozenObjectMember => "frozen_object_member",
     }
 }
 

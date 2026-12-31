@@ -671,6 +671,7 @@ describe("DIAGNOSTIC_CATEGORIES", () => {
       "unused-class-member",
       "unused-namespace-member",
       "unused-protected-class-member",
+      "unused-frozen-object-member",
       "namespace-escape",
       "test-only-export",
       "test-only-file",

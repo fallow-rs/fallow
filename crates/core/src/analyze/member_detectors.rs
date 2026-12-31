@@ -46,5 +46,12 @@ pub(super) fn run_member_detectors(input: MemberDetectorInput<'_>) -> AnalysisRe
             .map(UnusedProtectedClassMemberFinding::with_actions)
             .collect();
     }
+    if input.config.unused_frozen_object_members_enabled() {
+        results.unused_frozen_object_members = member_results
+            .frozen_object_members
+            .into_iter()
+            .map(UnusedFrozenObjectMemberFinding::with_actions)
+            .collect();
+    }
     results
 }

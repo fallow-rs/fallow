@@ -225,6 +225,9 @@ macro_rules! for_each_check_family_key {
             "unused_protected_class_members" => {
                 $on_slice!(meta, &$results.unused_protected_class_members)
             }
+            "unused_frozen_object_members" => {
+                $on_slice!(meta, &$results.unused_frozen_object_members)
+            }
             "namespace_escapes" => $on_slice!(meta, &$results.namespace_escapes),
             "unused_namespace_members" => {
                 $on_slice!(meta, &$results.unused_namespace_members)

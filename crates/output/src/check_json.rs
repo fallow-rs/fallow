@@ -200,6 +200,7 @@ macro_rules! check_arrays {
         $visit!(unused_class_members);
         $visit!(unused_namespace_members, optional);
         $visit!(unused_protected_class_members, optional);
+        $visit!(unused_frozen_object_members, optional);
         $visit!(namespace_escapes, optional);
         $visit!(test_only_exports, optional);
         $visit!(test_only_files, optional);

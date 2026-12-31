@@ -131,6 +131,7 @@ pub const KNOWN_RULE_NAMES: &[&str] = &[
     "unused-enum-member",
     "unused-export",
     "unused-file",
+    "unused-frozen-object-member",
     "unused-load-data-key",
     "unused-namespace-member",
     "unused-optional-dependency",

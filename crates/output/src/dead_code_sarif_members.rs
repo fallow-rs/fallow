@@ -93,11 +93,41 @@ pub(super) fn push_member_sarif_results(
             )
         },
     );
+    push_frozen_object_member_sarif_results(sarif_results, ctx, snippets);
     push_namespace_escape_sarif_results(sarif_results, ctx, snippets);
     push_test_only_export_sarif_results(sarif_results, ctx, snippets);
     push_low_signal_test_sarif_results(sarif_results, ctx, snippets);
     push_write_outside_transaction_sarif_results(sarif_results, ctx, snippets);
     push_missing_unique_constraint_sarif_results(sarif_results, ctx, snippets);
+}
+
+fn push_frozen_object_member_sarif_results(
+    sarif_results: &mut SarifResultSink<'_>,
+    ctx: &SarifCtx<'_>,
+    snippets: &mut SourceSnippetCache,
+) {
+    let SarifCtx {
+        results,
+        root,
+        rules,
+    } = *ctx;
+    push_sarif_results(
+        sarif_results,
+        &results.unused_frozen_object_members,
+        snippets,
+        |m| {
+            with_caveats(
+                sarif_member_fields(
+                    &m.member,
+                    root,
+                    "fallow/unused-frozen-object-member",
+                    finding_level(m, rules.unused_frozen_object_members),
+                    "Frozen object",
+                ),
+                &m.reachability_caveats,
+            )
+        },
+    );
 }
 
 fn push_namespace_escape_sarif_results(

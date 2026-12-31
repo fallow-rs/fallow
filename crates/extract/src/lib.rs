@@ -49,6 +49,7 @@ mod effect_schema;
 mod enum_type_uses;
 pub mod federation_runtime;
 pub mod flags;
+mod frozen_objects;
 mod function_body;
 mod function_contracts;
 mod function_hash;

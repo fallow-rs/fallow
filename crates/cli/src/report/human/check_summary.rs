@@ -127,6 +127,12 @@ fn summary_caveat_rollup(results: &AnalysisResults) -> (usize, Vec<ReachabilityC
         )
         .chain(
             results
+                .unused_frozen_object_members
+                .iter()
+                .map(|m| m.reachability_caveats.as_slice()),
+        )
+        .chain(
+            results
                 .unused_dependencies
                 .iter()
                 .map(|d| d.reachability_caveats.as_slice()),

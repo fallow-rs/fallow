@@ -474,6 +474,12 @@ The extractor records each static key of a single returned object literal.
 It tracks reads through `this` separately from caller reads.
 For each callee, one unsupported use invalidates the caller reads for the entire group.
 A spread of the result into an object literal is a supported use when the reads of the new object are visible.
+
+### Frozen object members
+
+`crates/extract/src/frozen_objects.rs` attaches `MemberKind::FrozenObjectMember` entries during the semantic pass for exported module-level `const` bindings initialized from an unshadowed `Object.freeze({ ... })` literal (allowing parentheses and `as const`). It skips declaration files, single-file component script blocks, default exports, bindings with multiple export names, typed or JSDoc `@type` declarations, non-const type assertions or `satisfies`, spreads, computed or duplicate or non-identifier keys, protocol keys (`__proto__`, `then`, `toJSON`, `toString`, `valueOf`), accessors, methods, and values that reference `this` or `super`.
+
+`crates/extract/src/namespace_member_uses.rs` includes `FrozenObjectMember` exports in same-file escape tracking and records `(opaque)` markers for direct member calls, tagged templates, member writes/deletes/updates, and non-const type assertions or typed aliases, plus `(type-query)` markers for unqualified `typeof import("./...")`.
 A `const` copy adds its reads to the group at extraction.
 A copy that a module-scope function returns becomes a `ReturnKeyForward`, because other modules can call that function.
 `SpreadLiteral::reaches` decides for both forms if a read of the copy can read the original key.

@@ -64,7 +64,7 @@ use member_probe::propagate_member_name_probe_accesses;
 use namespace::{
     class_member_credited_by_value_use, credit_constructed_loads, credit_holder_prototype_reads,
     credit_namespace_member_uses, drop_members_of_unused_namespaces, enum_member_credited,
-    namespace_member_credited,
+    frozen_object_can_report, frozen_object_member_credited, namespace_member_credited,
 };
 use package_contracts::{PackageContract, PackageContracts};
 use playwright::*;
@@ -505,6 +505,8 @@ pub struct UnusedMemberResults {
     pub namespace_members: Vec<UnusedMember>,
     /// Unused `protected` class methods / properties.
     pub protected_class_members: Vec<UnusedMember>,
+    /// Unread static keys of internal `Object.freeze({ ... })` literal maps.
+    pub frozen_object_members: Vec<UnusedMember>,
 }
 
 /// A class-member candidate plus whether it only exists for semantic
@@ -729,6 +731,7 @@ struct MemberScanBuckets {
     stores: Vec<UnusedMember>,
     namespaces: Vec<UnusedMember>,
     protected_classes: Vec<UnusedMember>,
+    frozen_objects: Vec<UnusedMember>,
 }
 
 struct MemberReportContext<'a, 'scan> {
@@ -751,6 +754,7 @@ pub(super) fn find_unused_members_with_public_api_entry_points(
     let mut unused_store_members = Vec::new();
     let mut unused_namespace_members = Vec::new();
     let mut unused_protected_class_members = Vec::new();
+    let mut unused_frozen_object_members = Vec::new();
     let allowlist = ClassMemberAllowlist::from_rules(input.user_class_member_allowlist);
     let semantic_framework_candidates =
         ClassMemberAllowlist::from_rules(input.semantic_framework_candidates);
@@ -774,6 +778,7 @@ pub(super) fn find_unused_members_with_public_api_entry_points(
         unused_store_members.extend(buckets.stores);
         unused_namespace_members.extend(buckets.namespaces);
         unused_protected_class_members.extend(buckets.protected_classes);
+        unused_frozen_object_members.extend(buckets.frozen_objects);
     }
 
     if input.report_unmatched_patterns {
@@ -787,6 +792,7 @@ pub(super) fn find_unused_members_with_public_api_entry_points(
         store_members: unused_store_members,
         namespace_members: drop_members_of_unused_namespaces(unused_namespace_members),
         protected_class_members: unused_protected_class_members,
+        frozen_object_members: unused_frozen_object_members,
     }
 }
 
@@ -890,6 +896,25 @@ impl MemberReportContext<'_, '_> {
         let is_declaration_file = crate::graph::is_declaration_file_path(&module.path);
         let namespace_members_exempt =
             is_declaration_file || self.prepared.public_class_exports.contains(export_key);
+        let frozen_object_members_exempt = if export
+            .members()
+            .iter()
+            .any(|m| m.kind == MemberKind::FrozenObjectMember)
+        {
+            is_declaration_file
+                || self
+                    .prepared
+                    .public_enums
+                    .as_ref()
+                    .unwrap_or(&self.prepared.public_class_exports)
+                    .contains(export_key)
+                || !frozen_object_can_report(
+                    self.prepared.accessed_members.get(export_key),
+                    export.members(),
+                )
+        } else {
+            true
+        };
         let (super_class, implemented_interfaces) = self
             .prepared
             .heritage_context
@@ -922,6 +947,9 @@ impl MemberReportContext<'_, '_> {
             if is_class_member_kind(member.kind)
                 && (member.is_declaration_only || is_declaration_file)
             {
+                continue;
+            }
+            if member.kind == MemberKind::FrozenObjectMember && frozen_object_members_exempt {
                 continue;
             }
             self.collect_member(target, member, &skip_context, &package_contract, buckets);
@@ -1017,6 +1045,7 @@ fn push_unused_member(
         }
         MemberKind::StoreMember => buckets.stores.push(unused),
         MemberKind::NamespaceMember => buckets.namespaces.push(unused),
+        MemberKind::FrozenObjectMember => buckets.frozen_objects.push(unused),
     }
 }
 
@@ -1523,6 +1552,7 @@ fn build_unsuppressed_unused_member(
         MemberKind::ClassMethod | MemberKind::ClassProperty => Rule::UnusedClassMember,
         MemberKind::StoreMember => Rule::UnusedStoreMember,
         MemberKind::NamespaceMember => Rule::UnusedNamespaceMember,
+        MemberKind::FrozenObjectMember => Rule::UnusedFrozenObjectMember,
     };
     let build = || UnusedMember {
         path: path.to_path_buf(),
@@ -1553,6 +1583,13 @@ fn should_skip_member_for_unused_report(member: &MemberInfo, ctx: &MemberSkipCon
                 .accessed_members
                 .get(ctx.export_key)
                 .is_some_and(|accessed| namespace_member_credited(accessed, &member.name));
+    }
+
+    if matches!(member.kind, MemberKind::FrozenObjectMember) {
+        return ctx
+            .accessed_members
+            .get(ctx.export_key)
+            .is_some_and(|accessed| frozen_object_member_credited(accessed, &member.name));
     }
 
     if matches!(member.kind, MemberKind::EnumMember)

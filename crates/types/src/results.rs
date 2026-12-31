@@ -29,10 +29,11 @@ use crate::output_dead_code::{
     UnusedClassMemberFinding, UnusedComponentEmitFinding, UnusedComponentInputFinding,
     UnusedComponentOutputFinding, UnusedComponentPropFinding, UnusedDependencyFinding,
     UnusedDependencyOverrideFinding, UnusedDevDependencyFinding, UnusedEnumMemberFinding,
-    UnusedExportFinding, UnusedFileFinding, UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding,
-    UnusedOptionalDependencyFinding, UnusedPackageImportFinding, UnusedProtectedClassMemberFinding,
-    UnusedServerActionFinding, UnusedStoreMemberFinding, UnusedSvelteEventFinding,
-    UnusedTypeFinding, WriteOutsideTransactionFinding,
+    UnusedExportFinding, UnusedFileFinding, UnusedFrozenObjectMemberFinding,
+    UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding, UnusedOptionalDependencyFinding,
+    UnusedPackageImportFinding, UnusedProtectedClassMemberFinding, UnusedServerActionFinding,
+    UnusedStoreMemberFinding, UnusedSvelteEventFinding, UnusedTypeFinding,
+    WriteOutsideTransactionFinding,
 };
 pub use crate::output_dead_code::{
     UnproducedCatchTagFinding, UnusedEffectLayerFinding, UnusedTaggedErrorFinding,
@@ -205,6 +206,11 @@ pub struct AnalysisResults {
     /// by default, so this array is empty unless a config turns it on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unused_protected_class_members: Vec<UnusedProtectedClassMemberFinding>,
+    /// Unread static keys of internal `Object.freeze({ ... })` literal maps.
+    /// Wrapped in [`UnusedFrozenObjectMemberFinding`]. The rule is `off` by
+    /// default, so this array is empty unless a config turns it on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unused_frozen_object_members: Vec<UnusedFrozenObjectMemberFinding>,
     /// Namespace bindings that the code uses as a whole value, so every
     /// export of the target module gets credit and stays unchecked. The rule
     /// is `off` by default, so this array is empty unless a config turns it on.
@@ -760,6 +766,7 @@ struct AnalysisResultsCoreMergeParts {
     unused_class_members: Vec<UnusedClassMemberFinding>,
     unused_namespace_members: Vec<UnusedNamespaceMemberFinding>,
     unused_protected_class_members: Vec<UnusedProtectedClassMemberFinding>,
+    unused_frozen_object_members: Vec<UnusedFrozenObjectMemberFinding>,
     namespace_escapes: Vec<NamespaceEscapeFinding>,
     test_only_exports: Vec<TestOnlyExportFinding>,
     test_only_files: Vec<TestOnlyFileFinding>,
@@ -876,6 +883,7 @@ macro_rules! counted_analysis_result_fields {
             unused_class_members => "unused_class_members",
             unused_namespace_members => "unused_namespace_members",
             unused_protected_class_members => "unused_protected_class_members",
+            unused_frozen_object_members => "unused_frozen_object_members",
             namespace_escapes => "namespace_escapes",
             test_only_exports => "test_only_exports",
             test_only_files => "test_only_files",
@@ -972,6 +980,7 @@ impl_single_source_dead_code! {
     UnusedClassMemberFinding => member.path,
     UnusedNamespaceMemberFinding => member.path,
     UnusedProtectedClassMemberFinding => member.path,
+    UnusedFrozenObjectMemberFinding => member.path,
     NamespaceEscapeFinding => escape.path,
     TestOnlyExportFinding => export.path,
     TestOnlyFileFinding => file.path,
@@ -1317,6 +1326,8 @@ impl AnalysisResults {
             .extend(parts.unused_namespace_members);
         self.unused_protected_class_members
             .extend(parts.unused_protected_class_members);
+        self.unused_frozen_object_members
+            .extend(parts.unused_frozen_object_members);
         self.namespace_escapes.extend(parts.namespace_escapes);
         self.test_only_exports.extend(parts.test_only_exports);
         self.test_only_files.extend(parts.test_only_files);

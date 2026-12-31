@@ -2886,6 +2886,15 @@ A caller can copy the result into a new object: `{ net: 100, ...getTax(100) }`.
 The detector follows a copy that the code reads directly, that a `const` holds, or that a module-scope function returns.
 The function that returns the copy must pass the same caller checks.
 
+### Unused frozen object members
+
+`unused-frozen-object-member` runs on the shared member scan (`crates/core/src/analyze/members/`) when enabled globally or through a file override. It defaults to `off`.
+
+- The detector skips declaration files and exports on a public package entry surface (`public_enums` / `public_class_exports`).
+- At least one declared key must have a known static read.
+- Any whole-object escape (`*`, `(escape)`), opaque use (`(opaque)` from member calls, tagged templates, writes, deletes, typed aliases/assertions, or `typeof import("./...")`), or access to a root member name not declared by the literal skips the whole object.
+- Initializer expressions can have side effects, so the rule emits a manual review action and a line suppression action, never an automatic fix.
+
 - A read of the copy counts as a read of the result, unless a later property in the literal has the same key.
 - Another spread in the literal does not replace a key, because its keys are unknown.
 - A read through `this` in a method of the new literal counts as a caller read.

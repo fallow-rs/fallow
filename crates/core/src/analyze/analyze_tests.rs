@@ -177,6 +177,7 @@ mod orchestration {
         unused_class_members: Severity::Off,
         unused_namespace_members: Severity::Off,
         unused_protected_class_members: Severity::Off,
+        unused_frozen_object_members: Severity::Off,
         namespace_escapes: Severity::Off,
         test_only_exports: Severity::Off,
         test_only_files: Severity::Off,

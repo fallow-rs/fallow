@@ -335,6 +335,7 @@ const fn member_kind_label(kind: MemberKind) -> &'static str {
         MemberKind::EnumMember => "enum-member",
         MemberKind::StoreMember => "store-member",
         MemberKind::NamespaceMember => "namespace-member",
+        MemberKind::FrozenObjectMember => "frozen-object-member",
     }
 }
 

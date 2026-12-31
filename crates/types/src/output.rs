@@ -272,6 +272,9 @@ pub enum FixActionType {
     ReviewConstantParameter,
     /// Check the value of an unread key for side effects.
     ReviewUnusedReturnKey,
+    /// Check the initializer of an unread frozen object key for side effects
+    /// before removing it (manual; used by unused-frozen-object-member findings).
+    ReviewUnusedFrozenObjectMember,
     /// Emit a declared component event or remove it from the component API
     /// (manual; used by unused-component-emit findings).
     EmitComponentEvent,

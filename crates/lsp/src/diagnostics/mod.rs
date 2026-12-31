@@ -553,6 +553,7 @@ mod severity_gate {
             unused_store_members: _,
             unused_namespace_members: _,
             unused_protected_class_members: _,
+            unused_frozen_object_members: _,
             namespace_escapes: _,
             test_only_exports: _,
             test_only_files: _,
@@ -909,6 +910,24 @@ mod severity_gate {
                                 parent_name: "P".to_string(),
                                 member_name: "h".to_string(),
                                 kind: crate::editor::editor_extract::MemberKind::ClassMethod,
+                                line: 10,
+                                col: 0,
+                            },
+                        ),
+                    );
+                }),
+            ),
+            (
+                "unused-frozen-object-member",
+                S::HINT,
+                Box::new(|root, r| {
+                    r.unused_frozen_object_members.push(
+                        crate::editor::editor_results::UnusedFrozenObjectMemberFinding::with_actions(
+                            crate::editor::editor_results::UnusedMember {
+                                path: root.join("a.ts"),
+                                parent_name: "palette".to_string(),
+                                member_name: "divider".to_string(),
+                                kind: crate::editor::editor_extract::MemberKind::FrozenObjectMember,
                                 line: 10,
                                 col: 0,
                             },
