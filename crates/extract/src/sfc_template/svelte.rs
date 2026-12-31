@@ -7,10 +7,9 @@ use crate::template_usage::TemplateUsage;
 use super::scanners::{each_key_start, scan_bracket_section, scan_curly_section, scan_html_tag};
 use super::scope_stack::ScopeStack;
 use super::shared::{
-    HTML_COMMENT_RE, ParsedAttr, extract_pattern_binding_names, merge_component_tag_usage,
-    merge_expression_usage_allow_dollar_refs_with_bound_targets,
-    merge_statement_usage_allow_dollar_refs_with_bound_targets, merge_svelte_pattern_usage,
-    parse_tag_attrs,
+    HTML_COMMENT_RE, ParsedAttr, merge_component_tag_usage,
+    merge_expression_usage_allow_dollar_refs_with_bound_targets, merge_svelte_declaration_usage,
+    merge_svelte_pattern_usage, parse_tag_attrs,
 };
 
 static SVELTE_EACH_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
@@ -36,8 +35,7 @@ static SVELTE_THEN_RE: LazyLock<regex::Regex> =
 static SVELTE_CATCH_RE: LazyLock<regex::Regex> =
     LazyLock::new(|| crate::static_regex(r"(?is)^:catch(?:\s+(?P<binding>.+))?$"));
 
-const SVELTE_DECLARATION_KEYWORD: &str = "const";
-const SVELTE_DECLARATION_KEYWORDS: [&str; 2] = [SVELTE_DECLARATION_KEYWORD, "let"];
+const SVELTE_DECLARATION_KEYWORDS: [&str; 2] = ["const", "let"];
 
 static SVELTE_SNIPPET_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
     crate::static_regex(r"(?is)^#snippet\s+[A-Za-z_$][\w$]*\s*\((?P<params>.*)\)\s*$")
@@ -413,20 +411,17 @@ fn apply_svelte_expression_directive(input: &mut SvelteExpressionDirectiveInput<
         return true;
     }
 
-    // `{@const x = ...}` and Svelte declaration tags (`{const x = ...}`,
-    // `{let x = ...}`) declare template locals.
-    if let Some(stmt) = input
-        .tag
-        .strip_prefix("@const")
-        .or_else(|| declaration_tag_statement(input.tag))
-    {
-        apply_const_tag(
-            stmt,
+    // `{@const x = ...}` and the declaration tags `{const x = ...}` and
+    // `{let x = ...}` declare template locals.
+    if let Some(declaration) = template_declaration(input.tag) {
+        let names = merge_svelte_declaration_usage(
+            input.usage,
+            declaration,
             input.imported_bindings,
             input.bound_targets,
-            input.scopes,
-            input.usage,
+            input.scopes.locals(),
         );
+        input.scopes.extend_innermost(names);
         return true;
     }
 
@@ -443,14 +438,18 @@ fn apply_svelte_expression_directive(input: &mut SvelteExpressionDirectiveInput<
     input.tag.starts_with(":else")
 }
 
-/// The full statement of a Svelte declaration tag (`{const x = ...}` or
-/// `{let x = ...}`). The keyword must be followed by whitespace, so an
-/// expression tag such as `{constant}` or `{letter}` stays an expression.
-fn declaration_tag_statement(tag: &str) -> Option<&str> {
-    SVELTE_DECLARATION_KEYWORDS.into_iter().find_map(|keyword| {
-        let rest = tag.strip_prefix(keyword)?;
-        rest.starts_with(char::is_whitespace).then_some(rest)
-    })
+/// The JavaScript declaration of a `{@const ...}`, `{const ...}` or `{let ...}`
+/// tag, with its keyword. Svelte reserves both keywords, so only a longer
+/// identifier such as `{constant}` or `{letter}` stays an expression.
+fn template_declaration(tag: &str) -> Option<&str> {
+    if let Some(declaration) = tag.strip_prefix('@') {
+        return declaration.starts_with("const").then_some(declaration);
+    }
+    SVELTE_DECLARATION_KEYWORDS
+        .into_iter()
+        .filter_map(|keyword| tag.strip_prefix(keyword))
+        .any(|rest| !rest.starts_with(|ch: char| ch.is_alphanumeric() || matches!(ch, '_' | '$')))
+        .then_some(tag)
 }
 
 /// Merge a directive's expression operand into template usage.
@@ -644,50 +643,6 @@ fn update_await_branch_locals(captures: &regex::Captures<'_>, input: &mut Svelte
             input.scopes.outer_locals(index),
         );
         input.scopes.replace_locals(index, locals);
-    }
-}
-
-fn apply_const_tag(
-    stmt: &str,
-    imported_bindings: &FxHashSet<String>,
-    bound_targets: &FxHashMap<String, String>,
-    scopes: &mut ScopeStack<SvelteBlockKind>,
-    usage: &mut TemplateUsage,
-) {
-    let stmt = stmt.trim();
-    let destructuring = match stmt.as_bytes().first() {
-        Some(b'{') => Some(scan_curly_section(stmt, 0, 1, 1)),
-        Some(b'[') => Some(scan_bracket_section(stmt, 0)),
-        _ => None,
-    };
-    let needs_keyword = destructuring.is_some() || !stmt.contains('=');
-    // Without a declaration keyword, an object pattern parses as a block, an
-    // array pattern fails to parse, and an uninitialized `{let x}` parses as a
-    // read of `x`.
-    let declaration = if needs_keyword {
-        let keyword = if stmt.contains('=') {
-            SVELTE_DECLARATION_KEYWORD
-        } else {
-            "let"
-        };
-        std::borrow::Cow::Owned(format!("{keyword} {stmt}"))
-    } else {
-        std::borrow::Cow::Borrowed(stmt)
-    };
-    merge_statement_usage_allow_dollar_refs_with_bound_targets(
-        usage,
-        &declaration,
-        imported_bindings,
-        bound_targets,
-        scopes.locals(),
-    );
-    let lhs = match destructuring {
-        // Default values inside the pattern contain their own '=' signs.
-        Some(pattern) => pattern.map(|(_, end)| &stmt[..end]),
-        None => Some(stmt),
-    };
-    if let Some(lhs) = lhs {
-        scopes.extend_innermost(extract_pattern_binding_names(lhs));
     }
 }
 
@@ -1508,7 +1463,7 @@ mod tests {
             &imported(&["myVal"]),
         );
 
-        assert!(usage.used_bindings.contains("myVal"));
+        assert!(!usage.used_bindings.contains("myVal"));
     }
 
     #[test]
@@ -1756,6 +1711,38 @@ mod tests {
             &imported(&["count"]),
         );
         assert!(!uninitialized.used_bindings.contains("count"));
+    }
+
+    #[test]
+    fn declaration_tags_credit_reads_and_bind_locals() {
+        let imports = imported(&["q", "r", "f", "d", "y", "Row"]);
+        for (declaration, values, types) in [
+            ("let q", &[][..], &[][..]),
+            ("let q: Row", &[], &["Row"]),
+            ("let q = f()", &["f"], &[]),
+            ("let q: Row[] = f()", &["f"], &["Row"]),
+            ("const q: Row | null = f()", &["f"], &["Row"]),
+            ("@const q: Map<string, Row> = f()", &["f"], &["Row"]),
+            ("let q, r = d", &["d"], &[]),
+            ("let r = d, { q } = f()", &["d", "f"], &[]),
+            ("let { q = d } = f()", &["d", "f"], &[]),
+            ("let[q] = f()", &["f"], &[]),
+            ("let/* note */q = f()", &["f"], &[]),
+            ("const q = f() /* x, y, z */", &["f"], &[]),
+        ] {
+            let usage = collect_template_usage(
+                &format!("{{#if ok}}{{{declaration}}}<b>{{q}}</b>{{/if}}{{y}}"),
+                &imports,
+            );
+            let mut expected = imported(values);
+            expected.insert("y".to_string());
+            assert_eq!(usage.used_bindings, expected, "{declaration}");
+            assert_eq!(usage.type_bindings, imported(types), "{declaration}");
+        }
+
+        let commented =
+            collect_template_usage("{#if ok}{let q = f() /* x, y, z */}{y}{/if}{q}", &imports);
+        assert_eq!(commented.used_bindings, imported(&["f", "y", "q"]));
     }
 
     #[test]

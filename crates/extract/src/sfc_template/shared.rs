@@ -82,22 +82,26 @@ pub(super) fn merge_expression_usage_allow_dollar_refs_with_bound_targets(
     });
 }
 
-pub(super) fn merge_statement_usage_allow_dollar_refs_with_bound_targets(
+/// Merge the reads of a `let` or `const` declaration and return the names that
+/// it binds.
+pub(super) fn merge_svelte_declaration_usage(
     usage: &mut TemplateUsage,
-    snippet: &str,
+    declaration: &str,
     imported_bindings: &FxHashSet<String>,
     bound_targets: &FxHashMap<String, String>,
     locals: &[String],
-) {
-    merge_snippet_usage_with_bound_targets(&mut BoundSnippetUsageInput {
+) -> Vec<String> {
+    analyze_template_snippet_into(
         usage,
-        snippet,
-        kind: TemplateSnippetKind::Statement,
-        imported_bindings,
-        bound_targets,
-        locals,
-        allow_dollar_prefixed_refs: true,
-    });
+        &TemplateSnippet {
+            source: declaration,
+            kind: TemplateSnippetKind::Declaration,
+            imported_bindings,
+            bound_targets,
+            locals,
+            allow_dollar_prefixed_refs: true,
+        },
+    )
 }
 
 fn merge_snippet_usage(
@@ -352,7 +356,7 @@ fn collect_pattern_usage(
     }
 }
 
-pub(super) fn extract_pattern_binding_names(pattern: &str) -> Vec<String> {
+fn extract_pattern_binding_names(pattern: &str) -> Vec<String> {
     let pattern = trim_outer_parens(pattern.trim());
     let pattern = pattern.strip_prefix("...").unwrap_or(pattern).trim();
     if pattern.is_empty() {
@@ -676,10 +680,10 @@ mod tests {
     use super::{
         extract_pattern_binding_names, kebab_to_camel_case, merge_component_tag_usage,
         merge_expression_usage, merge_expression_usage_allow_dollar_refs_with_bound_targets,
-        merge_pattern_binding_usage, merge_statement_usage_allow_dollar_refs_with_bound_targets,
-        merge_statement_usage_with_bound_targets, parse_tag_attrs, split_top_level,
-        split_top_level_once, strip_trailing_type_annotation, strip_wrapping, trim_outer_parens,
-        uppercase_first, valid_identifier,
+        merge_pattern_binding_usage, merge_statement_usage_with_bound_targets,
+        merge_svelte_declaration_usage, parse_tag_attrs, split_top_level, split_top_level_once,
+        strip_trailing_type_annotation, strip_wrapping, trim_outer_parens, uppercase_first,
+        valid_identifier,
     };
     use crate::template_usage::TemplateUsage;
 
@@ -977,19 +981,20 @@ mod tests {
     }
 
     #[test]
-    fn statement_usage_dollar_refs_resolves_store_binding() {
+    fn declaration_usage_dollar_refs_resolves_store_binding() {
         let mut usage = TemplateUsage::default();
         let imported_bindings = FxHashSet::from_iter(["store".to_string()]);
 
-        merge_statement_usage_allow_dollar_refs_with_bound_targets(
+        let names = merge_svelte_declaration_usage(
             &mut usage,
-            "$store.update();",
+            "let value = $store.current",
             &imported_bindings,
             &FxHashMap::default(),
             &[],
         );
 
         assert!(usage.used_bindings.contains("store"));
+        assert_eq!(names, ["value"]);
     }
 
     #[test]

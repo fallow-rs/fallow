@@ -1,8 +1,8 @@
 use fallow_types::extract::{SinkArgKind, SinkLiteralValue, SinkShape, SinkSite};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    BinaryOperator, CallExpression, Declaration, Expression, ImportDeclarationSpecifier,
-    ObjectExpression, ObjectPropertyKind, Program, Statement,
+    ArrowFunctionBody, BinaryOperator, CallExpression, Declaration, Expression,
+    ImportDeclarationSpecifier, ObjectExpression, ObjectPropertyKind, Program, Statement,
 };
 use oxc_ast_visit::Visit;
 use oxc_parser::Parser;
@@ -332,6 +332,8 @@ pub enum TemplateSnippetKind {
     Expression,
     Statement,
     Parameters,
+    /// A `let` or `const` declaration with its keyword.
+    Declaration,
 }
 
 #[cfg(test)]
@@ -387,7 +389,7 @@ pub struct TemplateSnippet<'a> {
 }
 
 /// Analyze one markup snippet into `usage` and return the locals declared by
-/// a parameter list. With a markup sink, the snippet
+/// a parameter list or a declaration. With a markup sink, the snippet
 /// extractor starts from the script binding context of the component, and
 /// every fact that is not script-only merges into the component module.
 /// Without a sink, only the usage fields of [`TemplateUsage`] are kept.
@@ -397,9 +399,12 @@ pub fn analyze_template_snippet_into(
 ) -> Vec<String> {
     let snippet = input.source.trim();
     let has_sink = usage.markup.is_some();
-    let parameters = input.kind == TemplateSnippetKind::Parameters;
+    let declares_locals = matches!(
+        input.kind,
+        TemplateSnippetKind::Parameters | TemplateSnippetKind::Declaration
+    );
     if snippet.is_empty()
-        || (!parameters
+        || (!declares_locals
             && !has_sink
             && input.imported_bindings.is_empty()
             && input.bound_targets.is_empty())
@@ -414,16 +419,8 @@ pub fn analyze_template_snippet_into(
     }
     let allocator = Allocator::default();
     let parser_return = Parser::new(&allocator, &wrapped, SourceType::ts()).parse();
-    let bindings = if parameters
-        && let Some(Statement::ExpressionStatement(stmt)) = parser_return.program.body.last()
-        && let Expression::ArrowFunctionExpression(arrow) = &stmt.expression
-    {
-        arrow
-            .params
-            .iter_bindings()
-            .flat_map(oxc_ast::ast::BindingPattern::get_binding_identifiers)
-            .map(|id| id.name.to_string())
-            .collect()
+    let bindings = if declares_locals {
+        snippet_declared_names(&parser_return.program)
     } else {
         Vec::new()
     };
@@ -468,6 +465,39 @@ pub fn analyze_template_snippet_into(
         whole_object_uses,
     ));
     bindings
+}
+
+/// The names that a wrapped parameter list or declaration snippet binds.
+fn snippet_declared_names(program: &Program<'_>) -> Vec<String> {
+    let Some(Statement::ExpressionStatement(stmt)) = program.body.last() else {
+        return Vec::new();
+    };
+    let expression = match &stmt.expression {
+        Expression::CallExpression(call) => call.callee.get_inner_expression(),
+        expression => expression,
+    };
+    let Expression::ArrowFunctionExpression(arrow) = expression else {
+        return Vec::new();
+    };
+    let statements = match &arrow.body {
+        ArrowFunctionBody::FunctionBody(body) => body.statements.as_slice(),
+        _ => &[],
+    };
+    let declared = statements
+        .iter()
+        .filter_map(|statement| match statement {
+            Statement::VariableDeclaration(variables) => Some(&variables.declarations),
+            _ => None,
+        })
+        .flatten()
+        .map(|declarator| &declarator.id);
+    arrow
+        .params
+        .iter_bindings()
+        .chain(declared)
+        .flat_map(oxc_ast::ast::BindingPattern::get_binding_identifiers)
+        .map(|id| id.name.to_string())
+        .collect()
 }
 
 /// Split a parsed snippet's root unresolved references into the imported
@@ -920,7 +950,7 @@ fn wrap_snippet(snippet: &str, kind: TemplateSnippetKind, locals: &[&str]) -> St
             wrapped.push_str(snippet);
             wrapped.push_str(");\n");
         }
-        TemplateSnippetKind::Statement => {
+        TemplateSnippetKind::Statement | TemplateSnippetKind::Declaration => {
             wrapped.push_str("(() => {\n");
             wrapped.push_str(snippet);
             wrapped.push_str("\n})();\n");

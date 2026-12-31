@@ -59,7 +59,7 @@ use crate::MemberKind;
 /// `import.meta.resolve` resolves.
 /// 4097: credit the reads in the default values of Svelte snippet parameters.
 /// 4098: credit the types in the annotations of Svelte snippet parameters.
-/// 4099: credit reads and local bindings of Svelte `{let ...}` declaration tags.
+/// 4099: credit reads, types and local bindings of Svelte `{let ...}` and `{const ...}` tags.
 pub const CACHE_VERSION: u32 = 4099;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
