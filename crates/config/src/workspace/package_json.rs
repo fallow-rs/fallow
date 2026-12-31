@@ -238,6 +238,7 @@ pub const INLINE_TOOL_CONFIG_KEYS: &[&str] = &[
     "tsdown",
     "tsup",
     "typedocOptions",
+    "vuePlugins",
     "wireit",
 ];
 

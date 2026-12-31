@@ -1989,6 +1989,7 @@ mod vite_ruby;
 mod vitepress;
 mod vitest;
 mod vscode;
+mod vue_cli;
 mod waku;
 mod webdriverio;
 mod webpack;
