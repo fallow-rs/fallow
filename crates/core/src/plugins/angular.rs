@@ -4,6 +4,8 @@
 //! decide which files are used. Parses `angular.json` to extract styles,
 //! scripts, main, and polyfills from build targets as additional entry
 //! points, and the server, test setup and replacement files of each target.
+//! The packages that `builder`, `styles`, `scripts`, `polyfills`, `assets` and
+//! the Sass `includePaths` name are used dependencies.
 //! For ng-packagr library packages, parses `ng-package.json` /
 //! `ng-package.prod.json` and treats `lib.entryFile` (default
 //! `src/public_api.ts`) as the package public API entry point so the library
@@ -17,9 +19,12 @@ const NG_PACKAGE_DEFAULT_ENTRY_FILE: &str = "src/public_api.ts";
 
 use std::path::Path;
 
-use oxc_ast::ast::{ObjectExpression, ObjectPropertyKind};
+use oxc_ast::ast::{Expression, ObjectExpression, ObjectPropertyKind};
 
 use super::config_parser;
+use super::module_request::has_glob_syntax;
+use super::nx::{LocalCollections, credit_executors};
+use super::paraglide::node_modules_package;
 use super::{Plugin, PluginResult};
 
 define_plugin!(
@@ -68,10 +73,30 @@ define_plugin!(
 
         ast.query(|ast| {
             let mut result = PluginResult::default();
-            for file in target_files(ast) {
+            let targets = target_references(ast);
+            for file in &targets.files {
                 // A value is a literal path, also with a `[` in it.
                 result.push_entry_pattern(globset::escape(file.trim_start_matches("./")));
             }
+            // A builder has the same form as an Nx executor.
+            let mut collections = LocalCollections::new(ast, _root);
+            credit_executors(&targets.builders, &mut collections, &mut result);
+            // The CLI reads these paths from the directory of `angular.json`.
+            let workspace = config_path.parent().unwrap_or(_root);
+            result.referenced_dependencies.extend(
+                targets
+                    .global_files
+                    .iter()
+                    .filter_map(|value| global_file_package(value, workspace, _root)),
+            );
+            result.referenced_dependencies.extend(
+                targets
+                    .workspace_paths
+                    .iter()
+                    .filter_map(|path| node_modules_package(path))
+                    // A glob can stand for the name, as in `node_modules/**/*`.
+                    .filter(|package| !has_glob_syntax(package)),
+            );
 
             let include_paths = ast.object_nested_string_or_array(
                 &["projects"],
@@ -116,27 +141,47 @@ const TARGET_FILE_OPTIONS: &[(&str, &[&str])] = &[
 /// The test options that the `karma` runner does not support.
 const KARMA_IGNORED_OPTIONS: &[&str] = &["providersFile", "setupFiles"];
 
-/// The files that a target of `angular.json` loads by path, in its `options`
-/// and in each of its `configurations`.
-fn target_files(ast: &config_parser::ParsedConfigAst<'_, '_>) -> Vec<String> {
+/// What the targets of `angular.json` name, in their `options` and in each of
+/// their `configurations`.
+#[derive(Default)]
+struct TargetReferences {
+    /// The files that a build or test target loads by path.
+    files: Vec<String>,
+    /// The `<package>:<name>` value of each `builder`.
+    builders: Vec<String>,
+    /// The `styles`, `scripts` and `polyfills` values of each target. Each is
+    /// a path or a module specifier.
+    global_files: Vec<String>,
+    /// The paths that `assets` and the Sass `includePaths` of each target name.
+    /// The CLI does not resolve them as module specifiers.
+    workspace_paths: Vec<String>,
+}
+
+fn target_references(ast: &config_parser::ParsedConfigAst<'_, '_>) -> TargetReferences {
     ast.read(|program| {
-        let mut files = Vec::new();
+        let mut references = TargetReferences::default();
         let config = config_parser::find_config_object(program)?;
         for project in object_values(config_parser::property_object(config, "projects")?) {
             for targets in TARGET_KEYS
                 .iter()
                 .filter_map(|key| config_parser::property_object(project, key))
             {
-                collect_target_files(targets, &mut files);
+                collect_target_references(targets, &mut references);
             }
         }
-        Some(files)
+        Some(references)
     })
     .unwrap_or_default()
 }
 
-fn collect_target_files<'a>(targets: &'a ObjectExpression<'a>, files: &mut Vec<String>) {
+fn collect_target_references<'a>(
+    targets: &'a ObjectExpression<'a>,
+    references: &mut TargetReferences,
+) {
     for (name, target) in object_entries(targets) {
+        references
+            .builders
+            .extend(config_parser::property_string(target, "builder"));
         let keys = TARGET_FILE_OPTIONS
             .iter()
             .find(|(target_name, _)| *target_name == name)
@@ -149,6 +194,7 @@ fn collect_target_files<'a>(targets: &'a ObjectExpression<'a>, files: &mut Vec<S
             .into_iter()
             .chain(configurations.into_iter().flat_map(object_values));
         for options in options {
+            collect_option_packages(options, references);
             let is_karma =
                 runner(options).or_else(|| base_runner.clone()).as_deref() == Some("karma");
             for value in keys
@@ -156,13 +202,15 @@ fn collect_target_files<'a>(targets: &'a ObjectExpression<'a>, files: &mut Vec<S
                 .filter(|key| !is_karma || !KARMA_IGNORED_OPTIONS.contains(key))
                 .filter_map(|key| config_parser::property_expr(options, key))
             {
-                files.extend(config_parser::expression_to_string_or_array(value));
+                references
+                    .files
+                    .extend(config_parser::expression_to_string_or_array(value));
             }
             // A polyfill without a `/` is a package, such as `zone.js`.
             if !keys.is_empty()
                 && let Some(value) = config_parser::property_expr(options, "polyfills")
             {
-                files.extend(
+                references.files.extend(
                     config_parser::expression_to_string_or_array(value)
                         .into_iter()
                         .filter(|file| file.trim_start_matches("./").contains('/')),
@@ -171,10 +219,12 @@ fn collect_target_files<'a>(targets: &'a ObjectExpression<'a>, files: &mut Vec<S
             if name == "build"
                 && let Some(ssr) = config_parser::property_object(options, "ssr")
             {
-                files.extend(config_parser::property_string(ssr, "entry"));
+                references
+                    .files
+                    .extend(config_parser::property_string(ssr, "entry"));
             }
             if let Some(replacements) = config_parser::property_expr(options, "fileReplacements") {
-                files.extend(
+                references.files.extend(
                     config_parser::collect_shallow_string_or_object_property_values(
                         replacements,
                         "with",
@@ -183,6 +233,60 @@ fn collect_target_files<'a>(targets: &'a ObjectExpression<'a>, files: &mut Vec<S
             }
         }
     }
+}
+
+fn collect_option_packages<'a>(
+    options: &'a ObjectExpression<'a>,
+    references: &mut TargetReferences,
+) {
+    let values = |key| {
+        config_parser::property_expr(options, key)
+            .map_or_default(config_parser::expression_to_string_or_array)
+    };
+    for key in ["styles", "scripts", "polyfills"] {
+        references.global_files.extend(values(key));
+    }
+    if let Some(assets) =
+        config_parser::property_expr(options, "assets").and_then(config_parser::array_expression)
+    {
+        references.workspace_paths.extend(
+            assets
+                .elements
+                .iter()
+                .filter_map(|item| asset_path(item.as_expression()?)),
+        );
+    }
+    if let Some(sass) = config_parser::property_object(options, "stylePreprocessorOptions")
+        && let Some(paths) = config_parser::property_expr(sass, "includePaths")
+    {
+        references
+            .workspace_paths
+            .extend(config_parser::expression_to_string_or_array(paths));
+    }
+}
+
+/// The path that one `assets` item names. An object matches `glob` inside
+/// `input`, so the package name can be in either one.
+fn asset_path(item: &Expression) -> Option<String> {
+    let Some(object) = config_parser::object_expression(item) else {
+        return config_parser::expression_to_string(item);
+    };
+    let input = config_parser::property_string(object, "input")?;
+    let glob = config_parser::property_string(object, "glob").unwrap_or_default();
+    Some(format!("{}/{glob}", input.trim_end_matches('/')))
+}
+
+/// The package that a `styles`, `scripts` or `polyfills` value names. The CLI
+/// reads a bare path as a file of the workspace first, then as a module of a
+/// package.
+fn global_file_package(value: &str, workspace: &Path, root: &Path) -> Option<String> {
+    node_modules_package(value).or_else(|| {
+        // The probe also traces a missing file, so a later file at that path
+        // invalidates the plugin cache.
+        (crate::resolve::is_bare_specifier(value)
+            && !crate::discover::project_read::is_probed_project_file(root, &workspace.join(value)))
+        .then(|| crate::resolve::extract_package_name(value))
+    })
 }
 
 fn object_entries<'a>(
@@ -647,6 +751,135 @@ mod tests {
             plugin.resolve_fixture(Path::new("angular.json"), source, Path::new("/project"));
         assert!(!has_entry_pattern(&result, "zone.js"));
         assert!(has_entry_pattern(&result, "src/polyfills.ts"));
+    }
+
+    fn sorted_packages(result: &PluginResult) -> Vec<&str> {
+        let mut packages: Vec<&str> = result
+            .referenced_dependencies
+            .iter()
+            .map(String::as_str)
+            .collect();
+        packages.sort_unstable();
+        packages
+    }
+
+    #[test]
+    fn resolve_config_credits_packages_of_global_files_and_assets() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let root = tmp.path();
+        for file in [
+            "src/styles.scss",
+            "src/polyfills.ts",
+            "ngx-toastr/toastr.css",
+        ] {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        }
+        std::fs::create_dir_all(root.join("ngx-spinner")).unwrap();
+
+        let source = r#"{
+            "projects": { "app": { "architect": {
+                "build": {
+                    "options": {
+                        "styles": [
+                            "node_modules/bootstrap/dist/css/bootstrap.css",
+                            "./node_modules/primeicons/primeicons.css",
+                            "@angular/material/prebuilt-themes/azure-blue.css",
+                            "src/styles.scss",
+                            "ngx-toastr/toastr.css",
+                            "./local/theme.css",
+                            { "input": "ngx-spinner/animations/ball.css" }
+                        ],
+                        "polyfills": [
+                            "zone.js",
+                            "@angular/localize/init",
+                            "src/polyfills.ts"
+                        ],
+                        "assets": [
+                            "src/favicon.ico",
+                            { "glob": "**/*", "input": "node_modules/monaco-editor/min" },
+                            { "glob": "pdfjs-dist/build/pdf.worker.mjs", "input": "node_modules" },
+                            { "glob": "icons/**", "input": "./node_modules/@scope/" },
+                            { "glob": "**/*", "input": "node_modules" },
+                            { "glob": "**/*", "input": "public" }
+                        ],
+                        "stylePreprocessorOptions": {
+                            "includePaths": ["node_modules/foundation-sites/scss", "src/scss"]
+                        }
+                    },
+                    "configurations": { "legacy": { "scripts": ["jquery/dist/jquery.js"] } }
+                }
+            } } }
+        }"#;
+        let result = AngularPlugin.resolve_fixture(&root.join("angular.json"), source, root);
+
+        assert_eq!(
+            sorted_packages(&result),
+            [
+                "@angular/localize",
+                "@angular/material",
+                "@scope/icons",
+                "bootstrap",
+                "foundation-sites",
+                "jquery",
+                "monaco-editor",
+                "ngx-spinner",
+                "pdfjs-dist",
+                "primeicons",
+                "zone.js",
+            ]
+        );
+    }
+
+    #[test]
+    fn resolve_config_traces_a_missing_global_file() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        // The trace compares paths with the resolved root.
+        let root = &dunce::canonicalize(tmp.path()).unwrap();
+        std::fs::create_dir_all(root.join("ngx-toastr")).unwrap();
+        let source = r#"{ "projects": { "app": { "architect": { "build": {
+            "options": { "styles": ["ngx-toastr/toastr.styl"] }
+        } } } } }"#;
+
+        let scope = crate::discover::project_read::ReadTraceScope::open(root);
+        let result = AngularPlugin.resolve_fixture(&root.join("angular.json"), source, root);
+        let trace = scope.finish();
+
+        assert_eq!(sorted_packages(&result), ["ngx-toastr"]);
+        // An open directory listing answers the probe and traces the directory.
+        assert!(
+            trace.missing.contains(&root.join("ngx-toastr/toastr.styl"))
+                || trace.dirs.contains(&root.join("ngx-toastr"))
+        );
+    }
+
+    #[test]
+    fn resolve_config_credits_builder_packages() {
+        let source = r#"{
+            "projects": {
+                "app": { "architect": {
+                    "build": { "builder": "@angular-builders/custom-webpack:browser" },
+                    "deploy": { "builder": "angular-cli-ghpages:deploy" },
+                    "local": { "builder": "./tools/builder:run" }
+                } },
+                "lib": { "targets": { "lint": { "builder": "@angular-eslint/builder:lint" } } }
+            }
+        }"#;
+        let result = AngularPlugin.resolve_fixture(
+            Path::new("/project/angular.json"),
+            source,
+            Path::new("/project"),
+        );
+
+        assert_eq!(
+            sorted_packages(&result),
+            [
+                "@angular-builders/custom-webpack",
+                "@angular-eslint/builder",
+                "angular-cli-ghpages",
+            ]
+        );
     }
 
     #[test]
