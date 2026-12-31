@@ -23,6 +23,8 @@
 //! file, for example `export { h as GET, h as POST }` in a Next.js route
 //! handler. The names come from the `used_exports` rules of the plugins.
 
+use std::cell::LazyCell;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use fallow_config::ResolvedConfig;
@@ -35,7 +37,9 @@ use crate::resolve::ResolvedModule;
 use crate::results::{DuplicateExportAlias, DuplicateExportAliasLocation};
 use crate::suppress::{Rule, SuppressionContext};
 
-use super::unused_exports::{compile_plugin_matchers, matchers_for_module};
+use super::unused_exports::{
+    compile_plugin_matchers, ignore_matchers_for_module, matchers_for_module,
+};
 use super::{LineOffsetsMap, byte_offset_to_line_col};
 
 /// File extensions whose export surface the rule reads. Component files
@@ -88,7 +92,9 @@ pub(super) fn find_duplicate_export_aliases(
     plugin_result: Option<&crate::plugins::AggregatedPluginResult>,
     resolved_modules: &[ResolvedModule],
 ) -> Vec<DuplicateExportAlias> {
-    let plugin_matchers = compile_plugin_matchers(plugin_result);
+    // Each workspace adds its own plugin rules, and few modules have an alias
+    // group. Only such a module pays for the rules.
+    let plugin_matchers = LazyCell::new(|| compile_plugin_matchers(plugin_result));
     let mut findings = Vec::new();
     for module in resolved_modules {
         if !is_candidate_module(graph, module) {
@@ -97,11 +103,10 @@ pub(super) fn find_duplicate_export_aliases(
         if suppressions.is_file_suppressed(module.file_id, Rule::DuplicateExportAlias) {
             continue;
         }
-        let (matching_ignore, matching_plugin) = matchers_for_module(
+        let matching_ignore = ignore_matchers_for_module(
             &module.path,
             &config.root,
             config.compiled_ignore_exports.as_slice(),
-            &plugin_matchers,
         );
         if matching_ignore
             .iter()
@@ -110,6 +115,9 @@ pub(super) fn find_duplicate_export_aliases(
             continue;
         }
 
+        let matching_plugin = LazyCell::new(|| {
+            matchers_for_module(&module.path, &config.root, &[], &plugin_matchers).1
+        });
         for (key, entries) in group_module_exports(module) {
             if entries
                 .iter()
