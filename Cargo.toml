@@ -93,7 +93,7 @@ globset = { version = "0.4", features = ["serde1"] }
 rustix = { version = "1", features = ["event", "fs", "process"] }
 
 # Allocator of the fallow binaries
-mimalloc = { version = "0.1.52", default-features = false }
+mimalloc = { version = "3.7.3", default-features = false }
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-perl", "unicode-case"] }
 
 # Hashing
