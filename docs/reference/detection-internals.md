@@ -2888,6 +2888,12 @@ A group also drops each export of a Svelte instance script. Such an `export`
 declares a prop or a member of the component instance, not a module export. The
 extractor records the byte range of that script as the semantic fact
 `SvelteInstanceScript`. The module script keeps its exports in the group.
+A group also drops each export that a file forwards to a framework. When a
+plugin `used_exports` rule reads `GET` from a route file, and that file forwards
+`GET` from another module, the framework sets the name in both. The entries that
+resolve to the forwarded binding leave the group, also the ones of a barrel
+between the two files. A route file that renames an export on the way
+(`export { list as GET }`) gives no such credit to `list`.
 `duplicate-export-alias` is a different rule: it reads the export surface of one
 file, not the names of several files. It groups the `ResolvedModule` exports by
 binding: a local export by its local name and type-only flag, a named re-export
@@ -2895,8 +2901,9 @@ by its source specifier, imported name and type-only flag. A group with two or
 more distinct export names is a finding. The rule skips `export *`, exports
 with an empty span, files with CommonJS exports (`export =` turns an imported
 binding into a `default` re-export, and the module object is not one binding),
-component files, and unreachable files. Entry files are reported, because the
-finding is about the export surface, not about usage.
+component files, and unreachable files. It also skips a binding when plugin
+`used_exports` rules match each of its names. Entry files are reported, because
+the finding is about the export surface, not about usage.
 Dependency ignores suppress findings without fabricating resolution edges. Raw-specifier
 unresolved-import ignores are not filesystem globs. A relative import whose
 target is missing and ignored by a repository ignore file is build output, not

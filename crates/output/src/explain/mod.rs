@@ -261,7 +261,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Duplicate Exports",
         short: "Export name appears in multiple modules",
-        full: "The same export name is defined in multiple modules, making it easy to import from the wrong file. Consider renaming or consolidating the duplicates.",
+        full: "The same export name is defined in multiple modules, making it easy to import from the wrong file. Consider renaming or consolidating the duplicates. A name that a framework reads, such as `GET` in a Next.js route file, is not reported, also when the route file forwards it from another module.",
         docs_path: "rules/duplicate-export",
     },
     RuleDef {
@@ -269,7 +269,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Duplicate Export Aliases",
         short: "One module exports one binding under two or more names",
-        full: "A module exports the same binding under two or more names, such as `export const layer = make(); export default layer;` or `export { a, a as b }`. Callers can then import the same value under multiple names. fallow groups a file's exports by binding (either a local binding or a named re-export's source and imported name). Value and type-only exports are grouped separately, with plain specifiers for type-only declarations joining the type group. Separate bindings that share an initializer are not reported. `export *`, CommonJS files (`export =`, `module.exports`), component files, and unreachable files are skipped. `ignoreExports` exempts an entire file with `*` or a binding if any of its names is listed. Defaults to `warn`. Unlike `duplicate-export`, which flags the same export name across different files, this rule flags aliases of one binding in the same file.",
+        full: "A module exports the same binding under two or more names, such as `export const layer = make(); export default layer;` or `export { a, a as b }`. Callers can then import the same value under multiple names. fallow groups a file's exports by binding (either a local binding or a named re-export's source and imported name). Value and type-only exports are grouped separately, with plain specifiers for type-only declarations joining the type group. Separate bindings that share an initializer are not reported. `export *`, CommonJS files (`export =`, `module.exports`), component files, and unreachable files are skipped. `ignoreExports` exempts an entire file with `*` or a binding if any of its names is listed. A binding is also skipped when a framework reads each of its names, such as `GET` and `POST` in a Next.js route file. Defaults to `warn`. Unlike `duplicate-export`, which flags the same export name across different files, this rule flags aliases of one binding in the same file.",
         docs_path: "rules/duplicate-export-alias",
     },
     RuleDef {

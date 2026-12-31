@@ -130,6 +130,8 @@ mod dprint_plugin;
 mod dumi;
 #[path = "integration_test/duplicate_export_aliases.rs"]
 mod duplicate_export_aliases;
+#[path = "integration_test/duplicate_export_framework_forwards.rs"]
+mod duplicate_export_framework_forwards;
 #[path = "integration_test/duplicate_prop_shape.rs"]
 mod duplicate_prop_shape;
 #[path = "integration_test/dynamic_import_glob_excludes.rs"]
