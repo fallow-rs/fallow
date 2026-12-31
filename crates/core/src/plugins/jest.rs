@@ -253,7 +253,7 @@ fn extract_jest_config(
         } else {
             vec![root_dir.clone()]
         };
-        modules::credit_config_modules(ast, &root_dir, &module_roots, result);
+        modules::credit_config_modules(ast, root, &root_dir, &module_roots, result);
         preset::follow_relative_preset(ast, root, result, walk, depth);
         if depth == 0 {
             complete_test_patterns(result, ast, root, walk.project_root);
@@ -366,7 +366,7 @@ fn extract_jest_inline_projects(
             .push(crate::resolve::extract_package_name(&value));
     }
     credit_inline_project_setup_files(ast, root, result);
-    modules::credit_inline_project_modules(ast, jest_config_dir(ast.path, root), result);
+    modules::credit_inline_project_modules(ast, jest_config_dir(ast.path, root), root, result);
 }
 
 /// Keys of an inline `ProjectConfig` that name setup entry points.

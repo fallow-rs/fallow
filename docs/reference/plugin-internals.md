@@ -236,6 +236,7 @@ A plugin with more detail also has its own section in this file.
 - **Jest**: the plugin reads `preset`, `setupFiles`, `globalSetup`, `globalTeardown` and `testMatch`, also from a JSON config.
   - `moduleNameMapper` gives `<rootDir>` file targets and package targets.
   - `jest_modules.rs` lists the options that name a module, such as `transform`, `reporters` and `resolver`. A `<rootDir>` or relative value is a used file. Another value is a package.
+  - `jest_transform_options.rs` reads the second item of a `transform` pair and `globals["ts-jest"]`: the Babel options of `babel-jest`, the inline `babelConfig` and the `astTransformers` of `ts-jest` and `jest-preset-angular`, and the plugins and `externalHelpers` of `@swc/jest`.
 - **Storybook**: `addons`, `framework` (string or object), `stories`, `core.builder` and `typescript.reactDocgen`.
   - A resolver call in `addons`, `framework` and `core.builder` names the package. Examples are `getAbsolutePath("<package>")` and `require.resolve("<package>")`.
 - **Tailwind**: content globs, plugins (require/strings), presets. Tailwind 4 does not
