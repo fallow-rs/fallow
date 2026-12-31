@@ -84,7 +84,7 @@ pub use shell::{
     command_substitutions, quote_word, shell_word_ranges, split_shell_operators,
     split_unquoted_tokens,
 };
-pub use working_dir::{mentions_directory_change, rebase_path};
+pub use working_dir::{followed_dirs, mentions_directory_change, rebase_path};
 use workspace_selection::{PackageSelector, WorkspacePackage};
 pub use workspace_selection::{WorkspacePackages, join_dir, relative_dir};
 

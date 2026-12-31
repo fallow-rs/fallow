@@ -70,6 +70,25 @@ pub(super) fn locate_in_package<'a>(
     )
 }
 
+/// The directory of each command of `script`, which starts in `start`, when
+/// it is a plain list with a `cd` that Fallow follows. The directories are
+/// relative to the project root `root`.
+pub fn followed_dirs(script: &str, root: &Path, start: &str) -> Option<Vec<String>> {
+    let root = project_read::canonicalize_cached(root)?;
+    let commands = locate(
+        script,
+        &ScriptCatalog::default(),
+        &|dir| match join_dir(start, dir) {
+            Some(dir) if is_real_dir(&root, &dir) => Target::Project,
+            _ => Target::Unknown,
+        },
+    )?;
+    commands
+        .iter()
+        .map(|command| join_dir(start, &command.dir))
+        .collect()
+}
+
 /// Whether `dir` is a directory below the canonical `root`, with no symbolic
 /// link on the way. After `cd link`, a `..` in a file argument leads out of the
 /// target of the link, and a `..` in the next `cd` does not.

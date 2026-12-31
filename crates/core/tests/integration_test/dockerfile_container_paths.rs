@@ -69,6 +69,7 @@ CMD ["sh", "-c", "export PATH=/data/node_modules/.bin:$PATH && exec concurrently
         "COPY . /data\nRUN cd /data/apps/web && cd /data/apps/worker && tsx worker.ts\n",
         "COPY . /data\nRUN cd /data/apps/web && tsx /data/apps/worker/worker.ts\n",
         "COPY . /data\nRUN <<EOF\ncd /data/apps/web\ncd /data/apps/worker\ntsx worker.ts\nEOF\n",
+        "COPY . /data\nRUN <<EOF\ncd /data/apps/web\nsh -c \"cd /data/apps/worker && tsx worker.ts\"\nEOF\n",
         "WORKDIR /data\nCOPY . .\nWORKDIR apps/worker\nCMD [\"tsx\", \"worker.ts\"]\n",
         "WORKDIR /data/apps/web\nCOPY . /data\nCMD cd ../worker && tsx worker.ts\n",
         "COPY --chown=node:node [\"apps/worker\", \"/srv/job/\"]\nCMD cd /srv/job && tsx worker.ts\n",
@@ -99,6 +100,18 @@ fn a_quoted_command_of_a_script_follows_its_cd() {
     .filter(|(_, findings)| findings != CREDITED)
     .collect();
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A list whose `cd` no reader follows keeps the project root as the start of
+/// each path, so `worker.ts` of the root is not the file of the command.
+#[test]
+fn a_list_with_an_unknown_directory_change_credits_the_named_file() {
+    for command in [". ./env.sh", "eval \"$SETUP\"", "pushd lib"] {
+        let run = format!(
+            "COPY . /data\nRUN cd /data/apps/web && {command} && tsx /data/apps/worker/worker.ts\n"
+        );
+        assert_eq!(findings("node .", &run), CREDITED, "{command}");
+    }
 }
 
 /// A container path without a known project directory credits no file.

@@ -416,13 +416,9 @@ impl<'a, 'c> HelperWalk<'a, 'c> {
         // The catalog holds the scripts of the base directory. In another
         // directory, a called script can be a different one.
         let in_other_dir = cwd != Some(self.base.as_path());
-        let other_scripts = in_other_dir.then(|| {
-            let scripts = self.context.scripts;
-            let scripts = match &known {
-                Some((cwd, path)) if !cwd.starts_with(&self.base) => scripts.in_dir(path),
-                _ => Cow::Borrowed(scripts),
-            };
-            scripts.into_owned().without_cd()
+        let other_scripts = in_other_dir.then(|| match &known {
+            Some((_, path)) => self.context.scripts.in_dir(path).into_owned(),
+            None => self.context.scripts.clone().without_cd(),
         });
         let context = ScriptCommandContext {
             scripts: other_scripts.as_ref().unwrap_or(self.context.scripts),

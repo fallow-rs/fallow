@@ -15,7 +15,8 @@ use std::path::Path;
 use super::project_read;
 use crate::scripts::shell_helpers::ROOT_ANCHOR;
 use crate::scripts::{
-    join_dir, mentions_directory_change, relative_dir, shell_word_ranges, split_shell_operators,
+    followed_dirs, join_dir, mentions_directory_change, relative_dir, shell_word_ranges,
+    split_shell_operators,
 };
 
 /// Characters of a path that is not literal.
@@ -24,6 +25,12 @@ const DYNAMIC_PATH: &[char] = &['$', '*', '?', '[', '{', '\\', '`', ':'];
 /// The most copied directories of one stage. Each stage can copy all directories
 /// of an earlier stage more than once, so the number could double per stage.
 const MAX_COPIED_DIRS: usize = 256;
+
+/// The most stages of one Dockerfile whose directories count.
+const MAX_STAGES: usize = 128;
+
+/// The longest container path that counts.
+const MAX_PATH_BYTES: usize = 1024;
 
 /// How deep a quoted command can hold another quoted command.
 const MAX_QUOTE_DEPTH: usize = 4;
@@ -48,7 +55,7 @@ struct Stage {
 impl Stage {
     /// The container path `path`, relative to `/`.
     fn absolute(&self, path: &str) -> Option<String> {
-        if path.contains(DYNAMIC_PATH) {
+        if path.contains(DYNAMIC_PATH) || path.len() > MAX_PATH_BYTES {
             return None;
         }
         if path.starts_with('/') {
@@ -114,8 +121,10 @@ impl<'a> DockerfilePaths<'a> {
             .unwrap_or_default()
             .to_ascii_lowercase();
         let finished = std::mem::take(&mut self.stage);
-        self.stages.push((std::mem::take(&mut self.name), finished));
-        self.stage = self.named_stage(&image).cloned().unwrap_or_default();
+        if self.stages.len() < MAX_STAGES {
+            self.stages.push((std::mem::take(&mut self.name), finished));
+            self.stage = self.named_stage(&image).cloned().unwrap_or_default();
+        }
         self.name = name;
     }
 
@@ -148,6 +157,9 @@ impl<'a> DockerfilePaths<'a> {
         let from = options.iter().find_map(|word| word.strip_prefix("--from="));
         let keeps_parents = options.contains(&"--parents");
         for source in sources {
+            if self.stage.copies.len() >= MAX_COPIED_DIRS {
+                return;
+            }
             // `./` marks the parents that `--parents` drops.
             let parents = source
                 .rsplit_once("/./")
@@ -186,7 +198,7 @@ impl<'a> DockerfilePaths<'a> {
         let below = stage.copies.iter().filter_map(|copy| {
             let below = path_below(&copy.container, &source).filter(|path| !path.is_empty())?;
             Some(CopiedDir {
-                container: join_dir(target, below)?,
+                container: join_dir(target, below).filter(|path| path.len() <= MAX_PATH_BYTES)?,
                 project: copy.project.clone(),
             })
         });
@@ -275,7 +287,7 @@ impl<'a> DockerfilePaths<'a> {
 
     /// `word` with project paths. `None` when it holds no container path.
     fn localize_word(&self, word: &str, base: Base<'_>, depth: usize) -> Option<String> {
-        if word.contains(char::is_whitespace) {
+        if word.contains(char::is_whitespace) && !self.is_project_path(word) {
             let script = self.localize_quoted(word, base, depth + 1);
             return (script != word).then_some(script);
         }
@@ -287,6 +299,12 @@ impl<'a> DockerfilePaths<'a> {
         Some(format!("{name}{path}"))
     }
 
+    /// Whether `word` is one container path and not a command with arguments.
+    fn is_project_path(&self, word: &str) -> bool {
+        self.project_path(word)
+            .is_some_and(|path| project_read::probed_exists(&self.root.join(path)))
+    }
+
     /// The project path behind an absolute container path.
     fn project_path(&self, path: &str) -> Option<String> {
         if !path.starts_with('/') {
@@ -296,32 +314,35 @@ impl<'a> DockerfilePaths<'a> {
             .project_path(self.root, &self.stage.absolute(path)?)
     }
 
-    /// The project directory of each command of `script` when `&&` joins all of
-    /// them and each `cd` enters a project directory. The readers of the script
-    /// follow no `cd` in another form.
+    /// The project directory of each command of `script`, when its readers
+    /// follow each `cd`.
     fn command_dirs(&self, script: &str, segments: &[&str], start: &str) -> Option<Vec<String>> {
-        if segments.join("&&") != script {
+        if segments.join("&&") != script || !mentions_directory_change(script) {
             return None;
         }
         let mut dir = start.to_string();
-        let mut dirs = Vec::with_capacity(segments.len());
+        let mut commands = Vec::with_capacity(segments.len());
         for segment in segments {
-            dirs.push(dir.clone());
             let words = shell_word_ranges(segment);
-            if words.first().is_none_or(|(word, _)| word != "cd") {
+            let (Some((command, _)), Some((target, range))) = (words.first(), words.get(1)) else {
+                commands.push((*segment).to_string());
                 continue;
-            }
-            let (target, _) = words.get(1)?;
-            dir = if target.starts_with('/') {
-                self.project_path(target)?
-            } else {
-                join_dir(&dir, target)?
             };
-            if !project_read::is_probed_dir(&self.root.join(&dir)) {
-                return None;
+            let mut segment = (*segment).to_string();
+            if command == "cd" {
+                let entered = match self.project_path(target) {
+                    Some(entered) => {
+                        let path = Base::Directory(&dir).path_to(&entered);
+                        segment.replace_range(range.clone(), &quote_word(&path));
+                        entered
+                    }
+                    None => join_dir(&dir, target)?,
+                };
+                dir = entered;
             }
+            commands.push(segment);
         }
-        Some(dirs)
+        followed_dirs(&commands.join("&&"), self.root, start)
     }
 }
 

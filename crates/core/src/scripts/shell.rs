@@ -857,6 +857,9 @@ fn exec_tokens(tokens: &[&str]) -> Option<usize> {
     }
     let mut idx = 1;
     while let Some(option) = tokens.get(idx).filter(|token| token.starts_with('-')) {
+        if *option == "--" {
+            return Some(idx + 1);
+        }
         // `-a` takes the name of the process.
         idx += if option.ends_with('a') { 2 } else { 1 };
     }
