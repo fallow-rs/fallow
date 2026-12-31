@@ -345,17 +345,19 @@ pub async fn request_elicitation(
     let request = ServerRequest::ElicitRequest(ElicitRequest::new(params));
     let mut options = PeerRequestOptions::no_options();
     options.timeout = Some(timeout);
-    let handle = context
-        .peer
-        .send_request_with_option(request, options)
-        .await
-        .map_err(|error| {
-            tracing::warn!(%error, "{tool} confirmation request failed");
-            ElicitFailure::Failed
-        })?;
-    let id = handle.id.clone();
+    let (id, response) = {
+        let handle = context
+            .peer
+            .send_request_with_option(request, options)
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, "{tool} confirmation request failed");
+                ElicitFailure::Failed
+            })?;
+        (handle.id.clone(), handle.await_response())
+    };
     let result = tokio::select! {
-        result = handle.await_response() => result,
+        result = response => result,
         () = context.ct.cancelled() => {
             // rmcp cancels its own request only on a timeout. Without this
             // notification the client keeps the form open after the call ends.
