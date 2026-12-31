@@ -1056,6 +1056,30 @@ fn unmatched_config_pattern_kinds_are_advisory_root_notes() {
             "src/index.ts",
         ),
         (
+            WorkspaceDiagnosticKind::EntryPatternUnmatched {
+                pattern: "scripts/biuld.ts".to_owned(),
+            },
+            "entry-pattern-unmatched",
+            "entry",
+            "scripts/biuld.ts",
+        ),
+        (
+            WorkspaceDiagnosticKind::SupportEntryPatternUnmatched {
+                pattern: "tools/gone.ts".to_owned(),
+            },
+            "support-entry-pattern-unmatched",
+            "supportEntry",
+            "tools/gone.ts",
+        ),
+        (
+            WorkspaceDiagnosticKind::DynamicallyLoadedPatternUnmatched {
+                pattern: "plugins/gone/*.ts".to_owned(),
+            },
+            "dynamically-loaded-pattern-unmatched",
+            "dynamicallyLoaded",
+            "plugins/gone/*.ts",
+        ),
+        (
             WorkspaceDiagnosticKind::IgnoreDependenciesEntryRedundant {
                 pattern: "left-pad".to_owned(),
             },

@@ -747,6 +747,27 @@ pub enum WorkspaceDiagnosticKind {
         /// The `entry` pattern, as written in the config.
         pattern: String,
     },
+    /// An `entry` pattern that matched no project file (issue #8147). The
+    /// check reads the analyzed files and the other project files, but not
+    /// the files that `.gitignore` excludes. Not for a pattern of a plugin or
+    /// a `package.json`, nor a `--production` run. `path` is the root. Not
+    /// degraded.
+    EntryPatternUnmatched {
+        /// The `entry` pattern, as written in the config.
+        pattern: String,
+    },
+    /// A `supportEntry` pattern that matched no project file (issue #8147).
+    /// Same conditions as [`Self::EntryPatternUnmatched`].
+    SupportEntryPatternUnmatched {
+        /// The `supportEntry` pattern, as written in the config.
+        pattern: String,
+    },
+    /// A `dynamicallyLoaded` pattern that matched no project file (issue
+    /// #8147). Same conditions as [`Self::EntryPatternUnmatched`].
+    DynamicallyLoadedPatternUnmatched {
+        /// The `dynamicallyLoaded` pattern, as written in the config.
+        pattern: String,
+    },
     /// An `ignoreDependencies` entry hid no dependency finding (issue #3824).
     /// A glob that matches no declared dependency is
     /// [`Self::IgnoreDependenciesGlobUnmatched`] instead. Same conditions as
@@ -1556,6 +1577,9 @@ fn render_message(root: &Path, path: &Path, kind: &WorkspaceDiagnosticKind) -> S
         WorkspaceDiagnosticKind::IgnoreDependenciesGlobUnmatched { .. }
         | WorkspaceDiagnosticKind::IgnoreFindingsPatternUnmatched { .. }
         | WorkspaceDiagnosticKind::EntryPatternRedundant { .. }
+        | WorkspaceDiagnosticKind::EntryPatternUnmatched { .. }
+        | WorkspaceDiagnosticKind::SupportEntryPatternUnmatched { .. }
+        | WorkspaceDiagnosticKind::DynamicallyLoadedPatternUnmatched { .. }
         | WorkspaceDiagnosticKind::IgnoreDependenciesEntryRedundant { .. }
         | WorkspaceDiagnosticKind::IgnorePatternsEntryRedundant { .. }
         | WorkspaceDiagnosticKind::IgnoreExportsFileUnmatched { .. }

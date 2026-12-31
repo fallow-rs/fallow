@@ -557,6 +557,24 @@ kind: "entry-pattern-redundant"
  */
 pattern: string
 } | {
+kind: "entry-pattern-unmatched"
+/**
+ * The `entry` pattern, as written in the config.
+ */
+pattern: string
+} | {
+kind: "support-entry-pattern-unmatched"
+/**
+ * The `supportEntry` pattern, as written in the config.
+ */
+pattern: string
+} | {
+kind: "dynamically-loaded-pattern-unmatched"
+/**
+ * The `dynamicallyLoaded` pattern, as written in the config.
+ */
+pattern: string
+} | {
 kind: "ignore-dependencies-entry-redundant"
 /**
  * The `ignoreDependencies` entry, as written in the config.
@@ -1304,6 +1322,24 @@ pattern: string
 kind: "entry-pattern-redundant"
 /**
  * The `entry` pattern, as written in the config.
+ */
+pattern: string
+} | {
+kind: "entry-pattern-unmatched"
+/**
+ * The `entry` pattern, as written in the config.
+ */
+pattern: string
+} | {
+kind: "support-entry-pattern-unmatched"
+/**
+ * The `supportEntry` pattern, as written in the config.
+ */
+pattern: string
+} | {
+kind: "dynamically-loaded-pattern-unmatched"
+/**
+ * The `dynamicallyLoaded` pattern, as written in the config.
  */
 pattern: string
 } | {

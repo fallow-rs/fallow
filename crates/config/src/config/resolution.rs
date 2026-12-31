@@ -348,9 +348,9 @@ pub struct ResolvedConfig {
     /// The workspace diagnostics that the stages of this run recorded.
     /// Clones of the config share them, and a new resolution starts empty.
     pub diagnostics: crate::RunDiagnostics,
-    /// Which `ignoreExports`, `duplication.ignore` and `health.ignore`
-    /// entries matched a file or an export in the latest dead-code pass
-    /// (issue #5167).
+    /// Which entries of the ignore lists, the `overrides` globs and the entry
+    /// pattern lists matched a file or an export in the latest dead-code pass
+    /// (issues #5167, #5227 and #8147).
     pub ignore_list_effect: super::IgnoreListEffect,
     /// Post-analysis finding-path matcher built from `ignoreFindings`; hides
     /// findings without removing files from the module graph.

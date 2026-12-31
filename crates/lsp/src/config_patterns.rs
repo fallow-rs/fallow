@@ -1,5 +1,5 @@
 //! Config entries that had no effect, as diagnostics on the config file: the
-//! patterns that matched nothing (`ignoreFindings`, `ignoreDependencies`), the
+//! patterns that matched nothing (for example `ignoreFindings`, `entry`), the
 //! redundant entries (`entry`, `ignoreDependencies`, `ignorePatterns`), the
 //! `overrides` rules that cannot change a result, and the `overrides[].files`
 //! globs that matched no file.
