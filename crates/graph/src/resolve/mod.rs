@@ -374,7 +374,7 @@ fn resolve_all_imports_inner(
     let _canonical_dir_pass = fallow_io::canonical_cache::join_canonical_dir_pass();
     let tsconfig_errors: Mutex<FxHashSet<String>> = Mutex::new(FxHashSet::default());
     let tsconfig_cache = types::TsconfigCache::default();
-    let canonicalize_cache = types::CanonicalizeCache::default();
+    let canonicalize_cache = types::CanonicalizeCache::for_root(input.root);
     let glob_matcher_cache = GlobMatcherCache::with_module_extensions(&session.extensions);
     let pattern_root = root_for_patterns(input.root, &canonical_paths, &missed_probes);
     let jsx_rules = compile_jsx_rules(input.jsx_import_sources);

@@ -563,13 +563,29 @@ pub(super) struct ResolveContext<'a> {
 }
 
 /// Session-local cache of `dunce::canonicalize` results keyed by input path.
+///
+/// Inside an audit base snapshot, a canonical path that escaped through an
+/// overlay symlink (such as a linked ignored build output `dist/` or
+/// `node_modules/`) is mapped back to its snapshot-local path so output-to-source
+/// resolution and package ownership match the head pass.
 #[derive(Default)]
 pub(super) struct CanonicalizeCache {
     map: DashMap<PathBuf, Option<PathBuf>, FxBuildHasher>,
     dirs: fallow_io::canonical_cache::CanonicalDirCache,
+    snapshot: Option<(PathBuf, Arc<fallow_io::snapshot_checkout::SnapshotCheckout>)>,
 }
 
 impl CanonicalizeCache {
+    /// Create a cache bound to `root`. When `root` is inside a registered
+    /// audit base snapshot, resolved checkout paths are mapped back into the
+    /// snapshot.
+    pub fn for_root(root: &Path) -> Self {
+        Self {
+            snapshot: fallow_io::snapshot_checkout::snapshot_checkout_arc(root),
+            ..Self::default()
+        }
+    }
+
     /// Return the cached `dunce::canonicalize(path)` outcome, computing it on
     /// first miss. `None` (a path that fails to canonicalize) is cached too so a
     /// repeated probe of the same missing path does not re-issue the syscall.
@@ -577,7 +593,17 @@ impl CanonicalizeCache {
         if let Some(value) = self.map.get(path) {
             return value.clone();
         }
-        let value = crate::read_trace::canonicalize_probe_with_cache(path, Some(&self.dirs)).ok();
+        let value = crate::read_trace::canonicalize_probe_with_cache(path, Some(&self.dirs))
+            .ok()
+            .map(|canonical| {
+                if let Some((snapshot_top, relation)) = &self.snapshot
+                    && let Some(mapped) = relation.map_checkout_path(snapshot_top, &canonical)
+                {
+                    mapped
+                } else {
+                    canonical
+                }
+            });
         self.map.insert(path.to_path_buf(), value.clone());
         value
     }

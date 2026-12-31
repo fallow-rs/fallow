@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { ast, BACKEND, projectCompilerOptions, projectConfigFileName } from "./backend.mjs";
 import { classifyInstalledPackage, resolvePackageSubpathTargets } from "./package-targets.mjs";
-import { isWithin } from "./read-scope.mjs";
+import { isWithin, mapToActiveBaseSnapshot } from "./read-scope.mjs";
 import { isJavaScriptFile } from "./reference-names.mjs";
 import { projectSourceFiles, relativePath } from "./semantic-identity.mjs";
 
@@ -93,7 +93,7 @@ export const findInstalledPackageDir = (fromDir, root, pkgName) => {
 
 export const resolveRealOrLexical = (targetPath) => {
   try {
-    return realpathSync(targetPath).replaceAll("\\", "/");
+    return mapToActiveBaseSnapshot(realpathSync(targetPath)).replaceAll("\\", "/");
   } catch {
     return path.resolve(targetPath).replaceAll("\\", "/");
   }

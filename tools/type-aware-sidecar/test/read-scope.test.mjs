@@ -720,3 +720,44 @@ test("a file above the size limit in a verified pnpm store is recorded and named
     assert.deepEqual(scope.oversizedFiles(), [], "no project link leads into the store");
   });
 });
+
+test("resolveRealOrLexical maps a linked workspace output in a base snapshot back to the snapshot", async () => {
+  const { resolveRealOrLexical } = await import("../src/unresolved-requests.mjs");
+  withSnapshotLayout(({ root, checkout }) => {
+    const realRoot = realpathSync(root);
+    const realCheckout = realpathSync(checkout);
+    const checkoutDist = path.join(realCheckout, "packages", "types", "dist", "src");
+    mkdirSync(checkoutDist, { recursive: true });
+    writeFileSync(
+      path.join(checkoutDist, "index.d.ts"),
+      "export declare const enum Kind { Open = 1, Closed = 2 }\n",
+    );
+    mkdirSync(path.join(realRoot, "packages", "types"), { recursive: true });
+    symlinkSync(
+      path.join(realCheckout, "packages", "types", "dist"),
+      path.join(realRoot, "packages", "types", "dist"),
+    );
+
+    const previous = process.env.FALLOW_TYPE_AWARE_BASE_SNAPSHOT;
+    process.env.FALLOW_TYPE_AWARE_BASE_SNAPSHOT = JSON.stringify({
+      links: [
+        [path.join(realRoot, "packages", "types"), path.join(realCheckout, "packages", "types")],
+      ],
+      tree: [realRoot, realCheckout],
+    });
+    try {
+      const snapshotDts = path.join(realRoot, "packages", "types", "dist", "src", "index.d.ts");
+      assert.equal(
+        resolveRealOrLexical(snapshotDts),
+        snapshotDts.replaceAll("\\", "/"),
+        "linked workspace output resolves inside the base snapshot",
+      );
+    } finally {
+      if (previous === undefined) {
+        delete process.env.FALLOW_TYPE_AWARE_BASE_SNAPSHOT;
+      } else {
+        process.env.FALLOW_TYPE_AWARE_BASE_SNAPSHOT = previous;
+      }
+    }
+  });
+});

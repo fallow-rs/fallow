@@ -144,6 +144,53 @@ export const parseBaseSnapshot = (text) => {
 };
 
 /**
+ * Map a resolved checkout path back into the base snapshot through a recorded
+ * overlay link or the snapshot tree. Returns `real` unchanged when no mapping
+ * applies.
+ */
+const mapCheckoutPathToSnapshot = (real, { links, tree }, resolved) => {
+  for (const link of links) {
+    if (!isWithin(link.checkout, real)) continue;
+    const mapped = path.join(link.snapshot, path.relative(link.checkout, real));
+    if (resolved(mapped) === real) return mapped;
+  }
+  if (tree && isWithin(tree.checkout, real)) {
+    const base = resolved(path.join(tree.snapshot, path.relative(tree.checkout, real)));
+    if (base !== null && isWithin(tree.snapshot, base)) return base;
+  }
+  return real;
+};
+
+let cachedBaseSnapshotEnv;
+let cachedBaseSnapshot = null;
+
+/**
+ * Map a resolved checkout path back into the active audit base snapshot from
+ * {@link BASE_SNAPSHOT_ENV}, when set. Returns `real` unchanged outside a
+ * base snapshot or when no recorded link maps it.
+ *
+ * @param {string} real
+ * @returns {string}
+ */
+export const mapToActiveBaseSnapshot = (real) => {
+  const envText = process.env[BASE_SNAPSHOT_ENV];
+  if (!envText) return real;
+  if (envText !== cachedBaseSnapshotEnv) {
+    cachedBaseSnapshotEnv = envText;
+    cachedBaseSnapshot = parseBaseSnapshot(envText);
+  }
+  if (!cachedBaseSnapshot) return real;
+  if (cachedBaseSnapshot.tree && isWithin(cachedBaseSnapshot.tree.snapshot, real)) return real;
+  return mapCheckoutPathToSnapshot(real, cachedBaseSnapshot, (file) => {
+    try {
+      return realpathSync(file);
+    } catch {
+      return null;
+    }
+  });
+};
+
+/**
  * The `realpath` of the checker for a base snapshot whose read scope base is
  * `snapshot` and whose checkout relation is `relation`.
  *
@@ -169,25 +216,14 @@ export const parseBaseSnapshot = (text) => {
  * @param {NonNullable<ReturnType<typeof parseBaseSnapshot>>} relation
  * @param {ReturnType<typeof createResolver>} resolve the path resolver of the read scope
  */
-const createSnapshotRealpath = (snapshot, { links, tree }, resolve) => {
+const createSnapshotRealpath = (snapshot, relation, resolve) => {
   const results = new Map();
   const resolved = (file) => {
     const { real, stats } = resolve(file);
     return stats ? real : null;
   };
-  const inSnapshot = (real) => {
-    if (isWithin(snapshot, real)) return real;
-    for (const link of links) {
-      if (!isWithin(link.checkout, real)) continue;
-      const mapped = path.join(link.snapshot, path.relative(link.checkout, real));
-      if (resolved(mapped) === real) return mapped;
-    }
-    if (tree && isWithin(tree.checkout, real)) {
-      const base = resolved(path.join(tree.snapshot, path.relative(tree.checkout, real)));
-      if (base !== null && isWithin(tree.snapshot, base)) return base;
-    }
-    return real;
-  };
+  const inSnapshot = (real) =>
+    isWithin(snapshot, real) ? real : mapCheckoutPathToSnapshot(real, relation, resolved);
   const realpath = (fileName) => {
     const cached = results.get(fileName);
     if (cached !== undefined) return cached;

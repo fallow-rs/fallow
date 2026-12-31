@@ -100,6 +100,47 @@ pub fn snapshot_checkout(root: &Path) -> Option<SnapshotCheckout> {
     relation_of(&root).map(Arc::unwrap_or_clone)
 }
 
+/// The resolved snapshot root directory and shared checkout relation for
+/// `root`, when `root` lies inside a registered audit snapshot.
+#[must_use]
+pub fn snapshot_checkout_arc(root: &Path) -> Option<(PathBuf, Arc<SnapshotCheckout>)> {
+    CHECKOUTS.get()?;
+    let root = dunce::canonicalize(root).ok()?;
+    let snapshot_top = crate::audit_snapshot::snapshot_root(&root)?.to_path_buf();
+    let relation = relation_of(&root)?;
+    Some((snapshot_top, relation))
+}
+
+impl SnapshotCheckout {
+    /// Map a resolved checkout path `real` back to its path in the base
+    /// snapshot when a recorded overlay link leads to `real`, or when the
+    /// snapshot holds a base version of `real`. Returns `None` when `real` is
+    /// already inside `snapshot_top` or does not map into the snapshot.
+    #[must_use]
+    pub fn map_checkout_path(&self, snapshot_top: &Path, real: &Path) -> Option<PathBuf> {
+        let real = dunce::simplified(real);
+        if real.starts_with(snapshot_top) {
+            return None;
+        }
+        for link in &self.links {
+            if let Ok(relative) = real.strip_prefix(&link.checkout) {
+                let mapped = link.snapshot.join(relative);
+                if dunce::canonicalize(&mapped).ok().as_deref() == Some(real) {
+                    return Some(mapped);
+                }
+            }
+        }
+        if let Some(tree) = &self.tree
+            && let Ok(relative) = real.strip_prefix(&tree.checkout)
+            && let Ok(base) = dunce::canonicalize(tree.snapshot.join(relative))
+            && base.starts_with(&tree.snapshot)
+        {
+            return Some(base);
+        }
+        None
+    }
+}
+
 /// Where a path of a base snapshot that resolves outside the snapshot may be
 /// read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -323,5 +364,72 @@ mod tests {
 
         forget_snapshot_checkout(&snapshot);
         assert_eq!(checkout_path(&snapshot, &package), None);
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn map_checkout_path_anchors_linked_ignored_outputs_and_base_files_in_snapshot() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let temp = dunce::canonicalize(temp.path()).expect("resolved temp dir");
+        let checkout = temp.join("checkout");
+        let snapshot = temp
+            .join(crate::audit_snapshot::snapshot_dir_name())
+            .join(format!(
+                "{}map-checkout-test",
+                crate::audit_snapshot::SNAPSHOT_NAME_PREFIX
+            ));
+        std::fs::create_dir_all(checkout.join("packages/types/dist/src")).expect("checkout dist");
+        std::fs::create_dir_all(checkout.join("packages/types/src")).expect("checkout src");
+        std::fs::create_dir_all(checkout.join("packages/head-only/src")).expect("head-only");
+        std::fs::create_dir_all(snapshot.join("packages/types/src")).expect("snapshot src");
+        let checkout_dts = checkout.join("packages/types/dist/src/index.d.ts");
+        let checkout_src = checkout.join("packages/types/src/index.ts");
+        let head_only_src = checkout.join("packages/head-only/src/index.ts");
+        let snapshot_src = snapshot.join("packages/types/src/index.ts");
+        std::fs::write(
+            &checkout_dts,
+            "export declare const enum Kind { Open = 1 }\n",
+        )
+        .unwrap();
+        std::fs::write(&checkout_src, "export const enum Kind { Open = 1 }\n").unwrap();
+        std::fs::write(&head_only_src, "export const added = 1;\n").unwrap();
+        std::fs::write(&snapshot_src, "export const enum Kind { Open = 1 }\n").unwrap();
+        std::os::unix::fs::symlink(
+            checkout.join("packages/types/dist"),
+            snapshot.join("packages/types/dist"),
+        )
+        .expect("link ignored output");
+
+        let relation = SnapshotCheckout {
+            links: vec![SnapshotLink {
+                snapshot: snapshot.join("packages/types"),
+                checkout: checkout.join("packages/types"),
+            }],
+            tree: Some(SnapshotLink {
+                snapshot: snapshot.clone(),
+                checkout: checkout.clone(),
+            }),
+        };
+
+        assert_eq!(
+            relation.map_checkout_path(&snapshot, &checkout_dts),
+            Some(snapshot.join("packages/types/dist/src/index.d.ts")),
+            "linked ignored build output maps back into the snapshot"
+        );
+        assert_eq!(
+            relation.map_checkout_path(&snapshot, &checkout_src),
+            Some(snapshot_src.clone()),
+            "tracked file maps to its base version in the snapshot"
+        );
+        assert_eq!(
+            relation.map_checkout_path(&snapshot, &head_only_src),
+            None,
+            "head-only file does not map into the snapshot"
+        );
+        assert_eq!(
+            relation.map_checkout_path(&snapshot, &snapshot_src),
+            None,
+            "path already inside the snapshot needs no remapping"
+        );
     }
 }
