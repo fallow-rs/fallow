@@ -78,8 +78,16 @@ fn extract_semantic_release_config(ast: &ParsedConfigAst<'_, '_>) -> SemanticRel
     };
     ast.read(|program| {
         config_parser::read_each_config(program, |object| {
-            let plugins = config_parser::property_expr(object, "plugins")?;
-            collect_plugins(plugins, &mut config);
+            // semantic-release merges top-level options into every plugin, so a
+            // root `preset` loads the same package as a plugin-level one.
+            if let Some(preset) = config_parser::property_string(object, "preset") {
+                config
+                    .plugins
+                    .push(format!("conventional-changelog-{}", preset.to_lowercase()));
+            }
+            if let Some(plugins) = config_parser::property_expr(object, "plugins") {
+                collect_plugins(plugins, &mut config);
+            }
             None::<Vec<()>>
         })
     });
@@ -279,6 +287,26 @@ mod tests {
                 "conventional-changelog-angular",
                 "@semantic-release/release-notes-generator",
                 "semantic-release-slack"
+            ]
+        );
+    }
+
+    #[test]
+    fn top_level_preset_credits_the_conventional_changelog_package() {
+        let source = r#"{
+            "preset": "ConventionalCommits",
+            "plugins": ["@semantic-release/commit-analyzer"]
+        }"#;
+        let result = SemanticReleasePlugin.resolve_fixture(
+            Path::new(".releaserc.json"),
+            source,
+            Path::new("/project"),
+        );
+        assert_eq!(
+            result.referenced_dependencies,
+            [
+                "conventional-changelog-conventionalcommits",
+                "@semantic-release/commit-analyzer"
             ]
         );
     }
