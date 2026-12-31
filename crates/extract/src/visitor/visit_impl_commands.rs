@@ -29,6 +29,9 @@ pub(super) enum CommandApi {
     ChildProcessNamespace,
 }
 
+/// The packages with a CLI of the same name that runs a script file.
+const SCRIPT_RUNNER_PACKAGES: &[&str] = &["tsx", "ts-node", "jiti", "esno", "vite-node"];
+
 /// The global that exposes the Bun process APIs.
 const BUN_GLOBAL: &str = "Bun";
 
@@ -243,6 +246,32 @@ impl ModuleInfoExtractor {
         static_string(expr)
     }
 
+    /// The runner command of a Node call whose first argument is the resolved
+    /// CLI file of a script runner:
+    /// `spawn(process.execPath, [require.resolve("tsx/cli"), "worker.ts"])`
+    /// starts the same program as `spawn("tsx", ["worker.ts"])`.
+    fn resolved_runner_invocation(
+        &self,
+        program: &str,
+        args: Option<&Expression<'_>>,
+        span_start: u32,
+    ) -> Option<CommandInvocation> {
+        if program != "node" {
+            return None;
+        }
+        let (cli, rest) = unwrap_array_expression(args?)?.elements.split_first()?;
+        let specifier = self.required_file_specifier(cli.as_expression()?)?;
+        let package = specifier.split('/').next()?;
+        SCRIPT_RUNNER_PACKAGES
+            .contains(&package)
+            .then(|| CommandInvocation {
+                command: package.to_string(),
+                args: static_string_prefix(rest),
+                shell: false,
+                span_start,
+            })
+    }
+
     /// Record the literal command of a process-spawning call.
     pub(super) fn try_record_command_call(&mut self, expr: &CallExpression<'_>) {
         let Some(first) = expr.arguments.first().and_then(Argument::as_expression) else {
@@ -267,8 +296,10 @@ impl ModuleInfoExtractor {
             // `$("cmd", args)` of execa runs a program like `execa("cmd", args)`.
             CommandApi::Program | CommandApi::Template => {
                 let second = expr.arguments.get(1).and_then(Argument::as_expression);
-                self.program_name(first)
-                    .map(|(command, span_start)| program_invocation(command, second, span_start))
+                self.program_name(first).map(|(command, span_start)| {
+                    self.resolved_runner_invocation(&command, second, span_start)
+                        .unwrap_or_else(|| program_invocation(command, second, span_start))
+                })
             }
             CommandApi::Shell => {
                 static_string(first).map(|(command, span_start)| CommandInvocation {

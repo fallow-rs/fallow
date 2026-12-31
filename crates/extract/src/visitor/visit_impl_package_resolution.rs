@@ -528,6 +528,19 @@ impl ModuleInfoExtractor {
         })
     }
 
+    /// The specifier of a `require.resolve("<specifier>")` call.
+    pub(super) fn required_file_specifier<'b>(
+        &self,
+        expr: &'b Expression<'_>,
+    ) -> Option<Cow<'b, str>> {
+        let Expression::CallExpression(call) = expr.get_inner_expression() else {
+            return None;
+        };
+        self.is_module_require_resolve(&call.callee)
+            .then(|| call.arguments.first().and_then(static_string_argument))
+            .flatten()
+    }
+
     pub(super) fn record_static_package_values(&mut self, name: &str, init: &Expression<'_>) {
         if let Some(values) = string_literal_alternatives(init) {
             self.static_string_bindings.insert(name.to_string(), values);

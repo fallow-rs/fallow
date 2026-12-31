@@ -63,7 +63,8 @@ use crate::MemberKind;
 /// 4100: credit the types of generic Svelte snippets, and of snippet parameters
 /// with a trailing line comment.
 /// 4101: record whether an import came from a JSDoc type comment.
-pub const CACHE_VERSION: u32 = 4101;
+/// 4103: a Node call of `require.resolve("tsx/cli")` is a command of that runner.
+pub const CACHE_VERSION: u32 = 4103;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
