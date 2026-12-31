@@ -270,6 +270,8 @@ module `src/backend.mjs` keeps the 7.0 contract for the semantic code:
   `ensurePrograms`, so programs reflect the changed files.
 - `getProject(configFileName)` falls back to `getConfiguredProject`.
 - A `readFile` callback returns `serverFS.useOS` to read from disk.
+- `getSignatureUsage` moves from `project.checker` to `project.languageService`.
+  Read it through `signatureUsages`.
 
 The 7.1 AST also differs: a heritage clause holds a `TypeReference` with
 `typeName` instead of an `ExpressionWithTypeArguments` with `expression`.
@@ -676,9 +678,9 @@ overrides an abstain reason of the static gate. Without type-aware mode, the
 output of the rule does not change. `_meta.type_aware.call_evidence` counts the
 candidates, the findings and each abstention reason.
 
-The experimental tsrs backend does not serve `getSignatureUsage`, so with that
-backend each method abstains with `backend-unsupported`, and only the
-`unused-default` findings of functions remain.
+When a backend does not serve `getSignatureUsage`, each method abstains with
+`backend-unsupported`, and only the `unused-default` findings of functions
+remain.
 
 The operation builds its own Programs, next to the Programs of the
 `semantic-queries` request of the same run, and a semantic session does not
