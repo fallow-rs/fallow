@@ -1088,6 +1088,8 @@ mod rstest_plugin;
 mod sanity_plugin;
 #[path = "integration_test/serverless_framework_plugin.rs"]
 mod serverless_framework_plugin;
+#[path = "integration_test/steiger_plugin.rs"]
+mod steiger_plugin;
 #[path = "integration_test/tailwind_config_use.rs"]
 mod tailwind_config_use;
 #[path = "integration_test/textlint_plugin.rs"]

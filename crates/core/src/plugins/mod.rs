@@ -1623,11 +1623,7 @@ macro_rules! define_plugin {
             $( fn generated_type_import_prefixes(&self) -> &'static [&'static str] { $generated_type_prefixes } )?
             $( fn provided_dependencies(&self) -> Vec<ProvidedDependencyRule> { $provided_dependencies } )?
 
-            $(
-                fn package_json_config_key(&self) -> Option<&'static str> {
-                    Some($pkg_key)
-                }
-            )?
+            $( fn package_json_config_key(&self) -> Option<&'static str> { Some($pkg_key) } )?
 
             $(
                 fn used_exports(&self) -> Vec<(&'static str, &'static [&'static str])> {
@@ -1718,11 +1714,7 @@ macro_rules! define_plugin {
             $( fn generated_type_import_prefixes(&self) -> &'static [&'static str] { $generated_type_prefixes } )?
             $( fn provided_dependencies(&self) -> Vec<ProvidedDependencyRule> { $provided_dependencies } )?
 
-            $(
-                fn package_json_config_key(&self) -> Option<&'static str> {
-                    Some($pkg_key)
-                }
-            )?
+            $( fn package_json_config_key(&self) -> Option<&'static str> { Some($pkg_key) } )?
 
             $(
                 fn used_exports(&self) -> Vec<(&'static str, &'static [&'static str])> {
@@ -1763,6 +1755,7 @@ mod railway;
 pub mod registry;
 mod rstest;
 mod serverless_framework;
+mod steiger;
 mod taze;
 mod test_includes;
 mod textlint;
