@@ -73,6 +73,7 @@ define_plugin! {
         super::webpack::push_path_aliases(&mut result, ast, root, &["resolve", "alias"]);
 
         super::webpack::add_webpack_loaders(ast, &mut result);
+        super::webpack::provide_plugin::add_provided_modules(&mut result, ast, root);
 
         super::module_federation::apply_bundler_options(
             &mut result,
