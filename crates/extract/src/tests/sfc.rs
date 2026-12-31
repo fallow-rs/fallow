@@ -1679,6 +1679,43 @@ import {{ item }} from './data';
     }
 }
 
+/// Issue #8091: a generic snippet and a line comment after the last parameter
+/// keep the type reads and the local names.
+#[test]
+fn svelte_generic_and_commented_snippets_credit_imports() {
+    for snippet in [
+        "row<T extends Row>(item: T)",
+        "row<T extends Row>(item)",
+        "row <T, U extends Array<Row>>({ item }: { item: U }, other: T)",
+        "row<T extends (value: Row) => void>(item: T)",
+        "row(\n  item: Row, // the row\n)",
+        "row(\n  item: Row // the row\n)",
+        "row<T extends Row>(\n  item: T, // the row\n)",
+    ] {
+        let info = parse_sfc(
+            &format!(
+                r#"
+<script lang="ts">
+import type {{ Row, Unused, T }} from './types';
+import {{ item, value }} from './data';
+</script>
+
+{{#snippet {snippet}}}<p>{{item}}</p>{{/snippet}}
+<p>{{value}}</p>
+"#
+            ),
+            "GenericSnippet.svelte",
+        );
+
+        assert_eq!(
+            info.unused_import_bindings,
+            ["T", "Unused", "item"],
+            "{snippet}"
+        );
+        assert_eq!(info.type_referenced_import_bindings, ["Row"], "{snippet}");
+    }
+}
+
 /// Issue #475: a `.vue` file with a leading UTF-8 BOM must produce the same
 /// `<script>` body line numbers as the same file without the BOM. The BOM is
 /// stripped by `parse_source_to_module` before the SFC dispatcher sees the
