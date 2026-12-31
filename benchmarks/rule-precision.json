@@ -5,8 +5,13 @@
       "repo": "documenso/documenso",
       "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
       "kind": "app monorepo",
-      "role": "held_out",
-      "tuned_by": []
+      "role": "tuning",
+      "tuned_by": [
+        {
+          "ref": "https://github.com/fallow-rs/fallow/pull/8069",
+          "date": "2026-12-31"
+        }
+      ]
     },
     "plane": {
       "repo": "makeplane/plane",
@@ -19,8 +24,13 @@
       "repo": "immich-app/immich",
       "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
       "kind": "app monorepo",
-      "role": "held_out",
-      "tuned_by": []
+      "role": "tuning",
+      "tuned_by": [
+        {
+          "ref": "https://github.com/fallow-rs/fallow/pull/8069",
+          "date": "2026-12-31"
+        }
+      ]
     },
     "react-hook-form": {
       "repo": "react-hook-form/react-hook-form",
@@ -58,6 +68,73 @@
       "commit": "d35c3fafa1da1fe42d86de55e60632255fd9a225",
       "kind": "Vue and Node app",
       "default": false,
+      "role": "held_out",
+      "tuned_by": []
+    },
+    "formbricks": {
+      "repo": "formbricks/formbricks",
+      "commit": "55dc188a11c220ae7c99dbba8da8f89db674bbe8",
+      "kind": "Next.js app monorepo",
+      "default": false,
+      "role": "tuning",
+      "tuned_by": [
+        {
+          "ref": "https://github.com/fallow-rs/fallow/issues/8050",
+          "date": "2026-12-31"
+        }
+      ]
+    },
+    "karakeep": {
+      "repo": "karakeep-app/karakeep",
+      "commit": "1ebfb1dc7dd39a05686309a36d3850162000c5b6",
+      "kind": "Next.js, Node and React Native app monorepo",
+      "default": false,
+      "role": "tuning",
+      "tuned_by": [
+        {
+          "ref": "https://github.com/fallow-rs/fallow/issues/8047",
+          "date": "2026-12-31"
+        }
+      ]
+    },
+    "dokploy": {
+      "repo": "Dokploy/dokploy",
+      "commit": "f6c718a79351d85b0060f345374e6a3cecea787b",
+      "kind": "Next.js and Node app monorepo",
+      "default": false,
+      "role": "tuning",
+      "tuned_by": [
+        {
+          "ref": "https://github.com/fallow-rs/fallow/pull/8090",
+          "date": "2026-12-31"
+        }
+      ]
+    },
+    "linkwarden": {
+      "repo": "linkwarden/linkwarden",
+      "commit": "3bfe4e55aeacdfdc07f1c1a39ec441d7f86c6493",
+      "kind": "Next.js app monorepo",
+      "role": "held_out",
+      "tuned_by": []
+    },
+    "postiz-app": {
+      "repo": "gitroomhq/postiz-app",
+      "commit": "06fb2b78ab93970614b8538e51b6df92b0e62830",
+      "kind": "Next.js and NestJS app monorepo",
+      "role": "held_out",
+      "tuned_by": []
+    },
+    "kaneo": {
+      "repo": "usekaneo/kaneo",
+      "commit": "16b18d3d2c17da9b8ca71f3229b594dbe0e4e5e4",
+      "kind": "React and Hono app monorepo",
+      "role": "held_out",
+      "tuned_by": []
+    },
+    "openpanel": {
+      "repo": "Openpanel-dev/openpanel",
+      "commit": "a8ac25a95beb2a8deab1e5c083ab0a081329d8df",
+      "kind": "Next.js and Node app monorepo",
       "role": "held_out",
       "tuned_by": []
     }
@@ -163,21 +240,12 @@
       "rule": "deprecated-export-in-use",
       "command": "dead-code",
       "args": [],
-      "fallow_version": "4.1.0",
-      "reviewed_on": "2026-12-30",
+      "fallow_version": "4.2.0",
+      "reviewed_on": "2026-12-31",
       "sample_size": 30,
       "reviews": 3,
-      "agreement_percent": 83,
+      "agreement_percent": 77,
       "projects": [
-        {
-          "project": "documenso",
-          "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
-          "findings": 4,
-          "sampled": 4,
-          "real": 4,
-          "noise": 0,
-          "unsure": 0
-        },
         {
           "project": "plane",
           "commit": "723bb178f97b87e80a23df9eed134eb1388d7465",
@@ -185,15 +253,6 @@
           "sampled": 19,
           "real": 9,
           "noise": 10,
-          "unsure": 0
-        },
-        {
-          "project": "immich",
-          "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
-          "findings": 3,
-          "sampled": 3,
-          "real": 3,
-          "noise": 0,
           "unsure": 0
         },
         {
@@ -303,19 +362,37 @@
       "rule": "duplicate-export",
       "command": "dead-code",
       "args": [],
-      "fallow_version": "4.1.0",
-      "reviewed_on": "2026-12-30",
+      "fallow_version": "4.2.0",
+      "reviewed_on": "2026-12-31",
       "sample_size": 30,
       "reviews": 2,
       "agreement_percent": 100,
       "projects": [
         {
-          "project": "documenso",
-          "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
-          "findings": 8,
-          "sampled": 8,
-          "real": 8,
+          "project": "postiz-app",
+          "commit": "06fb2b78ab93970614b8538e51b6df92b0e62830",
+          "findings": 5,
+          "sampled": 5,
+          "real": 5,
           "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "kaneo",
+          "commit": "16b18d3d2c17da9b8ca71f3229b594dbe0e4e5e4",
+          "findings": 5,
+          "sampled": 5,
+          "real": 5,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "openpanel",
+          "commit": "a8ac25a95beb2a8deab1e5c083ab0a081329d8df",
+          "findings": 22,
+          "sampled": 22,
+          "real": 21,
+          "noise": 1,
           "unsure": 0
         },
         {
@@ -326,33 +403,56 @@
           "real": 4,
           "noise": 0,
           "unsure": 0
-        },
-        {
-          "project": "immich",
-          "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
-          "findings": 5,
-          "sampled": 5,
-          "real": 5,
-          "noise": 0,
-          "unsure": 0
         }
       ],
-      "noise_classes": []
+      "noise_classes": [
+        {
+          "class": "type alias that forwards the same declaration",
+          "count": 1
+        }
+      ]
     },
     {
       "rule": "duplicate-export-alias",
       "command": "dead-code",
       "args": [],
-      "fallow_version": "4.1.0",
-      "reviewed_on": "2026-12-30",
+      "fallow_version": "4.2.0",
+      "reviewed_on": "2026-12-31",
       "sample_size": 30,
       "reviews": 2,
       "agreement_percent": 100,
       "projects": [
         {
-          "project": "documenso",
-          "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
-          "findings": 49,
+          "project": "linkwarden",
+          "commit": "3bfe4e55aeacdfdc07f1c1a39ec441d7f86c6493",
+          "findings": 2,
+          "sampled": 2,
+          "real": 2,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "postiz-app",
+          "commit": "06fb2b78ab93970614b8538e51b6df92b0e62830",
+          "findings": 1,
+          "sampled": 1,
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "kaneo",
+          "commit": "16b18d3d2c17da9b8ca71f3229b594dbe0e4e5e4",
+          "findings": 11,
+          "sampled": 11,
+          "real": 11,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "openpanel",
+          "commit": "a8ac25a95beb2a8deab1e5c083ab0a081329d8df",
+          "findings": 54,
           "sampled": 30,
           "real": 30,
           "noise": 0,
@@ -364,15 +464,6 @@
           "findings": 12,
           "sampled": 12,
           "real": 12,
-          "noise": 0,
-          "unsure": 0
-        },
-        {
-          "project": "immich",
-          "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
-          "findings": 9,
-          "sampled": 9,
-          "real": 9,
           "noise": 0,
           "unsure": 0
         },
@@ -497,15 +588,42 @@
       "rule": "missing-unique-constraint",
       "command": "dead-code",
       "args": [],
-      "fallow_version": "4.1.0",
-      "reviewed_on": "2026-12-30",
+      "fallow_version": "4.2.0",
+      "reviewed_on": "2026-12-31",
       "sample_size": 30,
-      "reviews": 2,
-      "agreement_percent": 100,
+      "reviews": 3,
+      "agreement_percent": 75,
       "projects": [
         {
-          "project": "documenso",
-          "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
+          "project": "linkwarden",
+          "commit": "3bfe4e55aeacdfdc07f1c1a39ec441d7f86c6493",
+          "findings": 3,
+          "sampled": 3,
+          "real": 3,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "postiz-app",
+          "commit": "06fb2b78ab93970614b8538e51b6df92b0e62830",
+          "findings": 1,
+          "sampled": 1,
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "kaneo",
+          "commit": "16b18d3d2c17da9b8ca71f3229b594dbe0e4e5e4",
+          "findings": 3,
+          "sampled": 3,
+          "real": 2,
+          "noise": 1,
+          "unsure": 0
+        },
+        {
+          "project": "openpanel",
+          "commit": "a8ac25a95beb2a8deab1e5c083ab0a081329d8df",
           "findings": 1,
           "sampled": 1,
           "real": 1,
@@ -513,7 +631,12 @@
           "unsure": 0
         }
       ],
-      "noise_classes": []
+      "noise_classes": [
+        {
+          "class": "caller holds a lock",
+          "count": 1
+        }
+      ]
     },
     {
       "rule": "namespace-escape",
@@ -695,15 +818,33 @@
       "rule": "unlisted-binary",
       "command": "dead-code",
       "args": [],
-      "fallow_version": "4.1.0",
-      "reviewed_on": "2026-12-30",
+      "fallow_version": "4.2.0",
+      "reviewed_on": "2026-12-31",
       "sample_size": 30,
-      "reviews": 3,
-      "agreement_percent": 0,
+      "reviews": 2,
+      "agreement_percent": 100,
       "projects": [
         {
-          "project": "immich",
-          "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
+          "project": "linkwarden",
+          "commit": "3bfe4e55aeacdfdc07f1c1a39ec441d7f86c6493",
+          "findings": 3,
+          "sampled": 3,
+          "real": 3,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "postiz-app",
+          "commit": "06fb2b78ab93970614b8538e51b6df92b0e62830",
+          "findings": 1,
+          "sampled": 1,
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "openpanel",
+          "commit": "a8ac25a95beb2a8deab1e5c083ab0a081329d8df",
           "findings": 1,
           "sampled": 1,
           "real": 1,
@@ -717,19 +858,37 @@
       "rule": "unlisted-dependency",
       "command": "dead-code",
       "args": [],
-      "fallow_version": "4.1.0",
-      "reviewed_on": "2026-12-30",
+      "fallow_version": "4.2.0",
+      "reviewed_on": "2026-12-31",
       "sample_size": 30,
       "reviews": 3,
-      "agreement_percent": 83,
+      "agreement_percent": 68,
       "projects": [
         {
-          "project": "documenso",
-          "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
-          "findings": 79,
-          "sampled": 30,
-          "real": 30,
-          "noise": 0,
+          "project": "linkwarden",
+          "commit": "3bfe4e55aeacdfdc07f1c1a39ec441d7f86c6493",
+          "findings": 13,
+          "sampled": 13,
+          "real": 12,
+          "noise": 1,
+          "unsure": 0
+        },
+        {
+          "project": "postiz-app",
+          "commit": "06fb2b78ab93970614b8538e51b6df92b0e62830",
+          "findings": 16,
+          "sampled": 16,
+          "real": 15,
+          "noise": 1,
+          "unsure": 0
+        },
+        {
+          "project": "kaneo",
+          "commit": "16b18d3d2c17da9b8ca71f3229b594dbe0e4e5e4",
+          "findings": 11,
+          "sampled": 11,
+          "real": 9,
+          "noise": 2,
           "unsure": 0
         },
         {
@@ -755,6 +914,22 @@
         {
           "class": "Deno import map alias",
           "count": 7
+        },
+        {
+          "class": "JSDoc type-only reference",
+          "count": 1
+        },
+        {
+          "class": "relative path into node_modules",
+          "count": 1
+        },
+        {
+          "class": "specifier aliased to local file",
+          "count": 1
+        },
+        {
+          "class": "test mock of transitive or cross-workspace module",
+          "count": 1
         }
       ]
     },
@@ -762,28 +937,28 @@
       "rule": "unresolved-import",
       "command": "dead-code",
       "args": [],
-      "fallow_version": "4.1.0",
-      "reviewed_on": "2026-12-30",
+      "fallow_version": "4.2.0",
+      "reviewed_on": "2026-12-31",
       "sample_size": 30,
       "reviews": 2,
       "agreement_percent": 100,
       "projects": [
         {
-          "project": "documenso",
-          "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
-          "findings": 3,
-          "sampled": 3,
+          "project": "kaneo",
+          "commit": "16b18d3d2c17da9b8ca71f3229b594dbe0e4e5e4",
+          "findings": 1,
+          "sampled": 1,
           "real": 0,
-          "noise": 3,
+          "noise": 1,
           "unsure": 0
         },
         {
-          "project": "immich",
-          "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
-          "findings": 7,
-          "sampled": 7,
+          "project": "openpanel",
+          "commit": "a8ac25a95beb2a8deab1e5c083ab0a081329d8df",
+          "findings": 1,
+          "sampled": 1,
           "real": 0,
-          "noise": 7,
+          "noise": 1,
           "unsure": 0
         },
         {
@@ -798,12 +973,12 @@
       ],
       "noise_classes": [
         {
-          "class": "site-root-relative import",
-          "count": 7
+          "class": "intentional unresolvable import in a negative test",
+          "count": 1
         },
         {
-          "class": "build output layout",
-          "count": 3
+          "class": "relative path into installed node_modules",
+          "count": 1
         }
       ]
     },
@@ -811,8 +986,8 @@
       "rule": "unused-catalog-entry",
       "command": "dead-code",
       "args": [],
-      "fallow_version": "4.1.0",
-      "reviewed_on": "2026-12-30",
+      "fallow_version": "4.2.0",
+      "reviewed_on": "2026-12-31",
       "sample_size": 30,
       "reviews": 2,
       "agreement_percent": 100,
@@ -833,19 +1008,37 @@
       "rule": "unused-class-member",
       "command": "dead-code",
       "args": [],
-      "fallow_version": "4.1.0",
-      "reviewed_on": "2026-12-30",
+      "fallow_version": "4.2.0",
+      "reviewed_on": "2026-12-31",
       "sample_size": 30,
-      "reviews": 3,
-      "agreement_percent": 98,
+      "reviews": 2,
+      "agreement_percent": 100,
       "projects": [
         {
-          "project": "documenso",
-          "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
-          "findings": 4,
-          "sampled": 4,
+          "project": "postiz-app",
+          "commit": "06fb2b78ab93970614b8538e51b6df92b0e62830",
+          "findings": 287,
+          "sampled": 30,
           "real": 4,
-          "noise": 0,
+          "noise": 26,
+          "unsure": 0
+        },
+        {
+          "project": "kaneo",
+          "commit": "16b18d3d2c17da9b8ca71f3229b594dbe0e4e5e4",
+          "findings": 3,
+          "sampled": 3,
+          "real": 0,
+          "noise": 3,
+          "unsure": 0
+        },
+        {
+          "project": "openpanel",
+          "commit": "a8ac25a95beb2a8deab1e5c083ab0a081329d8df",
+          "findings": 21,
+          "sampled": 21,
+          "real": 4,
+          "noise": 17,
           "unsure": 0
         },
         {
@@ -856,84 +1049,55 @@
           "real": 29,
           "noise": 1,
           "unsure": 0
-        },
-        {
-          "project": "immich",
-          "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
-          "findings": 62,
-          "sampled": 30,
-          "real": 6,
-          "noise": 24,
-          "unsure": 0
         }
       ],
       "noise_classes": [
         {
-          "class": "used through a test fixture parameter",
-          "count": 3
+          "class": "called through an interface or base type",
+          "count": 17
         },
         {
-          "class": "used through an inferred return type",
-          "count": 3
+          "class": "interface member called through a provider registry",
+          "count": 12
         },
         {
-          "class": "called through a generic wrapper type",
+          "class": "used through a typed instance reference",
+          "count": 5
+        },
+        {
+          "class": "public API of a published library",
+          "count": 4
+        },
+        {
+          "class": "call through a typed ref",
           "count": 2
         },
         {
-          "class": "called through a test fixture instance",
-          "count": 2
-        },
-        {
-          "class": "implements a platform interface used as a global",
-          "count": 2
-        },
-        {
-          "class": "referenced by a test through a typed mock",
-          "count": 2
-        },
-        {
-          "class": "called in a fluent builder chain",
+          "class": "asserted by a test through an object matcher",
           "count": 1
         },
         {
-          "class": "called on a DI container lookup",
+          "class": "base method called through the abstract type",
           "count": 1
         },
         {
-          "class": "called on a typed collection element",
+          "class": "call on a container-resolved instance",
           "count": 1
         },
         {
-          "class": "called on a typed parameter in test matchers",
+          "class": "call through an injected dependency container",
           "count": 1
         },
         {
-          "class": "called through a static instance getter",
+          "class": "called through the window.op global",
           "count": 1
         },
         {
-          "class": "interface implementation called through a global",
-          "count": 1
-        },
-        {
-          "class": "used in a template",
-          "count": 1
-        },
-        {
-          "class": "used through a fluent call chain",
-          "count": 1
-        },
-        {
-          "class": "used through a typed collection element",
+          "class": "property read structurally from a caught error",
           "count": 1
         },
         {
           "class": "used through an inherited untyped field",
-          "count": 1
-        },
-        {
-          "class": "used through an intersection-typed property",
           "count": 1
         }
       ]
@@ -1061,18 +1225,45 @@
       "rule": "unused-component-prop",
       "command": "dead-code",
       "args": [],
-      "fallow_version": "4.1.0",
-      "reviewed_on": "2026-12-30",
+      "fallow_version": "4.2.0",
+      "reviewed_on": "2026-12-31",
       "sample_size": 30,
       "reviews": 2,
       "agreement_percent": 100,
       "projects": [
         {
-          "project": "documenso",
-          "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
-          "findings": 5,
-          "sampled": 5,
-          "real": 5,
+          "project": "linkwarden",
+          "commit": "3bfe4e55aeacdfdc07f1c1a39ec441d7f86c6493",
+          "findings": 3,
+          "sampled": 3,
+          "real": 3,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "postiz-app",
+          "commit": "06fb2b78ab93970614b8538e51b6df92b0e62830",
+          "findings": 4,
+          "sampled": 4,
+          "real": 4,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "kaneo",
+          "commit": "16b18d3d2c17da9b8ca71f3229b594dbe0e4e5e4",
+          "findings": 2,
+          "sampled": 2,
+          "real": 1,
+          "noise": 1,
+          "unsure": 0
+        },
+        {
+          "project": "openpanel",
+          "commit": "a8ac25a95beb2a8deab1e5c083ab0a081329d8df",
+          "findings": 11,
+          "sampled": 11,
+          "real": 11,
           "noise": 0,
           "unsure": 0
         },
@@ -1095,25 +1286,48 @@
           "unsure": 0
         }
       ],
-      "noise_classes": []
+      "noise_classes": [
+        {
+          "class": "framework convention prop",
+          "count": 1
+        }
+      ]
     },
     {
       "rule": "unused-dependency",
       "command": "dead-code",
       "args": [],
-      "fallow_version": "4.1.0",
-      "reviewed_on": "2026-12-30",
+      "fallow_version": "4.2.0",
+      "reviewed_on": "2026-12-31",
       "sample_size": 30,
-      "reviews": 2,
-      "agreement_percent": 100,
+      "reviews": 3,
+      "agreement_percent": 96,
       "projects": [
         {
-          "project": "documenso",
-          "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
-          "findings": 19,
-          "sampled": 19,
-          "real": 19,
+          "project": "linkwarden",
+          "commit": "3bfe4e55aeacdfdc07f1c1a39ec441d7f86c6493",
+          "findings": 14,
+          "sampled": 14,
+          "real": 13,
+          "noise": 1,
+          "unsure": 0
+        },
+        {
+          "project": "postiz-app",
+          "commit": "06fb2b78ab93970614b8538e51b6df92b0e62830",
+          "findings": 3,
+          "sampled": 3,
+          "real": 3,
           "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "openpanel",
+          "commit": "a8ac25a95beb2a8deab1e5c083ab0a081329d8df",
+          "findings": 32,
+          "sampled": 30,
+          "real": 29,
+          "noise": 1,
           "unsure": 0
         },
         {
@@ -1122,15 +1336,6 @@
           "findings": 7,
           "sampled": 7,
           "real": 7,
-          "noise": 0,
-          "unsure": 0
-        },
-        {
-          "project": "immich",
-          "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
-          "findings": 3,
-          "sampled": 3,
-          "real": 3,
           "noise": 0,
           "unsure": 0
         },
@@ -1148,6 +1353,14 @@
         {
           "class": "peer dependency of an imported package",
           "count": 2
+        },
+        {
+          "class": "implicit framework dependency",
+          "count": 1
+        },
+        {
+          "class": "named in build config (Next serverExternalPackages)",
+          "count": 1
         }
       ]
     },
@@ -1155,12 +1368,21 @@
       "rule": "unused-dependency-override",
       "command": "dead-code",
       "args": [],
-      "fallow_version": "4.1.0",
-      "reviewed_on": "2026-12-30",
+      "fallow_version": "4.2.0",
+      "reviewed_on": "2026-12-31",
       "sample_size": 30,
       "reviews": 2,
       "agreement_percent": 100,
       "projects": [
+        {
+          "project": "kaneo",
+          "commit": "16b18d3d2c17da9b8ca71f3229b594dbe0e4e5e4",
+          "findings": 3,
+          "sampled": 3,
+          "real": 3,
+          "noise": 0,
+          "unsure": 0
+        },
         {
           "project": "plane",
           "commit": "723bb178f97b87e80a23df9eed134eb1388d7465",
@@ -1177,19 +1399,46 @@
       "rule": "unused-dev-dependency",
       "command": "dead-code",
       "args": [],
-      "fallow_version": "4.1.0",
-      "reviewed_on": "2026-12-30",
+      "fallow_version": "4.2.0",
+      "reviewed_on": "2026-12-31",
       "sample_size": 30,
       "reviews": 3,
-      "agreement_percent": 94,
+      "agreement_percent": 64,
       "projects": [
         {
-          "project": "documenso",
-          "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
-          "findings": 12,
-          "sampled": 12,
-          "real": 10,
-          "noise": 2,
+          "project": "linkwarden",
+          "commit": "3bfe4e55aeacdfdc07f1c1a39ec441d7f86c6493",
+          "findings": 4,
+          "sampled": 4,
+          "real": 4,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "postiz-app",
+          "commit": "06fb2b78ab93970614b8538e51b6df92b0e62830",
+          "findings": 2,
+          "sampled": 2,
+          "real": 2,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "kaneo",
+          "commit": "16b18d3d2c17da9b8ca71f3229b594dbe0e4e5e4",
+          "findings": 10,
+          "sampled": 10,
+          "real": 9,
+          "noise": 1,
+          "unsure": 0
+        },
+        {
+          "project": "openpanel",
+          "commit": "a8ac25a95beb2a8deab1e5c083ab0a081329d8df",
+          "findings": 6,
+          "sampled": 6,
+          "real": 6,
+          "noise": 0,
           "unsure": 0
         },
         {
@@ -1199,15 +1448,6 @@
           "sampled": 1,
           "real": 1,
           "noise": 0,
-          "unsure": 0
-        },
-        {
-          "project": "immich",
-          "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
-          "findings": 3,
-          "sampled": 3,
-          "real": 1,
-          "noise": 2,
           "unsure": 0
         },
         {
@@ -1222,15 +1462,7 @@
       ],
       "noise_classes": [
         {
-          "class": "referenced by string in a config file",
-          "count": 2
-        },
-        {
-          "class": "binary invoked by tests",
-          "count": 1
-        },
-        {
-          "class": "loaded implicitly by a plugin config",
+          "class": "loaded by config preset string",
           "count": 1
         }
       ]
@@ -1239,12 +1471,21 @@
       "rule": "unused-enum-member",
       "command": "dead-code",
       "args": [],
-      "fallow_version": "4.1.0",
-      "reviewed_on": "2026-12-30",
+      "fallow_version": "4.2.0",
+      "reviewed_on": "2026-12-31",
       "sample_size": 30,
       "reviews": 3,
-      "agreement_percent": 98,
+      "agreement_percent": 97,
       "projects": [
+        {
+          "project": "postiz-app",
+          "commit": "06fb2b78ab93970614b8538e51b6df92b0e62830",
+          "findings": 2,
+          "sampled": 2,
+          "real": 2,
+          "noise": 0,
+          "unsure": 0
+        },
         {
           "project": "plane",
           "commit": "723bb178f97b87e80a23df9eed134eb1388d7465",
@@ -1253,26 +1494,9 @@
           "real": 29,
           "noise": 1,
           "unsure": 0
-        },
-        {
-          "project": "immich",
-          "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
-          "findings": 227,
-          "sampled": 30,
-          "real": 1,
-          "noise": 29,
-          "unsure": 0
         }
       ],
       "noise_classes": [
-        {
-          "class": "public API of a published package",
-          "count": 15
-        },
-        {
-          "class": "re-exported by a package entry",
-          "count": 14
-        },
         {
           "class": "member required for duplicate enum type compatibility",
           "count": 1
@@ -1283,19 +1507,46 @@
       "rule": "unused-export",
       "command": "dead-code",
       "args": [],
-      "fallow_version": "4.1.0",
-      "reviewed_on": "2026-12-30",
+      "fallow_version": "4.2.0",
+      "reviewed_on": "2026-12-31",
       "sample_size": 30,
-      "reviews": 2,
-      "agreement_percent": 100,
+      "reviews": 3,
+      "agreement_percent": 98,
       "projects": [
         {
-          "project": "documenso",
-          "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
-          "findings": 396,
+          "project": "linkwarden",
+          "commit": "3bfe4e55aeacdfdc07f1c1a39ec441d7f86c6493",
+          "findings": 55,
           "sampled": 30,
-          "real": 28,
-          "noise": 2,
+          "real": 29,
+          "noise": 1,
+          "unsure": 0
+        },
+        {
+          "project": "postiz-app",
+          "commit": "06fb2b78ab93970614b8538e51b6df92b0e62830",
+          "findings": 145,
+          "sampled": 30,
+          "real": 30,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "kaneo",
+          "commit": "16b18d3d2c17da9b8ca71f3229b594dbe0e4e5e4",
+          "findings": 58,
+          "sampled": 30,
+          "real": 27,
+          "noise": 3,
+          "unsure": 0
+        },
+        {
+          "project": "openpanel",
+          "commit": "a8ac25a95beb2a8deab1e5c083ab0a081329d8df",
+          "findings": 560,
+          "sampled": 30,
+          "real": 30,
+          "noise": 0,
           "unsure": 0
         },
         {
@@ -1305,15 +1556,6 @@
           "sampled": 30,
           "real": 30,
           "noise": 0,
-          "unsure": 0
-        },
-        {
-          "project": "immich",
-          "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
-          "findings": 79,
-          "sampled": 30,
-          "real": 28,
-          "noise": 2,
           "unsure": 0
         },
         {
@@ -1328,12 +1570,16 @@
       ],
       "noise_classes": [
         {
-          "class": "config file loaded by a tool via path",
+          "class": "vendored file pinned by checksum",
           "count": 2
         },
         {
-          "class": "used in a template",
-          "count": 2
+          "class": "hash-pinned vendored file",
+          "count": 1
+        },
+        {
+          "class": "used by build config path replacement",
+          "count": 1
         }
       ]
     },
@@ -1397,19 +1643,46 @@
       "rule": "unused-file",
       "command": "dead-code",
       "args": [],
-      "fallow_version": "4.1.0",
-      "reviewed_on": "2026-12-30",
+      "fallow_version": "4.2.0",
+      "reviewed_on": "2026-12-31",
       "sample_size": 30,
       "reviews": 3,
-      "agreement_percent": 67,
+      "agreement_percent": 85,
       "projects": [
         {
-          "project": "documenso",
-          "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
-          "findings": 26,
-          "sampled": 26,
-          "real": 17,
-          "noise": 9,
+          "project": "linkwarden",
+          "commit": "3bfe4e55aeacdfdc07f1c1a39ec441d7f86c6493",
+          "findings": 24,
+          "sampled": 24,
+          "real": 16,
+          "noise": 8,
+          "unsure": 0
+        },
+        {
+          "project": "postiz-app",
+          "commit": "06fb2b78ab93970614b8538e51b6df92b0e62830",
+          "findings": 31,
+          "sampled": 30,
+          "real": 30,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "kaneo",
+          "commit": "16b18d3d2c17da9b8ca71f3229b594dbe0e4e5e4",
+          "findings": 21,
+          "sampled": 21,
+          "real": 0,
+          "noise": 21,
+          "unsure": 0
+        },
+        {
+          "project": "openpanel",
+          "commit": "a8ac25a95beb2a8deab1e5c083ab0a081329d8df",
+          "findings": 171,
+          "sampled": 30,
+          "real": 22,
+          "noise": 8,
           "unsure": 0
         },
         {
@@ -1419,15 +1692,6 @@
           "sampled": 30,
           "real": 30,
           "noise": 0,
-          "unsure": 0
-        },
-        {
-          "project": "immich",
-          "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
-          "findings": 10,
-          "sampled": 10,
-          "real": 4,
-          "noise": 6,
           "unsure": 0
         },
         {
@@ -1442,15 +1706,27 @@
       ],
       "noise_classes": [
         {
-          "class": "manually run standalone script",
+          "class": "plugin build convention entry",
+          "count": 10
+        },
+        {
+          "class": "standalone script run by hand",
           "count": 4
+        },
+        {
+          "class": "build tool convention entry",
+          "count": 3
         },
         {
           "class": "Deno script with import map",
           "count": 3
         },
         {
-          "class": "worker loaded by computed path",
+          "class": "entry launched by file path string",
+          "count": 3
+        },
+        {
+          "class": "manually run script documented in the repo",
           "count": 3
         },
         {
@@ -1458,11 +1734,19 @@
           "count": 2
         },
         {
-          "class": "dynamic import by computed path",
+          "class": "dynamic import by directory scan",
           "count": 2
         },
         {
-          "class": "dynamic worker path",
+          "class": "loaded by directory scan",
+          "count": 2
+        },
+        {
+          "class": "process entry started by path string",
+          "count": 2
+        },
+        {
+          "class": "spawned by filename string",
           "count": 2
         },
         {
@@ -1470,7 +1754,15 @@
           "count": 2
         },
         {
-          "class": "build workaround stub",
+          "class": "build script entry by string",
+          "count": 1
+        },
+        {
+          "class": "config loaded by path from environment variable",
+          "count": 1
+        },
+        {
+          "class": "entry of a build script",
           "count": 1
         },
         {
@@ -1478,11 +1770,11 @@
           "count": 1
         },
         {
-          "class": "used by a build script",
+          "class": "module path string in config",
           "count": 1
         },
         {
-          "class": "used by a git hook script",
+          "class": "type-level test checked by tsc",
           "count": 1
         }
       ]
@@ -1522,8 +1814,8 @@
       "rule": "unused-tagged-error",
       "command": "dead-code",
       "args": [],
-      "fallow_version": "4.1.0",
-      "reviewed_on": "2026-12-30",
+      "fallow_version": "4.2.0",
+      "reviewed_on": "2026-12-31",
       "sample_size": 30,
       "reviews": 2,
       "agreement_percent": 100,
@@ -1544,16 +1836,43 @@
       "rule": "unused-type",
       "command": "dead-code",
       "args": [],
-      "fallow_version": "4.1.0",
-      "reviewed_on": "2026-12-30",
+      "fallow_version": "4.2.0",
+      "reviewed_on": "2026-12-31",
       "sample_size": 30,
-      "reviews": 3,
-      "agreement_percent": 99,
+      "reviews": 2,
+      "agreement_percent": 100,
       "projects": [
         {
-          "project": "documenso",
-          "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
-          "findings": 1146,
+          "project": "linkwarden",
+          "commit": "3bfe4e55aeacdfdc07f1c1a39ec441d7f86c6493",
+          "findings": 31,
+          "sampled": 30,
+          "real": 30,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "postiz-app",
+          "commit": "06fb2b78ab93970614b8538e51b6df92b0e62830",
+          "findings": 65,
+          "sampled": 30,
+          "real": 30,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "kaneo",
+          "commit": "16b18d3d2c17da9b8ca71f3229b594dbe0e4e5e4",
+          "findings": 186,
+          "sampled": 30,
+          "real": 30,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "openpanel",
+          "commit": "a8ac25a95beb2a8deab1e5c083ab0a081329d8df",
+          "findings": 653,
           "sampled": 30,
           "real": 30,
           "noise": 0,
@@ -1563,15 +1882,6 @@
           "project": "plane",
           "commit": "723bb178f97b87e80a23df9eed134eb1388d7465",
           "findings": 342,
-          "sampled": 30,
-          "real": 30,
-          "noise": 0,
-          "unsure": 0
-        },
-        {
-          "project": "immich",
-          "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
-          "findings": 53,
           "sampled": 30,
           "real": 30,
           "noise": 0,
@@ -2307,12 +2617,21 @@
       "rule": "insecure-randomness",
       "command": "security",
       "args": [],
-      "fallow_version": "3.58.0",
-      "reviewed_on": "2026-12-13",
+      "fallow_version": "4.2.0",
+      "reviewed_on": "2026-12-31",
       "sample_size": 30,
-      "reviews": 1,
-      "agreement_percent": null,
+      "reviews": 2,
+      "agreement_percent": 100,
       "projects": [
+        {
+          "project": "openpanel",
+          "commit": "a8ac25a95beb2a8deab1e5c083ab0a081329d8df",
+          "findings": 1,
+          "sampled": 1,
+          "real": 0,
+          "noise": 1,
+          "unsure": 0
+        },
         {
           "project": "hoppscotch",
           "commit": "6177eae1875ea4cc8fc46604d65bf85478912d85",
@@ -2323,7 +2642,12 @@
           "unsure": 0
         }
       ],
-      "noise_classes": []
+      "noise_classes": [
+        {
+          "class": "non-secret random value",
+          "count": 1
+        }
+      ]
     },
     {
       "rule": "insecure-temp-file",
@@ -2544,25 +2868,38 @@
       "rule": "postmessage-wildcard-origin",
       "command": "security",
       "args": [],
-      "fallow_version": "3.57.0",
-      "reviewed_on": "2026-12-12",
+      "fallow_version": "4.2.0",
+      "reviewed_on": "2026-12-31",
       "sample_size": 30,
-      "reviews": 3,
-      "agreement_percent": 97,
+      "reviews": 2,
+      "agreement_percent": 100,
       "projects": [
         {
-          "project": "documenso",
-          "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
-          "findings": 33,
-          "sampled": 30,
-          "real": 29,
+          "project": "postiz-app",
+          "commit": "06fb2b78ab93970614b8538e51b6df92b0e62830",
+          "findings": 3,
+          "sampled": 3,
+          "real": 2,
+          "noise": 1,
+          "unsure": 0
+        },
+        {
+          "project": "openpanel",
+          "commit": "a8ac25a95beb2a8deab1e5c083ab0a081329d8df",
+          "findings": 1,
+          "sampled": 1,
+          "real": 0,
           "noise": 1,
           "unsure": 0
         }
       ],
       "noise_classes": [
         {
-          "class": "unreachable signing branch",
+          "class": "parent restricted by frame-ancestors CSP",
+          "count": 1
+        },
+        {
+          "class": "unreachable path in generated third-party bundle",
           "count": 1
         }
       ]
@@ -2891,23 +3228,63 @@
       "rule": "weak-crypto",
       "command": "security",
       "args": [],
-      "fallow_version": "3.57.0",
-      "reviewed_on": "2026-12-12",
+      "fallow_version": "4.2.0",
+      "reviewed_on": "2026-12-31",
       "sample_size": 30,
       "reviews": 2,
       "agreement_percent": 100,
       "projects": [
         {
-          "project": "immich",
-          "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
-          "findings": 7,
-          "sampled": 7,
-          "real": 7,
-          "noise": 0,
+          "project": "linkwarden",
+          "commit": "3bfe4e55aeacdfdc07f1c1a39ec441d7f86c6493",
+          "findings": 2,
+          "sampled": 2,
+          "real": 0,
+          "noise": 2,
+          "unsure": 0
+        },
+        {
+          "project": "postiz-app",
+          "commit": "06fb2b78ab93970614b8538e51b6df92b0e62830",
+          "findings": 3,
+          "sampled": 3,
+          "real": 2,
+          "noise": 1,
+          "unsure": 0
+        },
+        {
+          "project": "kaneo",
+          "commit": "16b18d3d2c17da9b8ca71f3229b594dbe0e4e5e4",
+          "findings": 1,
+          "sampled": 1,
+          "real": 0,
+          "noise": 1,
+          "unsure": 0
+        },
+        {
+          "project": "openpanel",
+          "commit": "a8ac25a95beb2a8deab1e5c083ab0a081329d8df",
+          "findings": 5,
+          "sampled": 5,
+          "real": 0,
+          "noise": 5,
           "unsure": 0
         }
       ],
-      "noise_classes": []
+      "noise_classes": [
+        {
+          "class": "algorithm fixed by external protocol or format",
+          "count": 5
+        },
+        {
+          "class": "non-security hash",
+          "count": 3
+        },
+        {
+          "class": "must match already stored hashes",
+          "count": 1
+        }
+      ]
     }
   ]
 }

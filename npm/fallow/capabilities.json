@@ -12280,7 +12280,7 @@
         "title": "Insecure randomness sink",
         "cwe": 338,
         "include_required": false,
-        "default_without_source": true
+        "default_without_source": false
       },
       {
         "id": "insecure-temp-file",
@@ -12371,7 +12371,7 @@
         "title": "Wildcard postMessage target origin",
         "cwe": 346,
         "include_required": false,
-        "default_without_source": true
+        "default_without_source": false
       },
       {
         "id": "prototype-pollution",
@@ -12490,7 +12490,7 @@
         "title": "Runtime-selectable crypto algorithm",
         "cwe": 327,
         "include_required": false,
-        "default_without_source": true
+        "default_without_source": false
       },
       {
         "id": "webview-injection",

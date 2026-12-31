@@ -10,9 +10,7 @@ The workflow uses these Fallow commands and contracts:
 - `fallow security blind-spots --format json` to group unresolved callee diagnostics into action-oriented blind-spot output.
 - The MCP `security` tool for the same scan in an editor.
 
-The default report includes `weak-crypto`, `insecure-randomness`,
-`postmessage-wildcard-origin`, and findings with
-`source_backed: true`. A module import path alone does not qualify.
+The default report includes findings with `source_backed: true`. A module import path alone does not qualify.
 For `client-server-leak`, fallow checks the names in `trace[].secret_reads`.
 The default report keeps the whole finding if any name suggests a sensitive value, such as `API_TOKEN`.
 Use `--only-rules client-server-leak` for all matches of this rule.
