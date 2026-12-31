@@ -1620,3 +1620,315 @@ fn unreadable_sibling_json_entries_do_not_disable_plugin_cache() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn pnpm_global_virtual_store_saves_hits_invalidates_on_retarget_and_refuses_escape() {
+    use std::os::unix::fs::symlink;
+
+    const HASH_V1: &str = "0123456789abcdef0123456789abcdef";
+    const HASH_V2: &str = "fedcba9876543210fedcba9876543210";
+
+    let outer = tempfile::tempdir().expect("outer tempdir");
+    let outer_path = dunce::canonicalize(outer.path()).expect("canonical outer");
+    let root = outer_path.join("project");
+    let store = outer_path.join("pnpm-store/v11");
+    std::fs::create_dir_all(store.join("files")).expect("create store files dir");
+    write_file(&store.join("index.db"), "pnpm-index");
+
+    let pkg_v1 = store
+        .join("links/@/rimraf/1.0.0")
+        .join(HASH_V1)
+        .join("node_modules/rimraf");
+    write_file(
+        &pkg_v1.join("package.json"),
+        r#"{ "name": "rimraf", "version": "1.0.0", "bin": { "rimraf": "bin.js" } }"#,
+    );
+    let pkg_v2 = store
+        .join("links/@/rimraf/2.0.0")
+        .join(HASH_V2)
+        .join("node_modules/rimraf");
+    write_file(
+        &pkg_v2.join("package.json"),
+        r#"{ "name": "rimraf", "version": "2.0.0", "bin": { "rimraf": "bin.js" } }"#,
+    );
+
+    write_file(
+        &root.join("package.json"),
+        r#"{
+            "name": "app",
+            "main": "src/index.ts",
+            "scripts": { "clean": "rimraf dist" },
+            "devDependencies": { "rimraf": "^1.0.0" }
+        }"#,
+    );
+    write_file(&root.join("src/index.ts"), "export const main = 1;\n");
+    std::fs::create_dir_all(root.join("node_modules")).expect("create node_modules");
+    symlink(&pkg_v1, root.join("node_modules/rimraf")).expect("link rimraf v1");
+
+    let config = resolve_cached_config(&root, FallowConfig::default());
+    let cold = analyze(config.clone());
+    assert!(cold.unused_dev_dependencies.is_empty());
+    assert!(
+        config.cache_dir.join(PLUGIN_SCRIPT_CACHE_FILE).is_file(),
+        "pnpm global virtual store must persist plugin-script-cache.bin"
+    );
+    assert!(
+        try_load_for_project(&config).is_some(),
+        "unchanged pnpm global virtual store run must hit plugin + script cache"
+    );
+
+    // Retarget node_modules/rimraf to a new store entry (upgrade/reinstall).
+    std::fs::remove_file(root.join("node_modules/rimraf")).expect("remove v1 link");
+    symlink(&pkg_v2, root.join("node_modules/rimraf")).expect("link rimraf v2");
+    assert!(
+        try_load_for_project(&config).is_none(),
+        "retargeting a pnpm global-store package must invalidate plugin + script cache"
+    );
+
+    // Refresh cache on v2, then edit the store manifest in place.
+    let _ = analyze(config.clone());
+    assert!(try_load_for_project(&config).is_some());
+    write_file(
+        &pkg_v2.join("package.json"),
+        r#"{ "name": "rimraf", "version": "2.0.1", "bin": { "rimraf": "bin.js" } }"#,
+    );
+    assert!(
+        try_load_for_project(&config).is_none(),
+        "in-place edit of a watched pnpm global-store manifest must invalidate cache"
+    );
+
+    // Refresh cache on edited v2, then retarget to a non-store outside directory.
+    let _ = analyze(config.clone());
+    assert!(try_load_for_project(&config).is_some());
+
+    let outside = outer_path.join("outside-pkg");
+    write_file(
+        &outside.join("package.json"),
+        r#"{ "name": "rimraf", "version": "9.9.9", "bin": { "rimraf": "bin.js" } }"#,
+    );
+    std::fs::remove_file(root.join("node_modules/rimraf")).expect("remove v2 link");
+    symlink(&outside, root.join("node_modules/rimraf")).expect("link escaping outside pkg");
+    assert!(
+        try_load_for_project(&config).is_none(),
+        "retargeting node_modules symlink outside a global store must invalidate cache"
+    );
+    std::fs::remove_file(config.cache_dir.join(PLUGIN_SCRIPT_CACHE_FILE))
+        .expect("remove old cache file");
+    let _ = analyze(config.clone());
+    assert!(
+        !config.cache_dir.join(PLUGIN_SCRIPT_CACHE_FILE).exists(),
+        "non-store escaping symlink in node_modules must still refuse plugin-script-cache.bin save"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn bun_global_store_saves_hits_and_invalidates_on_retarget() {
+    use std::os::unix::fs::symlink;
+
+    let outer = tempfile::tempdir().expect("outer tempdir");
+    let outer_path = dunce::canonicalize(outer.path()).expect("canonical outer");
+    let root = outer_path.join("project");
+    let cache = outer_path.join("bun-cache");
+    write_file(&cache.join("11e2af7323ef853b.npm"), "manifest");
+
+    let entry_v1 = "rimraf@1.0.0-0123456789abcdef";
+    let stored_v1 = cache.join("links").join(entry_v1);
+    write_file(
+        &stored_v1.join("node_modules/rimraf/package.json"),
+        r#"{ "name": "rimraf", "version": "1.0.0", "bin": { "rimraf": "bin.js" } }"#,
+    );
+    let entry_v2 = "rimraf@2.0.0-fedcba9876543210";
+    let stored_v2 = cache.join("links").join(entry_v2);
+    write_file(
+        &stored_v2.join("node_modules/rimraf/package.json"),
+        r#"{ "name": "rimraf", "version": "2.0.0", "bin": { "rimraf": "bin.js" } }"#,
+    );
+
+    write_file(
+        &root.join("package.json"),
+        r#"{
+            "name": "app",
+            "main": "src/index.ts",
+            "scripts": { "clean": "rimraf dist" },
+            "devDependencies": { "rimraf": "^1.0.0" }
+        }"#,
+    );
+    write_file(&root.join("src/index.ts"), "export const main = 1;\n");
+    std::fs::create_dir_all(root.join("node_modules/.bun")).expect("create node_modules/.bun");
+    let local_v1 = root.join("node_modules/.bun").join(entry_v1);
+    symlink(&stored_v1, &local_v1).expect("link .bun v1");
+    symlink(
+        local_v1.join("node_modules/rimraf"),
+        root.join("node_modules/rimraf"),
+    )
+    .expect("link rimraf -> .bun v1");
+
+    let config = resolve_cached_config(&root, FallowConfig::default());
+    let cold = analyze(config.clone());
+    assert!(cold.unused_dev_dependencies.is_empty());
+    assert!(
+        config.cache_dir.join(PLUGIN_SCRIPT_CACHE_FILE).is_file(),
+        "Bun global store must persist plugin-script-cache.bin"
+    );
+    assert!(
+        try_load_for_project(&config).is_some(),
+        "unchanged Bun global store run must hit plugin + script cache"
+    );
+
+    // Retarget to v2 in Bun global store.
+    let local_v2 = root.join("node_modules/.bun").join(entry_v2);
+    symlink(&stored_v2, &local_v2).expect("link .bun v2");
+    std::fs::remove_file(root.join("node_modules/rimraf")).expect("remove rimraf v1 link");
+    symlink(
+        local_v2.join("node_modules/rimraf"),
+        root.join("node_modules/rimraf"),
+    )
+    .expect("link rimraf -> .bun v2");
+    assert!(
+        try_load_for_project(&config).is_none(),
+        "retargeting a Bun global-store package must invalidate plugin + script cache"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn pnpm_global_store_bin_shim_target_saves_and_refuses_non_store_target() {
+    use std::os::unix::fs::symlink;
+
+    const HASH: &str = "0123456789abcdef0123456789abcdef";
+
+    let outer = tempfile::tempdir().expect("outer tempdir");
+    let outer_path = dunce::canonicalize(outer.path()).expect("canonical outer");
+    let root = outer_path.join("project");
+    let store = outer_path.join("pnpm-store/v11");
+    std::fs::create_dir_all(store.join("files")).expect("create store files dir");
+    write_file(&store.join("index.db"), "pnpm-index");
+
+    let pkg = store
+        .join("links/@/custom-pkg/1.0.0")
+        .join(HASH)
+        .join("node_modules/custom-pkg");
+    write_file(
+        &pkg.join("package.json"),
+        r#"{ "name": "custom-pkg", "version": "1.0.0" }"#,
+    );
+    let bin_js = pkg.join("bin.js");
+    write_file(&bin_js, "console.log('ok');\n");
+
+    write_file(
+        &root.join("package.json"),
+        r#"{
+            "name": "app",
+            "main": "src/index.ts",
+            "scripts": { "run-cli": "custom-cli" },
+            "devDependencies": { "custom-pkg": "^1.0.0" }
+        }"#,
+    );
+    write_file(&root.join("src/index.ts"), "export const main = 1;\n");
+    std::fs::create_dir_all(root.join("node_modules/.bin")).expect("create .bin");
+    symlink(&pkg, root.join("node_modules/custom-pkg")).expect("link custom-pkg");
+    write_file(
+        &root.join("node_modules/.bin/custom-cli"),
+        &format!("#!/bin/sh\n# cmd-shim-target={}\n", bin_js.display()),
+    );
+
+    let config = resolve_cached_config(&root, FallowConfig::default());
+    let cold = analyze(config.clone());
+    assert!(cold.unused_dev_dependencies.is_empty());
+    assert!(
+        config.cache_dir.join(PLUGIN_SCRIPT_CACHE_FILE).is_file(),
+        "pnpm global-store .bin shim must still persist plugin-script-cache.bin"
+    );
+    assert!(try_load_for_project(&config).is_some());
+
+    // Pointing a relative .bin shim at a non-store outside file must invalidate and refuse cache save.
+    let outside_bin = outer_path.join("outside/bin.js");
+    write_file(&outside_bin, "console.log('outside');\n");
+    write_file(
+        &root.join("node_modules/.bin/custom-cli"),
+        "#!/bin/sh\nexec node \"$basedir/../../../outside/bin.js\" \"$@\"\n",
+    );
+    assert!(
+        try_load_for_project(&config).is_none(),
+        "editing .bin shim must invalidate plugin + script cache"
+    );
+    std::fs::remove_file(config.cache_dir.join(PLUGIN_SCRIPT_CACHE_FILE))
+        .expect("remove old cache");
+    let _ = analyze(config.clone());
+    assert!(
+        !config.cache_dir.join(PLUGIN_SCRIPT_CACHE_FILE).exists(),
+        "non-store escaping .bin shim target must refuse plugin-script-cache.bin save"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn shim_targeting_global_store_through_project_link_invalidates_on_relink() {
+    use std::os::unix::fs::symlink;
+
+    const HASH_V1: &str = "0123456789abcdef0123456789abcdef";
+    const HASH_V2: &str = "fedcba9876543210fedcba9876543210";
+
+    let outer = tempfile::tempdir().expect("outer tempdir");
+    let outer_path = dunce::canonicalize(outer.path()).expect("canonical outer");
+    let root = outer_path.join("project");
+    let store = outer_path.join("pnpm-store/v11");
+    std::fs::create_dir_all(store.join("files")).expect("create store files dir");
+    write_file(&store.join("index.db"), "pnpm-index");
+
+    let pkg_v1 = store
+        .join("links/@/rimraf/1.0.0")
+        .join(HASH_V1)
+        .join("node_modules/rimraf");
+    write_file(&pkg_v1.join("package.json"), r#"{ "name": "rimraf" }"#);
+    write_file(&pkg_v1.join("bin.js"), "console.log('v1');\n");
+
+    let pkg_v2 = store
+        .join("links/@/rimraf/2.0.0")
+        .join(HASH_V2)
+        .join("node_modules/rimraf");
+    write_file(&pkg_v2.join("package.json"), r#"{ "name": "rimraf" }"#);
+    write_file(&pkg_v2.join("bin.js"), "console.log('v2');\n");
+
+    write_file(
+        &root.join("package.json"),
+        r#"{
+            "name": "app",
+            "main": "src/index.ts",
+            "scripts": { "clean": "rimraf dist" },
+            "devDependencies": { "zalias": "^1.0.0" }
+        }"#,
+    );
+    write_file(&root.join("src/index.ts"), "export const main = 1;\n");
+    std::fs::create_dir_all(root.join("node_modules/.bin")).expect("create .bin");
+    symlink(&pkg_v1, root.join("node_modules/zalias")).expect("link zalias -> v1");
+    symlink(&pkg_v1, root.join("node_modules/rimraf")).expect("link rimraf -> v1");
+    write_file(
+        &root.join("node_modules/.bin/rimraf"),
+        "#!/bin/sh\nexec node \"$basedir/../rimraf/bin.js\" \"$@\"\n",
+    );
+
+    let config = resolve_cached_config(&root, FallowConfig::default());
+    let cold = analyze(config.clone());
+    assert!(cold.unused_dev_dependencies.is_empty());
+    assert!(try_load_for_project(&config).is_some());
+
+    // Relink node_modules/rimraf to v2 while zalias stays on v1.
+    std::fs::remove_file(root.join("node_modules/rimraf")).expect("remove rimraf v1 link");
+    symlink(&pkg_v2, root.join("node_modules/rimraf")).expect("link rimraf -> v2");
+    assert!(
+        try_load_for_project(&config).is_none(),
+        "relinking node_modules/rimraf behind an in-scope shim target must invalidate cache"
+    );
+    let after_relink = analyze(config);
+    assert_eq!(
+        after_relink
+            .unused_dev_dependencies
+            .iter()
+            .map(|d| d.dep.package_name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["zalias"]
+    );
+}

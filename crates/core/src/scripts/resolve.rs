@@ -117,7 +117,7 @@ fn installed_package(
 
     // The shim can name a store package or a workspace folder instead of
     // the dependency that the script declares.
-    if let Some(script) = trace_canonicalize(&target) {
+    if let Some(script) = trace_canonicalize_shim_target(root, &target) {
         let owns_script = |name: &str| {
             is_package_directory_name(name) && package_contains_script(&[root], name, &script)
         };
@@ -455,12 +455,38 @@ fn package_contains_script(roots: &[&Path], name: &str, script: &Path) -> bool {
         .is_some_and(|dir| script.starts_with(dir))
 }
 
+/// Canonicalize a shim target from `node_modules/.bin/<cmd>`.
+///
+/// The shim file itself is already traced by content hash, and each
+/// `node_modules/<pkg>` link checked against the target is traced by
+/// `package_contains_script`. When the lexically normalized shim target lies
+/// outside the project scope and resolves into a verified global store (pnpm
+/// global virtual store or Bun global store), skip recording the out-of-scope
+/// store path in the project-scoped trace. Paths that stay inside the project
+/// scope (such as `$basedir/../pkg/bin.js`) are still traced so relinking that
+/// `node_modules` entry invalidates the cache.
+fn trace_canonicalize_shim_target(root: &Path, path: &Path) -> Option<PathBuf> {
+    let scope_base = fallow_config::project_scope_base(root);
+    let normalized = fallow_io::path_guard::lexically_normalized(path);
+    if !normalized.starts_with(&scope_base)
+        && let Ok(canonical) = path.canonicalize()
+        && fallow_io::global_store::links_dir(&canonical).is_some()
+    {
+        return Some(canonical);
+    }
+    trace_canonicalize(path)
+}
+
 /// Prefer the package that contains the script, then the name in the command.
 fn prefer_bin_owner(roots: &[&Path], binary: &str, candidate: &str, current: &str) -> bool {
     let Some(command) = super::bin_paths::installed_bin(roots, binary) else {
         return candidate > current;
     };
-    let script = command.shim_target.as_deref().and_then(trace_canonicalize);
+    let script = command.shim_target.as_deref().and_then(|target| {
+        roots
+            .first()
+            .and_then(|root| trace_canonicalize_shim_target(root, target))
+    });
     let rank = |name: &str| {
         let owns_script = script
             .as_ref()
