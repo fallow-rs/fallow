@@ -40,6 +40,7 @@ NOISY_FAST_TARGETS = {
     ("fallow-engine", "duplication_pipeline"),
 }
 LOCAL_ONLY_TARGETS = {
+    ("fallow-benchmarks", "dependencies"),
     ("fallow-benchmarks", "programmatic_commands"),
     ("fallow-core", "large_analysis"),
 }

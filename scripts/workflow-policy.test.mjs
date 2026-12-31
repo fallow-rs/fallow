@@ -4170,6 +4170,60 @@ test("bench.yml measures main nightly and a push only for the release commit", a
   assert.match(indentedBlock(benchmark, "walltime-cli", 2), /^    needs: walltime-build-cli$/mu);
 });
 
+test("bench.yml compiles the shared benchmark dependencies once, with one Cargo job", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const { jobs } = readParsedWorkflow(".github/workflows/bench.yml");
+  const dependencies = jobs["benchmark-dependencies"];
+  const shard = jobs.benchmark;
+  const step = (job, name) => {
+    const found = job.steps.find((candidate) => candidate.name === name);
+    assert.ok(found, name);
+    return found;
+  };
+
+  // Cargo reuses the output only for the same image, flags and source times.
+  assert.equal(dependencies["runs-on"], shard["runs-on"]);
+  const times = "Set a fixed time on the sources";
+  assert.equal(step(dependencies, times).run, step(shard, times).run);
+  const command =
+    "cargo codspeed build -p fallow-benchmarks --bench dependencies --features codspeed";
+  const build = step(dependencies, "Build the shared dependencies");
+  const unpack = step(shard, "Unpack the shared dependencies");
+  for (const { run, env } of [build, unpack]) {
+    assert.ok(run.includes(command));
+    // Two concurrent compilers of the large crates exhaust the runner memory.
+    assert.equal(env.CARGO_BUILD_JOBS, "1");
+  }
+  const jobsFor = (name) =>
+    runInNewContext(
+      step(shard, "Build benchmark shard").env.CARGO_BUILD_JOBS.replace(/^\$\{\{|\}\}$/gu, ""),
+      { matrix: { package: name } },
+    );
+  assert.equal(jobsFor("fallow-benchmarks"), "2");
+  assert.equal(jobsFor("fallow-core"), "1");
+  assert.equal(jobsFor("fallow-engine"), "1");
+
+  // The core and engine shards also run when the shared job is skipped.
+  const shardRuns = (matrixResult, dependenciesResult, fastMatrix = '[{"a":1}]') =>
+    runInNewContext(
+      shard.if
+        .replaceAll("needs.benchmark-dependencies", "needs.dependencies")
+        .replaceAll("needs.determine-matrix", "needs.matrix"),
+      {
+        cancelled: () => false,
+        needs: {
+          dependencies: { result: dependenciesResult },
+          matrix: { result: matrixResult, outputs: { fast_matrix: fastMatrix } },
+        },
+      },
+    );
+  assert.equal(shardRuns("success", "success"), true);
+  assert.equal(shardRuns("success", "skipped"), true);
+  assert.equal(shardRuns("success", "failure"), false);
+  assert.equal(shardRuns("skipped", "skipped"), false);
+  assert.equal(shardRuns("success", "skipped", "[]"), false);
+});
+
 test("failed selector steps discard partial Blacksmith output despite continue-on-error", async () => {
   const { runInNewContext } = await import("node:vm");
   const changes = indentedBlock(readWorkflow(".github/workflows/ci.yml"), "changes", 2);
