@@ -655,8 +655,11 @@ test("default security categories meet the measured precision floor", () => {
   const { security_categories } = JSON.parse(
     readFileSync(resolve(REPO_ROOT, "npm/fallow/capabilities.json"), "utf8"),
   );
+  assert.ok(security_categories.categories.length > 0);
+  for (const category of security_categories.categories) {
+    assert.equal(typeof category.default_without_source, "boolean", category.id);
+  }
   const defaults = security_categories.categories.filter((c) => c.default_without_source);
-  assert.ok(defaults.length > 0);
   assert.deepEqual(
     securityFloorErrors(
       ledger,

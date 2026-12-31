@@ -4,7 +4,7 @@ Fallow reports local security candidates for review. The `client-server-leak` ru
 
 Findings are not confirmed vulnerabilities. Use the structural trace to verify whether the value can actually reach client-bundled code. Public env conventions (`NODE_ENV`, `NEXT_PUBLIC_*`, `VITE_*`, `NUXT_PUBLIC_*`, `REACT_APP_*`, `PUBLIC_*`, `GATSBY_*`, `EXPO_PUBLIC_*`, `STORYBOOK_*`) are excluded.
 
-The default report includes `weak-crypto`, `insecure-randomness`, `postmessage-wildcard-origin`, and findings with `source_backed: true`. A module import path alone does not qualify.
+The default report includes findings with `source_backed: true`. A module import path alone does not qualify.
 
 For `client-server-leak`, fallow keeps the whole trace if any name suggests a sensitive value, such as `DATABASE_URL`. A trace with only `PORT` and `HOST` counts as one omitted match. Use `--only-rules client-server-leak` to see all matches for this rule.
 

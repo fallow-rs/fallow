@@ -809,7 +809,7 @@ fn scan_security(root: &std::path::Path, extra: &[&str], omitted: usize) -> Vec<
 }
 
 #[test]
-fn security_defaults_require_measured_precision_or_a_source_trace() {
+fn security_defaults_require_a_source_trace() {
     let dir = tempfile::tempdir().expect("project");
     let root = dir.path();
     std::fs::write(
@@ -833,7 +833,7 @@ fn security_defaults_require_measured_precision_or_a_source_trace() {
     assert_eq!(all[0]["details"]["category"], "dangerous-html");
     assert_eq!(all[1]["details"]["source_backed"], true);
     assert_eq!(all[2]["details"]["category"], "postmessage-wildcard-origin");
-    assert_eq!(scan(&[], 1), all[1..]);
+    assert_eq!(scan(&[], 2), all[1..2]);
 
     let config = root.join(".fallowrc.json");
     std::fs::write(
@@ -844,7 +844,7 @@ fn security_defaults_require_measured_precision_or_a_source_trace() {
     assert_eq!(scan(&[], 0), all[..2]);
     assert_eq!(scan(&["--candidates"], 0), all[..2]);
     std::fs::write(&config, r#"{"rules":{"dangerous-html":"off"}}"#).expect("exclude");
-    assert_eq!(scan(&[], 0), all[2..]);
+    assert_eq!(scan(&[], 1), all[..0]);
     assert_eq!(scan(&["--candidates"], 0), all[2..]);
 }
 

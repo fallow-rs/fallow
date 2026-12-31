@@ -14,89 +14,92 @@ Reviews is the count of independent reviews; the percentage is how often the fir
 
 | Command | Rule | Findings | Sampled | Real | Noise | Unsure | Held-out precision | Tuning precision | Reviews | Measured on |
 |---|---|---|---|---|---|---|---|---|---|---|
-| `dead-code` | `circular-dependency` | 158 | 88 | 87 | 1 | 0 | 99% (84 to 100) | n/a | 1 | 3.49.0, 2026-11-27 |
-| `dead-code --constant-parameters` | `constant-parameter` | 41 | 36 | 36 | 0 | 0 | 100% (77 to 100) | n/a | 1 | 3.58.0, 2026-12-13 |
-| `dead-code` | `deprecated-export-in-use` | 29 | 29 | 19 | 10 | 0 | 66% (21 to 84) | n/a | 3 (83% agree) | 4.1.0, 2026-12-30 |
-| `dead-code --deprecated-exports-in-use` | `deprecated-export-in-use` | 29 | 29 | 29 | 0 | 0 | 100% (58 to 100) | n/a | 1 | 3.58.0, 2026-12-13 |
+| `dead-code` | `circular-dependency` | 158 | 88 | 87 | 1 | 0 | 99% (86 to 100) | 100% (86 to 100) | 1 | 3.49.0, 2026-11-27 |
+| `dead-code --constant-parameters` | `constant-parameter` | 41 | 36 | 36 | 0 | 0 | 100% (48 to 100) | 100% (84 to 100) | 1 | 3.58.0, 2026-12-13 |
+| `dead-code` | `deprecated-export-in-use` | 22 | 22 | 12 | 10 | 0 | 55% (22 to 77) | n/a | 3 (77% agree) | 4.2.0, 2026-12-31 |
+| `dead-code --deprecated-exports-in-use` | `deprecated-export-in-use` | 29 | 29 | 29 | 0 | 0 | 100% (72 to 100) | 100% (29 to 100) | 1 | 3.58.0, 2026-12-13 |
 | `dead-code` | `dev-dependency-in-production` | 24 | 24 | 24 | 0 | 0 | 100% (79 to 100) | n/a | 2 (100% agree) | 3.49.0, 2026-11-27 |
-| `dead-code` | `duplicate-export` | 17 | 17 | 17 | 0 | 0 | 100% (44 to 100) | n/a | 2 (100% agree) | 4.1.0, 2026-12-30 |
-| `dead-code` | `duplicate-export-alias` | 71 | 52 | 52 | 0 | 0 | 100% (77 to 100) | n/a | 2 (100% agree) | 4.1.0, 2026-12-30 |
-| `dead-code --enable-rules=duplicate-prop-shape` | `duplicate-prop-shape` | 20 | 20 | 20 | 0 | 0 | 100% (69 to 100) | n/a | 1 | 3.58.0, 2026-12-13 |
-| `dead-code --low-signal-tests` | `low-signal-test` | 1027 | 105 | 75 | 30 | 0 | 92% (75 to 96) | n/a | 1 | 3.58.0, 2026-12-14 |
-| `dead-code` | `missing-unique-constraint` | 1 | 1 | 1 | 0 | 0 | 100% (2 to 100) | n/a | 2 (100% agree) | 4.1.0, 2026-12-30 |
-| `dead-code --namespace-escapes` | `namespace-escape` | 2 | 2 | 2 | 0 | 0 | 100% (16 to 100) | n/a | 1 | 3.58.0, 2026-12-13 |
-| `dead-code` | `package-cycle` | 20 | 20 | 18 | 2 | 0 | 90% (68 to 99) | n/a | 1 | 3.48.0, 2026-11-25 |
-| `dead-code --type-aware --private-type-leaks` | `private-type-leak` | 1836 | 103 | 103 | 0 | 0 | 100% (84 to 100) | n/a | 1 | 3.58.0, 2026-12-14 |
-| `dead-code` | `test-only-dependency` | 2 | 2 | 2 | 0 | 0 | 100% (16 to 100) | n/a | 3 (0% agree) | 4.1.0, 2026-12-30 |
-| `dead-code --test-only-exports` | `test-only-export` | 73 | 62 | 59 | 3 | 0 | 95% (75 to 99) | n/a | 1 | 3.58.0, 2026-12-13 |
-| `dead-code` | `unlisted-binary` | 1 | 1 | 1 | 0 | 0 | 100% (2 to 100) | n/a | 3 (0% agree) | 4.1.0, 2026-12-30 |
-| `dead-code` | `unlisted-dependency` | 95 | 46 | 39 | 7 | 0 | 93% (74 to 97) | n/a | 3 (83% agree) | 4.1.0, 2026-12-30 |
-| `dead-code` | `unresolved-import` | 18 | 18 | 8 | 10 | 0 | 44% (24 to 77) | n/a | 2 (100% agree) | 4.1.0, 2026-12-30 |
-| `dead-code` | `unused-catalog-entry` | 16 | 16 | 16 | 0 | 0 | 100% (79 to 100) | n/a | 2 (100% agree) | 4.1.0, 2026-12-30 |
-| `dead-code` | `unused-class-member` | 232 | 64 | 39 | 25 | 0 | 76% (59 to 85) | n/a | 3 (98% agree) | 4.1.0, 2026-12-30 |
-| `dead-code --type-aware` | `unused-class-member` | 195 | 64 | 46 | 18 | 0 | 88% (69 to 94) | n/a | 1 | 3.58.0, 2026-12-13 |
+| `dead-code` | `duplicate-export` | 36 | 36 | 35 | 1 | 0 | 97% (57 to 100) | n/a | 2 (100% agree) | 4.2.0, 2026-12-31 |
+| `dead-code` | `duplicate-export-alias` | 81 | 57 | 57 | 0 | 0 | 100% (73 to 100) | n/a | 2 (100% agree) | 4.2.0, 2026-12-31 |
+| `dead-code --enable-rules=duplicate-prop-shape` | `duplicate-prop-shape` | 20 | 20 | 20 | 0 | 0 | 100% (80 to 100) | 100% (29 to 100) | 1 | 3.58.0, 2026-12-13 |
+| `dead-code --low-signal-tests` | `low-signal-test` | 1027 | 105 | 75 | 30 | 0 | 48% (27 to 70) | 97% (83 to 99) | 1 | 3.58.0, 2026-12-14 |
+| `dead-code` | `missing-unique-constraint` | 8 | 8 | 7 | 1 | 0 | 88% (9 to 100) | n/a | 3 (75% agree) | 4.2.0, 2026-12-31 |
+| `dead-code --namespace-escapes` | `namespace-escape` | 2 | 2 | 2 | 0 | 0 | n/a | 100% (16 to 100) | 1 | 3.58.0, 2026-12-13 |
+| `dead-code` | `package-cycle` | 20 | 20 | 18 | 2 | 0 | n/a | 90% (68 to 99) | 1 | 3.48.0, 2026-11-25 |
+| `dead-code --type-aware --private-type-leaks` | `private-type-leak` | 1836 | 103 | 103 | 0 | 0 | 100% (86 to 100) | 100% (86 to 100) | 1 | 3.58.0, 2026-12-14 |
+| `dead-code` | `test-only-dependency` | 2 | 2 | 2 | 0 | 0 | n/a | 100% (16 to 100) | 3 (0% agree) | 4.1.0, 2026-12-30 |
+| `dead-code --test-only-exports` | `test-only-export` | 73 | 62 | 59 | 3 | 0 | 100% (16 to 100) | 95% (78 to 99) | 1 | 3.58.0, 2026-12-13 |
+| `dead-code` | `unlisted-binary` | 5 | 5 | 5 | 0 | 0 | 100% (12 to 100) | n/a | 2 (100% agree) | 4.2.0, 2026-12-31 |
+| `dead-code` | `unlisted-dependency` | 56 | 56 | 45 | 11 | 0 | 80% (44 to 96) | n/a | 3 (68% agree) | 4.2.0, 2026-12-31 |
+| `dead-code` | `unresolved-import` | 10 | 10 | 8 | 2 | 0 | 80% (44 to 100) | n/a | 2 (100% agree) | 4.2.0, 2026-12-31 |
+| `dead-code` | `unused-catalog-entry` | 16 | 16 | 16 | 0 | 0 | 100% (79 to 100) | n/a | 2 (100% agree) | 4.2.0, 2026-12-31 |
+| `dead-code` | `unused-class-member` | 477 | 84 | 37 | 47 | 0 | 43% (29 to 59) | n/a | 2 (100% agree) | 4.2.0, 2026-12-31 |
+| `dead-code --type-aware` | `unused-class-member` | 195 | 64 | 46 | 18 | 0 | 97% (83 to 100) | 50% (25 to 69) | 1 | 3.58.0, 2026-12-13 |
 | `dead-code` | `unused-component-emit` | 10 | 10 | 10 | 0 | 0 | 100% (69 to 100) | n/a | 2 (100% agree) | 3.50.0, 2026-11-27 |
 | `dead-code` | `unused-component-input` | 3 | 3 | 3 | 0 | 0 | 100% (29 to 100) | n/a | 2 (100% agree) | 3.50.0, 2026-11-27 |
-| `dead-code` | `unused-component-prop` | 31 | 31 | 31 | 0 | 0 | 100% (73 to 100) | n/a | 2 (100% agree) | 4.1.0, 2026-12-30 |
-| `dead-code` | `unused-dependency` | 31 | 31 | 29 | 2 | 0 | 94% (60 to 99) | n/a | 2 (100% agree) | 4.1.0, 2026-12-30 |
-| `dead-code` | `unused-dependency-override` | 7 | 7 | 7 | 0 | 0 | 100% (59 to 100) | n/a | 2 (100% agree) | 4.1.0, 2026-12-30 |
-| `dead-code` | `unused-dev-dependency` | 18 | 18 | 14 | 4 | 0 | 78% (30 to 99) | n/a | 3 (94% agree) | 4.1.0, 2026-12-30 |
-| `dead-code` | `unused-enum-member` | 385 | 60 | 30 | 30 | 0 | 42% (33 to 52) | n/a | 3 (98% agree) | 4.1.0, 2026-12-30 |
-| `dead-code` | `unused-export` | 663 | 91 | 87 | 4 | 0 | 95% (76 to 100) | n/a | 2 (100% agree) | 4.1.0, 2026-12-30 |
-| `dead-code --type-aware` | `unused-export` | 656 | 91 | 89 | 2 | 0 | 99% (83 to 100) | n/a | 1 | 3.58.0, 2026-12-13 |
-| `dead-code` | `unused-file` | 264 | 96 | 74 | 22 | 0 | 86% (66 to 95) | n/a | 3 (67% agree) | 4.1.0, 2026-12-30 |
-| `dead-code` | `unused-load-data-key` | 2 | 2 | 2 | 0 | 0 | 100% (1 to 100) | n/a | 2 (100% agree) | 4.1.0, 2026-12-30 |
-| `dead-code` | `unused-tagged-error` | 1 | 1 | 1 | 0 | 0 | 100% (2 to 100) | n/a | 2 (100% agree) | 4.1.0, 2026-12-30 |
-| `dead-code` | `unused-type` | 1541 | 90 | 90 | 0 | 0 | 100% (85 to 100) | n/a | 3 (99% agree) | 4.1.0, 2026-12-30 |
-| `dead-code --type-aware` | `unused-type` | 580 | 91 | 90 | 1 | 0 | 100% (84 to 100) | n/a | 1 | 3.58.0, 2026-12-13 |
-| `duplication` | `code-duplication` | 2023 | 120 | 120 | 0 | 0 | 100% (84 to 100) | n/a | 1 | 3.58.0, 2026-12-13 |
+| `dead-code` | `unused-component-prop` | 46 | 46 | 45 | 1 | 0 | 98% (61 to 100) | n/a | 2 (100% agree) | 4.2.0, 2026-12-31 |
+| `dead-code` | `unused-dependency` | 58 | 56 | 52 | 4 | 0 | 93% (63 to 100) | n/a | 3 (96% agree) | 4.2.0, 2026-12-31 |
+| `dead-code` | `unused-dependency-override` | 10 | 10 | 10 | 0 | 0 | 100% (44 to 100) | n/a | 2 (100% agree) | 4.2.0, 2026-12-31 |
+| `dead-code` | `unused-dev-dependency` | 25 | 25 | 24 | 1 | 0 | 96% (33 to 100) | n/a | 3 (64% agree) | 4.2.0, 2026-12-31 |
+| `dead-code` | `unused-enum-member` | 160 | 32 | 31 | 1 | 0 | 97% (80 to 100) | n/a | 3 (97% agree) | 4.2.0, 2026-12-31 |
+| `dead-code` | `unused-export` | 1006 | 151 | 147 | 4 | 0 | 99% (82 to 100) | n/a | 3 (98% agree) | 4.2.0, 2026-12-31 |
+| `dead-code --type-aware` | `unused-export` | 656 | 91 | 89 | 2 | 0 | 100% (86 to 100) | 99% (85 to 100) | 1 | 3.58.0, 2026-12-13 |
+| `dead-code` | `unused-file` | 475 | 165 | 121 | 44 | 0 | 80% (58 to 91) | n/a | 3 (85% agree) | 4.2.0, 2026-12-31 |
+| `dead-code` | `unused-load-data-key` | 2 | 2 | 2 | 0 | 0 | n/a | 100% (1 to 100) | 2 (100% agree) | 4.1.0, 2026-12-30 |
+| `dead-code` | `unused-tagged-error` | 1 | 1 | 1 | 0 | 0 | 100% (2 to 100) | n/a | 2 (100% agree) | 4.2.0, 2026-12-31 |
+| `dead-code` | `unused-type` | 1277 | 150 | 150 | 0 | 0 | 100% (84 to 100) | n/a | 2 (100% agree) | 4.2.0, 2026-12-31 |
+| `dead-code --type-aware` | `unused-type` | 580 | 91 | 90 | 1 | 0 | 99% (85 to 100) | 100% (86 to 100) | 1 | 3.58.0, 2026-12-13 |
+| `duplication` | `code-duplication` | 2023 | 120 | 120 | 0 | 0 | 100% (86 to 100) | 100% (86 to 100) | 1 | 3.58.0, 2026-12-13 |
 | `duplication` | `mirrored-directory` | 1 | 1 | 0 | 1 | 0 | 0% (0 to 98) | n/a | 2 (100% agree) | 3.57.0, 2026-12-12 |
-| `health --coverage-gaps --shallow-directories --css` | `css-dead-surface` | 23 | 23 | 21 | 2 | 0 | 91% (60 to 99) | n/a | 2 (100% agree) | 3.49.0, 2026-11-27 |
-| `health --coverage-gaps --shallow-directories --css` | `css-duplicate-block` | 6 | 6 | 6 | 0 | 0 | 100% (13 to 100) | n/a | 2 (100% agree) | 3.48.0, 2026-11-25 |
-| `health --coverage-gaps --shallow-directories --css` | `css-selector-complexity` | 115 | 39 | 36 | 3 | 0 | 91% (68 to 99) | n/a | 3 (90% agree) | 3.48.0, 2026-11-25 |
+| `health --coverage-gaps --shallow-directories --css` | `css-dead-surface` | 23 | 23 | 21 | 2 | 0 | 90% (68 to 99) | 100% (29 to 100) | 2 (100% agree) | 3.49.0, 2026-11-27 |
+| `health --coverage-gaps --shallow-directories --css` | `css-duplicate-block` | 6 | 6 | 6 | 0 | 0 | 100% (29 to 100) | 100% (8 to 100) | 2 (100% agree) | 3.48.0, 2026-11-25 |
+| `health --coverage-gaps --shallow-directories --css` | `css-selector-complexity` | 115 | 39 | 36 | 3 | 0 | 90% (73 to 98) | 100% (52 to 100) | 3 (90% agree) | 3.48.0, 2026-11-25 |
 | `health --coverage-gaps --shallow-directories --css` | `css-token-drift` | 1 | 1 | 0 | 1 | 0 | 0% (0 to 98) | n/a | 3 (0% agree) | 3.48.0, 2026-11-25 |
-| `health --coverage-gaps --shallow-directories --css` | `shallow-directory` | 8 | 8 | 8 | 0 | 0 | 100% (23 to 100) | n/a | 2 (100% agree) | 3.48.0, 2026-11-25 |
-| `health --coverage-gaps --shallow-directories --css` | `untested-export` | 5642 | 95 | 87 | 8 | 0 | 98% (80 to 100) | n/a | 1 | 3.58.0, 2026-12-13 |
-| `health --coverage-gaps --shallow-directories --css` | `untested-file` | 3931 | 90 | 89 | 1 | 0 | 100% (85 to 100) | n/a | 3 (92% agree) | 3.49.0, 2026-11-27 |
-| `security` | `cleartext-transport` | 2 | 2 | 0 | 2 | 0 | 0% (0 to 84) | n/a | 2 (100% agree) | 3.57.0, 2026-12-12 |
+| `health --coverage-gaps --shallow-directories --css` | `shallow-directory` | 8 | 8 | 8 | 0 | 0 | 100% (2 to 100) | 100% (29 to 100) | 2 (100% agree) | 3.48.0, 2026-11-25 |
+| `health --coverage-gaps --shallow-directories --css` | `untested-export` | 5642 | 95 | 87 | 8 | 0 | 100% (86 to 100) | 96% (80 to 100) | 1 | 3.58.0, 2026-12-13 |
+| `health --coverage-gaps --shallow-directories --css` | `untested-file` | 3931 | 90 | 89 | 1 | 0 | 100% (88 to 100) | 100% (86 to 100) | 3 (92% agree) | 3.49.0, 2026-11-27 |
+| `security` | `cleartext-transport` | 2 | 2 | 0 | 2 | 0 | n/a | 0% (0 to 84) | 2 (100% agree) | 3.57.0, 2026-12-12 |
 | `security` | `client-server-leak` | 242 | 30 | 30 | 0 | 0 | 100% (88 to 100) | n/a | 1 | 3.58.0, 2026-12-14 |
 | `security` | `code-injection` | 3 | 3 | 0 | 3 | 0 | 0% (0 to 71) | n/a | 2 (100% agree) | 3.57.0, 2026-12-12 |
-| `security` | `command-injection` | 1 | 1 | 0 | 1 | 0 | 0% (0 to 98) | n/a | 2 (100% agree) | 3.57.0, 2026-12-12 |
-| `security` | `dangerous-html` | 15 | 15 | 0 | 15 | 0 | 0% (0 to 66) | n/a | 3 (67% agree) | 3.57.0, 2026-12-12 |
-| `security` | `dynamic-module-load` | 2 | 2 | 0 | 2 | 0 | 0% (0 to 99) | n/a | 2 (100% agree) | 3.57.0, 2026-12-12 |
+| `security` | `command-injection` | 1 | 1 | 0 | 1 | 0 | n/a | 0% (0 to 98) | 2 (100% agree) | 3.57.0, 2026-12-12 |
+| `security` | `dangerous-html` | 15 | 15 | 0 | 15 | 0 | 0% (0 to 82) | 0% (0 to 54) | 3 (67% agree) | 3.57.0, 2026-12-12 |
+| `security` | `dynamic-module-load` | 2 | 2 | 0 | 2 | 0 | 0% (0 to 98) | 0% (0 to 98) | 2 (100% agree) | 3.57.0, 2026-12-12 |
 | `security` | `insecure-cookie` | 3 | 3 | 0 | 3 | 0 | 0% (0 to 71) | n/a | 1 | 3.58.0, 2026-12-13 |
-| `security` | `insecure-randomness` | 3 | 3 | 3 | 0 | 0 | 100% (29 to 100) | n/a | 1 | 3.58.0, 2026-12-13 |
+| `security` | `insecure-randomness` | 4 | 4 | 3 | 1 | 0 | 75% (17 to 100) | n/a | 2 (100% agree) | 4.2.0, 2026-12-31 |
 | `security` | `insecure-temp-file` | 2 | 2 | 0 | 2 | 0 | 0% (0 to 84) | n/a | 1 | 3.58.0, 2026-12-13 |
 | `security` | `nextjs-open-redirect` | 40 | 30 | 3 | 27 | 0 | 10% (2 to 27) | n/a | 1 | 3.58.0, 2026-12-13 |
-| `security` | `nosql-injection` | 2 | 2 | 0 | 2 | 0 | 0% (0 to 84) | n/a | 2 (100% agree) | 3.57.0, 2026-12-12 |
-| `security` | `open-redirect` | 83 | 66 | 10 | 56 | 0 | 15% (3 to 40) | n/a | 3 (98% agree) | 3.57.0, 2026-12-12 |
-| `security` | `path-traversal` | 31 | 31 | 0 | 31 | 0 | 0% (0 to 31) | n/a | 3 (97% agree) | 3.57.0, 2026-12-12 |
-| `security` | `postmessage-wildcard-origin` | 33 | 30 | 29 | 1 | 0 | 97% (83 to 100) | n/a | 3 (97% agree) | 3.57.0, 2026-12-12 |
-| `security` | `prototype-pollution` | 1 | 1 | 0 | 1 | 0 | 0% (0 to 98) | n/a | 2 (100% agree) | 3.57.0, 2026-12-12 |
-| `security` | `react-router-open-redirect` | 21 | 21 | 6 | 15 | 0 | 29% (5 to 65) | n/a | 3 (95% agree) | 3.57.0, 2026-12-12 |
-| `security` | `secret-pii-log` | 30 | 30 | 9 | 21 | 0 | 30% (7 to 64) | n/a | 3 (43% agree) | 3.57.0, 2026-12-12 |
+| `security` | `nosql-injection` | 2 | 2 | 0 | 2 | 0 | n/a | 0% (0 to 84) | 2 (100% agree) | 3.57.0, 2026-12-12 |
+| `security` | `open-redirect` | 83 | 66 | 10 | 56 | 0 | 14% (4 to 32) | 16% (4 to 41) | 3 (98% agree) | 3.57.0, 2026-12-12 |
+| `security` | `path-traversal` | 31 | 31 | 0 | 31 | 0 | 0% (0 to 84) | 0% (0 to 25) | 3 (97% agree) | 3.57.0, 2026-12-12 |
+| `security` | `postmessage-wildcard-origin` | 4 | 4 | 2 | 2 | 0 | 50% (5 to 99) | n/a | 2 (100% agree) | 4.2.0, 2026-12-31 |
+| `security` | `prototype-pollution` | 1 | 1 | 0 | 1 | 0 | n/a | 0% (0 to 98) | 2 (100% agree) | 3.57.0, 2026-12-12 |
+| `security` | `react-router-open-redirect` | 21 | 21 | 6 | 15 | 0 | 43% (10 to 82) | 21% (5 to 51) | 3 (95% agree) | 3.57.0, 2026-12-12 |
+| `security` | `secret-pii-log` | 30 | 30 | 9 | 21 | 0 | 33% (4 to 78) | 29% (9 to 57) | 3 (43% agree) | 3.57.0, 2026-12-12 |
 | `security --candidates` | `server-only-import` | 0 | 0 | 0 | 0 | 0 | n/a | n/a | 1 | 3.58.0, 2026-12-16 |
-| `security` | `sql-injection` | 25 | 25 | 0 | 25 | 0 | 0% (0 to 14) | n/a | 3 (96% agree) | 3.57.0, 2026-12-12 |
-| `security` | `ssrf` | 46 | 46 | 3 | 43 | 0 | 7% (0 to 39) | n/a | 3 (96% agree) | 3.57.0, 2026-12-12 |
-| `security` | `weak-crypto` | 7 | 7 | 7 | 0 | 0 | 100% (59 to 100) | n/a | 2 (100% agree) | 3.57.0, 2026-12-12 |
+| `security` | `sql-injection` | 25 | 25 | 0 | 25 | 0 | n/a | 0% (0 to 14) | 3 (96% agree) | 3.57.0, 2026-12-12 |
+| `security` | `ssrf` | 46 | 46 | 3 | 43 | 0 | 0% (0 to 53) | 8% (0 to 32) | 3 (96% agree) | 3.57.0, 2026-12-12 |
+| `security` | `weak-crypto` | 11 | 11 | 2 | 9 | 0 | 18% (1 to 82) | n/a | 2 (100% agree) | 4.2.0, 2026-12-31 |
 
 ## Noise classes
 
 - `circular-dependency`: elided unused import (1)
 - `deprecated-export-in-use`: only a barrel re-export, no consumer (9), file header @deprecated read as export tag (1)
+- `duplicate-export`: type alias that forwards the same declaration (1)
 - `low-signal-test`: boolean result check (17), assertion in helper (4), Testing Library query (4), Playwright state check (3), test-supplied callback (2)
+- `missing-unique-constraint`: caller holds a lock (1)
 - `package-cycle`: Playwright fixture import (2)
 - `test-only-export`: dynamic Prisma seed script (2), generated Prisma schema import (1)
-- `unlisted-dependency`: Deno import map alias (7)
-- `unresolved-import`: site-root-relative import (7), build output layout (3)
-- `unused-class-member` (`dead-code`): used through a test fixture parameter (3), used through an inferred return type (3), called through a generic wrapper type (2), called through a test fixture instance (2), implements a platform interface used as a global (2), referenced by a test through a typed mock (2), called in a fluent builder chain (1), called on a DI container lookup (1), called on a typed collection element (1), called on a typed parameter in test matchers (1), called through a static instance getter (1), interface implementation called through a global (1), used in a template (1), used through a fluent call chain (1), used through a typed collection element (1), used through an inherited untyped field (1), used through an intersection-typed property (1)
+- `unlisted-dependency`: Deno import map alias (7), JSDoc type-only reference (1), relative path into node_modules (1), specifier aliased to local file (1), test mock of transitive or cross-workspace module (1)
+- `unresolved-import`: intentional unresolvable import in a negative test (1), relative path into installed node_modules (1)
+- `unused-class-member` (`dead-code`): called through an interface or base type (17), interface member called through a provider registry (12), used through a typed instance reference (5), public API of a published library (4), call through a typed ref (2), asserted by a test through an object matcher (1), base method called through the abstract type (1), call on a container-resolved instance (1), call through an injected dependency container (1), called through the window.op global (1), property read structurally from a caught error (1), used through an inherited untyped field (1)
 - `unused-class-member` (`dead-code --type-aware`): global storage mock (4), fetch mock calls (3), test fixture calls (3), timeline collection calls (3), required type member (2), destructured page method (1), dynamic worker entry (1), Svelte template key (1)
-- `unused-dependency`: peer dependency of an imported package (2)
-- `unused-dev-dependency`: referenced by string in a config file (2), binary invoked by tests (1), loaded implicitly by a plugin config (1)
-- `unused-enum-member`: public API of a published package (15), re-exported by a package entry (14), member required for duplicate enum type compatibility (1)
-- `unused-export` (`dead-code`): config file loaded by a tool via path (2), used in a template (2)
+- `unused-component-prop`: framework convention prop (1)
+- `unused-dependency`: peer dependency of an imported package (2), implicit framework dependency (1), named in build config (Next serverExternalPackages) (1)
+- `unused-dev-dependency`: loaded by config preset string (1)
+- `unused-enum-member`: member required for duplicate enum type compatibility (1)
+- `unused-export` (`dead-code`): vendored file pinned by checksum (2), hash-pinned vendored file (1), used by build config path replacement (1)
 - `unused-export` (`dead-code --type-aware`): used in a Svelte template (2)
-- `unused-file`: manually run standalone script (4), Deno script with import map (3), worker loaded by computed path (3), deno import map script (2), dynamic import by computed path (2), dynamic worker path (2), type test included by tsconfig (2), build workaround stub (1), manually run script (1), used by a build script (1), used by a git hook script (1)
+- `unused-file`: plugin build convention entry (10), standalone script run by hand (4), build tool convention entry (3), Deno script with import map (3), entry launched by file path string (3), manually run script documented in the repo (3), deno import map script (2), dynamic import by directory scan (2), loaded by directory scan (2), process entry started by path string (2), spawned by filename string (2), type test included by tsconfig (2), build script entry by string (1), config loaded by path from environment variable (1), entry of a build script (1), manually run script (1), module path string in config (1), type-level test checked by tsc (1)
 - `unused-type`: used by type tests through a barrel (1)
 - `mirrored-directory`: partial file clones (1)
 - `css-dead-surface`: class generated by a dependency (1), persisted configuration class (1)
@@ -110,27 +113,36 @@ Reviews is the count of independent reviews; the percentage is how often the fir
 - `dangerous-html`: trusted configuration (5), generated QR markup (2), inert document (2), literal markup (2), no runtime caller (1), owner-only input (1), trusted content (1), value from trusted configuration (1)
 - `dynamic-module-load`: directory entry names (1), fixed module specifiers (1)
 - `insecure-cookie`: protocol-dependent secure flag (3)
+- `insecure-randomness`: non-secret random value (1)
 - `insecure-temp-file`: checkout-local temporary directory (2)
 - `nextjs-open-redirect`: workspace path (20), configured destination (4), unreachable branch (3)
 - `nosql-injection`: non-database API (2)
 - `open-redirect`: fixed destination (46), trusted provider endpoint (8), no runtime caller (1), owner-only input (1)
 - `path-traversal`: fixed application path (8), server-resolved paths (7), deployment-configured path (6), directory entry names (4), validated backup filename (4), managed storage path (1), uncalled filesystem wrapper (1)
-- `postmessage-wildcard-origin`: unreachable signing branch (1)
+- `postmessage-wildcard-origin`: parent restricted by frame-ancestors CSP (1), unreachable path in generated third-party bundle (1)
 - `prototype-pollution`: non-merge helper (1)
 - `react-router-open-redirect`: origin constrained (15)
 - `secret-pii-log`: identifier and metadata only (15), disabled logging branch (1), internal job identifier (1), missing error fallback plugin (1), navigation preload disabled (1), organisation domain only (1), unmounted middleware (1)
 - `sql-injection`: fixed SQL fragments (20), bounded integer SQL fragment (2), trusted database metadata (2), trusted operator configuration (1)
 - `ssrf`: trusted destination (28), browser-only request (13), non-URL argument (2)
+- `weak-crypto`: algorithm fixed by external protocol or format (5), non-security hash (3), must match already stored hashes (1)
 
 ## Corpus
 
 | Project | Role | Repository | Commit |
 |---|---|---|---|
-| documenso | `held_out` | documenso/documenso | `cc491f1ec224` |
+| documenso | `tuning` | documenso/documenso | `cc491f1ec224` |
 | plane | `held_out` | makeplane/plane | `723bb178f97b` |
-| immich | `held_out` | immich-app/immich | `7b27863b13d7` |
+| immich | `tuning` | immich-app/immich | `7b27863b13d7` |
 | react-hook-form | `held_out` | react-hook-form/react-hook-form | `f3fd1bf4a3cb` |
 | dub (by name only) | `held_out` | dubinc/dub | `6b463b4bdd9e` |
 | ghostfolio (by name only) | `held_out` | ghostfolio/ghostfolio | `9cad9e102795` |
 | hoppscotch (by name only) | `held_out` | hoppscotch/hoppscotch | `6177eae1875e` |
 | uptime-kuma (by name only) | `held_out` | louislam/uptime-kuma | `d35c3fafa1da` |
+| formbricks (by name only) | `tuning` | formbricks/formbricks | `55dc188a11c2` |
+| karakeep (by name only) | `tuning` | karakeep-app/karakeep | `1ebfb1dc7dd3` |
+| dokploy (by name only) | `tuning` | Dokploy/dokploy | `f6c718a79351` |
+| linkwarden | `held_out` | linkwarden/linkwarden | `3bfe4e55aeac` |
+| postiz-app | `held_out` | gitroomhq/postiz-app | `06fb2b78ab93` |
+| kaneo | `held_out` | usekaneo/kaneo | `16b18d3d2c17` |
+| openpanel | `held_out` | Openpanel-dev/openpanel | `a8ac25a95beb` |
