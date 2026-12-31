@@ -22,13 +22,14 @@ BENCH_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "bench.yml"
 MATRIX_SCRIPT = REPO_ROOT / ".github" / "scripts" / "generate-benchmark-matrix.mjs"
 
 FAST_JOB = "benchmark"
+CRATES_JOB = "benchmark-crates"
 FULL_JOB = "benchmark-full"
 EXPECTED_MODE = "simulation"
 # CodSpeed takes the results for one commit from one workflow run, so every
 # CodSpeed job lives in the bench workflow. These jobs use the walltime
 # instrument; all others use simulation.
 WALLTIME_JOBS = ("walltime-cli", "type-aware")
-SIMULATION_JOBS = (FAST_JOB, FULL_JOB, "cli-instructions")
+SIMULATION_JOBS = (FAST_JOB, CRATES_JOB, FULL_JOB, "cli-instructions")
 TYPE_AWARE_JOB = "type-aware"
 # CodSpeed marks walltime from a shared GitHub-hosted runner as unreliable.
 MACRO_RUNNER = "codspeed-macro-arm64-graviton-ubuntu-22-04"
@@ -352,7 +353,7 @@ def job_block(text: str, job: str) -> str:
 
 def validate_thread_determinism(text: str) -> list[str]:
     errors = []
-    for job in (FAST_JOB, FULL_JOB):
+    for job in (FAST_JOB, CRATES_JOB, FULL_JOB):
         if not re.search(r'^\s+RAYON_NUM_THREADS:\s*"1"\s*$', job_block(text, job), re.M):
             errors.append(f'{job} must set RAYON_NUM_THREADS: "1" for stable simulation counts')
     for path in sorted((REPO_ROOT / "crates").glob("*/benches/**/*.rs")):

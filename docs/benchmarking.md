@@ -199,7 +199,10 @@ compares file times to find changed crates. When Cargo compiles a dependency
 again in a shard, the shard shows a warning and builds with one job, so it is
 slow. The artifact expires after one day. After that, a rerun of only the
 failed shards cannot find it, so rerun the full workflow.
-A Rust cache cannot replace this job: `Swatinem/rust-cache` does not keep the
+
+The `fallow-core` and `fallow-engine` shards run in the `benchmark-crates` job.
+They compile their own dependencies and do not wait for the shared job. A Rust
+cache cannot replace the shared job: `Swatinem/rust-cache` does not keep the
 workspace crates, and they take most of the build time.
 
 The job count does not change the instruction counts, because each

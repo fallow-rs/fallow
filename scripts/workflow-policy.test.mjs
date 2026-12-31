@@ -3991,6 +3991,7 @@ test("CodSpeed simulation keeps its compatible runner without downgrading wallti
   }
 
   assert.ok(simulationJobs.includes("bench.yml/benchmark"));
+  assert.ok(simulationJobs.includes("bench.yml/benchmark-crates"));
   assert.ok(simulationJobs.includes("bench.yml/benchmark-full"));
   assert.ok(simulationJobs.includes("bench.yml/cli-instructions"));
   const benchmark = readWorkflow(".github/workflows/bench.yml");
@@ -4170,8 +4171,7 @@ test("bench.yml measures main nightly and a push only for the release commit", a
   assert.match(indentedBlock(benchmark, "walltime-cli", 2), /^    needs: walltime-build-cli$/mu);
 });
 
-test("bench.yml compiles the shared benchmark dependencies once, with one Cargo job", async () => {
-  const { runInNewContext } = await import("node:vm");
+test("bench.yml compiles the shared benchmark dependencies once, with one Cargo job", () => {
   const { jobs } = readParsedWorkflow(".github/workflows/bench.yml");
   const dependencies = jobs["benchmark-dependencies"];
   const shard = jobs.benchmark;
@@ -4185,8 +4185,6 @@ test("bench.yml compiles the shared benchmark dependencies once, with one Cargo 
   assert.equal(dependencies["runs-on"], shard["runs-on"]);
   const times = "Set a fixed time on the sources";
   assert.equal(step(dependencies, times).run, step(shard, times).run);
-  // A shard that restores a Rust cache must keep the checkout time.
-  assert.equal(step(shard, times).if, "matrix.package == 'fallow-benchmarks'");
   const tool = "Install cargo-codspeed";
   assert.equal(step(dependencies, tool).with.tool, step(shard, tool).with.tool);
   const command =
@@ -4198,48 +4196,28 @@ test("bench.yml compiles the shared benchmark dependencies once, with one Cargo 
     // Two concurrent compilers of the large crates exhaust the runner memory.
     assert.equal(env.CARGO_BUILD_JOBS, "1");
   }
-  const jobsFor = (name) =>
-    runInNewContext(
-      step(shard, "Build benchmark shard").env.CARGO_BUILD_JOBS.replace(/^\$\{\{|\}\}$/gu, ""),
-      { matrix: { package: name } },
-    );
-  assert.equal(jobsFor("fallow-benchmarks"), "2");
-  assert.equal(jobsFor("fallow-core"), "1");
-  assert.equal(jobsFor("fallow-engine"), "1");
+  assert.equal(step(shard, "Build benchmark shard").env.CARGO_BUILD_JOBS, "2");
+  assert.deepEqual(shard.needs, ["determine-matrix", "benchmark-dependencies"]);
 
-  const dependenciesRun = (targets) =>
-    runInNewContext(
-      dependencies.if
-        .replaceAll("needs.determine-matrix", "needs.matrix")
-        .replace("contains(", "__contains("),
-      {
-        __contains: (text, value) => text.includes(value),
-        needs: { matrix: { outputs: { fast_matrix: JSON.stringify(targets) } } },
-      },
-    );
-  assert.equal(dependenciesRun([{ package: "fallow-benchmarks" }]), true);
-  assert.equal(dependenciesRun([{ package: "fallow-core" }]), false);
-  assert.ok(shard.needs.includes("benchmark-dependencies"));
+  // The core and engine shards compile the large crates themselves. They do
+  // not wait for the shared job, and their sources keep the checkout time, so
+  // Cargo never accepts an old output from a restored Rust cache.
+  const crates = jobs["benchmark-crates"];
+  assert.equal(crates.needs, "determine-matrix");
+  assert.equal(step(crates, "Build benchmark shard").env.CARGO_BUILD_JOBS, "1");
+  assert.ok(!crates.steps.some(({ name }) => name === times));
+  assert.deepEqual(
+    crates.steps.find(({ name }) => name === "Run benchmark shard"),
+    shard.steps.find(({ name }) => name === "Run benchmark shard"),
+  );
 
-  // The core and engine shards also run when the shared job is skipped.
-  const shardRuns = (matrixResult, dependenciesResult, fastMatrix = '[{"a":1}]') =>
-    runInNewContext(
-      shard.if
-        .replaceAll("needs.benchmark-dependencies", "needs.dependencies")
-        .replaceAll("needs.determine-matrix", "needs.matrix"),
-      {
-        cancelled: () => false,
-        needs: {
-          dependencies: { result: dependenciesResult },
-          matrix: { result: matrixResult, outputs: { fast_matrix: fastMatrix } },
-        },
-      },
-    );
-  assert.equal(shardRuns("success", "success"), true);
-  assert.equal(shardRuns("success", "skipped"), true);
-  assert.equal(shardRuns("success", "failure"), false);
-  assert.equal(shardRuns("skipped", "skipped"), false);
-  assert.equal(shardRuns("success", "skipped", "[]"), false);
+  // Each selected shard belongs to one of the two matrices.
+  const split = step(jobs["determine-matrix"], "Determine affected benchmark shards").run;
+  const filters = [...split.matchAll(/select\(\.package (==|!=) "fallow-benchmarks"\)/gu)];
+  assert.deepEqual(
+    filters.map((match) => match[1]),
+    ["==", "!="],
+  );
 });
 
 test("failed selector steps discard partial Blacksmith output despite continue-on-error", async () => {
