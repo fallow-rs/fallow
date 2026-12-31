@@ -137,6 +137,20 @@ When the Vitest companion repeats a mutant run inside one request (for example a
 - Each entry specifies a project-relative OpenAPI 3.x or Swagger 2.x `spec` path (`.json`, `.yaml`, or `.yml`), `clients` globs for non-JS client files, and optional `handlers` globs scoping which TS/JS files receive credits.
 - Existing configurations that omit `contractConsumers` keep identical behavior with no extra file reads.
 
+## Security categories without source evidence in v4.3 (2026-12-31)
+
+The default report of `fallow security` no longer includes `weak-crypto`,
+`insecure-randomness` and `postmessage-wildcard-origin` findings that have no
+source evidence. The [measured precision](rule-precision.md#default-security-categories)
+of these categories is below the 90% floor.
+
+- Findings of these categories with `source_backed: true` stay in the report.
+- `matches_without_source_evidence` counts the omitted findings.
+- When this filter removes every finding that fails the run, the command exits 2 with a hint. This applies to `--gate`, `--fail-on-findings`, `--ci` and rules set to `error`. A project whose only failing finding is an omitted `weak-crypto` finding now gets exit code 2.
+- To keep the previous report, set `"security": { "candidates": ["weak-crypto", "insecure-randomness", "postmessage-wildcard-origin"] }`, or run `fallow security --candidates` for all enabled rules.
+- `--only-rules weak-crypto` uses the same filter. Add `--candidates` to see all matches of the rule.
+- Rule severities and suppressions do not change.
+
 ## Default severity of `low-signal-test` in v4.2 (2026-12-28)
 
 The default severity of `low-signal-test` changes from `off` to `warn` in v4.2.

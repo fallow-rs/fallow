@@ -4,13 +4,10 @@ use fallow_config::{ResolvedConfig, Severity};
 use fallow_types::results::SecurityFinding;
 use fallow_types::rules::{Rule, RuleSet, RuleSurface};
 
-/// Categories that meet the precision floor without a source trace.
+/// Sink categories that meet the precision floor without a source trace.
 /// The ledger test checks this list against reviewed security findings.
-pub const DEFAULT_SECURITY_CATEGORIES: &[&str] = &[
-    "insecure-randomness",
-    "postmessage-wildcard-origin",
-    "weak-crypto",
-];
+/// No sink category meets the floor on the held-out projects of the ledger.
+pub const DEFAULT_SECURITY_CATEGORIES: &[&str] = &[];
 
 /// Evidence scope is independent of the severity of an enabled rule.
 #[must_use]

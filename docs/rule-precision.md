@@ -34,6 +34,12 @@ projects. `"tuning"` projects do not count toward this floor. The test in
 checks the estimate for the command without flags. Each held-out project with
 findings needs at least one `real` or `noise` verdict.
 
+No sink category meets this floor. `weak-crypto`, `insecure-randomness` and
+`postmessage-wildcard-origin` met it until the measurement of 2026-12-31 on new
+held-out projects. The noise of `weak-crypto` is mostly a hash that a protocol
+requires, such as `Content-MD5`, or a hash with no security purpose, such as an
+`ETag`.
+
 For [#6673](https://github.com/fallow-rs/fallow/issues/6673), the v4 run
 used `security --candidates` so the default filter could not hide
 `server-only-import`. All eight pinned projects reported zero matches.
