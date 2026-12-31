@@ -7,7 +7,7 @@
     "acorn": "8.19.2",
     "ast-v8-to-istanbul": "1.1.1",
     "istanbul-lib-instrument": "6.0.3",
-    "oxc-coverage-instrument": "0.22.0",
+    "oxc-coverage-instrument": "0.24.0",
     "v8-to-istanbul": "9.3.0"
   }
 }

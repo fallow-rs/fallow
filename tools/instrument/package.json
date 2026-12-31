@@ -62,7 +62,7 @@
     "test:bun": "bun --preload ./test/bun/preload.mjs ./test/bun/main.mjs"
   },
   "devDependencies": {
-    "@napi-rs/cli": "3.12.0",
+    "@napi-rs/cli": "3.13.0",
     "oxc-coverage-instrument": "0.26.0"
   }
 }

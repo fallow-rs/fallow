@@ -151,7 +151,7 @@ serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { workspace = true }
 
 [build-dependencies]
-napi-build = "=2.7.0"
+napi-build = "=2.8.0"
 
 [profile.dev]
 debug = false
