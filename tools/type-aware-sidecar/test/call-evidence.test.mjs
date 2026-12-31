@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { BACKEND } from "../src/backend.mjs";
+import { createApi as createBackendApi, signatureUsages } from "../src/backend.mjs";
 import { collectCallEvidence } from "../src/call-evidence.mjs";
 import { parseRequest } from "../src/protocol.mjs";
 import { CALL_EVIDENCE_OPERATION, WIRE_PROTOCOL_VERSION } from "../src/generated-protocol.mjs";
@@ -74,17 +74,14 @@ const defaultOutcome = (files, compilerOptions, file, callee, index) =>
     return defaults[0];
   });
 
-const methodResults = (files, classes, compilerOptions = { strict: true }) =>
+const methodResults = (files, classes, compilerOptions = { strict: true }, options) =>
   withProject(
     files,
     compilerOptions,
     (root) =>
-      collectCallEvidence({ root, defaults: [], classes, files: Object.keys(files) }).methods,
+      collectCallEvidence({ root, defaults: [], classes, files: Object.keys(files) }, options)
+        .methods,
   );
-
-// The experimental tsrs backend serves no signature usage, so it gives no
-// method evidence.
-const METHOD_TEST = { skip: BACKEND.family === "tsrs" && "the backend serves no signature usage" };
 
 const FUNCTION =
   "const fmt = (value: string, width: number = 2): string => value.padStart(width);\n";
@@ -161,70 +158,58 @@ const SERVICE = [
 
 const CLASSES = [{ id: 0, path: "src/svc.ts", class: "Service", methods: ["save", "load"] }];
 
-test(
-  "method calls through the class, a subclass and an interface are all visible",
-  METHOD_TEST,
-  () => {
-    const use = [
-      'import { Service, Sub, type Saver } from "./svc";',
-      "const s = new Service();",
-      "const saver: Saver = s;",
-      's.save("a", 1); new Sub().save("b", 2); saver.save("c", 3);',
-      's.load("a"); s.load("b");',
-      "",
-    ].join("\n");
-    const [save, load] = methodResults({ "src/svc.ts": SERVICE, "src/use.ts": use }, CLASSES);
-    assert.equal(save.outcome, "complete");
-    assert.equal(save.calls.length, 3);
-    assert.ok(save.calls.every((call) => call.args[1].maybe_undefined === false));
-    assert.ok(save.calls.every((call) => !path.isAbsolute(call.path)));
-    assert.equal(load.outcome, "complete");
-    assert.ok(load.calls.every((call) => call.arg_count === 1));
-  },
-);
+test("method calls through the class, a subclass and an interface are all visible", () => {
+  const use = [
+    'import { Service, Sub, type Saver } from "./svc";',
+    "const s = new Service();",
+    "const saver: Saver = s;",
+    's.save("a", 1); new Sub().save("b", 2); saver.save("c", 3);',
+    's.load("a"); s.load("b");',
+    "",
+  ].join("\n");
+  const [save, load] = methodResults({ "src/svc.ts": SERVICE, "src/use.ts": use }, CLASSES);
+  assert.equal(save.outcome, "complete");
+  assert.equal(save.calls.length, 3);
+  assert.ok(save.calls.every((call) => call.args[1].maybe_undefined === false));
+  assert.ok(save.calls.every((call) => !path.isAbsolute(call.path)));
+  assert.equal(load.outcome, "complete");
+  assert.ok(load.calls.every((call) => call.arg_count === 1));
+});
 
-test(
-  "a structurally compatible type that the class does not implement blocks the method",
-  METHOD_TEST,
-  () => {
-    const use = [
-      'import { Service } from "./svc";',
-      "type Loader = { load(id: string, cache?: boolean): string };",
-      'const viaShape = (loader: Loader) => loader.load("x", true);',
-      'const s = new Service(); s.load("a"); s.load("b"); viaShape(s);',
-      "",
-    ].join("\n");
-    const [, load] = methodResults({ "src/svc.ts": SERVICE, "src/use.ts": use }, CLASSES);
-    assert.deepEqual([load.outcome, load.reason], ["abstained", "structural-alias"]);
-  },
-);
+test("a structurally compatible type that the class does not implement blocks the method", () => {
+  const use = [
+    'import { Service } from "./svc";',
+    "type Loader = { load(id: string, cache?: boolean): string };",
+    'const viaShape = (loader: Loader) => loader.load("x", true);',
+    'const s = new Service(); s.load("a"); s.load("b"); viaShape(s);',
+    "",
+  ].join("\n");
+  const [, load] = methodResults({ "src/svc.ts": SERVICE, "src/use.ts": use }, CLASSES);
+  assert.deepEqual([load.outcome, load.reason], ["abstained", "structural-alias"]);
+});
 
-test(
-  "a value reference, an untyped receiver or a computed access blocks the method",
-  METHOD_TEST,
-  () => {
-    const value =
-      'import { Service } from "./svc";\nconst s = new Service(); s.load("a"); s.load("b"); const f = s.load;\nvoid f;\n';
-    assert.equal(
-      methodResults({ "src/svc.ts": SERVICE, "src/use.ts": value }, CLASSES)[1].reason,
-      "value-reference",
-    );
-    const untyped =
-      'import { Service } from "./svc";\nconst s = new Service(); s.load("a"); s.load("b");\nexport const x = (o: any) => o.load("c", true);\n';
-    assert.equal(
-      methodResults({ "src/svc.ts": SERVICE, "src/use.ts": untyped }, CLASSES)[1].reason,
-      "unresolved-reference",
-    );
-    const computed =
-      'import { Service } from "./svc";\nconst s = new Service(); s.load("a"); s.load("b");\nexport const x = (k: "load" | "save") => s[k]("c");\n';
-    assert.equal(
-      methodResults({ "src/svc.ts": SERVICE, "src/use.ts": computed }, CLASSES)[1].reason,
-      "dynamic-member-access",
-    );
-  },
-);
+test("a value reference, an untyped receiver or a computed access blocks the method", () => {
+  const value =
+    'import { Service } from "./svc";\nconst s = new Service(); s.load("a"); s.load("b"); const f = s.load;\nvoid f;\n';
+  assert.equal(
+    methodResults({ "src/svc.ts": SERVICE, "src/use.ts": value }, CLASSES)[1].reason,
+    "value-reference",
+  );
+  const untyped =
+    'import { Service } from "./svc";\nconst s = new Service(); s.load("a"); s.load("b");\nexport const x = (o: any) => o.load("c", true);\n';
+  assert.equal(
+    methodResults({ "src/svc.ts": SERVICE, "src/use.ts": untyped }, CLASSES)[1].reason,
+    "unresolved-reference",
+  );
+  const computed =
+    'import { Service } from "./svc";\nconst s = new Service(); s.load("a"); s.load("b");\nexport const x = (k: "load" | "save") => s[k]("c");\n';
+  assert.equal(
+    methodResults({ "src/svc.ts": SERVICE, "src/use.ts": computed }, CLASSES)[1].reason,
+    "dynamic-member-access",
+  );
+});
 
-test("a file outside the program that names the method blocks it", METHOD_TEST, () => {
+test("a file outside the program that names the method blocks it", () => {
   const use =
     'import { Service } from "./svc";\nconst s = new Service(); s.load("a"); s.load("b");\n';
   const [, load] = methodResults(
@@ -238,7 +223,7 @@ test("a file outside the program that names the method blocks it", METHOD_TEST, 
   assert.deepEqual([load.outcome, load.reason], ["abstained", "outside-program"]);
 });
 
-test("a decorator or a member of an external base type blocks the method", METHOD_TEST, () => {
+test("a decorator or a member of an external base type blocks the method", () => {
   const decorated = SERVICE.replace(
     "export class Service",
     "const mark = (c: unknown, _: unknown) => c;\n@mark\nexport class Service",
@@ -397,7 +382,7 @@ const HIDDEN_CALLS = {
 };
 
 for (const [name, [files, reason]] of Object.entries(HIDDEN_CALLS)) {
-  test(`${name} blocks the method`, METHOD_TEST, () => {
+  test(`${name} blocks the method`, () => {
     const [result] = methodResults(
       { "src/svc.ts": STORE, "src/use.ts": STORE_USE, ...files },
       LOAD,
@@ -418,7 +403,7 @@ test("a method that the platform calls by name is not read", () => {
   assert.deepEqual([result.outcome, result.reason], ["abstained", "protocol-method"]);
 });
 
-test("a local class of the same name does not stand for the module class", METHOD_TEST, () => {
+test("a local class of the same name does not stand for the module class", () => {
   const local = [
     "function local() {",
     "  class Service {",
@@ -437,11 +422,81 @@ test("a local class of the same name does not stand for the module class", METHO
   assert.equal(result.calls.length, 2);
 });
 
-test(
-  "a backend without signature usage gives no method evidence",
-  { skip: BACKEND.family !== "tsrs" },
-  () => {
-    const [result] = methodResults({ "src/svc.ts": STORE, "src/use.ts": STORE_USE }, LOAD);
-    assert.deepEqual([result.outcome, result.reason], ["abstained", "backend-unsupported"]);
-  },
-);
+const wrapProjects = (transformProject) => (options) => {
+  const api = createBackendApi(options);
+  const wrapProject = (project) => (project ? transformProject(project) : project);
+  const wrapSnapshot = (snapshot) =>
+    new Proxy(snapshot, {
+      get(target, property) {
+        if (property === "getProject" || property === "getConfiguredProject") {
+          return (...args) => wrapProject(target[property](...args));
+        }
+        if (property === "getProjects") {
+          return () => target.getProjects().map(wrapProject);
+        }
+        const value = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  return new Proxy(api, {
+    get(target, property) {
+      if (property === "updateSnapshot") {
+        return (...args) => wrapSnapshot(target.updateSnapshot(...args));
+      }
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+};
+
+const withoutCheckerSignatureUsage = (project, languageService) => {
+  const checker = new Proxy(project.checker, {
+    get(target, property) {
+      if (property === "getSignatureUsage") return undefined;
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return new Proxy(project, {
+    get(target, property) {
+      if (property === "checker") return checker;
+      if (property === "languageService") return languageService;
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+};
+
+test("a backend without signature usage gives no method evidence", () => {
+  const createApi = wrapProjects((project) => withoutCheckerSignatureUsage(project, undefined));
+  const [result] = methodResults(
+    { "src/svc.ts": STORE, "src/use.ts": STORE_USE },
+    LOAD,
+    undefined,
+    { createApi },
+  );
+  assert.deepEqual([result.outcome, result.reason], ["abstained", "backend-unsupported"]);
+});
+
+test("method evidence falls back to project.languageService.getSignatureUsage", () => {
+  let calledOnLanguageService = false;
+  const createApi = wrapProjects((project) => {
+    const languageService = {
+      getSignatureUsage(declaration) {
+        assert.equal(this, languageService);
+        calledOnLanguageService = true;
+        return signatureUsages(project, declaration);
+      },
+    };
+    return withoutCheckerSignatureUsage(project, languageService);
+  });
+  const [result] = methodResults(
+    { "src/svc.ts": STORE, "src/use.ts": STORE_USE },
+    LOAD,
+    undefined,
+    { createApi },
+  );
+  assert.equal(calledOnLanguageService, true);
+  assert.equal(result.outcome, "complete");
+  assert.equal(result.calls.length, 2);
+});
