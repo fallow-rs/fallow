@@ -29,6 +29,9 @@ pub(super) struct PeerDependencyResolver {
     /// `<dir>/node_modules` is not a directory. A closure reads this map one
     /// time for each ancestor of its root, not for each package.
     bases: RwLock<FxHashMap<PathBuf, Option<Arc<NodeModulesDir>>>>,
+    /// The lookups beside a host package, by the manifest of the host and the
+    /// name of the peer. Many workspaces can use the same host.
+    beside: DashMap<(HostManifest, String), ManifestLookup, FxBuildHasher>,
     /// The project scope base that an installed manifest must resolve in.
     scope: PathBuf,
     /// Local package names (root and workspace manifests) that do not require
@@ -75,9 +78,13 @@ enum SeedOrigin {
     ExpandedPeer,
 }
 
+/// The path of an installed manifest that lists a peer.
+type HostManifest = Arc<Path>;
+
 /// Outcome of looking up a package's installed manifest along a `node_modules` chain.
+#[derive(Clone)]
 enum ManifestLookup {
-    Found(Arc<[InstalledPeer]>),
+    Found(Arc<[InstalledPeer]>, HostManifest),
     Unreadable,
     Absent,
 }
@@ -197,6 +204,7 @@ impl PeerDependencyResolver {
     fn with_workspace_names(project_root: &Path, workspace_names: FxHashSet<String>) -> Self {
         Self {
             bases: RwLock::new(FxHashMap::default()),
+            beside: DashMap::default(),
             scope: fallow_config::project_scope_base(project_root),
             workspace_names,
             incomplete_manifests: RwLock::new(FxHashSet::default()),
@@ -259,19 +267,22 @@ impl PeerDependencyResolver {
         let chain = self.node_modules_chain(package_root);
         let mut hosts_by_peer: FxHashMap<String, Vec<String>> = FxHashMap::default();
         let mut expanded = FxHashSet::default();
-        let mut queue: Vec<String> = seeds.into_iter().map(str::to_string).collect();
+        let mut queue: Vec<(String, Option<HostManifest>)> = seeds
+            .into_iter()
+            .map(|seed| (seed.to_string(), None))
+            .collect();
 
-        while let Some(package_name) = queue.pop() {
+        while let Some((package_name, host)) = queue.pop() {
             if !expanded.insert(package_name.clone()) {
                 continue;
             }
 
-            if let ManifestLookup::Found(peers) =
-                self.lookup_peer_dependencies(&chain, &package_name)
+            if let ManifestLookup::Found(peers, manifest) =
+                self.lookup_with_host(&chain, &package_name, host.as_ref())
             {
                 for peer in peers.iter() {
                     if !peer.optional || listed.contains(peer.name.as_str()) {
-                        queue.push(peer.name.clone());
+                        queue.push((peer.name.clone(), Some(Arc::clone(&manifest))));
                     }
                     hosts_by_peer
                         .entry(peer.name.clone())
@@ -301,26 +312,27 @@ impl PeerDependencyResolver {
         let mut expanded = FxHashSet::default();
         // Push extra seeds before imported packages so `pop()` visits direct
         // imports first and assigns them `SeedOrigin::Imported`.
-        let mut queue: Vec<(String, SeedOrigin)> = extra_seeds
+        let mut queue: Vec<QueuedPackage> = extra_seeds
             .into_iter()
-            .map(|name| (name.to_string(), SeedOrigin::Extra))
+            .map(|name| (name.to_string(), SeedOrigin::Extra, None))
             .chain(
                 imported
                     .iter()
-                    .map(|name| ((*name).to_string(), SeedOrigin::Imported)),
+                    .map(|name| ((*name).to_string(), SeedOrigin::Imported, None)),
             )
             .collect();
         let mut incomplete = false;
 
-        while let Some((package_name, origin)) = queue.pop() {
+        while let Some((package_name, origin, host)) = queue.pop() {
             if !expanded.insert(package_name.clone()) {
                 continue;
             }
             let skip_completeness = self.skips_completeness(&package_name);
-            match self.lookup_peer_dependencies(&chain, &package_name) {
-                ManifestLookup::Found(peers) => {
+            match self.lookup_with_host(&chain, &package_name, host.as_ref()) {
+                ManifestLookup::Found(peers, manifest) => {
                     record_expanded_peers(
                         &package_name,
+                        &manifest,
                         &peers,
                         listed,
                         &mut queue,
@@ -392,6 +404,38 @@ impl PeerDependencyResolver {
             .collect()
     }
 
+    /// [`Self::lookup_peer_dependencies`], and then beside the package with the
+    /// manifest `host` that lists `package_name` as a peer. The isolated layout
+    /// of pnpm and Bun links such a peer only there when the project does not
+    /// list it.
+    fn lookup_with_host(
+        &self,
+        chain: &[(&Path, Arc<NodeModulesDir>)],
+        package_name: &str,
+        host: Option<&HostManifest>,
+    ) -> ManifestLookup {
+        let found = self.lookup_peer_dependencies(chain, package_name);
+        let (ManifestLookup::Absent, Some(host)) = (&found, host) else {
+            return found;
+        };
+        if !stays_below_node_modules(package_name) {
+            return found;
+        }
+        let key = (Arc::clone(host), package_name.to_string());
+        if let Some(known) = self.beside.get(&key) {
+            return known.clone();
+        }
+        let beside = match PackageJson::load_beside(&self.scope, host, package_name) {
+            Some((manifest, Ok(pkg))) => {
+                ManifestLookup::Found(installed_peers(&pkg), Arc::from(manifest))
+            }
+            Some((_, Err(_))) => ManifestLookup::Unreadable,
+            None => ManifestLookup::Absent,
+        };
+        self.beside.insert(key, beside.clone());
+        beside
+    }
+
     /// Look up the installed manifest for `package_name` in the nearest
     /// `node_modules` of `chain`.
     fn lookup_peer_dependencies(
@@ -413,7 +457,10 @@ impl PeerDependencyResolver {
                 found
             });
             match found {
-                InstalledManifest::Peers(peers) => return ManifestLookup::Found(peers),
+                InstalledManifest::Peers(peers) => {
+                    let manifest = node_modules_package_json(base, package_name);
+                    return ManifestLookup::Found(peers, Arc::from(manifest));
+                }
                 InstalledManifest::Unreadable => return ManifestLookup::Unreadable,
                 InstalledManifest::Absent => {}
             }
@@ -428,7 +475,7 @@ impl PeerDependencyResolver {
         package_name: &str,
     ) -> Arc<[InstalledPeer]> {
         match self.lookup_peer_dependencies(chain, package_name) {
-            ManifestLookup::Found(peers) => peers,
+            ManifestLookup::Found(peers, _) => peers,
             ManifestLookup::Unreadable | ManifestLookup::Absent => Arc::from([]),
         }
     }
@@ -439,17 +486,7 @@ impl PeerDependencyResolver {
             return InstalledManifest::Absent;
         }
         match PackageJson::load_in_scope(&self.scope, &candidate) {
-            Ok(pkg) => {
-                let peers = pkg
-                    .peer_dependency_names()
-                    .into_iter()
-                    .map(|name| InstalledPeer {
-                        optional: pkg.peer_dependency_is_optional(&name),
-                        name,
-                    })
-                    .collect();
-                InstalledManifest::Peers(peers)
-            }
+            Ok(pkg) => InstalledManifest::Peers(installed_peers(&pkg)),
             Err(_) => InstalledManifest::Unreadable,
         }
     }
@@ -570,16 +607,32 @@ pub(super) fn closure_listed_names<'a>(
         .collect()
 }
 
+fn installed_peers(pkg: &PackageJson) -> Arc<[InstalledPeer]> {
+    pkg.peer_dependency_names()
+        .into_iter()
+        .map(|name| InstalledPeer {
+            optional: pkg.peer_dependency_is_optional(&name),
+            name,
+        })
+        .collect()
+}
+
+/// A package that a closure still has to look up: its name, how it entered the
+/// closure, and the manifest that lists it as a peer.
+type QueuedPackage = (String, SeedOrigin, Option<HostManifest>);
+
 fn record_expanded_peers(
     host: &str,
+    manifest: &HostManifest,
     peers: &[InstalledPeer],
     listed: &FxHashSet<String>,
-    queue: &mut Vec<(String, SeedOrigin)>,
+    queue: &mut Vec<QueuedPackage>,
     hosts_by_peer: &mut FxHashMap<String, Vec<String>>,
 ) {
     for peer in peers {
         if !peer.optional || listed.contains(peer.name.as_str()) {
-            queue.push((peer.name.clone(), SeedOrigin::ExpandedPeer));
+            let host_manifest = Some(Arc::clone(manifest));
+            queue.push((peer.name.clone(), SeedOrigin::ExpandedPeer, host_manifest));
         }
         hosts_by_peer
             .entry(peer.name.clone())
@@ -839,6 +892,91 @@ mod tests {
 
         assert!(check("outside").is_empty());
         assert!(!resolver.into_incomplete_manifests().is_empty());
+    }
+
+    /// The isolated layout of pnpm and Bun links a peer that the project does
+    /// not list only beside the packages that need it.
+    #[cfg(unix)]
+    #[test]
+    fn a_peer_beside_its_host_completes_the_closure() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let outer = dunce::canonicalize(dir.path()).expect("canonical temp dir");
+        let root = outer.join("project");
+        let modules = root.join("node_modules");
+        let install = |entry: &str, name: &str, peers: &str| {
+            let package = modules.join(".pnpm").join(entry).join("node_modules");
+            let package = package.join(name);
+            std::fs::create_dir_all(&package).expect("create package");
+            let manifest = format!(r#"{{"name":"{name}","peerDependencies":{peers}}}"#);
+            std::fs::write(package.join("package.json"), manifest).expect("write manifest");
+            package
+        };
+        let link = |target: &Path, link: &Path| {
+            std::fs::create_dir_all(link.parent().expect("parent")).expect("create parent");
+            std::os::unix::fs::symlink(target, link).expect("link package");
+        };
+        let chart = install("chart@1.0.0", "chart", r#"{"@scope/is":"*"}"#);
+        let is = install("@scope+is@1.0.0", "@scope/is", r#"{"theme":"*"}"#);
+        let theme = install("theme@1.0.0", "theme", r#"{"listed":"*"}"#);
+        let listed = install("listed@1.0.0", "listed", "{}");
+        link(&chart, &modules.join("chart"));
+        link(&listed, &modules.join("listed"));
+        link(&is, &chart.with_file_name("@scope").join("is"));
+        let beside_is = modules.join(".pnpm/@scope+is@1.0.0/node_modules/theme");
+        link(&theme, &beside_is);
+
+        let check = || {
+            let resolver = PeerDependencyResolver::new(&root);
+            let hosts = resolver.peer_dependency_closure_checked(
+                &root,
+                &std::iter::once("chart").collect(),
+                std::iter::empty(),
+                &[],
+                &FxHashSet::default(),
+            );
+            let unchecked =
+                resolver.peer_dependency_closure(&root, ["chart"], &FxHashSet::default());
+            assert_eq!(hosts, unchecked);
+            let is_complete = resolver.into_incomplete_manifests().is_empty();
+            (hosts.contains_key("listed"), is_complete)
+        };
+        assert_eq!(check(), (true, true));
+
+        // A peer that is not installed, and one that is outside the project.
+        std::fs::remove_file(&beside_is).expect("remove link");
+        assert_eq!(check(), (false, false));
+        let outside = outer.join("theme");
+        std::fs::rename(&theme, &outside).expect("move package");
+        link(&outside, &beside_is);
+        assert_eq!(check(), (false, false));
+    }
+
+    /// A `node_modules` directory above the resolved root is not an install of
+    /// the project.
+    #[cfg(unix)]
+    #[test]
+    fn a_workspace_host_does_not_lead_the_lookup_above_the_project() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let outer = dunce::canonicalize(dir.path()).expect("canonical temp dir");
+        let resolved_root = outer.join("real/node_modules/project");
+        let member = resolved_root.join("packages/ui");
+        std::fs::create_dir_all(&member).expect("create member");
+        std::fs::create_dir_all(resolved_root.join("node_modules")).expect("create node_modules");
+        for (package, peer) in [(&member, "project"), (&resolved_root, "leak")] {
+            let manifest = format!(r#"{{"peerDependencies":{{"{peer}":"*"}}}}"#);
+            std::fs::write(package.join("package.json"), manifest).expect("write manifest");
+        }
+        std::os::unix::fs::symlink(&member, resolved_root.join("node_modules/ui"))
+            .expect("link member");
+        let root = outer.join("project");
+        std::os::unix::fs::symlink(&resolved_root, &root).expect("link root");
+
+        let hosts = PeerDependencyResolver::new(&root).peer_dependency_closure(
+            &root,
+            ["ui"],
+            &FxHashSet::default(),
+        );
+        assert_eq!(hosts.keys().collect::<Vec<_>>(), ["project"]);
     }
 
     #[test]

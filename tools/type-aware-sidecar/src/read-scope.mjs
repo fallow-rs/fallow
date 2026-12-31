@@ -422,8 +422,10 @@ export const createReadScope = (
   // The first `node_modules` directory of the path decides, because Bun links
   // `node_modules/.bun/<entry>` to the store.
   const isProjectDependency = (fileName) => {
-    const holder = /^(.*?)[\\/]node_modules[\\/]/su.exec(fileName)?.[1];
-    if (holder === undefined) return false;
+    const holder = /^(.*?)[\\/]node_modules[\\/]/su.exec(path.resolve(fileName))?.[1];
+    // The holder of `/node_modules` or `C:\node_modules` has no absolute path here,
+    // and it is not a project directory.
+    if (holder === undefined || !path.isAbsolute(holder)) return false;
     const resolvedHolder = realOrResolved(holder);
     return projectDirs.some((dir) => isWithin(dir, resolvedHolder));
   };
