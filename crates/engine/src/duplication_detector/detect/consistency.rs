@@ -34,7 +34,7 @@ use super::candidates::Candidates;
 use super::concatenation::SuffixIndex;
 use super::extraction::RawGroup;
 use super::filtering::IntervalIndex;
-use crate::duplication::tokenize::{PunctuationType, TokenKindRef};
+use crate::duplication::tokenize::{IdentifierRole, PunctuationType, TokenKindRef};
 
 /// Which identifier roles participate in the one-to-one consistency bijection.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -43,10 +43,13 @@ pub enum ConsistencyScope {
     #[default]
     Disabled,
     /// Enforce a one-to-one bijection only on renameable local identifiers
-    /// (`IdentifierRole::Local`). Free references, member names, and TypeScript
+    /// (`IdentifierRole::is_local`). Free references, member names, and TypeScript
     /// primitive type keywords stay matched verbatim by hash and never conflict
     /// with renamed locals.
     LocalsOnly,
+    /// Like [`Self::LocalsOnly`], for a comparison that matches references to
+    /// module-level declarations verbatim by hash.
+    NestedLocalsOnly,
     /// Enforce a one-to-one bijection over all identifiers and TypeScript
     /// primitive type keywords by bare spelling, matching the legacy
     /// `ignoreIdentifiers` + `consistentIdentifiers` contract.
@@ -215,6 +218,9 @@ fn identifier_names(
         .map(|index| match file.file_tokens.tokens.get(index)?.kind {
             TokenKindRef::Identifier(name, role) => match scope {
                 ConsistencyScope::LocalsOnly => role.is_local().then_some(name),
+                ConsistencyScope::NestedLocalsOnly => {
+                    matches!(role, IdentifierRole::Local).then_some(name)
+                }
                 ConsistencyScope::AllRoles => Some(name),
                 ConsistencyScope::Disabled => None,
             },

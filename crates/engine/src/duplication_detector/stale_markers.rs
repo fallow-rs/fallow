@@ -22,6 +22,7 @@ use fallow_types::suppress::SuppressionScope;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::detect::CloneDetector;
+use super::normalize::NormalizationPlan;
 use super::types::{CloneGroup, DuplicationConfig};
 use super::{TokenizedFile, near, shingle_filter};
 use crate::suppress::{Rule, Suppression};
@@ -89,17 +90,26 @@ impl StaleMarkerCheck {
 
     /// Record the usage that the main detection found, run the check pass
     /// when markers stay unproven, and return the stale markers.
+    /// `normalization` is the plan that gave the hashes of the corpus.
     pub(super) fn finish(
         mut self,
         groups: &[CloneGroup],
         detector: &CloneDetector,
         config: &DuplicationConfig,
+        normalization: NormalizationPlan,
     ) -> Vec<StaleSuppression> {
         self.usage.record(groups);
         if let Some(corpus) = self.check_corpus {
             let unproven = self.usage.unproven_files();
             if !unproven.is_empty() {
-                run_check_pass(&mut self.usage, corpus, &unproven, detector, config);
+                run_check_pass(
+                    &mut self.usage,
+                    corpus,
+                    &unproven,
+                    detector,
+                    config,
+                    normalization,
+                );
             }
         }
         self.usage.into_stale()
@@ -112,7 +122,7 @@ struct MarkerUsage {
     files: FxHashMap<PathBuf, FileMarkers>,
 }
 
-const fn is_duplication_marker(suppression: &Suppression) -> bool {
+pub(super) const fn is_duplication_marker(suppression: &Suppression) -> bool {
     matches!(
         suppression.finding_kind_target(),
         Some(Rule::CodeDuplication)
@@ -318,10 +328,8 @@ fn run_check_pass(
     focus: &FxHashSet<PathBuf>,
     detector: &CloneDetector,
     config: &DuplicationConfig,
+    normalization: NormalizationPlan,
 ) {
-    let normalization = super::normalize::NormalizationPlan::from(
-        fallow_config::ResolvedNormalization::resolve(config.mode, &config.normalization),
-    );
     super::shared_parse::hydrate_deferred_files(
         &mut corpus,
         super::tokenize::TypeStripping::for_config(config),

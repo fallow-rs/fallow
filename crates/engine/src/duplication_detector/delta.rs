@@ -89,6 +89,13 @@ fn prepare_copy(
             false,
         )
     };
+    let kept_names = PreparedCorpus::with_kept_names(
+        &corpus.files,
+        &corpus.small_files,
+        (corpus.totals, corpus.test_totals),
+        focus_files,
+        config,
+    );
     let exact_config = exact_copies_config(config);
     let exact = corpus
         .exact
@@ -97,12 +104,14 @@ fn prepare_copy(
         .map(|(exact, config)| Box::new(prepare_copy(exact, focus_files, config)));
 
     PreparedCorpus {
+        normalization: NormalizationPlan::for_config(config),
         file_data,
         totals: corpus.totals,
         test_totals: corpus.test_totals,
         stale_check,
         already_focus_filtered,
         exact,
+        kept_names,
     }
 }
 

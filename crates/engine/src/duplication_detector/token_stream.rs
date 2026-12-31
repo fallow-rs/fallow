@@ -107,6 +107,7 @@ impl PackedKind {
 enum PackedKind {
     Keyword(KeywordType),
     LocalIdentifier(u32),
+    ModuleLevelIdentifier(u32),
     FreeIdentifier(u32),
     MemberIdentifier(u32),
     StringLiteral(u32),
@@ -243,6 +244,9 @@ impl TokenStream {
             TokenKindRef::Keyword(keyword) => PackedKind::Keyword(keyword),
             TokenKindRef::Identifier(text, IdentifierRole::Local) => {
                 PackedKind::LocalIdentifier(self.push_text(text))
+            }
+            TokenKindRef::Identifier(text, IdentifierRole::ModuleLevel) => {
+                PackedKind::ModuleLevelIdentifier(self.push_text(text))
             }
             TokenKindRef::Identifier(text, IdentifierRole::Free) => {
                 PackedKind::FreeIdentifier(self.push_text(text))
@@ -392,6 +396,13 @@ impl TokenStream {
         self.tokens.iter().map(|token| token.span)
     }
 
+    /// Whether a token refers to a declaration at the top of the script.
+    pub(super) fn has_module_level_references(&self) -> bool {
+        self.tokens
+            .iter()
+            .any(|token| matches!(token.kind, PackedKind::ModuleLevelIdentifier(_)))
+    }
+
     /// The byte span of the token at `index`, without decoding token text.
     #[must_use]
     pub(super) fn span_at(&self, index: usize) -> Option<Span> {
@@ -411,6 +422,9 @@ impl TokenStream {
             PackedKind::Keyword(keyword) => TokenKindRef::Keyword(keyword),
             PackedKind::LocalIdentifier(text) => {
                 TokenKindRef::Identifier(self.text(text), IdentifierRole::Local)
+            }
+            PackedKind::ModuleLevelIdentifier(text) => {
+                TokenKindRef::Identifier(self.text(text), IdentifierRole::ModuleLevel)
             }
             PackedKind::FreeIdentifier(text) => {
                 TokenKindRef::Identifier(self.text(text), IdentifierRole::Free)

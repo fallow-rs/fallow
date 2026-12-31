@@ -666,15 +666,10 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
     }
 
     fn visit_identifier_reference(&mut self, ident: &IdentifierReference<'a>) {
-        let is_local = if self.type_name_depth > 0 && self.type_query_depth == 0 {
-            self.scopes.is_local_type(ident.name.as_str())
+        let role = if self.type_name_depth > 0 && self.type_query_depth == 0 {
+            self.scopes.type_role(ident.name.as_str())
         } else {
-            self.scopes.is_local_value(ident.name.as_str())
-        };
-        let role = if is_local {
-            IdentifierRole::Local
-        } else {
-            IdentifierRole::Free
+            self.scopes.value_role(ident.name.as_str())
         };
         self.push(
             TokenKindRef::Identifier(ident.name.as_str(), role),
@@ -1592,7 +1587,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
 
     fn visit_variable_declarator(&mut self, decl: &VariableDeclarator<'a>) {
         let is_require =
-            is_static_require_binding_declarator(decl) && !self.scopes.is_local_value("require");
+            is_static_require_binding_declarator(decl) && !self.scopes.shadows_require();
         if is_require {
             self.non_local_binding_depth += 1;
         }

@@ -19,6 +19,7 @@ use tempfile::NamedTempFile;
 use xxhash_rust::xxh3::xxh3_64;
 
 use self::span_codec::{pack_spans, packed_span_count, unpack_spans};
+use super::kept_names::KeptName;
 use super::normalize::{HashedToken, NormalizationPlan};
 use super::shared_parse::small_file_outcome;
 use super::source_problems::ParseProblem;
@@ -40,6 +41,7 @@ const MAX_DUPLICATION_CACHE_SHARD_SIZE: u64 = 64 * 1024 * 1024;
 /// Extracted token payload cached for one file.
 pub(super) struct TokenPayload<'a> {
     pub(super) hashed_tokens: &'a [HashedToken],
+    pub(super) kept_names: &'a [KeptName],
     pub(super) file_tokens: &'a FileTokens,
     pub(super) suppressions: &'a [Suppression],
     pub(super) range_problems: &'a [RangeMarkerProblem],
@@ -76,6 +78,10 @@ pub(super) struct CachedTokenFile {
     normalization_hash: u64,
     /// The hash of each token, in token order.
     token_hashes: Vec<u64>,
+    /// The index of each [`KeptName`].
+    kept_name_tokens: Vec<u32>,
+    /// The hash of each [`KeptName`], in the order of `kept_name_tokens`.
+    kept_name_hashes: Vec<u64>,
     token_kinds: Vec<ExactKind>,
     /// The span of each token, from [`pack_spans`].
     token_spans: Vec<u8>,
@@ -109,11 +115,21 @@ impl CachedTokenFile {
         }
     }
 
-    /// True when each token has one kind, one span and one hash. The
-    /// detectors read the parts of a token at the same index.
+    /// True when each token has one kind, one span and one hash, and each kept
+    /// name has one hash and a token of its own. The detectors read the parts of a token
+    /// at the same index.
     fn is_well_formed(&self) -> bool {
         let tokens = self.token_hashes.len();
-        self.token_kinds.len() == tokens && packed_span_count(&self.token_spans) == Some(tokens)
+        self.token_kinds.len() == tokens
+            && packed_span_count(&self.token_spans) == Some(tokens)
+            && self.kept_name_hashes.len() == self.kept_name_tokens.len()
+            && self
+                .kept_name_tokens
+                .is_sorted_by(|left, right| left < right)
+            && self
+                .kept_name_tokens
+                .last()
+                .is_none_or(|&last| (last as usize) < tokens)
     }
 }
 
@@ -149,6 +165,7 @@ struct CachedSuppression {
 #[derive(Debug, Clone)]
 pub(super) struct TokenCacheEntry {
     pub hashed_tokens: Vec<HashedToken>,
+    pub kept_names: Vec<KeptName>,
     pub file_tokens: FileTokens,
     pub suppressions: Vec<Suppression>,
     pub range_problems: Vec<RangeMarkerProblem>,
@@ -556,6 +573,8 @@ impl CachedTokenFile {
                 .iter()
                 .map(|token| token.hash)
                 .collect(),
+            kept_name_tokens: payload.kept_names.iter().map(|name| name.token).collect(),
+            kept_name_hashes: payload.kept_names.iter().map(|name| name.hash).collect(),
             token_kinds: file_tokens.tokens.exact_kinds(),
             token_spans: pack_spans(file_tokens.tokens.spans()),
             function_spans: cached_spans(&file_tokens.function_spans),
@@ -631,6 +650,12 @@ impl CachedTokenFile {
         Ok(Some(TokenizeOutcome::Tokenized(Box::new(TokenizedFile {
             path: path.to_path_buf(),
             hashed_tokens: hashed_tokens(self.token_hashes),
+            kept_names: self
+                .kept_name_tokens
+                .into_iter()
+                .zip(self.kept_name_hashes)
+                .map(|(token, hash)| KeptName { token, hash })
+                .collect(),
             file_tokens: FileTokens {
                 tokens: TokenStream::default(),
                 function_spans: spans(&self.function_spans, digest.len).ok_or(MalformedEntry)?,
@@ -791,6 +816,7 @@ mod tests {
     fn entry(source: &str) -> TokenCacheEntry {
         TokenCacheEntry {
             hashed_tokens: vec![HashedToken { hash: 42 }],
+            kept_names: Vec::new(),
             file_tokens: FileTokens {
                 tokens: vec![SourceToken {
                     kind: TokenKind::Identifier("value".to_string(), IdentifierRole::Local),
@@ -820,6 +846,7 @@ mod tests {
     fn payload(entry: &TokenCacheEntry) -> TokenPayload<'_> {
         TokenPayload {
             hashed_tokens: &entry.hashed_tokens,
+            kept_names: &entry.kept_names,
             file_tokens: &entry.file_tokens,
             suppressions: &entry.suppressions,
             range_problems: &entry.range_problems,

@@ -17,6 +17,7 @@ pub mod families;
 mod focused_stream;
 #[cfg(test)]
 mod handle_tests;
+mod kept_names;
 mod location;
 mod near;
 /// Token normalization and rolling-hash computation for detection modes that
@@ -61,7 +62,9 @@ pub use deepdive::{
 pub use delta::{AuditDupeDeltaSlot, AuditDupeDeltaState};
 use detect::{CloneDetector, ConsistencyScope};
 use exact_copies::{DetectedClones, apply_markers, detect_clones};
-use normalize::{IdentifierBlinding, NormalizationPlan, normalize_and_hash_plan};
+use normalize::{
+    IdentifierBlinding, NormalizationPlan, consistency_scope_for_plan, normalize_and_hash_plan,
+};
 pub use shared_parse::SharedParseTokens;
 use symlinks::{SymlinkMemo, mark_symlinked_instances};
 use tokenize::TypeStripping;
@@ -111,6 +114,8 @@ impl SourceDigest {
 pub(super) struct TokenizedFile {
     path: PathBuf,
     hashed_tokens: Vec<normalize::HashedToken>,
+    /// The other hashes for [`kept_names`], when the mode needs them.
+    kept_names: Vec<kept_names::KeptName>,
     file_tokens: tokenize::FileTokens,
     metadata: Option<std::fs::Metadata>,
     suppressions: Vec<Suppression>,
@@ -281,10 +286,7 @@ fn tokenize_corpus_in_mode(
     exact_store: Option<&SharedParseTokens>,
 ) -> TokenizedCorpus {
     let (files, config) = (input.files, input.config);
-    let normalization = NormalizationPlan::from(fallow_config::ResolvedNormalization::resolve(
-        config.mode,
-        &config.normalization,
-    ));
+    let normalization = NormalizationPlan::for_config(config);
     let type_stripping = TypeStripping::for_config(config);
     let skip_imports = config.ignore_imports;
 
@@ -377,6 +379,7 @@ fn tokenize_corpus_in_mode(
 
 /// The tokens of one comparison, ready for clone detection.
 struct PreparedCorpus {
+    normalization: NormalizationPlan,
     file_data: Vec<TokenizedFile>,
     totals: crate::duplication::CorpusTotals,
     test_totals: Option<crate::duplication::CorpusTotals>,
@@ -384,6 +387,8 @@ struct PreparedCorpus {
     already_focus_filtered: bool,
     /// The tokens for [`exact_copies`], when the mode needs them.
     exact: Option<Box<Self>>,
+    /// The tokens for [`kept_names`], when the mode needs them.
+    kept_names: Option<Box<Self>>,
 }
 
 impl PreparedCorpus {
@@ -399,16 +404,25 @@ impl PreparedCorpus {
             test_totals,
             exact,
         } = corpus;
+        let kept_names = Self::with_kept_names(
+            &file_data,
+            &small_files,
+            (totals, test_totals),
+            focus_files,
+            config,
+        );
         // Before the range mask and the drop of the files that a file marker hides.
         let stale_check =
             stale_markers::StaleMarkerCheck::prepare(&file_data, &small_files, focus_files, config);
         file_data.retain(|file| !file.file_suppressed);
         Self {
+            normalization: NormalizationPlan::for_config(config),
             file_data,
             totals,
             test_totals,
             stale_check,
             already_focus_filtered: false,
+            kept_names,
             exact: exact
                 .zip(exact_copies::exact_copies_config(config))
                 .map(|(exact, config)| Box::new(Self::new(*exact, focus_files, &config))),
@@ -448,16 +462,13 @@ fn detect_clones_in_mode(
     focus_files: Option<&FxHashSet<PathBuf>>,
 ) -> DetectedClones {
     let PreparedCorpus {
+        normalization,
         mut file_data,
         totals,
         stale_check,
         already_focus_filtered,
         ..
     } = corpus;
-    let normalization = NormalizationPlan::from(fallow_config::ResolvedNormalization::resolve(
-        config.mode,
-        &config.normalization,
-    ));
     let suppressions_by_file: FxHashMap<PathBuf, Vec<Suppression>> = file_data
         .iter()
         .filter(|file| !file.suppressions.is_empty())
@@ -503,7 +514,8 @@ fn detect_clones_in_mode(
         report.stats.near_candidates_skipped = result.skipped_candidates;
     }
 
-    report.stale_suppressions = stale_check.finish(&report.clone_groups, &detector, config);
+    report.stale_suppressions =
+        stale_check.finish(&report.clone_groups, &detector, config, normalization);
     DetectedClones {
         near_groups: report.clone_groups.split_off(counted),
         report,
@@ -816,22 +828,12 @@ fn token_cache_entry(
     range_mask::drop_markers_in_strings(&mut parsed, &file_tokens);
     let hashed_tokens = normalize_and_hash_plan(&file_tokens.tokens, normalization);
     TokenCacheEntry {
+        kept_names: kept_names::kept_names(&file_tokens.tokens, &hashed_tokens, normalization),
         hashed_tokens,
         file_tokens,
         suppressions: parsed.suppressions,
         range_problems: parsed.range_problems,
         parse_problem: None,
-    }
-}
-
-const fn consistency_scope_for_plan(plan: NormalizationPlan) -> ConsistencyScope {
-    if !plan.consistent_identifiers {
-        return ConsistencyScope::Disabled;
-    }
-    match plan.identifiers {
-        IdentifierBlinding::None => ConsistencyScope::Disabled,
-        IdentifierBlinding::LocalsOnly => ConsistencyScope::LocalsOnly,
-        IdentifierBlinding::All => ConsistencyScope::AllRoles,
     }
 }
 

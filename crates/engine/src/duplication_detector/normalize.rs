@@ -2,9 +2,10 @@ use std::sync::OnceLock;
 
 use xxhash_rust::xxh3::{Xxh3, xxh3_64};
 
+use super::detect::ConsistencyScope;
 use super::token_types::{KeywordType, OperatorType, PunctuationType};
 use super::tokenize::{DetailKind, IdentifierRole, TokenKindRef, TokenStream};
-use fallow_config::{DetectionMode, NormalizationConfig, ResolvedNormalization};
+use fallow_config::{DetectionMode, DuplicationConfig, NormalizationConfig, ResolvedNormalization};
 
 /// Which identifier roles normalization replaces with a blind placeholder.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -12,9 +13,12 @@ pub enum IdentifierBlinding {
     /// Preserve every identifier name verbatim (`exact`).
     #[default]
     None,
-    /// Blind only renameable local identifiers ([`IdentifierRole::Local`]),
+    /// Blind only the names that the file declares ([`IdentifierRole::is_local`]),
     /// preserving free references (imports/globals) and member/property names.
     LocalsOnly,
+    /// Like [`Self::LocalsOnly`], but preserve each reference to a module-level
+    /// declaration ([`IdentifierRole::ModuleLevel`]), as for an import.
+    NestedLocalsOnly,
     /// Blind every identifier regardless of role (`loose`, `ignoreIdentifiers`).
     All,
 }
@@ -26,6 +30,7 @@ impl IdentifierBlinding {
         match self {
             Self::None => false,
             Self::LocalsOnly => role.is_local(),
+            Self::NestedLocalsOnly => matches!(role, IdentifierRole::Local),
             Self::All => true,
         }
     }
@@ -37,6 +42,7 @@ impl IdentifierBlinding {
             Self::None => 0,
             Self::LocalsOnly => 1,
             Self::All => 2,
+            Self::NestedLocalsOnly => 3,
         }
     }
 }
@@ -54,6 +60,16 @@ pub struct NormalizationPlan {
     pub consistent_identifiers: bool,
 }
 
+impl NormalizationPlan {
+    /// The normalization that `config` asks for.
+    pub(super) fn for_config(config: &DuplicationConfig) -> Self {
+        Self::from(ResolvedNormalization::resolve(
+            config.mode,
+            &config.normalization,
+        ))
+    }
+}
+
 impl From<ResolvedNormalization> for NormalizationPlan {
     fn from(norm: ResolvedNormalization) -> Self {
         Self {
@@ -68,6 +84,19 @@ impl From<ResolvedNormalization> for NormalizationPlan {
             ignore_numeric_values: norm.ignore_numeric_values,
             consistent_identifiers: norm.consistent_identifiers,
         }
+    }
+}
+
+/// The identifier check that a comparison with `plan` needs.
+pub(super) const fn consistency_scope_for_plan(plan: NormalizationPlan) -> ConsistencyScope {
+    if !plan.consistent_identifiers {
+        return ConsistencyScope::Disabled;
+    }
+    match plan.identifiers {
+        IdentifierBlinding::None => ConsistencyScope::Disabled,
+        IdentifierBlinding::LocalsOnly => ConsistencyScope::LocalsOnly,
+        IdentifierBlinding::NestedLocalsOnly => ConsistencyScope::NestedLocalsOnly,
+        IdentifierBlinding::All => ConsistencyScope::AllRoles,
     }
 }
 
@@ -309,7 +338,9 @@ fn hash_token_plan(kind: TokenKindRef<'_>, plan: NormalizationPlan, namespace: &
             if let Some(name) = kw.ts_primitive_name() {
                 match plan.identifiers {
                     IdentifierBlinding::All => hash_namespaced(namespace, &[1, 0]),
-                    IdentifierBlinding::None | IdentifierBlinding::LocalsOnly => {
+                    IdentifierBlinding::None
+                    | IdentifierBlinding::LocalsOnly
+                    | IdentifierBlinding::NestedLocalsOnly => {
                         hash_namespaced_tagged(namespace, 1, name.as_bytes())
                     }
                 }
