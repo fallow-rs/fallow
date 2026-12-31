@@ -162,10 +162,11 @@ impl FallowMcp {
         let task = self.tasks.spawn(options, move |task, cancellation| {
             Box::pin(async move {
                 let config = config_argument(&request);
-                let call = ToolCallContext::new(&server, request, context);
                 let work = Box::pin(with_request_cancellation(
                     cancellation.clone(),
-                    server.tool_router.call(call),
+                    server
+                        .tool_router
+                        .call(ToolCallContext::new(&server, request, context)),
                 ));
                 let work = with_call_concurrency(std::sync::Arc::clone(&server.concurrency), work);
                 let work = crate::root_scope::with_call_scope(scope.clone(), work);
@@ -1102,10 +1103,10 @@ impl ServerHandler for FallowMcp {
         );
         let peer = context.peer.clone();
         let config = config_argument(&request);
-        let call = ToolCallContext::new(self, request, context);
         let work = Box::pin(with_request_cancellation(
             cancellation,
-            self.tool_router.call(call),
+            self.tool_router
+                .call(ToolCallContext::new(self, request, context)),
         ));
         let work = with_call_concurrency(std::sync::Arc::clone(&self.concurrency), work);
         let work = crate::root_scope::with_call_scope(scope.clone(), work);

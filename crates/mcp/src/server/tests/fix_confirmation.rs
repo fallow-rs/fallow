@@ -58,11 +58,12 @@ impl Client {
         let (client, server_io) = tokio::io::duplex(1024 * 1024);
         let (server_read, server_write) = tokio::io::split(server_io);
         let server = tokio::spawn(async move {
-            let service = server
+            let _ = server
                 .serve((server_read, server_write))
                 .await
-                .expect("the server starts");
-            let _ = service.waiting().await;
+                .expect("the server starts")
+                .waiting()
+                .await;
         });
         let (reader, writer) = tokio::io::split(client);
         Self {
