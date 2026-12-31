@@ -15119,6 +15119,11 @@ keyframes_unchecked: number
  */
 scoped_unused_classes: number
 /**
+ * Scoped style blocks skipped by the unused-class check because they
+ * declare a non-CSS language. These do not count as candidates.
+ */
+scoped_blocks_unchecked?: number
+/**
  * Number of distinct declaration blocks (4+ declarations) that appear in
  * two or more rules across the project (copy-paste consolidation
  * candidates). Located in `duplicate_declaration_blocks`.

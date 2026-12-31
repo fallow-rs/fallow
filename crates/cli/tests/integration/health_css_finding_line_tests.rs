@@ -463,3 +463,111 @@ fn audit_new_only_css_deep_does_not_introduce_token_drift_on_comment_only_edit()
         "comment-only StyleX edit must not mark token drift introduced: {sx_drift:?}"
     );
 }
+
+#[test]
+fn scoped_language_skips_leave_plain_css_findings_on_the_original_line() {
+    let dir = project(
+        "./Card.vue",
+        "src/Card.vue",
+        r#"<style scoped lang="scss">.hidden { color: red; }</style>
+<style lang="scss">.global { color: green; }</style>
+<style scoped>:deep(.child) { color: blue; }</style>
+<style scoped lang="less">.other { color: red; }</style>
+<style scoped>
+.stale { color: red; }
+</style>"#,
+    );
+    let output = run_fallow_in_root(
+        "health",
+        dir.path(),
+        &["--css", "--format", "json", "--quiet"],
+    );
+    let json = crate::common::parse_analysis(&output);
+    let summary = &json["css_analytics"]["summary"];
+    assert_eq!(summary["scoped_blocks_unchecked"], 2);
+    assert_eq!(summary["scoped_unused_classes"], 1);
+    assert_eq!(
+        styling_findings(dir.path(), "css-dead-surface"),
+        vec![(
+            "scoped-unused-class".to_string(),
+            "src/Card.vue".to_string(),
+            6
+        )]
+    );
+}
+
+#[test]
+fn skipped_scoped_block_alone_reports_coverage_without_a_grade() {
+    let dir = project(
+        "./Card.vue",
+        "src/Card.vue",
+        r#"<style scoped lang="postcss">.card { color: red; }</style>"#,
+    );
+    let output = run_fallow_in_root(
+        "health",
+        dir.path(),
+        &["--css", "--format", "json", "--quiet"],
+    );
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let json = crate::common::parse_analysis(&output);
+    assert_eq!(
+        json["css_analytics"]["summary"]["scoped_blocks_unchecked"],
+        1
+    );
+    assert!(json["styling_health"].is_null());
+    for format in ["human", "markdown"] {
+        let output = run_fallow_in_root("health", dir.path(), &["--css", "--format", format]);
+        assert!(
+            output.stdout.contains(
+                "1 scoped style block skipped by the unused-class check (non-CSS language)"
+            ),
+            "{}",
+            output.stdout
+        );
+    }
+}
+
+#[test]
+fn scoped_coverage_alone_does_not_enable_unused_style_export_findings() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    write(
+        root,
+        "package.json",
+        r#"{"name":"shop","private":true,"main":"src/index.ts","dependencies":{"class-variance-authority":"^0.7.0"}}"#,
+    );
+    init_git_repo(root);
+    write(
+        root,
+        "src/index.ts",
+        "import { used } from './card'; import './Notice.vue'; console.log(used);",
+    );
+    write(
+        root,
+        "src/card.ts",
+        "import { cva } from 'class-variance-authority'; export const used = 1; export const card = cva('card');",
+    );
+    write(
+        root,
+        "src/Notice.vue",
+        r#"<style scoped lang="postcss">.unused { color: red; }</style>"#,
+    );
+
+    let audit = || run_fallow_in_root("audit", root, &["--base", "HEAD", "--css-deep"]);
+    let skipped = audit().stdout;
+    assert!(
+        skipped.contains("1 scoped style block skipped"),
+        "{skipped}"
+    );
+    assert!(!skipped.contains("css-dead-surface"), "{skipped}");
+
+    // A real stylesheet enables the existing unused CVA binding check.
+    write(
+        root,
+        "src/Notice.vue",
+        "<style>.card { color: red; }</style>",
+    );
+    let checked = audit().stdout;
+    assert!(checked.contains("css-dead-surface"), "{checked}");
+    assert!(!checked.contains("scoped style block skipped"), "{checked}");
+}

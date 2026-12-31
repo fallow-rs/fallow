@@ -204,26 +204,19 @@ fn finalize_health_report_side_effects(input: &mut HealthReportSideEffectsInput<
             styling_artifacts: input.styling_artifacts,
             delta_mode,
         });
-        input.report.styling_health = computation.as_ref().map(|computation| {
+        let analysis = computation.as_ref().filter(|css| css.has_analysis);
+        input.report.styling_health = analysis.map(|css| {
             super::styling_score::compute_styling_health_with_inputs(
-                &computation.report,
-                &computation.scoring_inputs,
+                &css.report,
+                &css.scoring_inputs,
             )
         });
-        let (css_analytics, scoped_unused_definitions) = match computation {
-            Some(computation) => (
-                Some(computation.report),
-                Some(computation.scoped_unused_definitions),
-            ),
-            None => (None, None),
-        };
-        input.report.css_analytics = css_analytics;
         // Graduation (chunk 2): map the descriptive css candidates into first-class
         // styling findings, honoring inline suppression at production time. Styling
         // stays in its own domain (HealthReport), not the dead-code AnalysisResults.
         input.report.styling_findings = build_styling_findings(&StylingFindingsInput {
-            css: input.report.css_analytics.as_ref(),
-            scoped_unused_definitions: scoped_unused_definitions.as_ref(),
+            css: analysis.map(|css| &css.report),
+            scoped_unused_definitions: analysis.map(|css| &css.scoped_unused_definitions),
             modules: input.modules,
             files: input.files,
             config: input.config,
@@ -231,6 +224,7 @@ fn finalize_health_report_side_effects(input: &mut HealthReportSideEffectsInput<
             dead_code_results: input.dead_code_results,
             source_overrides,
         });
+        input.report.css_analytics = computation.map(|css| css.report);
     }
 }
 

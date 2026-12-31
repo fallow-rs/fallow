@@ -21266,6 +21266,10 @@
           "type": "integer",
           "description": "Total Vue `<style scoped>` classes used nowhere else in their component\n(cleanup candidates), across all SFCs."
         },
+        "scoped_blocks_unchecked": {
+          "type": "integer",
+          "description": "Scoped style blocks skipped by the unused-class check because they\ndeclare a non-CSS language. These do not count as candidates."
+        },
         "duplicate_declaration_blocks": {
           "type": "integer",
           "description": "Number of distinct declaration blocks (4+ declarations) that appear in\ntwo or more rules across the project (copy-paste consolidation\ncandidates). Located in `duplicate_declaration_blocks`."
