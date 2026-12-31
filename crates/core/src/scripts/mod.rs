@@ -80,10 +80,13 @@ pub use resolve::{
 };
 pub use script_references::{referenced_package_scripts, referenced_workspace_scripts};
 use shell::is_builtin_command;
-pub use shell::{command_substitutions, quote_word, split_shell_operators, split_unquoted_tokens};
-pub use working_dir::mentions_directory_change;
-pub use workspace_selection::WorkspacePackages;
-use workspace_selection::{PackageSelector, WorkspacePackage, relative_dir};
+pub use shell::{
+    command_substitutions, quote_word, shell_word_ranges, split_shell_operators,
+    split_unquoted_tokens,
+};
+pub use working_dir::{mentions_directory_change, rebase_path};
+use workspace_selection::{PackageSelector, WorkspacePackage};
+pub use workspace_selection::{WorkspacePackages, join_dir, relative_dir};
 
 /// Environment variable wrapper commands to strip before the actual binary.
 const ENV_WRAPPERS: &[&str] = &["cross-env", "dotenv", "env"];
@@ -776,18 +779,6 @@ fn rebase_all_bin_paths(dirs: &[String], paths: &[String]) -> Vec<String> {
                 .map(|path| bin_paths::rebase_bin_path(dir, path))
         })
         .collect()
-}
-
-/// Join a path argument to the directory a command runs in
-/// (`packages/web` and `./src/a.ts` give `packages/web/src/a.ts`).
-#[must_use]
-pub fn rebase_path(dir: &str, path: &str) -> String {
-    let dir = dir.trim_end_matches('/');
-    let path = path.trim_start_matches("./");
-    match dir.trim_start_matches("./") {
-        "" | "." => path.to_string(),
-        _ => format!("{dir}/{path}"),
-    }
 }
 
 /// The command that a command segment invokes, after environment,

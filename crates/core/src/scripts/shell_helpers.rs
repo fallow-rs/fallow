@@ -60,7 +60,7 @@ const REPOSITORY_ROOT_FORMS: &[&str] = &[
 ];
 
 /// The variable that the readers of command files write for the project root.
-pub(super) const ROOT_ANCHOR: &str = "$CI_PROJECT_DIR";
+pub const ROOT_ANCHOR: &str = "$CI_PROJECT_DIR";
 
 /// The forms of the current directory in a `cd` argument, with quotes removed.
 const CURRENT_DIR_FORMS: &[&str] = &["$PWD", "${PWD}", "$(pwd)"];
