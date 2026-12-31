@@ -2902,18 +2902,31 @@ The finding is on the property in the parameter type, or on the parameter when i
 `crates/core/src/analyze/component_callers.rs`. The review resolves each
 rendered tag to a component, and collects the components with a use that can
 hide a caller.
-The two rules read a dynamic `<component :is>` in different ways:
+Both rules apply the same narrower block for a dynamic Vue `<component :is>` tag:
 
-- For props, one dynamic tag makes every Vue component ineligible.
-- For slots, the tag makes the components that its file imports ineligible.
-  Any other component that the tag can render is a script value, a lazy import
-  or a glob import, and the review already excludes those. Vue can also find a
-  component by name. `app.component(name, Component)` is a script value too.
-  Nuxt registers names from `components/global/`, `*.global.vue` and
-  `global: true`, so the rule excludes these components.
+- The tag makes the components that its file imports, and the file's own
+  component (which can render itself by its `name` option), ineligible.
+- Any other component that the tag can render is a script value, a lazy import,
+  a glob import, or a `require.context` match, and the review excludes those.
+  An opaque dynamic `import()`, `require()`, or non-relative `require.context`
+  in reachable code makes every Vue component ineligible.
+- Vue can also find a component by name. `app.component(name, Component)` is a
+  script value too. Nuxt registers names from `components/global/`,
+  `*.global.vue` and `global: true`, and `*.ce.vue` components can receive
+  attributes and slots from external HTML, so the review excludes these
+  components. Aliased or re-exported `#components` entries exclude the matching
+  component by name, and namespace, star, or dynamic `#components` loads exclude
+  every Vue component. A dependency that compiles Markdown to Vue (such as
+  `vitepress`, `@nuxt/content`, or `docus`) makes all Vue components ineligible.
+- When a non-entry Vue component (or an entry component that is also called or
+  imported) renders a sole-root component without `inheritAttrs: false`, Vue
+  forwards fallthrough attributes to that root component, so its props are
+  treated as unknown.
+- Unreadable Vue markup (`<template lang="pug">`, `<template src>`,
+  `vue.compile`, or a malformed tag) still makes every Vue component ineligible.
 
 Almost every Vue application has a dynamic tag. A block on every component
-would leave the slot rule without findings.
+would leave both rules without findings.
 
 The extraction gives each slot to the nearest component tag above it. An
 element without a closing tag makes the slots of the open components unknown.

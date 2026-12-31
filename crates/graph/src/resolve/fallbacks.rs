@@ -859,6 +859,11 @@ fn resolve_workspace_self_reference(
 pub(super) fn make_glob_from_pattern(
     pattern: &fallow_types::extract::DynamicImportPattern,
 ) -> String {
+    if let Some(suffix) = &pattern.suffix
+        && pattern.prefix.ends_with("**/")
+    {
+        return format!("{}*{}", pattern.prefix, suffix);
+    }
     if has_wildcard_or_alternates(&pattern.prefix)
         || fallow_config::extglob::has_extglob_group(&pattern.prefix)
     {

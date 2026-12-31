@@ -849,6 +849,8 @@ impl<'a> ModuleInfoExtractor {
                     excludes: Vec::new(),
                     imported_name: ImportedName::Namespace,
                 });
+            } else {
+                self.mark_opaque_module_load(expr.span);
             }
         }
     }

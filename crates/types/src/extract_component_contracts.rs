@@ -104,6 +104,9 @@ pub struct ComponentInvocation {
     pub supplied_properties: Vec<String>,
     /// A spread or dynamic attribute may supply additional names.
     pub unknown_props: bool,
+    /// This Vue invocation is the sole root element of its template and can
+    /// receive fallthrough attributes from callers of its enclosing component.
+    pub fallthrough_root: bool,
     /// Framework syntax of this caller.
     pub framework: ComponentFramework,
     /// Sorted names of the slots that this caller fills. `None` when the
@@ -163,6 +166,9 @@ pub struct ComponentContractFacts {
     /// The `name` option of each component object in this module, such as
     /// `defineOptions({ name: "TreeNode" })`.
     pub vue_component_names: Vec<String>,
+    /// The component explicitly sets `inheritAttrs: false`, so fallthrough
+    /// attributes do not forward to its sole root component.
+    pub vue_inherit_attrs_false: bool,
     /// Named slots. `Some` for each Vue single-file component.
     pub slots: Option<ComponentSlotFacts>,
 }

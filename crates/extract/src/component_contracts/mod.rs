@@ -988,6 +988,7 @@ impl ContractCollector<'_, '_> {
                 supplied,
                 supplied_properties: Vec::new(),
                 unknown_props,
+                fallthrough_root: false,
                 framework: self.framework,
                 filled_slots: None,
             });
@@ -1322,15 +1323,26 @@ impl ContractCollector<'_, '_> {
             return;
         }
         for property in &object.properties {
-            if let ObjectPropertyKind::ObjectProperty(property) = property
-                && let Expression::StringLiteral(name) = &property.value
-                && static_key(&property.key).as_deref() == Some("name")
-            {
-                let name = name.value.text();
-                if name.contains('-') || name.starts_with(|first: char| first.is_ascii_uppercase())
-                {
-                    self.facts.vue_component_names.push(name.into_owned());
+            let ObjectPropertyKind::ObjectProperty(property) = property else {
+                continue;
+            };
+            match static_key(&property.key).as_deref() {
+                Some("name") => {
+                    if let Expression::StringLiteral(name) = &property.value {
+                        let name = name.value.text();
+                        if name.contains('-')
+                            || name.starts_with(|first: char| first.is_ascii_uppercase())
+                        {
+                            self.facts.vue_component_names.push(name.into_owned());
+                        }
+                    }
                 }
+                Some("inheritAttrs") => {
+                    if matches!(&property.value, Expression::BooleanLiteral(lit) if !lit.value) {
+                        self.facts.vue_inherit_attrs_false = true;
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -1372,6 +1384,7 @@ impl ContractCollector<'_, '_> {
             supplied: Vec::new(),
             supplied_properties: Vec::new(),
             unknown_props: true,
+            fallthrough_root: false,
             framework: ComponentFramework::Vue,
             filled_slots: None,
         });
@@ -1585,6 +1598,7 @@ pub fn merge(
     target.has_unreadable_vue_markup |= facts.has_unreadable_vue_markup;
     target.registers_global_components |= facts.registers_global_components;
     target.vue_component_names.extend(facts.vue_component_names);
+    target.vue_inherit_attrs_false |= facts.vue_inherit_attrs_false;
     if facts.slots.is_some() {
         target.slots = facts.slots;
     }

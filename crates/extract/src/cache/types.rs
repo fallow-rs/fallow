@@ -80,7 +80,9 @@ use crate::MemberKind;
 /// `resolveComponent` finds as unknown callers.
 /// 4111: record the events of a `defineEmits` call that has no binding, names a
 /// local type, or has a runtime object, and mark more unknown Vue emits.
-pub const CACHE_VERSION: u32 = 4111;
+/// 4112: record Vue sole-root attribute fallthrough and `inheritAttrs: false`,
+/// and mark non-relative `require.context` calls as opaque module loads.
+pub const CACHE_VERSION: u32 = 4112;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
