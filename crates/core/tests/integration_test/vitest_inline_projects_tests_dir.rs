@@ -32,3 +32,15 @@ fn inline_projects_keep_a_tests_dir_helper_out_of_the_entry_points() {
         vec!["src/__tests__/helpers.ts:unusedHelper".to_string()]
     );
 }
+
+#[test]
+fn inline_environment_credits_its_peer_without_node_modules() {
+    let root = fixture_path("issue-5554-vitest-inline-projects-tests-dir");
+    let results = crate::run(&create_config(root)).expect("analysis should succeed");
+    assert!(
+        !results
+            .unused_dev_dependencies
+            .iter()
+            .any(|finding| finding.dep.package_name == "@edge-runtime/vm")
+    );
+}

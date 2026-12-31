@@ -1752,10 +1752,33 @@ fn add_vitest_environment_dependency(
     if !ast.source.contains("environment") || !ast.source.contains("test") {
         return;
     }
-    let Some(env) = ast.string(&["test", "environment"]) else {
-        return;
-    };
+    let path = &["test", "environment"];
+    if let Some(env) = ast.string(path) {
+        credit_environment(result, env, EnvironmentScope::Root);
+    }
+    if ast.source.contains("projects") {
+        ast.visit_config_array_objects(&["test", "projects"], |project, _| {
+            // Vite skips nullish overrides. A dynamic value can be undefined,
+            // so keep the last literal that the project can still use.
+            if let Some(env) = project
+                .iter()
+                .rev()
+                .filter_map(|object| config_parser::get_nested_expression(object, path))
+                .find_map(|value| config_parser::expression_to_string(value.get_inner_expression()))
+            {
+                credit_environment(result, env, EnvironmentScope::Inline);
+            }
+        });
+    }
+}
 
+#[derive(Clone, Copy)]
+enum EnvironmentScope {
+    Root,
+    Inline,
+}
+
+fn credit_environment(result: &mut PluginResult, env: String, scope: EnvironmentScope) {
     match env.as_str() {
         "node" => {}
         path if is_path_source(path) => {}
@@ -1778,7 +1801,11 @@ fn add_vitest_environment_dependency(
                 result
                     .referenced_dependencies
                     .push(format!("vitest-environment-{env}"));
-                result.referenced_dependencies.push(env);
+                // Preserve the root reader's bare-name fallback. An inline
+                // environment loads the prefixed package alone.
+                if matches!(scope, EnvironmentScope::Root) {
+                    result.referenced_dependencies.push(env);
+                }
             }
         }
     }
