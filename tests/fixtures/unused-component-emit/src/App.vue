@@ -28,6 +28,12 @@ import UnboundModel from "./components/UnboundModel.vue";
 import UnboundObject from "./components/UnboundObject.vue";
 import UnboundPassed from "./components/UnboundPassed.vue";
 import UnboundType from "./components/UnboundType.vue";
+import UnboundExternal from "./components/UnboundExternal.vue";
+import UnboundMixin from "./components/UnboundMixin.vue";
+import UnboundModelEvent from "./components/UnboundModelEvent.vue";
+import UnboundNamespace from "./components/UnboundNamespace.vue";
+import UnboundOptions from "./components/UnboundOptions.vue";
+import UnboundSecondBlock from "./components/UnboundSecondBlock.vue";
 </script>
 
 <template>
@@ -60,4 +66,10 @@ import UnboundType from "./components/UnboundType.vue";
   <UnboundObject />
   <UnboundPassed />
   <UnboundType />
+  <UnboundExternal />
+  <UnboundMixin />
+  <UnboundModelEvent />
+  <UnboundNamespace />
+  <UnboundOptions />
+  <UnboundSecondBlock />
 </template>

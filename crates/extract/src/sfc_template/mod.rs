@@ -78,10 +78,11 @@ fn collect_template_usage(
 }
 
 /// Whether the root `<template>` of a Vue SFC uses a language other than HTML
-/// (`lang="pug"`), whose expressions the template scan cannot read.
+/// (`lang="pug"`) or loads another file (`src`), so the template scan cannot
+/// read its expressions.
 #[must_use]
-pub fn vue_template_is_not_html(source: &str) -> bool {
-    vue::has_non_html_template(source)
+pub fn vue_template_is_unscanned(source: &str) -> bool {
+    vue::has_unscanned_template(source)
 }
 
 /// Collect Svelte custom-event listener names from template `on:<name>`

@@ -1049,7 +1049,10 @@ fn collect_options_prop_names(
 /// sets `has_dynamic_emit`. Byte spans are RELATIVE to the script body; the
 /// caller remaps them onto the SFC source.
 pub fn harvest_options_api_emits(program: &Program<'_>) -> DefineEmitsHarvest {
-    let mut harvest = DefineEmitsHarvest::default();
+    let mut harvest = DefineEmitsHarvest {
+        has_dynamic_emit: emit_harvest::reaches_component_events(program),
+        ..Default::default()
+    };
 
     let mut has_type_generic = false;
     let Some(obj) = find_options_object(program, &mut has_type_generic) else {

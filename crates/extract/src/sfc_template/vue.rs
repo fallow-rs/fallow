@@ -143,14 +143,20 @@ pub(super) fn collect_template_usage_seeded(
 }
 
 /// Whether the root `<template>` uses a language other than HTML
-/// (`lang="pug"`). The template scan reads only HTML tags, so it cannot see
-/// the expressions of such a template.
-pub(super) fn has_non_html_template(source: &str) -> bool {
-    non_html_template_open(source).is_some()
+/// (`lang="pug"`) or loads another file (`src="./card.html"`). The template
+/// scan cannot see the expressions of such a template.
+pub(super) fn has_unscanned_template(source: &str) -> bool {
+    root_template_open(source)
+        .is_some_and(|open| is_non_html_open(open) || TEMPLATE_SRC_RE.is_match(open))
 }
 
 /// The open tag of a root `<template>` in a language other than HTML.
 fn non_html_template_open(source: &str) -> Option<&str> {
+    root_template_open(source).filter(|open| is_non_html_open(open))
+}
+
+/// The open tag of the first `<template>` outside an HTML comment.
+fn root_template_open(source: &str) -> Option<&str> {
     let comment_ranges: Vec<(usize, usize)> = HTML_COMMENT_RE
         .find_iter(source)
         .map(|m| (m.start(), m.end()))
@@ -160,14 +166,17 @@ fn non_html_template_open(source: &str) -> Option<&str> {
             .iter()
             .any(|&(start, end)| open.start() >= start && open.start() < end)
     })?;
+    Some(open.as_str())
+}
+
+fn is_non_html_open(open: &str) -> bool {
     TEMPLATE_LANG_RE
-        .captures(open.as_str())
+        .captures(open)
         .and_then(|caps| caps.get(1).or_else(|| caps.get(2)).or_else(|| caps.get(3)))
         .is_some_and(|lang| {
             let lang = lang.as_str().trim();
             !lang.is_empty() && !lang.eq_ignore_ascii_case("html")
         })
-        .then_some(open.as_str())
 }
 
 /// Compute the `(start, end)` byte ranges of each root `<template>` body, mirroring

@@ -5,11 +5,13 @@ use fallow_types::extract::ComponentEmit;
 use oxc_ast::ast::*;
 use rustc_hash::FxHashSet;
 
-use super::{collect_options_emit_names, property_key_name, simple_callee_name};
+use super::{
+    collect_options_emit_names, options_has_mixin_or_extends, property_key_name, simple_callee_name,
+};
 use crate::js_text::JsText;
 
 /// Result of harvesting `defineEmits` from a `<script setup>` program for the
-/// `unused-component-emit` detector. Mirrors [`DefinePropsHarvest`].
+/// `unused-component-emit` detector. Mirrors [`DefinePropsHarvest`](super::DefinePropsHarvest).
 #[derive(Debug, Default)]
 pub struct DefineEmitsHarvest {
     /// Declared emit events with their span and `used` flag. An event is `used`
@@ -129,7 +131,7 @@ fn finalize_define_emits(
         used_whole: false,
     };
     oxc_ast_visit::Visit::visit_program(&mut visitor, program);
-    harvest.has_dynamic_emit |= visitor.has_dynamic_emit;
+    harvest.has_dynamic_emit |= visitor.has_dynamic_emit || reaches_component_events(program);
     harvest.has_emit_whole_object_use |= visitor.used_whole;
     let model_refs = crate::sfc_use_vmodel::harvest_model_refs(
         program,
@@ -302,11 +304,24 @@ fn event_parameter_name(params: &FormalParameters<'_>) -> Option<String> {
     None
 }
 
-/// Vue functions that give the script a second way to emit or to forward the
-/// listeners of the component: `getCurrentInstance()?.emit("save")`, and
-/// `useListeners()` in Vue 2.7.
-fn reaches_component_events(name: &str) -> bool {
-    matches!(name, "getCurrentInstance" | "useListeners")
+/// Whether a script block names a Vue function that gives a second way to emit
+/// or to forward the listeners of the component: `getCurrentInstance()?.emit("save")`,
+/// and `useListeners()` in Vue 2.7. A text check also finds a renamed import, a
+/// namespace member and an auto-import.
+pub(super) fn reaches_component_events(program: &Program<'_>) -> bool {
+    ["getCurrentInstance", "useListeners"]
+        .iter()
+        .any(|name| program.source_text.contains(name))
+}
+
+/// Whether `defineOptions` adds a mixin or a base component, or has options
+/// that the scan cannot read. These can emit an event of the component.
+fn adds_opaque_options(call: &CallExpression<'_>) -> bool {
+    simple_callee_name(&call.callee) == Some("defineOptions")
+        && !matches!(
+            call.arguments.first(),
+            Some(Argument::ObjectExpression(options)) if !options_has_mixin_or_extends(options)
+        )
 }
 
 /// Inspect every use of the `defineEmits` return binding: collect the event names
@@ -324,6 +339,7 @@ struct EmitBindingVisitor<'a> {
 
 impl<'a> oxc_ast_visit::Visit<'a> for EmitBindingVisitor<'a> {
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        self.has_dynamic_emit |= adds_opaque_options(call);
         // `emit('event')` / `emit('event', payload)`: the bound emit name called
         // with a string-literal first argument credits that event as used.
         if let Expression::Identifier(ident) = &call.callee
@@ -356,11 +372,11 @@ impl<'a> oxc_ast_visit::Visit<'a> for EmitBindingVisitor<'a> {
         if Some(ident.name.as_str()) == self.binding {
             self.used_whole = true;
         }
-        self.has_dynamic_emit |= reaches_component_events(ident.name.as_str());
     }
 
-    fn visit_import_specifier(&mut self, specifier: &ImportSpecifier<'a>) {
-        // An import can rename the function, so check the imported name.
-        self.has_dynamic_emit |= reaches_component_events(specifier.imported.name().as_str());
+    fn visit_static_member_expression(&mut self, member: &StaticMemberExpression<'a>) {
+        // `this.$emit("save")` in `defineOptions`: the instance emits.
+        self.has_dynamic_emit |= member.property.name == "$emit";
+        oxc_ast_visit::walk::walk_static_member_expression(self, member);
     }
 }

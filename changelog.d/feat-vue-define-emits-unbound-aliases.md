@@ -4,4 +4,4 @@
 
 ### Fixed
 
-- **`unused-component-emit` no longer reports an event that a Vue component can emit in an indirect way.** The rule now skips a component that passes `emit` or `$emit` as a value in the template, such as `:emit="emit"`. It also skips a component that calls `getCurrentInstance()`, binds the Vue 2 `$listeners` object, or emits from the options object of a second `<script>` block.
+- **`unused-component-emit` no longer reports an event that a Vue component can emit in an indirect way.** The rule now skips a component that passes `emit` or `$emit` as a value in the template, such as `:emit="emit"`. It also skips a component that calls `getCurrentInstance()`, binds the Vue 2 `$listeners` object, loads its template from another file, adds a mixin with `defineOptions`, or emits from the options object of a second `<script>` block. A `useVModel` ref with a custom `eventName` now marks that event as used.
