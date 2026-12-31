@@ -57,7 +57,8 @@ use crate::MemberKind;
 /// 4095: handle ternary defaults and nested destructuring defaults in template patterns.
 /// 4096: credit the packages that a `const` resolver function or a helper around
 /// `import.meta.resolve` resolves.
-pub const CACHE_VERSION: u32 = 4096;
+/// 4097: credit the reads in the default values of Svelte snippet parameters.
+pub const CACHE_VERSION: u32 = 4097;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the

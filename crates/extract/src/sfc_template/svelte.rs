@@ -355,10 +355,14 @@ fn apply_svelte_snippet_tag(input: &mut SvelteTagInput<'_>) -> bool {
         return false;
     };
     let params = captures.name("params").map_or("", |m| m.as_str());
-    input.scopes.push(
-        SvelteBlockKind::Snippet,
-        extract_pattern_binding_names(params),
+    let locals = merge_svelte_pattern_usage(
+        input.usage,
+        params,
+        input.imported_bindings,
+        input.bound_targets,
+        input.scopes.locals(),
     );
+    input.scopes.push(SvelteBlockKind::Snippet, locals);
     true
 }
 
@@ -1878,6 +1882,32 @@ mod tests {
             &imported(&["handleLoad"]),
         );
         assert!(usage.used_bindings.contains("handleLoad"), "{usage:?}");
+    }
+
+    #[test]
+    fn snippet_parameter_defaults_credit_reads_and_keep_parameters_local() {
+        for params in [
+            "{ item = flag ? x : y }",
+            "{ item = flag ? x : y }: Props",
+            "item = flag ? x : y",
+            "[item = flag ? x : y]",
+            "item, other = item ?? (flag ? x : y)",
+        ] {
+            let template = format!("{{#snippet row({params})}}<p>{{item}}</p>{{/snippet}}");
+            let usage = collect_template_usage(&template, &imported(&["flag", "x", "y", "item"]));
+            for name in ["flag", "x", "y"] {
+                assert!(
+                    usage.used_bindings.contains(name),
+                    "{template}: missing {name}: {:?}",
+                    usage.used_bindings
+                );
+            }
+            assert!(
+                !usage.used_bindings.contains("item"),
+                "{template}: {:?}",
+                usage.used_bindings
+            );
+        }
     }
 
     #[test]
