@@ -45,6 +45,9 @@ use declaration_siblings::{
 #[path = "unused_exports_entry_star.rs"]
 mod entry_star;
 use entry_star::{EntryStarCredit, EntryStarCreditInput};
+#[path = "unused_exports_framework_forwards.rs"]
+mod framework_forwards;
+use framework_forwards::drop_framework_forwards;
 #[path = "unused_exports_namespace_escapes.rs"]
 mod namespace_escapes;
 pub(super) use namespace_escapes::find_namespace_escape_candidates;
@@ -1422,13 +1425,14 @@ pub(super) fn find_duplicate_exports_with_plugins(
     resolved_modules: &[crate::resolve::ResolvedModule],
 ) -> Vec<DuplicateExport> {
     let dynamic_re_export_sources = build_dynamic_re_export_source_map(graph, resolved_modules);
-    let export_locations = collect_duplicate_export_locations(
+    let mut export_locations = collect_duplicate_export_locations(
         graph,
         config,
         suppressions,
         plugin_result,
         resolved_modules,
     );
+    drop_framework_forwards(&mut export_locations, graph, config, plugin_result);
     let condition_families = ConditionTargetFamilies::build(resolved_modules);
     let collapse = AlternativeFiles {
         platform_families: is_react_native_active(plugin_result),
