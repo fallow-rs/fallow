@@ -10,6 +10,9 @@ use super::super::module_request::{is_local_module_specifier, push_local_module}
 use super::super::{PluginResult, canonical_test_environment, credit_environment_optional_peers};
 use super::inline_project_root_dir;
 
+#[path = "jest_transform_options.rs"]
+mod transform_options;
+
 const ROOT_DIR_TOKEN: &str = "<rootDir>";
 
 /// A Jest option that names modules, and the values that Jest itself supplies.
@@ -45,9 +48,11 @@ const fn option(key: &'static str, builtins: &'static [&'static str]) -> ModuleO
     ModuleOption { key, builtins }
 }
 
-/// Credit the modules of the top-level config.
+/// Credit the modules of the top-level config. `cwd` is the directory where
+/// Jest usually runs.
 pub(super) fn credit_config_modules(
     ast: &config_parser::ParsedConfigAst<'_, '_>,
+    cwd: &Path,
     root_dir: &Path,
     effective_roots: &[std::path::PathBuf],
     result: &mut PluginResult,
@@ -74,6 +79,15 @@ pub(super) fn credit_config_modules(
             }
         }
     }
+    ast.visit_config_objects(|config, program| {
+        let site = transform_options::Site {
+            program,
+            config_path: ast.path,
+            cwd,
+            root_dirs: effective_roots,
+        };
+        transform_options::credit(config, &site, result);
+    });
 }
 
 /// Credit the modules of each inline project. A `<rootDir>` path resolves
@@ -81,6 +95,7 @@ pub(super) fn credit_config_modules(
 pub(super) fn credit_inline_project_modules(
     ast: &config_parser::ParsedConfigAst<'_, '_>,
     config_dir: &Path,
+    cwd: &Path,
     result: &mut PluginResult,
 ) {
     ast.visit_config_array_objects(&["projects"], |project, program| {
@@ -95,6 +110,13 @@ pub(super) fn credit_inline_project_modules(
                     credit_module(option, &value, &root_dir, result);
                 }
             }
+            let site = transform_options::Site {
+                program,
+                config_path: ast.path,
+                cwd,
+                root_dirs: &[root_dir],
+            };
+            transform_options::credit(object, &site, result);
         }
     });
 }
