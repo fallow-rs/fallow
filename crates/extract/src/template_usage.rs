@@ -956,9 +956,16 @@ fn wrap_snippet(snippet: &str, kind: TemplateSnippetKind, locals: &[&str]) -> St
             wrapped.push_str("\n})();\n");
         }
         TemplateSnippetKind::Parameters => {
-            wrapped.push('(');
-            wrapped.push_str(snippet);
-            wrapped.push_str(") => {};\n");
+            // A list with type parameters brings its own parentheses. The
+            // newline ends a line comment after the last parameter.
+            if snippet.starts_with('<') {
+                wrapped.push_str(snippet);
+            } else {
+                wrapped.push('(');
+                wrapped.push_str(snippet);
+                wrapped.push_str("\n)");
+            }
+            wrapped.push_str(" => {};\n");
         }
     }
 
