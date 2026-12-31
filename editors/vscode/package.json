@@ -1322,7 +1322,7 @@
     "publish:ovsx": "ovsx publish --no-dependencies"
   },
   "dependencies": {
-    "@noble/post-quantum": "0.7.1",
+    "@noble/post-quantum": "0.8.0",
     "semver": "7.8.6",
     "vscode-languageclient": "12.0.0",
     "vscode-languageserver-protocol": "3.18.7"
@@ -1337,7 +1337,7 @@
     "json-schema-to-typescript": "16.0.0",
     "mocha": "11.8.2",
     "rolldown": "1.5.1",
-    "ovsx": "1.4.0",
+    "ovsx": "1.5.0",
     "playwright-core": "1.66.1",
     "typescript": "7.0.2",
     "vitest": "5.1.2",
