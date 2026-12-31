@@ -4,6 +4,7 @@
 //! Parses vite config to extract entry points, dependency references, and SSR externals.
 
 use super::config_parser;
+use super::source_locations::SourceLocations;
 use super::{Plugin, PluginResult};
 
 const CONFIG_EXPORTS: &[&str] = &["default"];
@@ -71,6 +72,32 @@ pub(super) fn vite_root(
     let raw = ast.path(&["root"])?;
     let vite_root = config_parser::normalize_filesystem_config_path(&raw, config_path, root)?;
     Some(vite_root.trim_end_matches('/').to_string())
+}
+
+const PUBLIC_DIR: &str = "public";
+
+/// Mount the directory that `publicDir` names at `/`. The resolver knows the
+/// default directory without a mount.
+pub(super) fn add_public_dir(
+    result: &mut PluginResult,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    root: &std::path::Path,
+) {
+    // `publicDir` is relative to the `root` option when the config sets it.
+    let base = vite_root(ast, root).map_or_else(
+        || ast.path.to_path_buf(),
+        |dir| root.join(dir).join("vite.config"),
+    );
+    let mut locations = SourceLocations::new(&base, root);
+    locations.add(PUBLIC_DIR, &ast.option_paths(&["publicDir"]));
+    if locations.is_moved(PUBLIC_DIR) {
+        result.framework_static_dir_mappings.extend(
+            locations
+                .paths(PUBLIC_DIR)
+                .iter()
+                .map(|dir| (root.join(dir), "/".to_string())),
+        );
+    }
 }
 
 /// Vite entries that sit under its root directory.
@@ -272,6 +299,7 @@ fn resolve_vite(
     super::test_alias::apply_test_block_aliases(&mut result, ast, root);
 
     add_root_entry_patterns(&mut result, ast, root);
+    add_public_dir(&mut result, ast, root);
 
     add_bundler_inputs(&mut result, ast, root, &[]);
     add_environment_bundler_inputs(&mut result, ast, root);

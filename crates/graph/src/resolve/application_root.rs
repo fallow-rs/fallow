@@ -16,6 +16,7 @@ use crate::read_trace::{self, TracedPath};
 
 /// Configuration files that a bundler reads from the root of an application.
 const CONFIG_STEMS: &[&str] = &["vite.config", "astro.config", "svelte.config"];
+const VITE_PACKAGES: &[&str] = &["vite", "rolldown-vite", "vite-plus"];
 const NUXT_CONFIG_STEM: &str = "nuxt.config";
 const CONFIG_EXTENSIONS: &[&str] = &["ts", "js", "mjs", "mts", "cjs", "cts"];
 
@@ -41,13 +42,17 @@ enum DirectoryRole {
     Application,
 }
 
-/// A framework that changes the directories that a bundler reads.
+/// A framework that changes the directories that a bundler reads, or the files
+/// that a script can import from them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Framework {
+pub(super) enum Framework {
     /// Nuxt, which reads from the source directory of the project.
     Nuxt,
     /// The Laravel plugin of Vite, which turns the `public` directory off.
     Laravel,
+    Astro,
+    /// Vite without one of the frameworks above.
+    Vite,
     Other,
 }
 
@@ -97,6 +102,12 @@ impl DirectoryMarks {
             Framework::Nuxt
         } else if depends_on("laravel-vite-plugin") {
             Framework::Laravel
+        } else if depends_on("astro") || has_config("astro.config") {
+            Framework::Astro
+        } else if VITE_PACKAGES.iter().any(|package| depends_on(package))
+            || has_config("vite.config")
+        {
+            Framework::Vite
         } else {
             Framework::Other
         };
@@ -177,6 +188,7 @@ pub(super) struct ApplicationRoots<'p> {
     pub dirs: Vec<Cow<'p, Path>>,
     /// Whether the bundler gives the files of `public` at `/`.
     pub serves_public: bool,
+    pub framework: Framework,
 }
 
 /// The application roots of an importer in `source_dir`.
@@ -219,6 +231,7 @@ pub(super) fn application_roots<'p>(
         return ApplicationRoots {
             dirs: vec![Cow::Borrowed(boundary)],
             serves_public: true,
+            framework: Framework::Other,
         };
     };
     let (root, marks) = candidates[position];
@@ -235,6 +248,7 @@ pub(super) fn application_roots<'p>(
             .chain(pages.map(|(dir, _)| Cow::Borrowed(*dir)))
             .collect(),
         serves_public: marks.framework != Framework::Laravel,
+        framework: marks.framework,
     }
 }
 

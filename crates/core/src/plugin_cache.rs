@@ -49,7 +49,7 @@ const PARALLEL_THRESHOLD: usize = 16;
 const SMALL_WATCHED_FILE_BYTES: u64 = 64 * 1024;
 
 /// On-disk schema version for the plugin and script stage cache.
-const PLUGIN_SCRIPT_CACHE_VERSION: u32 = 4005;
+const PLUGIN_SCRIPT_CACHE_VERSION: u32 = 4007;
 
 /// Filename of the persisted plugin and script cache inside the cache directory.
 const PLUGIN_SCRIPT_CACHE_FILE: &str = "plugin-script-cache.bin";

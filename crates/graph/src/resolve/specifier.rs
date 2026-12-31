@@ -454,7 +454,7 @@ fn resolve_tsconfig_alias_candidate(
 /// `@use` / `@import`. The resolver's extension list mixes JS/TS and CSS,
 /// so without this guard `@use 'Widget'` from a `.scss` importer would
 /// resolve to a sibling `Widget.tsx` whenever both files exist. See #245.
-fn is_js_ts_extension(path: &Path) -> bool {
+pub(super) fn is_js_ts_extension(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| {
