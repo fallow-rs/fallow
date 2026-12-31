@@ -24,6 +24,7 @@
 
 pub mod clones;
 mod config_chain;
+pub use config_chain::any_glob_touched;
 mod config_change;
 mod dropped_columns;
 mod npm_source;

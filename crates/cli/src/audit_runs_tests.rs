@@ -142,10 +142,11 @@ fn the_own_config_side_keeps_its_caches_in_the_worktree() {
     );
 }
 
-/// Each surface reads the type-aware decision of the run. A refinement of the
-/// own-config side would remove findings that the syntactic base keys have.
+/// The primary own-config pass inherits the head run's type-aware decision so
+/// semantic-only findings compare against refined base keys (#7982), while the
+/// hidden-unused-code pass stays syntactic.
 #[test]
-fn the_own_config_side_runs_without_type_aware_analysis() {
+fn the_own_config_unused_code_pass_stays_syntactic_while_primary_inherits_type_aware() {
     let dir = tempfile::tempdir().expect("temp dir");
     let config = [(".fallowrc.json", r#"{"typeAware":{"enabled":true}}"#)];
     let head = root_with(&dir.path().join("head"), &config);
@@ -156,6 +157,6 @@ fn the_own_config_side_runs_without_type_aware_analysis() {
 
     let own = own_config_run(&head_run, &base, true).expect("the own-config pass runs");
 
-    assert!(!enabled(&own.run));
+    assert!(enabled(&own.run));
     assert!(!enabled(&own.unused_code_run));
 }

@@ -586,16 +586,23 @@ file is not empty.
   which files its focus has. The base pass uses the head config
   (`BaseConfig::HeadOnly`, no config file when the change deleted it), so a
   removed entry point is not visible there.
-  When the config of the base commit has another text or another place than
-  the head config (`change_touches_config`: the config file, each local file
-  that it extends, and each file that a code config reads),
+  When the config of the base commit has another text, place, or code-config
+  input than the head config (`change_touches_config`: the config file, each
+  local file that it extends, each file that a code config reads, the
+  `ctx.fs.glob` match lists excluding gitignored files absent from the base,
+  and the workspace list passed to `ctx.workspaces`),
   `base_own_config_unused_code` (`crates/cli/src/audit_dead_code.rs`) runs two
-  more syntactic dead-code passes with the config of the base commit and
+  more dead-code passes with the config of the base commit and
   stores their keys in `AuditKeySnapshot::own_config_unused_code`.
   `resolve_base_own_config_run` resolves the passes: the base config gives the
   options that decide which code is in use (entry points, plugins, ignored
   paths and the like, see `crates/engine/src/resolved_run/base_usage.rs`), and
-  the head config gives each other option. Thus both sides run the same
+  the head config gives each other option. When the primary base pass ran
+  type-aware analysis with a semantic identity, the first own-config pass
+  (`own.run`) also runs type-aware analysis (with
+  `TypeAwareRequire::BestEffort`, so an incomplete or incompatible pass falls
+  back to its pre-refinement syntactic keys); the second pass
+  (`own.unused_code_run`) always stays syntactic. Thus both sides run the same
   checks, and a change of a report option or a rule neither introduces an old
   finding nor hides a new one. When you add a config option that decides which
   code is in use, add it to that file. The second pass has the same options,
@@ -623,8 +630,13 @@ file is not empty.
   base. It also does this for each movable key that is gone from the head,
   because such a finding can be the source of moved code. A type or member in
   code that the base config leaves unused is old only in an unchanged file.
-  The function skips a policy finding, because the pass has no policy, and a
-  finding that only type-aware analysis gives. Each merged default-branch
+  The function skips a policy finding, because the pass has no policy. When
+  the own-config pass ran type-aware analysis with a semantic identity
+  compatible with the primary base pass (`OwnConfigKeys::type_aware`),
+  `settle_own_config` compares against refined base keys and includes
+  semantic-only findings such as `constant-parameter` and semantic-only class
+  members; otherwise it falls back to syntactic base keys and skips findings
+  that only type-aware analysis gives. Each merged default-branch
   commit settles with its own set before the primary base absorbs its keys.
   The set is `None` when the base config does not load. The programmatic
   backend gives the same verdict: its audit sections use the same change scope

@@ -307,6 +307,13 @@ fn is_pre_head_eligible(backend: &AuditArtifacts<'_>, input: &AuditRunInput<'_>)
             backend.base_run().config_path.as_deref(),
             &input.changed_files,
         )
+        && !head_cfg.code.as_ref().is_some_and(|code| {
+            fallow_engine::diff_risk::any_glob_touched(
+                &code.inputs.globs,
+                opts.root,
+                &input.changed_files,
+            )
+        })
         && opts.coverage.is_none()
         && opts.scope.is_none()
         && opts.walkthrough_file.is_none()
@@ -398,15 +405,17 @@ fn code_config_helpers_in_changed(
     changed_files: &FxHashSet<PathBuf>,
 ) -> bool {
     config.code.as_ref().is_some_and(|code| {
-        code.inputs
-            .modules
-            .iter()
-            .chain(code.inputs.files.iter())
-            .any(|module| {
-                changed_files.contains(&module.path)
-                    || dunce::canonicalize(&module.path)
-                        .is_ok_and(|canonical| changed_files.contains(&canonical))
-            })
+        fallow_engine::diff_risk::any_glob_touched(&code.inputs.globs, &config.root, changed_files)
+            || code
+                .inputs
+                .modules
+                .iter()
+                .chain(code.inputs.files.iter())
+                .any(|module| {
+                    changed_files.contains(&module.path)
+                        || dunce::canonicalize(&module.path)
+                            .is_ok_and(|canonical| changed_files.contains(&canonical))
+                })
     })
 }
 

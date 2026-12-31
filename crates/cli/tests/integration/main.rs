@@ -46,6 +46,7 @@ mod audit_introduced_outside_change_tests;
 mod audit_merge_base_tests;
 mod audit_moved_code_tests;
 mod audit_orphaned_code_tests;
+mod audit_own_config_effects_tests;
 mod audit_policy_relaxed_tests;
 mod audit_policy_witness_tests;
 mod audit_pr_comment_attribution_tests;

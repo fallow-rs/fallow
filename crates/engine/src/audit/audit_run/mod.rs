@@ -62,7 +62,8 @@ pub use outcome::{
     styling_finding_gates,
 };
 pub use own_config::{
-    OwnConfigKeys, OwnConfigPasses, change_touches_config, own_config_unused_code_keys,
+    OwnConfigKeys, OwnConfigPasses, change_touches_config, own_config_type_aware_compatible,
+    own_config_unused_code_keys,
 };
 use scope::inherited_renamed_files;
 pub use scope::{
@@ -283,6 +284,12 @@ pub type InMemoryBaseResult<A, K, E> = Result<Option<InMemoryBaseOutcome<A, K>>,
 pub trait AuditBackend: Sync {
     /// A declared page can change the graph even if no script file changed.
     fn has_changed_markdown_source(&self, _changed: &FxHashSet<PathBuf>) -> bool {
+        false
+    }
+
+    /// A changed file matched by a code config `ctx.fs.glob(...)` can change
+    /// the resolved config even if it is a non-behavioral file such as a doc.
+    fn has_changed_code_config_glob(&self, _changed: &FxHashSet<PathBuf>) -> bool {
         false
     }
 
@@ -879,7 +886,8 @@ fn run_head_and_base<B: AuditBackend>(
 ) -> Result<(B::Analyses, ResolvedBasePass<B>), B::Error> {
     // The in-memory comparison treats Markdown as documentation. A source
     // page needs the imports and clone groups of the actual base revision.
-    let changed_page = backend.has_changed_markdown_source(input.compared_files());
+    let changed_page = backend.has_changed_markdown_source(input.compared_files())
+        || backend.has_changed_code_config_glob(input.compared_files());
     if matches!(input.gate, AuditGate::NewOnly)
         && !changed_page
         && let Some(in_memory) = backend.run_head_with_in_memory_base(input)?
