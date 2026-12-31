@@ -1104,6 +1104,8 @@ mod vite_nested_config_entries;
 mod vite_plus_plugin;
 #[path = "integration_test/vite_programmatic_config.rs"]
 mod vite_programmatic_config;
+#[path = "integration_test/vite_public_dir_imports.rs"]
+mod vite_public_dir_imports;
 #[path = "integration_test/vite_pwa_assets_generator_config.rs"]
 mod vite_pwa_assets_generator_config;
 #[path = "integration_test/vite_root_entries.rs"]

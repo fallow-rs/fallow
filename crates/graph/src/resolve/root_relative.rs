@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::application_root::{application_roots, is_in_nested_app};
+use super::application_root::{Framework, application_roots, is_in_nested_app};
 use super::fallbacks::{
     lookup_internal_file_id, matches_plugin_path_alias, try_path_alias_fallback,
 };
@@ -14,12 +14,15 @@ use super::literal_question_mark::with_appended_extension;
 use super::package_aliases::is_package_alias_replacement;
 use super::project_root::is_inside_project_root;
 use super::specifier::{
-    matches_nearest_tsconfig_path_alias, resolve_filesystem_path, resolve_with_extension_policy,
+    is_js_ts_extension, matches_nearest_tsconfig_path_alias, resolve_filesystem_path,
+    resolve_with_extension_policy,
 };
-use super::static_dirs::is_safe_static_dir_relative_path;
+use super::static_dirs::{
+    is_safe_static_dir_relative_path, resolve_through_app_mounts, resolve_through_mounts,
+};
 use super::style_context::{StyleLookup, is_style_file};
 use super::types::{ResolveContext, ResolveResult};
-use super::url_suffix::strip_url_suffix;
+use super::url_suffix::{has_url_query, strip_url_suffix};
 use crate::read_trace::TracedPath;
 
 /// The kind of importer, which decides the root directories of a `/...`
@@ -109,12 +112,15 @@ pub(super) fn try_root_relative_specifier(
     {
         return Some(result);
     }
-    if has_extension(from_file, "html")
-        && let Some(result) = base_dirs.iter().flatten().find_map(|dir| {
+    let served = if has_extension(from_file, "html") {
+        base_dirs.iter().flatten().find_map(|dir| {
             try_public_asset(ctx, dir, specifier).or_else(|| try_served_file(ctx, dir, specifier))
         })
-    {
-        return Some(result);
+    } else {
+        resolve_public_import(ctx, source_dir, specifier)
+    };
+    if served.is_some() {
+        return served;
     }
     if is_markdown_page(from_file)
         && let Some(result) = base_dirs
@@ -175,7 +181,8 @@ fn resolve_bundled(
     specifier: &str,
     syntax: BundledSyntax,
 ) -> Option<ResolveResult> {
-    let roots = application_roots(ctx, from_file.parent().unwrap_or(ctx.root));
+    let source_dir = from_file.parent().unwrap_or(ctx.root);
+    let roots = application_roots(ctx, source_dir);
     let is_plain_css = match syntax {
         BundledSyntax::Script => false,
         BundledSyntax::Css => true,
@@ -199,7 +206,8 @@ fn resolve_bundled(
         return roots
             .dirs
             .iter()
-            .find_map(|root| resolve_component_script(ctx, root, specifier));
+            .find_map(|root| resolve_component_script(ctx, root, specifier))
+            .or_else(|| resolve_public_import(ctx, source_dir, specifier));
     }
     let relative = strip_url_suffix(specifier).strip_prefix('/')?;
     roots
@@ -263,6 +271,61 @@ fn try_public_asset(
     try_served_file(ctx, &base_dir.join("public"), specifier)
 }
 
+/// Resolve a script import to a file that Vite serves at `/`: a file of the
+/// configured directory, else of `public`. A config can also name a directory
+/// outside its app.
+fn resolve_public_import(
+    ctx: &ResolveContext<'_>,
+    source_dir: &Path,
+    specifier: &str,
+) -> Option<ResolveResult> {
+    let roots = application_roots(ctx, source_dir);
+    if !can_import_from_public(specifier, roots.framework) {
+        return None;
+    }
+    let url_path = strip_url_suffix(specifier);
+    let app_dir = nearest_package_dir(ctx.root, source_dir).unwrap_or(ctx.root);
+    if let Some(result) = resolve_through_app_mounts(ctx, app_dir, url_path) {
+        return Some(result);
+    }
+    if !matches!(roots.framework, Framework::Vite | Framework::Astro) {
+        return None;
+    }
+    roots
+        .dirs
+        .iter()
+        .find_map(|root| try_public_asset(ctx, root, specifier))
+        .or_else(|| resolve_through_mounts(ctx, ctx.framework_static_dir_mappings, url_path))
+}
+
+/// Whether Vite accepts a script import of a served file. With `?url` it
+/// accepts each file. Without it, it refuses a script, a stylesheet and a JSON
+/// file, and Astro refuses an image without a query.
+fn can_import_from_public(specifier: &str, framework: Framework) -> bool {
+    if has_url_query(specifier) {
+        return true;
+    }
+    let target = Path::new(strip_url_suffix(specifier));
+    let is_astro_image =
+        framework == Framework::Astro && !specifier.contains('?') && is_image(target);
+    !(is_js_ts_extension(target)
+        || is_style_file(target)
+        || has_extension(target, "json")
+        || is_astro_image)
+}
+
+/// Whether Astro reads the file as an image.
+fn is_image(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            matches!(
+                extension,
+                "heic" | "heif" | "avif" | "jpeg" | "jpg" | "png" | "tiff" | "webp" | "gif" | "svg"
+            )
+        })
+}
+
 /// Resolve a root-relative URL to an existing file below `served_dir`. The file
 /// can have an extension that Fallow does not index, such as `.tsrx`.
 fn try_served_file(
@@ -294,7 +357,10 @@ pub(super) fn resolve_public_dir_file(
     resolve_filesystem_path(ctx, &candidate).filter(|target| target.internal_file_id().is_some())
 }
 
-fn resolve_existing_file(ctx: &ResolveContext<'_>, path: &Path) -> Option<ResolveResult> {
+pub(super) fn resolve_existing_file(
+    ctx: &ResolveContext<'_>,
+    path: &Path,
+) -> Option<ResolveResult> {
     let resolved = resolve_filesystem_path(ctx, path)?;
     if let ResolveResult::ExternalFile(_) = resolved
         && !path.traced_is_file()

@@ -3,8 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::root_relative::nearest_package_dir;
-use super::specifier::resolve_filesystem_path;
+use super::root_relative::{nearest_package_dir, resolve_existing_file};
 use super::types::{ResolveContext, ResolveResult};
 use super::url_suffix::strip_url_suffix;
 
@@ -65,8 +64,9 @@ pub(super) fn is_safe_static_dir_relative_path(relative: &str) -> bool {
 }
 
 /// Resolve through a directory served at a URL mount, preferring the longest
-/// matching mount. Neither list holds anything unless something declared a
-/// mount, so this never guesses at a directory name.
+/// matching mount. A directory is not a match, so `#name`, which has an empty
+/// URL path, stays a package import. Neither list holds anything unless
+/// something declared a mount, so this never guesses at a directory name.
 pub(super) fn resolve_through_mounts<'m>(
     ctx: &ResolveContext<'_>,
     mounts: impl IntoIterator<Item = &'m (PathBuf, String)>,
@@ -82,7 +82,7 @@ pub(super) fn resolve_through_mounts<'m>(
             Some((mount.len(), from_dir.join(relative)))
         })
         .max_by_key(|(mount_len, _)| *mount_len)
-        .and_then(|(_, path)| resolve_filesystem_path(ctx, &path))
+        .and_then(|(_, path)| resolve_existing_file(ctx, &path))
 }
 
 /// Resolve through the framework directories that the app in `app_dir` serves.

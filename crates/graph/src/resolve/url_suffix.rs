@@ -17,6 +17,14 @@ pub(super) fn strip_url_suffix(specifier: &str) -> &str {
         .map_or(specifier, |idx| &specifier[..idx])
 }
 
+/// Whether the query of the specifier has the `url` parameter, which makes Vite
+/// import the URL of the file instead of its contents.
+pub(super) fn has_url_query(specifier: &str) -> bool {
+    specifier
+        .split_once('?')
+        .is_some_and(|(_, query)| query.split('&').any(|parameter| parameter == "url"))
+}
+
 /// Return the path part of a bare specifier with a query string.
 ///
 /// Bundlers strip the query before they resolve the path. Vite uses `?url`,
@@ -87,7 +95,7 @@ fn is_package_installed(from_file: &Path, package_name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_package_installed, strip_bare_query, strip_url_suffix};
+    use super::{has_url_query, is_package_installed, strip_bare_query, strip_url_suffix};
 
     #[test]
     fn strip_url_suffix_removes_query_string() {
@@ -102,6 +110,15 @@ mod tests {
     #[test]
     fn strip_url_suffix_passes_through_plain_specifier() {
         assert_eq!(strip_url_suffix("react"), "react");
+    }
+
+    #[test]
+    fn has_url_query_needs_the_whole_parameter() {
+        assert!(has_url_query("/a.js?url"));
+        assert!(has_url_query("/a.js?no-inline&url"));
+        assert!(!has_url_query("/a.js?urls"));
+        assert!(!has_url_query("/a.js?raw"));
+        assert!(!has_url_query("/url"));
     }
 
     #[test]
