@@ -449,7 +449,9 @@ call evidence of plain functions. The semantic pass records:
 - one call record for each direct call whose callee is an admitted import
   binding (`admitted_import_symbol`) or one of these local functions;
 - one escape for each other read of a local function, including a JSX
-  element name and a tagged template callee.
+  element name and a tagged template callee;
+- one `TypeQuery` for each `typeof` type and each import alias of a function.
+  `is_alias` marks an alias, whose calls the facts do not hold.
 
 Calls through bindings that are not admitted, and calls to globals, are not
 stored. Calls of a package import are stored, because extraction cannot tell a

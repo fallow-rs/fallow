@@ -2860,6 +2860,9 @@ It skips an async function if any caller reads its result without `await`.
 An explicit return type, type assertion or `satisfies` constraint can require a key. Fallow skips those objects but accepts `as const`.
 A read through `this` protects a key but cannot replace a caller read.
 If a caller invokes a method whose body Fallow cannot inspect, the method can read any key. Fallow skips that object.
+The value of a getter is such a method, because a getter can return a function that reads the object through `this`. A read of the getter without a call is a supported use.
+An inherited method, such as `valueOf`, also gets the whole object. Fallow skips the object if a caller or a method invokes a name that the literal does not define, or if a method uses `super`.
+An import alias (`import g = tax.getTax`) hides the calls through it. `unused-return-key` and `constant-parameter` skip each function that an alias names.
 A suppression on the function or the key hides the finding.
 
 A caller can copy the result into a new object: `{ net: 100, ...getTax(100) }`.
@@ -2876,7 +2879,7 @@ The function that returns the copy must pass the same caller checks.
 A type can require a key that no code reads.
 The detector skips a function with a copied result if the result or the copy has a type annotation, an assertion other than `as const`, or a `satisfies` constraint.
 The same holds for a type on the called function, on `this` in a method, or on a function that the object uses as a method.
-The detector also skips a function with a copied result if a `typeof` type names the function or a function that returns the copy, such as `ReturnType<typeof getTax>`. The same applies to an import alias (`import g = tax.getTax`) and to a function whose name a module augmentation (`declare module`) uses or declares. An augmentation name matches each function in the project that has the name, or that a module exports or re-exports with the name. An augmentation can also declare the receiver of an exported function, so the detector skips the result if a caller invokes such a function as a method of the copy.
+The detector also skips a function with a copied result if a `typeof` type names the function or a function that returns the copy, such as `ReturnType<typeof getTax>`. The same applies to a function whose name a module augmentation (`declare module`) uses or declares. An augmentation name matches each function in the project that has the name, or that a module exports or re-exports with the name. An augmentation can also declare the receiver of an exported function, so the detector skips the result if a caller invokes such a function as a method of the copy.
 A type-only import, export or re-export also counts as such a type, because it can only serve types.
 These type checks do not apply to a function whose result no caller copies.
 

@@ -1718,8 +1718,8 @@ fn return_keys_follow_an_object_spread() {
         const first = { ...chain() } as const;
         const second = { ...first };
         console.log(second.a);
-        const direct = () => ({ a: 1, b: 2, show() { return this.toString(); } });
-        const plain: Pair = direct(); plain.a; plain.toString(); type D = ReturnType<typeof direct>;
+        const direct = () => ({ a: 1, b: 2, show() { return this.a; } });
+        const plain: Pair = direct(); plain.a; type D = ReturnType<typeof direct>;
         const { data } = unknown; const hook = () => ({ data, b: 2 });
         const hooked = { ...hook() }; hooked.data;
         const own = () => ({ a: 1, b: 2, c: 3, show() { return this.a; } });
@@ -1747,14 +1747,84 @@ fn return_keys_follow_an_object_spread() {
     assert_eq!(keys, expected);
 }
 
+/// A getter, an inherited method and an import alias let code read a key that
+/// no caller names (#8018). The controls keep a true unused key.
+#[test]
+fn a_hidden_read_of_a_direct_result_blocks_all_keys() {
+    let keys = return_keys(&[
+        (
+            "src/dep.ts",
+            r"
+            export const aliased = () => ({ a: 1, b: 2 });
+            export const whole = () => ({ a: 1, b: 2 });
+            export const sibling = () => ({ a: 1, b: 2 });
+            ",
+        ),
+        (
+            "src/other.ts",
+            "export const whole = () => ({ a: 1, b: 2 });",
+        ),
+        (
+            "src/main.ts",
+            r"
+        import * as deps from './dep'; import * as other from './other';
+        import alias = deps.aliased; import all = other;
+        deps.aliased().a; alias().b; deps.sibling().a; deps.whole().a;
+        // Only the `whole` of `./other` has a caller behind the alias.
+        other.whole().a; all.whole().b;
+
+        const plainGetter = () => ({ a: 1, b: 2, get read() { return function () { return this.b; }; } });
+        const { read } = plainGetter(); plainGetter().a; plainGetter().read;
+        const getter = () => ({ a: 1, b: 2, get read() { return function () { return this.b; }; } });
+        getter().a; getter().read();
+        const inner = () => ({ a: 1, b: 2, get get() { return read; }, run() { return this.get(); } });
+        inner().a; inner().run();
+
+        const plainInherited = () => ({ a: 1, b: 2, run() { return typeof this.valueOf; } });
+        plainInherited().a; plainInherited().run(); plainInherited().valueOf;
+        const inherited = () => ({ a: 1, b: 2, run() { return this.valueOf().b; } });
+        inherited().a; inherited().run();
+        const parent = () => ({ a: 1, b: 2, run() { return super.valueOf().b; } });
+        parent().a; parent().run();
+        const caller = () => ({ a: 1, b: 2 }); caller().a; caller().valueOf().b;
+        const optional = () => ({ a: 1, b: 2 }); optional().a; (optional()?.valueOf)().b;
+        const cast = () => ({ a: 1, b: 2 }); cast().a; (<any>cast().valueOf)().b;
+        const castOptional = () => ({ a: 1, b: 2 }); castOptional().a; (<any>castOptional()?.valueOf)!().b;
+        const tagged = () => ({ a: 1, b: 2 }); tagged().a; (tagged()?.valueOf)``.b;
+        const decorated = () => ({ a: 1, b: 2, read }); const d = decorated(); d.a; @d.read class C {}
+            ",
+        ),
+    ]);
+    let expected = ["plainGetter", "plainInherited", "sibling", "whole"]
+        .map(|function| (function.to_string(), "b".to_string()));
+    assert_eq!(keys, expected);
+}
+
+/// An import alias of a function hides its callers.
+#[test]
+fn an_import_alias_makes_the_rule_abstain() {
+    let project = analyze(&[
+        (
+            "src/pad.ts",
+            "export function pad(n: number) { return n; }\nexport function control(n: number) { return n; }\n",
+        ),
+        (
+            "src/main.ts",
+            "import * as pads from './pad';\nimport alias = pads.pad;\npads.pad(1); pads.pad(1); alias(2);\npads.control(1); pads.control(1);\n",
+        ),
+    ]);
+    assert_abstains(&project, "src/pad.ts", "pad", "value-reference");
+    assert_eq!(project.findings("control"), vec![identical("n", "1")]);
+}
+
 /// The guards for a copied result do not change the reads of a direct call.
 #[test]
 fn guards_for_a_spread_do_not_apply_to_a_direct_call() {
     let keys = return_keys(&[(
         "src/main.ts",
         r"
-        export const used = 1; declare const go: () => void;
-        const chain = () => ({ a: 1, go }); (chain()?.go)();
+        export const used = 1;
+        const chain = () => ({ a: 1, go() {} }); (chain()?.go)();
         const cast = () => ({ a: 1, b: 2 }); (<any>cast()).a;
         const empty = () => ({ a: 1, b: 2 }); empty().a; const result = empty(); const {} = result;
         const maybe = () => ({ a: 1, go: used ? () => 0 : null }); maybe().go?.();

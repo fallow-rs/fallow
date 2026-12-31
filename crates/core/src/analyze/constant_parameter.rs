@@ -841,6 +841,7 @@ impl<'a> Gate<'a> {
         for escape in &facts.escapes {
             self.block((file, escape.contract), Abstain::ValueReference);
         }
+        self.block_import_aliases(module, facts);
         self.collect_calls(module, facts);
         self.block_unrecorded_imports(module, Some(facts));
     }
@@ -952,6 +953,34 @@ impl<'a> Gate<'a> {
                 },
             };
             self.block_import_name(module, index, name, Abstain::ValueReference);
+        }
+    }
+
+    /// The facts do not hold the calls through `import alias = tax.getTax`,
+    /// so the alias is an escape of each function that it names.
+    fn block_import_aliases(&mut self, module: &ModuleInfo, facts: &FunctionContractFacts) {
+        for alias in facts.type_queries.iter().filter(|query| query.is_alias) {
+            let index = match alias.target {
+                CallTarget::Local(contract) => {
+                    self.block((module.file_id, contract), Abstain::ValueReference);
+                    continue;
+                }
+                CallTarget::Import(index) => index as usize,
+            };
+            let Some(import) = module.imports.get(index) else {
+                continue;
+            };
+            // A type-only import gives no value to call.
+            if import.is_type_only {
+                continue;
+            }
+            let member = alias.member_path.split('.').next();
+            match import_export_name(import.imported_name())
+                .or_else(|| member.filter(|name| !name.is_empty()))
+            {
+                Some(name) => self.block_import_name(module, index, name, Abstain::ValueReference),
+                None => self.block_import_surface(module, index, Abstain::NamespaceEscape),
+            }
         }
     }
 
