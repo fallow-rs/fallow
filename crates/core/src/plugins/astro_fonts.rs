@@ -156,9 +156,11 @@ fn strings_in(expression: &Expression<'_>) -> Vec<String> {
 /// The package of a font file, as `<package>/<file>` or a path below
 /// `node_modules`.
 fn package_of_source(source: &str) -> Option<String> {
-    // The first part of a path that `+` joins has no extension.
-    let extension = Path::new(source).extension();
-    if extension.is_some_and(|ext| !FONT_EXTENSIONS.iter().any(|font| ext == *font)) {
+    if Path::new(source)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(is_other_file_type)
+    {
         return None;
     }
     node_modules_package(source)
@@ -170,15 +172,26 @@ fn package_of_source(source: &str) -> Option<String> {
         .filter(|package| !package.contains('*'))
 }
 
+/// True for a complete extension that is not one of a font file. The first part
+/// of a path that `+` joins can end with a dot, and a template can supply the
+/// extension.
+fn is_other_file_type(extension: &str) -> bool {
+    !extension.is_empty()
+        && !extension.contains('*')
+        && !FONT_EXTENSIONS
+            .iter()
+            .any(|font| extension.eq_ignore_ascii_case(font))
+}
+
 /// The packages that the npm provider accepts for a font family. It compares
 /// the family with the names of the installed packages without case.
 fn packages_of_family(family: &str) -> Vec<String> {
     let family = family.to_ascii_lowercase();
     let slug = |name: &str| name.split_whitespace().collect::<Vec<_>>().join("-");
-    if let Some(variable) = family.strip_suffix(" variable") {
-        return vec![format!("@fontsource-variable/{}", slug(variable))];
-    }
-    let mut packages = vec![format!("@fontsource/{}", slug(&family))];
+    let mut packages = vec![match family.strip_suffix(" variable") {
+        Some(variable) => format!("@fontsource-variable/{}", slug(variable)),
+        None => format!("@fontsource/{}", slug(&family)),
+    }];
     if let Some(plex) = family.strip_prefix("ibm plex ") {
         packages.push(format!("@ibm/plex-{}", slug(plex)));
     }
@@ -227,6 +240,9 @@ mod tests {
                             { src: ["./src/fonts/own.woff2", "https://example.com/a.woff2"] },
                             { src: [`@fontsource/${name}/files/a.woff2`] },
                             { src: ["@fontsource/roboto/files/roboto-" + weight + ".woff2"] },
+                            { src: ["@fontsource/arimo/files/arimo." + extension] },
+                            { src: [`@fontsource/tinos/files/tinos.${extension}`] },
+                            { src: ["@fontsource/cousine/files/COUSINE.TTF"] },
                             ...weights.map((weight) => ({
                                 weight,
                                 src: [`@fontsource/lato/files/lato-${weight}.woff2`],
@@ -241,6 +257,9 @@ mod tests {
                 "geist",
                 "@ibm/plex-serif",
                 "@fontsource/roboto",
+                "@fontsource/arimo",
+                "@fontsource/tinos",
+                "@fontsource/cousine",
                 "@fontsource/lato"
             ]
         );
@@ -281,6 +300,7 @@ mod tests {
                         { cssVariable: "--a", provider: fontProviders.npm(), name: "Alegreya Sans" },
                         { cssVariable: "--b", provider: fontProviders.npm(), name: "Geist Mono Variable" },
                         { cssVariable: "--c", provider: fontProviders.npm(), name: "IBM Plex Sans JP" },
+                        { cssVariable: "--f", provider: fontProviders.npm(), name: "IBM Plex Sans Variable" },
                         { cssVariable: "--d", provider: fontProviders.npm(), name: "Cal Sans" },
                         { cssVariable: "--e", provider: fontProviders.npm(), name: "Allo" },
                     ] : [],
@@ -294,6 +314,8 @@ mod tests {
                 "@fontsource-variable/geist-mono",
                 "@fontsource/ibm-plex-sans-jp",
                 "@ibm/plex-sans-jp",
+                "@fontsource-variable/ibm-plex-sans",
+                "@ibm/plex-sans-variable",
                 "@fontsource/cal-sans",
                 "cal-sans",
                 "@fontsource/allo",
