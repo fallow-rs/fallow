@@ -9,7 +9,7 @@
 
 use fallow_types::extract::{
     ArgAt, ArgFact, BindingArg, BindingRoot, CallSite, ImportedName, KeyValue, LiteralValue,
-    MemberKind, OptionKeyFact, ParamFact,
+    MemberKind, OptionKeyFact, ParamFact, ParamKind,
 };
 
 use super::{Call, Gate, export_local_name, facts, import_export_name};
@@ -139,12 +139,13 @@ impl<'a> Gate<'a> {
         }
     }
 
-    /// The verdict for one option key of an object-pattern parameter.
+    /// The verdict for one option key of a parameter.
     ///
     /// The extractor records keys only when the parameter has no default or
     /// the default `{}`, so an omitted parameter with that default, and an
-    /// `undefined` argument, set no key. An omitted parameter with no default
-    /// throws at the destructuring, so it is unknown.
+    /// `undefined` argument, set no key. An omitted object pattern with no
+    /// default throws at the destructuring, so it is unknown. An omitted named
+    /// parameter sets no key.
     pub(super) fn key_verdict(
         &self,
         param: &ParamFact,
@@ -152,7 +153,7 @@ impl<'a> Gate<'a> {
         index: u32,
         calls: &[Call<'a>],
     ) -> Option<(ConstantParameterReason, Option<Value<'a>>)> {
-        let absent = if param.has_default {
+        let absent = if param.has_default || param.kind == ParamKind::Identifier {
             Observed::Omitted
         } else {
             Observed::Unknown

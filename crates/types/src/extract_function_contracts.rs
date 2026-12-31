@@ -352,8 +352,10 @@ pub struct ParamFact {
     /// parameter also counts as a write. A written parameter can hold a
     /// value that no caller passes.
     pub written: bool,
-    /// The option keys of an object pattern, in source order. Empty for
-    /// each other parameter kind, and for an object pattern whose default is
+    /// The option keys of an object pattern, in source order. For an
+    /// identifier, the keys that the module reads as static properties, such
+    /// as `options.tint`, when each use of the parameter is such a read.
+    /// Empty for each other parameter, and for a parameter whose default is
     /// not absent or an empty object literal, because such a default can
     /// set a key that no caller passes.
     pub keys: Vec<OptionKeyFact>,
@@ -362,16 +364,21 @@ pub struct ParamFact {
 /// One key of an object-pattern [`ParamFact`]: `retries` in
 /// `{ retries = 3, signal: abort }`.
 ///
-/// Only a static key whose value is a plain binding, with or without a
-/// default, is recorded. A computed or numeric key, a nested pattern, and a
+/// For an identifier parameter, the fact describes the first read of the
+/// property: `tint` in `options.tint`.
+///
+/// In a pattern, only a static key whose value is a plain binding, with or
+/// without a default, is recorded. A computed or numeric key, a nested pattern, and a
 /// key that `Object.prototype` holds, such as `toString`, are not recorded.
 #[derive(Debug, Clone, PartialEq, Eq, bitcode::Encode, bitcode::Decode)]
 pub struct OptionKeyFact {
     /// The property key.
     pub key: Box<str>,
-    /// The local binding name: `abort` for `signal: abort`.
+    /// The local binding name: `abort` for `signal: abort`. Equal to `key`
+    /// for an identifier parameter.
     pub binding: Box<str>,
-    /// Start byte of the binding identifier.
+    /// Start byte of the binding identifier, or of the property name in the
+    /// first read.
     pub span_start: u32,
     /// `true` when the key has a default value.
     pub has_default: bool,

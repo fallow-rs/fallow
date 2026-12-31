@@ -70,7 +70,8 @@ use crate::MemberKind;
 /// or an inherited method can read.
 /// 4106: narrow Vue `defineModel` component-contract guards to overlapping model
 /// and modifier prop names instead of skipping independent optional props.
-pub const CACHE_VERSION: u32 = 4106;
+/// 4107: record the keys that a function reads as static properties of a named parameter.
+pub const CACHE_VERSION: u32 = 4107;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the

@@ -716,7 +716,7 @@ fn is_invoked(nodes: &AstNodes<'_>, member: NodeId) -> bool {
 }
 
 /// The expression around a member, past the end of an optional chain.
-fn through_chain(nodes: &AstNodes<'_>, member: NodeId) -> (NodeId, Span) {
+pub(super) fn through_chain(nodes: &AstNodes<'_>, member: NodeId) -> (NodeId, Span) {
     let (node, span) = unwrap_upward(nodes, member, nodes.kind(member).span());
     if let AstKind::ChainExpression(chain) = nodes.parent_kind(node) {
         unwrap_upward(nodes, nodes.parent_id(node), chain.span)
@@ -749,7 +749,7 @@ fn has_unsafe_access(nodes: &AstNodes<'_>, member: NodeId) -> bool {
     is_called && (is_chain || !is_untyped_from(nodes, member, parent))
 }
 
-fn is_write(nodes: &AstNodes<'_>, member: NodeId) -> bool {
+pub(super) fn is_write(nodes: &AstNodes<'_>, member: NodeId) -> bool {
     let (node, span) = through_chain(nodes, member);
     match nodes.parent_kind(node) {
         AstKind::AssignmentExpression(assign) => assign.left.span() == span,

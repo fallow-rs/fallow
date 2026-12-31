@@ -2311,7 +2311,7 @@
           "default": "off"
         },
         "constant-parameter": {
-          "description": "Function parameters (and keys of destructured options parameters) that\nevery visible call site passes the same way. Requires manual review.\n\nDefaults to `off`.",
+          "description": "Function parameters (and option keys of object parameters) that\nevery visible call site passes the same way. Requires manual review.\n\nDefaults to `off`.",
           "$ref": "#/$defs/Severity",
           "default": "off"
         },

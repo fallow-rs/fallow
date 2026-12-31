@@ -297,7 +297,7 @@ pub struct RulesConfig {
     /// defaults to `off`.
     #[serde(default = "Severity::default_off", rename = "absent-component-prop")]
     pub absent_component_props: Severity,
-    /// Function parameters (and keys of destructured options parameters) that
+    /// Function parameters (and option keys of object parameters) that
     /// every visible call site passes the same way. Requires manual review.
     ///
     /// Defaults to `off`.

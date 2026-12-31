@@ -2039,7 +2039,7 @@ export interface RulesConfig {
    */
   "absent-component-prop"?: "error" | "warn" | "off";
   /**
-   * Function parameters (and keys of destructured options parameters) that
+   * Function parameters (and option keys of object parameters) that
    * every visible call site passes the same way. Requires manual review.
    *
    * Defaults to `off`.
@@ -5319,7 +5319,7 @@ export interface RulesConfig1 {
    */
   "absent-component-prop"?: "error" | "warn" | "off";
   /**
-   * Function parameters (and keys of destructured options parameters) that
+   * Function parameters (and option keys of object parameters) that
    * every visible call site passes the same way. Requires manual review.
    *
    * Defaults to `off`.

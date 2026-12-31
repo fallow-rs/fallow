@@ -532,7 +532,9 @@ Two more argument facts carry a value with a known identity:
   key and no `__proto__` key, with at most `MAX_OBJECT_KEYS` keys. Each other
   object literal is `Unknown`, because a dropped key would look absent. A key
   value is `Literal`, `Binding`, `PassThrough` or `Unknown`; a method, a
-  getter and a setter are `Unknown`. `PassThrough` exists only for a
+  getter and a setter are `Unknown`. A getter that names `this` or `super`
+  makes the whole object `Unknown`, because a read of its key can set another
+  key. `PassThrough` exists only for a
   self-call, when the value is the unchanged binding of the same key of the
   object-pattern parameter at the same position.
 
@@ -541,6 +543,23 @@ value is a plain binding. A computed or numeric key, a nested pattern and a
 key of `Object.prototype` (`PROTOTYPE_KEYS`) are not recorded. A pattern with
 a default other than `{}` records no key, because that default can set a key
 that no caller passes. Each key has its own `written` and `condition_reads`.
+
+For a named parameter that the module never writes, `ParamFact.keys` holds
+the keys that the module reads as static properties: `options.tint`,
+`options?.tint` or `options["tint"]`. `function_contracts_member_keys.rs`
+records them only when each use of the parameter is such a read. Each of
+these uses gives no key for the parameter:
+
+- the object as a value: an argument, a return, an alias, a spread, a
+  destructuring, `in`, `for...in` or a truth test;
+- a computed key, or a key in `PROTOTYPE_KEYS`;
+- a write or a `delete` of a property;
+- a call of a property, because the called function gets the object as `this`;
+- a default other than `{}`.
+
+The key span is the property name in the first read. `binding` equals `key`,
+and `has_default` and `written` are `false`.
+
 The SFC merge moves each `BindingRoot::Import` index past the imports of the
 earlier blocks, and the span remap moves the key spans.
 
