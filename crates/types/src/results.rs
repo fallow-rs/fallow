@@ -688,6 +688,10 @@ pub struct CascadeState {
     /// suppression comment never makes a hidden finding visible again. An
     /// rule selection without unused files clears this list.
     pub suppressed_unused_files: Vec<PathBuf>,
+    /// Unused exports whose finding an inline comment (`fallow-ignore-*`) or
+    /// unreferenced `@expected-unused` tag suppressed. Audit own-config
+    /// comparison treats their members as hidden on base.
+    pub suppressed_unused_exports: Vec<(PathBuf, String)>,
     /// The findings that the filter removed from the report.
     pub hidden: CascadeHiddenFindings,
 }

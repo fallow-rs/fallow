@@ -53,6 +53,9 @@ impl AnalysisResults {
         if rule == Rule::UnusedFile {
             self.cascade.suppressed_unused_files.clear();
         }
+        if rule == Rule::UnusedExport {
+            self.cascade.suppressed_unused_exports.clear();
+        }
     }
 
     /// Whether the serialized result array `key` holds at least one entry.

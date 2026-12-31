@@ -6,8 +6,11 @@ use fallow_config::{ResolvedConfig, UsedClassMemberRule};
 use fallow_types::results::AnalysisResults;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::audit::audit_keys::{clone_compared_findings, collection_keys, dead_code_keys};
+use crate::audit::audit_keys::{
+    clone_compared_findings, collection_keys, dead_code_keys, escape_key_part,
+};
 use crate::changed_files::retain_findings_in_files;
+use crate::module_graph::relative_key_path;
 use crate::resolved_run::{ResolvedRun, canonical_place, path_in_base};
 
 /// Whether the base commit has another config than the head run `head`.
@@ -148,21 +151,41 @@ pub fn own_config_unused_code_keys(
     {
         let _ = fallow_config::refresh_ignore_workspaces_snapshot(config);
     }
-    let unused_files: FxHashSet<&Path> = own
+    let reported_unused_files: FxHashSet<&Path> = own
         .unused_code
         .unused_files
         .iter()
         .map(|finding| relative(&finding.file.path, root))
         .collect();
+    let suppressed_unused_files: FxHashSet<&Path> = own
+        .unused_code
+        .cascade
+        .suppressed_unused_files
+        .iter()
+        .map(|path| relative(path, root))
+        .collect();
     let production_ignores = production_ignores(config);
-    let mut unknown = clone_compared_findings(candidates);
-    retain_findings_in_files(&mut unknown, root, |path| {
-        let path = relative(path, root);
-        unused_files.contains(path)
-            || config.is_path_ignored(path)
+    let is_config_ignored = |path: &Path| {
+        config.is_path_ignored(path)
             || production_ignores
                 .as_ref()
                 .is_some_and(|globs| globs.is_match(path))
+    };
+    let mut unknown = clone_compared_findings(candidates);
+    retain_findings_in_files(&mut unknown, root, |path| {
+        let path = relative(path, root);
+        reported_unused_files.contains(path)
+            || suppressed_unused_files.contains(path)
+            || is_config_ignored(path)
+    });
+    // A suppression comment on an unreachable file is active on base and only
+    // becomes stale once the file is reachable; keep those stale findings out
+    // of `unknown` so newly stale suppressions still report as introduced.
+    unknown.stale_suppressions.retain(|finding| {
+        let path = relative(&finding.path, root);
+        reported_unused_files.contains(path)
+            || is_config_ignored(path)
+            || !suppressed_unused_files.contains(path)
     });
     let mut findings = dead_code_keys(own.findings, root);
     findings.extend(dead_code_keys(&unknown, root));
@@ -176,6 +199,13 @@ pub fn own_config_unused_code_keys(
                 finding.export.export_name.as_str(),
             )
         })
+        .chain(
+            own.unused_code
+                .cascade
+                .suppressed_unused_exports
+                .iter()
+                .map(|(path, name)| (relative(path, root), name.as_str())),
+        )
         .collect();
     let exempt = crate::core_backend::removed_member_exemptions(
         own.used_class_members,
@@ -206,15 +236,48 @@ pub fn own_config_unused_code_keys(
         unused_store_members: false
     );
     findings.extend(dead_code_keys(&members, root));
-    let hidden_unused_code = collection_keys(&own.unused_code.unused_files, root)
-        .into_iter()
-        .chain(collection_keys(&own.unused_code.unused_exports, root))
-        .filter(|key| !findings.contains(key))
-        .collect();
+    let hidden_unused_code = hidden_unused_code_keys(own.unused_code, &findings, root);
     OwnConfigKeys {
         findings,
         hidden_unused_code,
     }
+}
+
+fn hidden_unused_code_keys(
+    unused_code: &AnalysisResults,
+    findings: &FxHashSet<String>,
+    root: &Path,
+) -> FxHashSet<String> {
+    collection_keys(&unused_code.unused_files, root)
+        .into_iter()
+        .chain(
+            unused_code
+                .cascade
+                .suppressed_unused_files
+                .iter()
+                .map(|path| {
+                    format!(
+                        "unused-file:{}",
+                        escape_key_part(&relative_key_path(path, root))
+                    )
+                }),
+        )
+        .chain(collection_keys(&unused_code.unused_exports, root))
+        .chain(
+            unused_code
+                .cascade
+                .suppressed_unused_exports
+                .iter()
+                .map(|(path, name)| {
+                    format!(
+                        "unused-export:{}:{}",
+                        escape_key_part(&relative_key_path(path, root)),
+                        escape_key_part(name)
+                    )
+                }),
+        )
+        .filter(|key| !findings.contains(key))
+        .collect()
 }
 
 /// The `production.ignore` globs of a run in production mode. The built-in
@@ -296,5 +359,50 @@ mod tests {
             1,
             "file excluded by base ignoreWorkspaces must stay in own-config keys"
         );
+    }
+
+    #[test]
+    fn own_config_escapes_suppressed_owner_keys() {
+        let root = Path::new("/repo");
+        let config = fallow_config::FallowConfig::default().resolve(
+            root.to_path_buf(),
+            fallow_config::OutputFormat::Human,
+            1,
+            true,
+            true,
+            None,
+        );
+        let mut unused_code = AnalysisResults::default();
+        unused_code
+            .cascade
+            .suppressed_unused_files
+            .push(root.join("src/100%.ts"));
+        unused_code
+            .cascade
+            .suppressed_unused_exports
+            .push((root.join("src/a:b.ts"), "Color".to_owned()));
+
+        let keys = own_config_unused_code_keys(
+            &OwnConfigPasses {
+                findings: &AnalysisResults::default(),
+                unused_code: &unused_code,
+                config: &config,
+                used_class_members: &[],
+            },
+            &AnalysisResults::default(),
+            &[],
+            root,
+        );
+        assert!(
+            keys.hidden_unused_code
+                .contains("unused-file:src/100%25.ts")
+        );
+        assert!(
+            keys.hidden_unused_code
+                .contains("unused-export:src/a%3Ab.ts:Color")
+        );
+        assert!(keys.has_unused_owner("unused-type:src/100%25.ts:Extra"));
+        assert!(keys.has_unused_owner("unused-enum-member:src/a%3Ab.ts:Color:Blue"));
+        assert!(!keys.has_unused_owner("unused-enum-member:src/other.ts:Color:Blue"));
     }
 }

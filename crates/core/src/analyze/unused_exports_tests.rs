@@ -18,7 +18,7 @@ fn find_unused_exports(
     suppressions: &SuppressionContext<'_>,
     line_offsets_by_file: &LineOffsetsMap<'_>,
 ) -> (Vec<UnusedExport>, Vec<UnusedExport>, Vec<StaleSuppression>) {
-    find_unused_exports_with_input(UnusedExportInput {
+    let (exports, types, stale, _) = find_unused_exports_with_input(UnusedExportInput {
         graph,
         modules,
         config,
@@ -26,7 +26,8 @@ fn find_unused_exports(
         suppressions,
         line_offsets_by_file,
         contract_credits: None,
-    })
+    });
+    (exports, types, stale)
 }
 
 /// Build a minimal ModuleGraph via the build() constructor.

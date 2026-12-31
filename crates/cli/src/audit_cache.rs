@@ -141,7 +141,9 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// code, so another old finding outside the changed files looks new.
 /// Version 4016 stores source lines of base suppressions so equal suppressions
 /// in untouched files keep their base identity (#7979).
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4016;
+/// Version 4017 includes inline-suppressed unused files and exports in
+/// `own_config_unused_code` and `own_config_hidden_unused_code` (#7980).
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4017;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a
