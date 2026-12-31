@@ -381,6 +381,9 @@ fn render_css_analytics_summary(
 
 fn render_css_scoped_unused(lines: &mut Vec<String>, css: &fallow_output::CssAnalyticsReport) {
     let summary = &css.summary;
+    if let Some(note) = summary.scoped_blocks_unchecked_note() {
+        lines.push(format!("  {note}"));
+    }
     if !css.scoped_unused.is_empty() {
         let class_word = if summary.scoped_unused_classes == 1 {
             "class"
@@ -398,14 +401,11 @@ fn render_css_scoped_unused(lines: &mut Vec<String>, css: &fallow_output::CssAna
         }
         if css.scoped_unused.len() > 5 {
             let more = css.scoped_unused.len() - 5;
-            lines.push(
-                format!(
-                    "  ... and {more} more SFC{} (--format json for full list)",
-                    plural(more),
-                )
-                .dimmed()
-                .to_string(),
+            let message = format!(
+                "  ... and {more} more SFC{} (--format json for full list)",
+                plural(more)
             );
+            lines.push(message.dimmed().to_string());
         }
     }
 }

@@ -997,6 +997,7 @@ struct CssTokenMetrics {
 /// per-class scoped suppression filtering.
 pub(super) struct CssAnalyticsComputation {
     pub(super) report: fallow_output::CssAnalyticsReport,
+    pub(super) has_analysis: bool,
     pub(super) scoring_inputs: super::styling_score::StylingScoringInputs,
     pub(super) scoped_unused_definitions:
         rustc_hash::FxHashMap<String, Vec<fallow_extract::sfc_css::ScopedUnusedClass>>,
@@ -1015,7 +1016,7 @@ struct ParsedCssItem {
 struct ParsedCssFile {
     rel: String,
     reported: bool,
-    scoped_unused: Option<fallow_extract::sfc_css::ScopedUnusedClasses>,
+    scoped: fallow_extract::sfc_css::ScopedClassScan,
     keyframe_hints: Option<KeyframeHints>,
     preprocessor_properties: custom_properties::PreprocessorPropertyReads,
     property_sites: Vec<(String, u32)>,
@@ -1054,9 +1055,11 @@ fn parse_css_file(
         });
     };
 
-    let scoped_unused = (kind == CssScanKind::Sfc)
-        .then(|| fallow_extract::sfc_css::scoped_unused_classes_at(&source))
-        .flatten();
+    let scoped = if kind == CssScanKind::Sfc {
+        fallow_extract::sfc_css::scan_scoped_classes(&source)
+    } else {
+        fallow_extract::sfc_css::ScopedClassScan::default()
+    };
     let preprocessor_source = preprocessor_source_of(&source, kind);
     let keyframe_hints = preprocessor_source
         .as_deref()
@@ -1100,7 +1103,7 @@ fn parse_css_file(
     Some(ParsedCssFile {
         rel,
         reported,
-        scoped_unused,
+        scoped,
         keyframe_hints,
         preprocessor_properties: properties.reads,
         property_sites,
@@ -1111,7 +1114,13 @@ fn parse_css_file(
 }
 
 fn fold_parsed_css_file(parsed: ParsedCssFile, accum: &mut CssWalkAccum) {
-    if let Some(found) = parsed.scoped_unused {
+    if parsed.reported {
+        accum.summary.scoped_blocks_unchecked = accum
+            .summary
+            .scoped_blocks_unchecked
+            .saturating_add(parsed.scoped.unchecked_blocks);
+    }
+    if let Some(found) = parsed.scoped.unused {
         let classes = found.classes;
         accum.summary.scoped_unused_classes = accum
             .summary
@@ -1660,7 +1669,7 @@ fn finalize_css_analytics_computation(
     let scoring_inputs = css_report_scoring_inputs(walk_ref);
     let mut output = walk.into_output(summary, raw_style_values);
     let scoped_unused_definitions = std::mem::take(&mut output.scoped_unused_definitions);
-    let report = assemble_css_report(CssReportAssemblyInput {
+    let (report, has_analysis) = assemble_css_report(CssReportAssemblyInput {
         output,
         metrics,
         candidates,
@@ -1670,6 +1679,7 @@ fn finalize_css_analytics_computation(
     })?;
     Some(CssAnalyticsComputation {
         report,
+        has_analysis,
         scoring_inputs,
         scoped_unused_definitions,
     })
@@ -1787,7 +1797,7 @@ struct CssReportAssemblyInput<'a> {
 
 fn assemble_css_report(
     input: CssReportAssemblyInput<'_>,
-) -> Option<fallow_output::CssAnalyticsReport> {
+) -> Option<(fallow_output::CssAnalyticsReport, bool)> {
     use fallow_output::CssAnalyticsReport;
 
     let CssReportAssemblyInput {
@@ -1810,14 +1820,16 @@ fn assemble_css_report(
         });
     }
 
-    if css_report_is_empty(&output, &metrics, &candidates, &token_consumers) {
+    // Coverage alone merits a report, but cannot earn a styling grade.
+    let has_analysis = !css_report_is_empty(&output, &metrics, &candidates, &token_consumers);
+    if !has_analysis && output.summary.scoped_blocks_unchecked == 0 {
         return None;
     }
     let mut scoped_unused = output.scoped_unused;
     sort_rows(&mut scoped_unused, |a, b| a.path.cmp(&b.path));
     sort_raw_style_values(&mut output.raw_style_values);
     output.summary.raw_style_values = saturate_len(output.raw_style_values.len());
-    Some(CssAnalyticsReport {
+    let report = CssAnalyticsReport {
         files: output.file_reports,
         summary: output.summary,
         scoped_unused,
@@ -1838,7 +1850,8 @@ fn assemble_css_report(
         near_duplicate_css_in_js_tokens: candidates.near_duplicate_css_in_js_tokens,
         token_consumers,
         font_size_unit_mix: metrics.font_size_unit_mix,
-    })
+    };
+    Some((report, has_analysis))
 }
 
 fn css_report_is_empty(

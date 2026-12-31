@@ -95,13 +95,24 @@ pub struct ScopedUnusedClasses {
 /// vec when the source has no analyzable scoped block.
 #[must_use]
 pub fn scoped_unused_classes(source: &str) -> Vec<String> {
-    scoped_unused_classes_at(source).map_or_else(Vec::new, |found| found.classes)
+    scan_scoped_classes(source)
+        .unused
+        .map_or_else(Vec::new, |found| found.classes)
 }
 
-/// [`scoped_unused_classes`] with the line of the first definition. `None`
-/// when no scoped class is unused.
+/// Findings and language coverage from a single pass over scoped style blocks.
+#[derive(Debug, Default)]
+pub struct ScopedClassScan {
+    /// Classes with no use in the component.
+    pub unused: Option<ScopedUnusedClasses>,
+    /// Scoped blocks skipped because their language is not plain CSS.
+    pub unchecked_blocks: u32,
+}
+
+/// Check scoped classes, retaining coverage even when there are no findings.
 #[must_use]
-pub fn scoped_unused_classes_at(source: &str) -> Option<ScopedUnusedClasses> {
+pub fn scan_scoped_classes(source: &str) -> ScopedClassScan {
+    let mut scan = ScopedClassScan::default();
     // Byte offsets in `source` of every definition of each class.
     let mut scoped_classes: FxHashMap<String, Vec<usize>> = FxHashMap::default();
     // Byte ranges of every `<style>` block, blanked out of the search text so a
@@ -112,7 +123,14 @@ pub fn scoped_unused_classes_at(source: &str) -> Option<ScopedUnusedClasses> {
         style_ranges.push((block.span.start, block.span.end));
         let attrs = &source[block.attrs];
         let body = &source[block.body.clone()];
-        if !has_scoped_attr(attrs) || has_non_css_lang(attrs) || block_escapes_scope(body) {
+        if !has_scoped_attr(attrs) {
+            continue;
+        }
+        if has_non_css_lang(attrs) {
+            scan.unchecked_blocks = scan.unchecked_blocks.saturating_add(1);
+            continue;
+        }
+        if block_escapes_scope(body) {
             continue;
         }
         for (name, rel_offset) in extract_css_class_occurrences(body, false) {
@@ -122,7 +140,7 @@ pub fn scoped_unused_classes_at(source: &str) -> Option<ScopedUnusedClasses> {
     }
 
     if scoped_classes.is_empty() {
-        return None;
+        return scan;
     }
 
     let search = blank_ranges(source, &style_ranges);
@@ -133,10 +151,13 @@ pub fn scoped_unused_classes_at(source: &str) -> Option<ScopedUnusedClasses> {
             !transition_classes.contains(class) && !class_token_appears(&search, class)
         })
         .collect();
-    let first_offset = candidates
+    let Some(first_offset) = candidates
         .iter()
         .flat_map(|(_, offsets)| offsets.iter().copied())
-        .min()?;
+        .min()
+    else {
+        return scan;
+    };
     candidates.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     let line_offsets = fallow_types::extract::compute_line_offsets(source);
     let (line, _) = fallow_types::extract::byte_offset_to_line_col(
@@ -166,11 +187,12 @@ pub fn scoped_unused_classes_at(source: &str) -> Option<ScopedUnusedClasses> {
             });
         }
     }
-    Some(ScopedUnusedClasses {
+    scan.unused = Some(ScopedUnusedClasses {
         classes,
         line,
         definitions,
-    })
+    });
+    scan
 }
 
 /// Matches an opening Vue `<Transition>` / `<TransitionGroup>` tag in
@@ -428,11 +450,12 @@ mod tests {
 
     #[test]
     fn scoped_unused_classes_have_the_line_of_the_first_definition() {
-        let found = scoped_unused_classes_at(
+        let found = scan_scoped_classes(
             "<template>\n  <div class=\"card\"></div>\n</template>\n\n<style scoped>\n\
              .card {\n  padding: 16px;\n}\n.card__badge {\n  color: green;\n}\n\
              .card__old {\n  color: red;\n}\n</style>\n",
         )
+        .unused
         .expect("two classes are unused");
         assert_eq!(found.classes, vec!["card__badge", "card__old"]);
         assert_eq!(found.line, 9);
@@ -449,7 +472,11 @@ mod tests {
                 },
             ]
         );
-        assert!(scoped_unused_classes_at("<style scoped>.a {}</style><p class=\"a\">").is_none());
+        assert!(
+            scan_scoped_classes("<style scoped>.a {}</style><p class=\"a\">")
+                .unused
+                .is_none()
+        );
     }
 
     #[test]
