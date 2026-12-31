@@ -146,7 +146,10 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// Version 4018 compares code-config glob and workspace inputs in
 /// `change_touches_config` and stores `own_config_type_aware` for type-aware
 /// own-config base passes (#7982).
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4018;
+/// Version 4019 reads the packages of a linked pnpm global virtual store
+/// (#8134). A version-4018 snapshot holds findings that an unread package
+/// caused.
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4019;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a

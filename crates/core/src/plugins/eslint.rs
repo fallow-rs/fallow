@@ -1289,6 +1289,22 @@ mod tests {
 
         assert!(super::read_package_entry(&root, "linked-pkg").is_none());
         assert!(super::read_package_json(&root, &root, "linked-pkg").is_none());
+
+        // The same link to a package of a pnpm global virtual store is read.
+        let store = dir.path().join("store/v11");
+        let stored = store.join("links/@/stored-pkg/1.0.0/0123456789abcdef/node_modules");
+        std::fs::create_dir_all(&stored).unwrap();
+        std::fs::create_dir_all(store.join("files")).unwrap();
+        std::fs::write(store.join("index.db"), "").unwrap();
+        let stored = stored.join("stored-pkg");
+        std::fs::rename(&outside, &stored).unwrap();
+        std::os::unix::fs::symlink(&stored, root.join("node_modules/stored-pkg")).unwrap();
+
+        assert!(super::read_package_entry(&root, "stored-pkg").is_some());
+        assert!(crate::discover::project_read::is_project_file(
+            &root,
+            &root.join("node_modules/stored-pkg/index.js")
+        ));
     }
 
     #[test]

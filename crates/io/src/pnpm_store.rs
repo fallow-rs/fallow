@@ -66,9 +66,12 @@ fn is_store_root(dir: &Path) -> bool {
 ///
 /// The directory that holds the first `node_modules` segment of `path` must
 /// resolve inside `resolved_base`, the resolved read scope base of the
-/// project. So a path that names the store directly is refused.
+/// project. So a path that names the store directly is refused. On Windows,
+/// `resolved_base` can have the `\\?\` prefix of `std::fs::canonicalize`,
+/// which [`canonicalize_dir`] does not add.
 #[must_use]
 pub fn linked_package_file(resolved_base: &Path, path: &Path) -> Option<PathBuf> {
+    let resolved_base = dunce::simplified(resolved_base);
     let holder = node_modules_holder(&lexically_normalized(path))?;
     if !canonicalize_dir(&holder).is_ok_and(|holder| holder.starts_with(resolved_base)) {
         return None;

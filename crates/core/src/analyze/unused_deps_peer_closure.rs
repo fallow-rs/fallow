@@ -1,7 +1,7 @@
 //! The peer-dependency closure of the unused-dependency check and of the
 //! dependency trace, and the packages that start it.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
 
 use dashmap::DashMap;
@@ -619,13 +619,16 @@ fn is_absent_manifest_incomplete(
     origin == SeedOrigin::ExpandedPeer
 }
 
-/// False for a name with a `..` segment or a drive prefix. The names come from
-/// installed manifests, so such a name must not lead the lookup to a file
-/// outside `node_modules`.
+/// True when each `/` segment of `package_name` names one directory entry.
+///
+/// The names come from installed manifests, and [`node_modules_package_json`]
+/// pushes each segment. On Windows, a push of `C:\x` or `\\host\share`
+/// replaces the path, so a segment with a backslash or a colon is refused on
+/// each platform. An npm package name has neither.
 fn stays_below_node_modules(package_name: &str) -> bool {
-    Path::new(package_name)
-        .components()
-        .all(|component| matches!(component, Component::Normal(_)))
+    package_name
+        .split('/')
+        .all(|segment| !matches!(segment, "" | "." | "..") && !segment.contains(['\\', ':']))
 }
 
 fn node_modules_package_json(base: &Path, package_name: &str) -> PathBuf {
@@ -866,6 +869,13 @@ mod tests {
         );
         assert!(hosts.contains_key("inside"));
         assert!(!hosts.contains_key("outside"));
+
+        for name in ["lib", "@scope/lib"] {
+            assert!(stays_below_node_modules(name), "{name}");
+        }
+        for name in ["", "/lib", "a/../b", "a/C:\\x", "a/\\\\host\\share", "C:x"] {
+            assert!(!stays_below_node_modules(name), "{name}");
+        }
     }
 
     #[test]
