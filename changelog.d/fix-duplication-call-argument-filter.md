@@ -1,0 +1,3 @@
+### Fixed
+
+- **`fallow duplication` now reports duplicated call arguments passed to different functions.** The detector previously dropped any clone contained inside a call expression, even when the clone excluded the callee. It now suppresses a call clone only when the clone starts at the invocation itself and invokes the same callee, across `exact`, `structural`, and `loose` modes. Duplicated expressions and whole object literals passed to different functions, as well as duplicated trailing arguments or member calls on different receivers, are now reported, while repeated calls to the same function stay suppressed. (Closes [#8149](https://github.com/fallow-rs/fallow/issues/8149))
