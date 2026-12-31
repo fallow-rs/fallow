@@ -2337,3 +2337,106 @@ fn napi_rs_generated_loader_is_not_a_duplicate_export_source_in_workspaces() {
     let results = crate::run(&config).expect("analysis should succeed");
     assert_napi_wrapper_package_clean(&results);
 }
+
+#[test]
+fn jsdoc_type_comment_packages_are_not_unlisted_but_credit_declared_deps() {
+    let tmp = tempfile::tempdir().expect("create temp dir");
+    let root = tmp.path();
+    fs::create_dir_all(root.join("src")).expect("create src dir");
+    fs::write(
+        root.join("package.json"),
+        r#"{
+  "name": "jsdoc-unlisted-dep-repro",
+  "main": "src/index.ts",
+  "dependencies": {
+    "declared-prod-jsdoc": "1.0.0"
+  },
+  "devDependencies": {
+    "declared-dev-jsdoc": "1.0.0"
+  }
+}"#,
+    )
+    .expect("write package.json");
+    fs::write(
+        root.join("postcss.config.mjs"),
+        r#"/** @type {import("postcss-load-config").Config} */
+/** @typedef {import("jsdoc-typedef-pkg").Cfg} Cfg */
+/** @import { Helper } from "jsdoc-import-tag-pkg" */
+/**
+ * @template {import("jsdoc-template-pkg").Base} T
+ * @param {import("declared-prod-jsdoc").Input} input
+ * @returns {import("declared-dev-jsdoc").Output}
+ */
+export function build(input) {
+  return input;
+}
+const config = { plugins: {} };
+export default config;
+"#,
+    )
+    .expect("write postcss.config.mjs");
+    fs::write(
+        root.join("src/index.ts"),
+        r#"import type { Foo } from "ts-type-only-unlisted";
+export type Inline = import("ts-inline-type-unlisted").Bar;
+/** @type {import("both-jsdoc-and-runtime").Cfg} */
+import { run } from "both-jsdoc-and-runtime";
+
+export const main = (x: Foo) => run(x);
+"#,
+    )
+    .expect("write src/index.ts");
+
+    let cache_dir = tempfile::tempdir().expect("create cache dir");
+    let config =
+        crate::common::create_config_with_cache(root.to_path_buf(), cache_dir.path().to_path_buf());
+    for pass in ["cold", "warm"] {
+        let results = crate::run(&config).expect("analysis should succeed");
+
+        let mut unlisted_names: Vec<&str> = results
+            .unlisted_dependencies
+            .iter()
+            .map(|d| d.dep.package_name.as_str())
+            .collect();
+        unlisted_names.sort_unstable();
+        assert_eq!(
+            unlisted_names,
+            vec![
+                "both-jsdoc-and-runtime",
+                "ts-inline-type-unlisted",
+                "ts-type-only-unlisted",
+            ],
+            "({pass}) only real TS and runtime imports should be reported as unlisted dependencies"
+        );
+
+        let both = results
+            .unlisted_dependencies
+            .iter()
+            .find(|d| d.dep.package_name == "both-jsdoc-and-runtime")
+            .expect("both-jsdoc-and-runtime should be reported");
+        assert_eq!(
+            both.dep.imported_from[0].line, 4,
+            "({pass}) import site should point at the runtime import, not the JSDoc comment"
+        );
+
+        let unused_prod: Vec<&str> = results
+            .unused_dependencies
+            .iter()
+            .map(|d| d.dep.package_name.as_str())
+            .collect();
+        assert!(
+            !unused_prod.contains(&"declared-prod-jsdoc"),
+            "({pass}) declared production dependency referenced by JSDoc should stay credited, found: {unused_prod:?}"
+        );
+
+        let unused_dev: Vec<&str> = results
+            .unused_dev_dependencies
+            .iter()
+            .map(|d| d.dep.package_name.as_str())
+            .collect();
+        assert!(
+            !unused_dev.contains(&"declared-dev-jsdoc"),
+            "({pass}) declared devDependency referenced by JSDoc should stay credited, found: {unused_dev:?}"
+        );
+    }
+}

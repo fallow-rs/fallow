@@ -11,6 +11,7 @@ use super::{
     UnlistedDependencyContext, collect_unlisted_import_sites, should_skip_unlisted_package,
 };
 use crate::results::{ImportSite, UnlistedDependency, UnusedDependency};
+use crate::{discover::FileId, extract::ModuleInfo, resolve::ResolvedModule};
 
 type UnusedCategories = (
     Vec<UnusedDependency>,
@@ -34,6 +35,44 @@ pub(super) fn drop_workspace_ignored(
         }
     }
     (prod, dev, optional)
+}
+
+/// Collect unlisted-dependency import sites per file, skipping JSDoc type
+/// comments because they do not load packages at run time.
+pub(super) fn import_spans_by_file<'a>(
+    resolved_modules: &'a [ResolvedModule],
+    modules: &'a [ModuleInfo],
+) -> FxHashMap<FileId, Vec<(&'a str, &'a str, u32)>> {
+    let mut import_spans_by_file: FxHashMap<FileId, Vec<(&str, &str, u32)>> = FxHashMap::default();
+    for rm in resolved_modules {
+        for edge in rm.all_resolved_source_edges() {
+            // A JSDoc type comment does not load the package at run time, so it
+            // does not create an unlisted-dependency site. Declared packages
+            // still receive usage credit through `graph.package_usage`.
+            if edge.is_jsdoc() {
+                continue;
+            }
+            if let Some(name) = edge.target().package_usage_name() {
+                import_spans_by_file.entry(rm.file_id).or_default().push((
+                    name,
+                    edge.source_specifier(),
+                    edge.span().start,
+                ));
+            }
+        }
+    }
+    // A direct `require.resolve('pkg')` call names the package at a known
+    // location, so it is an unlisted-dependency site like an import. The
+    // package name stands in for the specifier.
+    for module in modules {
+        for (package_name, span_start) in module.package_resolve_sites() {
+            import_spans_by_file
+                .entry(module.file_id)
+                .or_default()
+                .push((package_name.as_str(), package_name.as_str(), *span_start));
+        }
+    }
+    import_spans_by_file
 }
 
 /// Walk `package_usage`, gathering per-package import sites into findings.

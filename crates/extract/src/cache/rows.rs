@@ -284,6 +284,7 @@ fn cached_imports_to_module(imports: Vec<CachedImport>) -> Vec<crate::ImportInfo
             )
             .with_type_only(import.is_type_only)
             .with_type_only_star(import.is_type_only_star)
+            .with_jsdoc(import.is_jsdoc)
             .with_style(import.style)
         })
         .collect()
@@ -577,6 +578,7 @@ fn module_imports_to_cached(imports: &[crate::ImportInfo]) -> Vec<CachedImport<&
                 local_name: import.explicit_local_name(),
                 is_type_only: import.is_type_only,
                 is_type_only_star: import.is_type_only_star,
+                is_jsdoc: import.is_jsdoc(),
                 style: import.style,
                 kind,
                 span_start: import.span.start,
