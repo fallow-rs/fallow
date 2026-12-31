@@ -1,7 +1,9 @@
 //! Multiple callers share one finding for a package or executable.
 #![allow(clippy::unwrap_used, reason = "fixture setup")]
 
-use crate::common::{commit_all, git, git_capture, parse_analysis, run_fallow_raw_in_dir};
+use crate::common::{
+    commit_all, git, git_capture, parse_analysis, parse_json, run_fallow_raw_in_dir,
+};
 use std::fs;
 use std::path::Path;
 
@@ -318,4 +320,36 @@ fn a_path_or_diff_scope_reports_only_its_own_new_callers() {
         introduced(&["--diff-file", diff_of_old_caller.to_str().unwrap()]),
         [false, false]
     );
+}
+
+#[test]
+fn scoped_audit_leads_with_the_requested_caller_and_keeps_the_others() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    setup_sites_repo(dir, &[("a", UNLISTED_SITE), ("b", "console.log(2);\n")]);
+    git(dir, &["checkout", "-b", "feature"]);
+    fs::write(dir.join("src/b.ts"), UNLISTED_SITE).unwrap();
+    commit_all(dir, "add a caller");
+
+    let output = run_fallow_raw_in_dir(
+        dir,
+        &[
+            "audit", "--base", "main", "--format", "json", "--quiet", "src/b.ts",
+        ],
+    );
+    let json = parse_json(&output);
+    assert_eq!(output.code, 1, "{json}");
+    let findings = json["dead_code"]["findings"].as_array().unwrap();
+    for (rule, sites, line) in [
+        ("unlisted-dependency", "imported_from", 1),
+        ("unlisted-binary", "used_in", 3),
+    ] {
+        let finding = findings.iter().find(|f| f["rule"] == rule).unwrap();
+        assert_eq!(finding["location"]["path"], "src/b.ts", "{finding}");
+        assert_eq!(finding["location"]["line"], line);
+        assert_eq!(finding["details"]["introduced"], true);
+        let callers = finding["details"][sites].as_array().unwrap();
+        assert_eq!(callers.len(), 2);
+        assert!(callers.iter().any(|site| site["path"] == "src/a.ts"));
+    }
 }
