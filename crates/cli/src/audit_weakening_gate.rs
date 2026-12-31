@@ -227,13 +227,11 @@ pub(super) fn evaluate(
     let mut signals = super::weakening::signals_from_diff_risk(diff_risk);
     let mut incomplete = Vec::new();
     // Each file of the config chain can select the value, so one local edit
-    // makes every policy change a part of the change.
-    let policy_inherited = !diff_risk.policy_changes.is_empty()
-        && !diff_risk.policy_files.is_empty()
-        && diff_risk
-            .policy_files
-            .iter()
-            .all(|file| scan.inherits(file));
+    // makes every change of the merged config a part of the change.
+    let sources = &diff_risk.policy_sources;
+    let config_inherited = !scan.inherited_refs.is_empty()
+        && sources.is_complete
+        && sources.files.iter().all(|file| scan.inherits(file));
     if reads(WeakeningKind::SecurityCheckRemoved) {
         let result = super::security_scan::compute_security_step_signals(
             scan.root,
@@ -246,23 +244,7 @@ pub(super) fn evaluate(
         }
     }
     if gate.arms(WeakeningKind::PolicyRelaxed) {
-        incomplete.extend(
-            diff_risk
-                .policy_changes
-                .iter()
-                .filter(|change| change.classification == PolicyChangeClassification::Unknown)
-                // Only a head value that a local file sets can come from the
-                // default branch. A package decides the other values.
-                .filter(|change| change.head_path.is_none() || !policy_inherited)
-                .map(|change| Incomplete::Policy {
-                    file: change
-                        .head_path
-                        .clone()
-                        .or_else(|| change.base_path.clone())
-                        .unwrap_or_default(),
-                    evidence: change.evidence.clone(),
-                }),
-        );
+        incomplete.extend(unread_policies(diff_risk, config_inherited));
     }
     if reads(WeakeningKind::TrustedFileEdited) {
         signals.extend(super::weakening::trusted_file_signals(
@@ -275,10 +257,18 @@ pub(super) fn evaluate(
             },
         ));
     }
+    // An agent gate also names a config change that can turn the gate off
+    // when a package sets it. It does not block: most packages set no gate.
+    if scan.agent_gate && !gate.arms(WeakeningKind::PolicyRelaxed) {
+        signals.extend(unread_gate_signals(diff_risk));
+    }
     signals.retain(|signal| {
-        let inherited = match signal.kind {
-            WeakeningKind::PolicyRelaxed => policy_inherited,
-            _ => scan.inherits(&signal.file),
+        let from_config =
+            signal.kind == WeakeningKind::PolicyRelaxed || sources.files.contains(&signal.file);
+        let inherited = if from_config {
+            config_inherited
+        } else {
+            scan.inherits(&signal.file)
         };
         reads(signal.kind) && !inherited
     });
@@ -301,6 +291,51 @@ pub(super) fn evaluate(
         unenforced,
         incomplete,
     })
+}
+
+/// The policy changes that Fallow cannot compare. Only a head value that a
+/// local file sets can come from the default branch: a package decides the
+/// other values.
+fn unread_policies(
+    diff_risk: &fallow_output::DiffRiskReport,
+    config_inherited: bool,
+) -> impl Iterator<Item = Incomplete> {
+    diff_risk
+        .policy_changes
+        .iter()
+        .filter(|change| change.classification == PolicyChangeClassification::Unknown)
+        .filter(move |change| change.head_path.is_none() || !config_inherited)
+        .map(|change| Incomplete::Policy {
+            file: change
+                .head_path
+                .clone()
+                .or_else(|| change.base_path.clone())
+                .unwrap_or_default(),
+            evidence: change.evidence.clone(),
+        })
+}
+
+/// One signal for a change of `audit.failOnWeakening` that Fallow cannot
+/// compare, for an agent gate.
+fn unread_gate_signals(
+    diff_risk: &fallow_output::DiffRiskReport,
+) -> impl Iterator<Item = WeakeningSignal> {
+    diff_risk
+        .policy_changes
+        .iter()
+        .filter(|change| {
+            change.key == "audit.failOnWeakening"
+                && change.classification == PolicyChangeClassification::Unknown
+        })
+        .map(|change| WeakeningSignal {
+            kind: WeakeningKind::PolicyRelaxed,
+            file: change
+                .head_path
+                .clone()
+                .or_else(|| diff_risk.policy_sources.files.first().cloned())
+                .unwrap_or_default(),
+            evidence: change.evidence.clone(),
+        })
 }
 
 /// The inputs of the security scan.

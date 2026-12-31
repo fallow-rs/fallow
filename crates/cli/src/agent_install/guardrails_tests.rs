@@ -55,6 +55,28 @@ fn an_existing_setup_changes_only_on_request() {
 }
 
 #[test]
+fn a_config_with_a_package_parent_names_the_audit_that_fails_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("node_modules/@acme/config");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(
+        package.join("package.json"),
+        r#"{ "name": "@acme/config", "main": "fallow.json" }"#,
+    )
+    .unwrap();
+    std::fs::write(package.join("fallow.json"), "{}").unwrap();
+    std::fs::write(
+        dir.path().join(NEW_CONFIG_FILE),
+        r#"{ "extends": "npm:@acme/config" }"#,
+    )
+    .unwrap();
+    let row = run(dir.path(), Request::NewSetup, false);
+    assert_eq!(row.status, StepStatus::Written);
+    let detail = row.detail.expect("detail");
+    assert!(detail.contains("extends npm:@acme/config"), "{detail}");
+}
+
+#[test]
 fn an_explicit_off_value_stays_without_the_flag() {
     let dir = tempfile::tempdir().unwrap();
     let off = r#"{ "audit": { "failOnBaselineGrowth": false, "failOnWeakening": false } }"#;

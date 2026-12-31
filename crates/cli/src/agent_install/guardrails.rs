@@ -194,9 +194,11 @@ pub fn install(ctx: &Ctx, request: Request, existing_setup: bool) -> Option<Step
         );
     }
     Some(match write(ctx, &settings, &path, &missing) {
-        Ok(()) => row(StepStatus::Written)
-            .path(ctx, &path)
-            .detail(written_detail(&missing)),
+        Ok(()) => row(StepStatus::Written).path(ctx, &path).detail(format!(
+            "{}{}",
+            written_detail(&missing),
+            unreadable_parent_note(&settings)
+        )),
         Err(WriteError::NotEditable(message)) => row(StepStatus::Skipped)
             .path(ctx, &path)
             .reason(Reason::ConfigNotEditable)
@@ -314,6 +316,21 @@ fn written_detail(missing: &[AgentGuardrailGate]) -> String {
         "fallow audit fails, in the commit gate and in CI, when a change {}. Pass --no-guardrails to skip",
         effects.join(" or ")
     )
+}
+
+/// The weakening gate compares its own setting with the base config. It cannot
+/// read a package or a URL, so it fails the change that adds the setting.
+fn unreadable_parent_note(settings: &Settings) -> String {
+    settings
+        .path
+        .as_deref()
+        .map_or_default(fallow_engine::diff_risk::unreadable_config_sources)
+        .first()
+        .map_or_default(|entry| {
+            format!(
+                ". The config extends {entry}, which the gate cannot compare, so the gate also fails the change that adds these keys. Review that change, then run its audit with --no-fail-on-weakening"
+            )
+        })
 }
 
 /// The value that `minimumVersion` gets. A build before the first release with

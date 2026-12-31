@@ -246,7 +246,6 @@ impl ConfigChain {
     /// # Errors
     ///
     /// The path of the file, as for [`Self::resolve`].
-    #[cfg(test)]
     pub fn resolve_file(
         abs: &Path,
         read: &mut dyn FnMut(&Path) -> ConfigRead,

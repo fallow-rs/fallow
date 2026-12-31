@@ -1147,7 +1147,7 @@ mod tests {
                 suppression: None,
             }],
             policy_changes: Vec::new(),
-            policy_files: Vec::new(),
+            policy_sources: crate::PolicySources::default(),
             lost_proof_rule: None,
             removed_uniques: Vec::new(),
         };

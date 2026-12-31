@@ -272,7 +272,7 @@ pub use audit_decision_surface::{
 pub use audit_diff_risk::{
     DiffRiskAction, DiffRiskActionType, DiffRiskFinding, DiffRiskLocation, DiffRiskReport,
     DiffRiskRule, DiffRiskSeverity, DiffRiskSuppression, PolicyChange, PolicyChangeClassification,
-    PolicyWitness, WeakenedTestKind,
+    PolicySources, PolicyWitness, WeakenedTestKind,
 };
 pub use audit_focus::{ConfidenceFlag, FocusLabel, FocusMap, FocusScore, FocusUnit};
 pub use audit_output::{AuditAttribution, AuditSummary, AuditVerdict};

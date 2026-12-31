@@ -268,6 +268,52 @@ fn install_gate_package(dir: &Path) {
     fs::write(package.join("fallow.json"), GATES).unwrap();
 }
 
+/// The merged config decides the rules and the ignore lists too.
+#[test]
+fn a_change_cannot_select_more_ignores_of_the_default_branch() {
+    let tmp = fixture(GATES);
+    let dir = tmp.path();
+    fs::write(dir.join("notes.txt"), "feature\n").unwrap();
+    commit_all(dir, "feature");
+    git(dir, &["remote", "add", "origin", dir.to_str().unwrap()]);
+    git(dir, &["update-ref", "refs/remotes/origin/feature", "HEAD"]);
+    git(dir, &["branch", "--set-upstream-to=origin/feature"]);
+    git(dir, &["checkout", "main"]);
+    let loose = GATES.replacen('{', r#"{ "ignorePatterns": ["src/price.ts"],"#, 1);
+    fs::write(dir.join("loose.json"), loose).unwrap();
+    commit_all(dir, "main config");
+    git(dir, &["update-ref", "refs/remotes/origin/main", "main"]);
+    git(dir, &["checkout", "feature"]);
+    git(dir, &["merge", "--no-edit", "main"]);
+    assert_eq!(audit(dir, &[]).0, 0);
+
+    fs::write(
+        dir.join(".fallowrc.json"),
+        r#"{ "extends": "./loose.json" }"#,
+    )
+    .unwrap();
+    commit_all(dir, "select the config with more ignores");
+    let (code, json) = audit(dir, &[]);
+    assert_eq!(code, 1, "{json}");
+    let signal = &json["guardrails"]["weakening"]["signals"][0];
+    assert_eq!(signal["kind"], "suppression-added", "{json}");
+}
+
+/// A package can set the gate, so an agent gate names the change that removes
+/// the package.
+#[test]
+fn an_agent_gate_names_a_removed_package_parent() {
+    let tmp = fixture(r#"{ "extends": "npm:@acme/config" }"#);
+    let dir = tmp.path();
+    fs::write(dir.join(".fallowrc.json"), "{}").unwrap();
+    let (code, json) = audit(dir, &["--gate-marker", "agent"]);
+    assert_eq!(code, 0, "{json}");
+    let signal = &json["guardrails"]["weakening"]["signals"][0];
+    assert_eq!(signal["kind"], "policy-relaxed", "{json}");
+    assert_eq!(signal["enforced"], false);
+    assert_eq!(audit(dir, &[]).0, 0);
+}
+
 /// A local value can replace a gate that a package sets, so Fallow cannot
 /// show that the gate stays on.
 #[test]
