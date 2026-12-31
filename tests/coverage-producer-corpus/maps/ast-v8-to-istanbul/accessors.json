@@ -123,7 +123,7 @@
           },
           "end": {
             "line": 2,
-            "column": 13
+            "column": 3
           }
         },
         "loc": {
@@ -147,7 +147,7 @@
           },
           "end": {
             "line": 7,
-            "column": 5
+            "column": 3
           }
         },
         "loc": {
@@ -171,7 +171,7 @@
           },
           "end": {
             "line": 14,
-            "column": 5
+            "column": 3
           }
         },
         "loc": {
@@ -380,18 +380,18 @@
       "lastFunction": 3,
       "lastStatement": 11,
       "seen": {
-        "f:2:2:2:13": 0,
+        "f:2:2:2:3": 0,
         "b:2:22:2:23": 0,
         "b:2:34:2:44": 1,
         "b:2:34:2:39:2:43:2:44": 2,
         "s:3:4:3:Infinity": 0,
         "s:4:4:4:Infinity": 1,
-        "f:7:2:7:5": 1,
+        "f:7:2:7:3": 1,
         "b:8:4:10:Infinity:undefined:undefined:undefined:undefined": 3,
         "s:8:4:10:Infinity": 2,
         "s:9:6:9:Infinity": 3,
         "s:11:4:11:Infinity": 4,
-        "f:14:2:14:5": 2,
+        "f:14:2:14:3": 2,
         "b:15:4:18:Infinity:undefined:undefined:undefined:undefined": 4,
         "s:15:4:18:Infinity": 5,
         "s:16:6:16:Infinity": 6,
