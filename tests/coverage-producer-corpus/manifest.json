@@ -5,7 +5,7 @@
     "platform": "darwin-arm64",
     "coverage_root": "/fallow/corpus",
     "producers_lock_file": "producers/package-lock.json",
-    "producers_lock_sha256": "7be1f1178a375ee79a44fbff756e0b6fa386dc8cc8641eabb32dfd8a78f6b7c0"
+    "producers_lock_sha256": "bb9a2a9443da3c17be3dec2851a5be1cacb8d9e96195d188d26f91852bbf5433"
   },
   "invariants": [
     {
@@ -88,7 +88,7 @@
     {
       "id": "oxc-coverage-instrument",
       "package": "oxc-coverage-instrument",
-      "version": "0.22.0",
+      "version": "0.24.0",
       "profile": "default",
       "driver": "producers/drivers/oxc-coverage-instrument.mjs",
       "consumers": "oxc-coverage-instrument vitest integration",
@@ -98,7 +98,7 @@
     {
       "id": "oxc-coverage-instrument-istanbul",
       "package": "oxc-coverage-instrument",
-      "version": "0.22.0",
+      "version": "0.24.0",
       "profile": "compat:istanbul",
       "driver": "producers/drivers/oxc-coverage-instrument-istanbul.mjs",
       "consumers": "oxc-coverage-instrument callers asking for Istanbul-shaped output",
