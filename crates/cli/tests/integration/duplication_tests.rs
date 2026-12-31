@@ -660,6 +660,151 @@ export default defineComponent({
 }
 
 #[test]
+fn duplication_reports_copied_expression_argument_passed_to_different_callees() {
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(
+        dir.path().join("package.json"),
+        r#"{"name":"duplication-call-arg-expr","private":true,"type":"module"}"#,
+    )
+    .unwrap();
+    let expr = r"  order.total > 100 && order.member
+    ? order.total * 0.9 - order.credit + order.shipping
+    : order.total < 10
+      ? order.total + order.fee + order.shipping
+      : order.total - order.credit + order.tax * 2";
+    std::fs::write(
+        dir.path().join("src/a.ts"),
+        format!("import {{ charge, order }} from './order';\n\ncharge(\n{expr}\n);\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("src/b.ts"),
+        format!("import {{ preview, order }} from './order';\n\npreview(\n{expr}\n);\n"),
+    )
+    .unwrap();
+    init_git_index(dir.path());
+
+    for mode in ["exact", "structural", "loose"] {
+        let output = run_fallow_in_root(
+            "duplication",
+            dir.path(),
+            &["--mode", mode, "--format", "json", "--quiet", "--no-cache"],
+        );
+        let json = parse_analysis(&output);
+        let groups = json["clone_groups"].as_array().unwrap();
+        assert_eq!(
+            groups.len(),
+            1,
+            "copied expression argument passed to different callees should be reported in {mode} mode. stdout: {} stderr: {}",
+            output.stdout,
+            output.stderr
+        );
+        for instance in groups[0]["instances"].as_array().unwrap() {
+            assert_eq!(instance["start_line"].as_u64(), Some(3), "{instance}");
+            assert_eq!(instance["end_line"].as_u64(), Some(9), "{instance}");
+        }
+    }
+}
+
+#[test]
+fn duplication_reports_copied_object_argument_passed_to_different_callees() {
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(
+        dir.path().join("package.json"),
+        r#"{"name":"duplication-call-arg-object","private":true,"type":"module"}"#,
+    )
+    .unwrap();
+    let object_body = r"{
+  amount: order.total,
+  currency: order.currency,
+  customerId: order.customerId,
+  shipping: order.shipping,
+  tax: order.tax,
+  discount: order.discount,
+  credit: order.credit,
+  fee: order.fee,
+  member: order.member,
+  region: order.region,
+  channel: order.channel,
+  invoiceId: order.invoiceId,
+}";
+    std::fs::write(
+        dir.path().join("src/a.ts"),
+        format!("import {{ charge, order }} from './order';\n\ncharge({object_body});\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("src/b.ts"),
+        format!("import {{ preview, order }} from './order';\n\npreview({object_body});\n"),
+    )
+    .unwrap();
+    init_git_index(dir.path());
+
+    for mode in ["exact", "structural", "loose"] {
+        let output = run_fallow_in_root(
+            "duplication",
+            dir.path(),
+            &["--mode", mode, "--format", "json", "--quiet", "--no-cache"],
+        );
+        let json = parse_analysis(&output);
+        let groups = json["clone_groups"].as_array().unwrap();
+        assert_eq!(
+            groups.len(),
+            1,
+            "copied whole object literal argument passed to different callees should be reported in {mode} mode. stdout: {} stderr: {}",
+            output.stdout,
+            output.stderr
+        );
+        for instance in groups[0]["instances"].as_array().unwrap() {
+            assert_eq!(instance["start_line"].as_u64(), Some(3), "{instance}");
+            assert_eq!(instance["end_line"].as_u64(), Some(16), "{instance}");
+        }
+    }
+}
+
+#[test]
+fn duplication_filters_parenthesized_same_callee_invocations() {
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(
+        dir.path().join("package.json"),
+        r#"{"name":"duplication-paren-callee","private":true,"type":"module"}"#,
+    )
+    .unwrap();
+    let call = r"import { svc, order } from './order';
+
+(svc as any).send(
+  order.total > 100 && order.member
+    ? order.total * 0.9 - order.credit + order.shipping
+    : order.total < 10
+      ? order.total + order.fee + order.shipping
+      : order.total - order.credit + order.tax * 2
+);
+";
+    std::fs::write(dir.path().join("src/a.ts"), call).unwrap();
+    std::fs::write(dir.path().join("src/b.ts"), call).unwrap();
+    init_git_index(dir.path());
+
+    for mode in ["exact", "structural", "loose"] {
+        let output = run_fallow_in_root(
+            "duplication",
+            dir.path(),
+            &["--mode", mode, "--format", "json", "--quiet", "--no-cache"],
+        );
+        let json = parse_analysis(&output);
+        let groups = json["clone_groups"].as_array().unwrap();
+        assert!(
+            groups.is_empty(),
+            "parenthesized same-callee calls should stay filtered in {mode} mode. stdout: {} stderr: {}",
+            output.stdout,
+            output.stderr
+        );
+    }
+}
+
+#[test]
 #[expect(
     clippy::too_many_lines,
     reason = "test fixture; linear setup/assert, length is not a maintainability concern"
