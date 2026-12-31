@@ -1705,6 +1705,8 @@ fn svelte_tags_of_commonjs_bindings_supply_props() {
         ("", "", "{#if true}{@const x = 1}{x}{/if}", 1),
         // `B` in the block is another component, so the callers are not known.
         ("", load, "{#if true}{@const B = Other}<B />{/if}", 0),
+        ("", load, "{#if true}{const B = Other}<B />{/if}", 0),
+        ("", load, "{#if true}{let B = Other}<B />{/if}", 0),
     ] {
         let app = format!(
             "<script module>{module}</script><script>import Badge from './Badge.svelte'; {instance}</script><Badge />{template}"
