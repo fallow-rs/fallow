@@ -21,7 +21,7 @@ mod export_forms;
 mod local_inline;
 #[path = "config_parser_merge_config.rs"]
 mod merge_config;
-use merge_config::{read_each_config, read_last_config, read_last_match};
+pub(crate) use merge_config::{read_each_config, read_last_config, read_last_match};
 #[path = "config_parser_multi_config.rs"]
 mod multi_config;
 use multi_config::find_default_export_array;

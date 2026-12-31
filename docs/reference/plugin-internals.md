@@ -261,7 +261,7 @@ A plugin with more detail also has its own section in this file.
 - **Prettier**: `plugins` array (packages and local files) and `overrides[].options.plugins` (JSON, YAML, TOML and JS configs)
 - **remark**: `plugins` (short names with `remark-` prefix, full package names, and local files) from `.remarkrc`, `.remarkrc.{json,yml,yaml,js,cjs,mjs}` and `remarkConfig` in `package.json`
 - **release-it**: `plugins`, `extends` and `hooks` shell commands from `.release-it.{json,jsonc,js,cjs,mjs,ts,cts,mts,yaml,yml,toml}` and `release-it` in `package.json`
-- **semantic-release**: `extends`, `plugins` (packages and local files) and `@semantic-release/exec` `*Cmd` commands from `release.config.*`, `.releaserc`, `.releaserc.{json,yaml,yml,js,cjs,mjs}` and `release` in `package.json`
+- **semantic-release**: `extends`, `plugins` (packages and local files, also in each branch of a condition), the `conventional-changelog-<preset>` package of `@semantic-release/commit-analyzer` and `@semantic-release/release-notes-generator`, and `@semantic-release/exec` `*Cmd` commands from `release.config.*`, `.releaserc`, `.releaserc.{json,yaml,yml,js,cjs,mjs}` and `release` in `package.json`
 - **SWC**: `jsc.experimental.plugins` and `jsc.externalHelpers` (`@swc/helpers`) from `.swcrc` (object or array form) and `swc.config.*`
 - **SVGR**: `plugins` from `.svgrrc`, `.svgrrc.{js,cjs,mjs,json,yaml,yml}` and `svgr.config.*`
 - **TypeDoc**: `plugin` modules and `entryPoints` (respecting `entryPointStrategy` and `exclude`) from `typedoc.*`, `typedoc.config.*`, `.config/typedoc*` and `typedocOptions` in `package.json`
