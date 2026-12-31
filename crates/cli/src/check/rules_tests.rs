@@ -209,14 +209,8 @@ fn apply_rules_warn_preserves_findings() {
     assert_eq!(results.unused_exports.len(), 1);
 }
 
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "explicit all-off RulesConfig literal covers every rule field"
-)]
-fn apply_rules_all_off_clears_everything() {
-    let mut results = make_results();
-    let rules = RulesConfig {
+fn rules_without_findings() -> RulesConfig {
+    RulesConfig {
         unused_files: Severity::Off,
         unused_exports: Severity::Off,
         unused_types: Severity::Off,
@@ -250,6 +244,7 @@ fn apply_rules_all_off_clears_everything() {
         constant_parameters: Severity::Off,
         unused_return_keys: Severity::Off,
         unused_argument_keys: Severity::Off,
+        absent_component_slots: Severity::Off,
         unused_component_emits: Severity::Off,
         unused_component_inputs: Severity::Off,
         unused_component_outputs: Severity::Off,
@@ -313,8 +308,13 @@ fn apply_rules_all_off_clears_everything() {
         dropped_mapped_column: Severity::Warn,
         introduced_clone_group: Severity::Warn,
         added_dependency: Severity::Warn,
-    };
-    apply_rules(&mut results, &config_with_rules(rules));
+    }
+}
+
+#[test]
+fn apply_rules_all_off_clears_everything() {
+    let mut results = make_results();
+    apply_rules(&mut results, &config_with_rules(rules_without_findings()));
     assert_eq!(results.total_findings(), 0);
 }
 

@@ -4,45 +4,27 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use crate::markdown_code_span;
-use fallow_types::results::AnalysisResults;
+use fallow_types::results::{AnalysisResults, ComponentPropCallSite};
 
 use super::markdown_section;
 
 /// The most callers that one markdown line names.
 const MAX_LISTED_CALLERS: usize = 3;
 
-pub(super) fn push_markdown_caller_review_sections(
+fn inspected_callers(sites: &[ComponentPropCallSite], rel: &dyn Fn(&Path) -> String) -> String {
+    sites
+        .iter()
+        .map(|site| markdown_code_span(&format!("{}:{}", rel(&site.path), site.line)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The unread keys of returned objects and of object arguments.
+fn push_unused_key_sections(
     out: &mut String,
     results: &AnalysisResults,
     rel: &dyn Fn(&Path) -> String,
 ) {
-    markdown_section(
-        out,
-        &results.absent_component_props,
-        "Absent optional component props",
-        |finding| {
-            let prop = &finding.prop;
-            let callers = prop
-                .inspected_call_sites
-                .iter()
-                .map(|site| markdown_code_span(&format!("{}:{}", rel(&site.path), site.line)))
-                .collect::<Vec<_>>()
-                .join(", ");
-            vec![format!(
-                "- {} in {} ({}; default: {}). {} Inspected callers: {}",
-                markdown_code_span(&format!("{}.{}", prop.component_name, prop.prop_name)),
-                markdown_code_span(&format!("{}:{}", rel(&prop.path), prop.line)),
-                prop.framework,
-                if prop.has_default {
-                    "present"
-                } else {
-                    "absent"
-                },
-                prop.explanation,
-                callers
-            )]
-        },
-    );
     markdown_section(
         out,
         &results.unused_return_keys,
@@ -66,6 +48,57 @@ pub(super) fn push_markdown_caller_review_sections(
                 "- {} in {}",
                 markdown_code_span(&key.label()),
                 markdown_code_span(&format!("{}:{}", rel(&key.path), key.line)),
+            )]
+        },
+    );
+}
+
+pub(super) fn push_markdown_caller_review_sections(
+    out: &mut String,
+    results: &AnalysisResults,
+    rel: &dyn Fn(&Path) -> String,
+) {
+    markdown_section(
+        out,
+        &results.absent_component_props,
+        "Absent optional component props",
+        |finding| {
+            let prop = &finding.prop;
+            let callers = inspected_callers(&prop.inspected_call_sites, rel);
+            vec![format!(
+                "- {} in {} ({}; default: {}). {} Inspected callers: {}",
+                markdown_code_span(&format!("{}.{}", prop.component_name, prop.prop_name)),
+                markdown_code_span(&format!("{}:{}", rel(&prop.path), prop.line)),
+                prop.framework,
+                if prop.has_default {
+                    "present"
+                } else {
+                    "absent"
+                },
+                prop.explanation,
+                callers
+            )]
+        },
+    );
+    push_unused_key_sections(out, results, rel);
+    markdown_section(
+        out,
+        &results.absent_component_slots,
+        "Absent component slots",
+        |finding| {
+            let slot = &finding.slot;
+            let callers = inspected_callers(&slot.inspected_call_sites, rel);
+            vec![format!(
+                "- {} in {} (fallback: {}). {} Inspected callers: {}",
+                markdown_code_span(&format!("{}#{}", slot.component_name, slot.slot_name)),
+                markdown_code_span(&format!("{}:{}", rel(&slot.path), slot.line)),
+                if slot.has_fallback() {
+                    "present"
+                } else {
+                    "absent"
+                },
+                slot.explanation,
+                callers
             )]
         },
     );

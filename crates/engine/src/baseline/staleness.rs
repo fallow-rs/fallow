@@ -177,6 +177,7 @@ impl super::BaselineData {
             + self.constant_parameters.len()
             + self.unused_return_keys.len()
             + self.unused_argument_keys.len()
+            + self.absent_component_slots.len()
             + self.unused_component_emits.len()
             + self.unused_component_inputs.len()
             + self.unused_component_outputs.len()

@@ -3,11 +3,51 @@
 use std::path::Path;
 
 use crate::{CodeClimateFinding, CodeClimateFindingInput, codeclimate_fingerprint_hash};
-use fallow_config::Severity;
+use fallow_config::{RulesConfig, Severity};
+use fallow_types::results::AnalysisResults;
 
 use super::{cc_path, dead_code_finding, finding_codeclimate};
 
-pub(super) fn push_absent_component_prop_findings(
+/// Report each finding of the rules that inspect the callers of a declaration.
+pub(super) fn push_caller_review_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
+    results: &AnalysisResults,
+    root: &Path,
+    rules: &RulesConfig,
+) {
+    push_absent_component_prop_findings(
+        cc_rows,
+        &results.absent_component_props,
+        root,
+        rules.absent_component_props,
+    );
+    push_constant_parameter_findings(
+        cc_rows,
+        &results.constant_parameters,
+        root,
+        rules.constant_parameters,
+    );
+    push_unused_return_key_findings(
+        cc_rows,
+        &results.unused_return_keys,
+        root,
+        rules.unused_return_keys,
+    );
+    push_unused_argument_key_findings(
+        cc_rows,
+        &results.unused_argument_keys,
+        root,
+        rules.unused_argument_keys,
+    );
+    push_absent_component_slot_findings(
+        cc_rows,
+        &results.absent_component_slots,
+        root,
+        rules.absent_component_slots,
+    );
+}
+
+fn push_absent_component_prop_findings(
     cc_rows: &mut Vec<CodeClimateFinding>,
     findings: &[fallow_types::output_dead_code::AbsentComponentPropFinding],
     root: &Path,
@@ -43,7 +83,7 @@ pub(super) fn push_absent_component_prop_findings(
     }
 }
 
-pub(super) fn push_constant_parameter_findings(
+fn push_constant_parameter_findings(
     cc_rows: &mut Vec<CodeClimateFinding>,
     findings: &[fallow_types::results::ConstantParameterFinding],
     root: &Path,
@@ -82,7 +122,7 @@ pub(super) fn push_constant_parameter_findings(
     }
 }
 
-pub(super) fn push_unused_return_key_findings(
+fn push_unused_return_key_findings(
     cc_rows: &mut Vec<CodeClimateFinding>,
     findings: &[fallow_types::results::UnusedReturnKeyFinding],
     root: &Path,
@@ -115,7 +155,7 @@ pub(super) fn push_unused_return_key_findings(
     }
 }
 
-pub(super) fn push_unused_argument_key_findings(
+fn push_unused_argument_key_findings(
     cc_rows: &mut Vec<CodeClimateFinding>,
     findings: &[fallow_types::results::UnusedArgumentKeyFinding],
     root: &Path,
@@ -147,6 +187,39 @@ pub(super) fn push_unused_argument_key_findings(
                 category: "Clarity",
                 path: &path,
                 begin_line: Some(key.line),
+                fingerprint: &fingerprint,
+            },
+        ));
+    }
+}
+
+fn push_absent_component_slot_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
+    findings: &[fallow_types::results::AbsentComponentSlotFinding],
+    root: &Path,
+    severity: Severity,
+) {
+    for finding in findings {
+        let slot = &finding.slot;
+        let path = cc_path(&slot.path, root);
+        let fingerprint = codeclimate_fingerprint_hash(&[
+            "fallow/absent-component-slot",
+            &path,
+            &slot.component_name,
+            &slot.slot_name,
+        ]);
+        let description = slot.message();
+        cc_rows.push(dead_code_finding(
+            finding.finding_id.as_deref(),
+            finding.introduced,
+            &[],
+            CodeClimateFindingInput {
+                check_name: "fallow/absent-component-slot",
+                description: &description,
+                severity: finding_codeclimate(finding, severity),
+                category: "Clarity",
+                path: &path,
+                begin_line: Some(slot.line),
                 fingerprint: &fingerprint,
             },
         ));

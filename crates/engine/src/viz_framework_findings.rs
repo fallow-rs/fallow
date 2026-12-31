@@ -176,7 +176,13 @@ fn push_caller_review_findings(
         "unused-argument-key",
         "Unused argument key review candidate"
     );
+    add!(
+        absent_component_slots,
+        "absent-component-slot",
+        "Absent component slot review candidate"
+    );
     results.constant_parameters.len()
         + results.unused_return_keys.len()
         + results.unused_argument_keys.len()
+        + results.absent_component_slots.len()
 }

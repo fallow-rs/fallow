@@ -70,7 +70,8 @@ pub use fallow_types::results::{
     UnusedSvelteEvent, WriteOutsideTransaction,
 };
 pub use fallow_types::results::{
-    ArgumentField, CandidateArgument, ConstantParameter, ConstantParameterCallSite,
+    AbsentComponentSlot, AbsentComponentSlotFinding, ArgumentField, CandidateArgument,
+    ComponentSlotOutletSite, ConstantParameter, ConstantParameterCallSite,
     ConstantParameterCandidates, ConstantParameterEvidence, ConstantParameterFinding,
     ConstantParameterReason, ConstantParameterValue, ConstantParameterValueKind,
     MethodClassCandidate, UnusedArgumentKey, UnusedArgumentKeyFinding, UnusedDefaultCandidate,

@@ -330,6 +330,11 @@ const DEAD_CODE_WIRING = {
       actions: [],
     },
   },
+  "absent-component-slot": {
+    field: "absent_component_slots",
+    category: "absent-component-slot",
+    finding: { ...loc, component_name: "Notice", slot_name: "footer", actions: [] },
+  },
   "unused-component-emit": {
     field: "unused_component_emits",
     category: "unused-component-emit",

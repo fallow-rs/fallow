@@ -32,6 +32,13 @@ pub(super) struct AnchorLine<'a> {
     pub content: &'a str,
 }
 
+/// The comment form that the anchor line accepts.
+#[derive(Clone, Copy)]
+enum CommentSyntax {
+    Script,
+    Markup,
+}
+
 /// The text and the linked diagnostic of one suppression action.
 pub(super) struct Suppression {
     pub title: String,
@@ -63,6 +70,29 @@ impl<'a> SavedDocument<'a> {
         rule: Rule,
         findings: &'f [F],
         position: impl Fn(&'f F) -> (&'f Path, u32),
+        describe: impl FnMut(&'f F, &AnchorLine<'_>) -> Option<Suppression>,
+    ) -> Vec<CodeActionOrCommand> {
+        self.suppress_lines_in(CommentSyntax::Script, rule, findings, position, describe)
+    }
+
+    /// The same as [`Self::suppress_lines`] for findings in markup, where a
+    /// `//` comment is visible text.
+    pub(super) fn suppress_markup_lines<'f, F>(
+        &self,
+        rule: Rule,
+        findings: &'f [F],
+        position: impl Fn(&'f F) -> (&'f Path, u32),
+        describe: impl FnMut(&'f F, &AnchorLine<'_>) -> Option<Suppression>,
+    ) -> Vec<CodeActionOrCommand> {
+        self.suppress_lines_in(CommentSyntax::Markup, rule, findings, position, describe)
+    }
+
+    fn suppress_lines_in<'f, F>(
+        &self,
+        syntax: CommentSyntax,
+        rule: Rule,
+        findings: &'f [F],
+        position: impl Fn(&'f F) -> (&'f Path, u32),
         mut describe: impl FnMut(&'f F, &AnchorLine<'_>) -> Option<Suppression>,
     ) -> Vec<CodeActionOrCommand> {
         let Some(token) = rule.descriptor().suppress_token() else {
@@ -85,7 +115,8 @@ impl<'a> SavedDocument<'a> {
                     content,
                 };
                 let suppression = describe(finding, &anchor)?;
-                Some(suppress_next_line(
+                Some(suppress_next_line_in(
+                    syntax,
                     self.uri,
                     line,
                     content,
@@ -111,11 +142,34 @@ pub(super) fn suppress_next_line(
     token: &str,
     suppression: Suppression,
 ) -> CodeActionOrCommand {
+    suppress_next_line_in(
+        CommentSyntax::Script,
+        uri,
+        line,
+        content,
+        token,
+        suppression,
+    )
+}
+
+fn suppress_next_line_in(
+    syntax: CommentSyntax,
+    uri: &Uri,
+    line: u32,
+    content: &str,
+    token: &str,
+    suppression: Suppression,
+) -> CodeActionOrCommand {
     let indent: String = content.chars().take_while(|c| c.is_whitespace()).collect();
     insert_comment(
         uri,
         line,
-        format!("{indent}// fallow-ignore-next-line {token}\n"),
+        match syntax {
+            CommentSyntax::Script => format!("{indent}// fallow-ignore-next-line {token}\n"),
+            CommentSyntax::Markup => {
+                format!("{indent}<!-- fallow-ignore-next-line {token} -->\n")
+            }
+        },
         suppression,
     )
 }

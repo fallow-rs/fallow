@@ -578,6 +578,11 @@ pub(super) const DEAD_CODE_CATEGORIES: &[(&str, &str, &str)] = &[
         "unused-argument-key",
     ),
     (
+        "Absent component slots",
+        "absent_component_slots",
+        "absent-component-slot",
+    ),
+    (
         "Unused component emits",
         "unused_component_emits",
         "unused-component-emit",

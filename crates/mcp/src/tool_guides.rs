@@ -178,6 +178,11 @@ const ANALYZE_SECTIONS: &[ToolGuideSection] = &[
         detail: r#"Set only_rules to ["unused-argument-key"] to enable this rule. Fallow must see all callers, a read of another key and a parameter type that no other code names. Each finding lists the calls that pass the key. Check each value for side effects before you remove a key. No automatic fix is available."#,
     },
     ToolGuideSection {
+        topic: "absent_component_slots",
+        summary: "Named Vue slots that inspected callers do not fill.",
+        detail: r#"Set only_rules to ["absent-component-slot"] to enable this default-off rule. Each finding has every `<slot>` tag of the name in `outlets`, with `has_fallback`, and the inspected callers. When `has_fallback` is true, each caller renders that content: keep it when you remove the slot. Suppress with a markup comment, not a `//` comment. One Pug template or one parse error in reachable code stops the rule for all Vue components, so an empty result does not prove that each slot has a caller. No automatic fix is available."#,
+    },
+    ToolGuideSection {
         topic: "constant_parameters",
         summary: "Parameters that each visible call passes in one way.",
         detail: r#"Set only_rules to ["constant-parameter"] to enable this default-off rule. Each candidate carries the function, the parameter, the reason (identical-argument, never-passed, or unused-default), the value, the call count, the condition reads and up to 20 inspected calls. The rule abstains when any caller can be invisible. Review the calls and the intent manually; a test caller counts unless production mode is on. Its actions are not auto-fixable."#,

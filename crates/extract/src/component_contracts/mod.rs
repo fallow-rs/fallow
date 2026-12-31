@@ -357,6 +357,7 @@ impl ContractCollector<'_, '_> {
                     self.variable_declarator_props(node.id(), decl);
                 }
                 AstKind::ObjectExpression(object) => {
+                    self.vue_component_name(node.id(), object);
                     let supported = matches!(
                         self.semantic.nodes().parent_kind(node.id()),
                         AstKind::ExportDefaultDeclaration(_)
@@ -365,10 +366,15 @@ impl ContractCollector<'_, '_> {
                         self.vue_options_props(object);
                     }
                 }
+                AstKind::ObjectProperty(property) => {
+                    self.facts.registers_global_components |= matches!(&property.value, Expression::BooleanLiteral(value) if value.value)
+                        && static_key(&property.key).as_deref() == Some("global");
+                }
                 AstKind::Class(class) => self.class_props(class),
                 AstKind::TaggedTemplateExpression(tagged) => self.tagged_template_callers(tagged),
                 AstKind::CallExpression(call) => {
                     self.dynamic_dom_call(call);
+                    self.vue_runtime_lookup(call);
                     if matches!(
                         self.semantic.nodes().parent_kind(node.id()),
                         AstKind::ExpressionStatement(_)
@@ -983,6 +989,7 @@ impl ContractCollector<'_, '_> {
                 supplied_properties: Vec::new(),
                 unknown_props,
                 framework: self.framework,
+                filled_slots: None,
             });
         }
     }
@@ -1305,6 +1312,71 @@ impl ContractCollector<'_, '_> {
         imports && ancestors.clone().any(|kind| matches!(kind, AstKind::CallExpression(call) if self.imported_api(&call.callee, "@angular/core", &["Component"])) )
     }
 
+    /// Record the `name` option of a Vue component. The template of the
+    /// component can render the component itself by this name.
+    fn vue_component_name(&mut self, node: oxc_semantic::NodeId, object: &ObjectExpression<'_>) {
+        if matches!(
+            self.semantic.nodes().parent_kind(node),
+            AstKind::ObjectProperty(_) | AstKind::ArrayExpression(_)
+        ) {
+            return;
+        }
+        for property in &object.properties {
+            if let ObjectPropertyKind::ObjectProperty(property) = property
+                && let Expression::StringLiteral(name) = &property.value
+                && static_key(&property.key).as_deref() == Some("name")
+            {
+                let name = name.value.text();
+                if name.contains('-') || name.starts_with(|first: char| first.is_ascii_uppercase())
+                {
+                    self.facts.vue_component_names.push(name.into_owned());
+                }
+            }
+        }
+    }
+
+    /// Record a Vue component that code finds by name at run time. The render
+    /// call that uses it can supply any prop and fill any slot. The functions
+    /// match without an import, because Nuxt imports them automatically.
+    fn vue_runtime_lookup(&mut self, call: &CallExpression<'_>) {
+        if self.imported_api(&call.callee, "vue", &["compile"]) {
+            self.facts.has_unreadable_vue_markup = true;
+            self.facts
+                .incomplete_frameworks
+                .push(ComponentFramework::Vue);
+            return;
+        }
+        let Expression::Identifier(callee) = &call.callee else {
+            return;
+        };
+        if !matches!(
+            callee.name.as_str(),
+            "resolveComponent" | "resolveDynamicComponent"
+        ) {
+            return;
+        }
+        let Some(Expression::StringLiteral(name)) =
+            call.arguments.first().and_then(Argument::as_expression)
+        else {
+            self.facts
+                .incomplete_frameworks
+                .push(ComponentFramework::Vue);
+            return;
+        };
+        self.facts.invocations.push(ComponentInvocation {
+            target: ComponentReference::Import {
+                local: name.value.text().into_owned(),
+                span_start: call.span.start,
+            },
+            span_start: call.span.start,
+            supplied: Vec::new(),
+            supplied_properties: Vec::new(),
+            unknown_props: true,
+            framework: ComponentFramework::Vue,
+            filled_slots: None,
+        });
+    }
+
     fn dynamic_dom_call(&mut self, call: &CallExpression<'_>) {
         if self.imported_api(
             &call.callee,
@@ -1510,6 +1582,12 @@ pub fn merge(
     target
         .incomplete_frameworks
         .extend(facts.incomplete_frameworks);
+    target.has_unreadable_vue_markup |= facts.has_unreadable_vue_markup;
+    target.registers_global_components |= facts.registers_global_components;
+    target.vue_component_names.extend(facts.vue_component_names);
+    if facts.slots.is_some() {
+        target.slots = facts.slots;
+    }
 }
 
 fn remap_reference(reference: &mut ComponentReference, offset: u32) {
@@ -1577,10 +1655,12 @@ pub fn attach_sfc_default_export(module: &mut crate::ModuleInfo) {
     let Some(facts) = &mut module.component_contracts else {
         return;
     };
-    if !facts
-        .declarations
-        .iter()
-        .any(|prop| prop.component.is_empty())
+    let declares_input = facts.slots.is_some()
+        || facts
+            .declarations
+            .iter()
+            .any(|prop| prop.component.is_empty());
+    if !declares_input
         || facts
             .exports
             .iter()

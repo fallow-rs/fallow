@@ -3019,9 +3019,6 @@ fn collect_framework_rules(
     for p in &results.unused_component_props {
         insert_matching_rule(rules, &p.prop.path, root, resolver);
     }
-    for p in &results.absent_component_props {
-        insert_matching_rule(rules, &p.prop.path, root, resolver);
-    }
     for e in &results.unused_component_emits {
         insert_matching_rule(rules, &e.emit.path, root, resolver);
     }

@@ -382,6 +382,12 @@
     },
     {
       "section": "flags:dead-code-filters",
+      "row": "absent-component-slot",
+      "column": "Description",
+      "seed": "Known reachable callers never fill a named slot of a Vue component"
+    },
+    {
+      "section": "flags:dead-code-filters",
       "row": "constant-parameter",
       "column": "Description",
       "seed": "Each visible call passes a function parameter in the same way"
@@ -901,6 +907,12 @@
       "row": "absent-component-prop",
       "column": "Description",
       "seed": "Known reachable callers omit an optional prop consumed inside its component; Opt-in manual review candidate; defaults to off. Inspect caller evidence and defaults before changing the component. No automatic fix."
+    },
+    {
+      "section": "rules",
+      "row": "absent-component-slot",
+      "column": "Description",
+      "seed": "Known reachable callers never fill a named slot of a Vue component; Off by default. Manual review: keep the fallback content when you remove a slot. No automatic fix."
     },
     {
       "section": "rules",

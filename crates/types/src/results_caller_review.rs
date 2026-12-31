@@ -111,6 +111,155 @@ impl AbsentComponentPropFinding {
     }
 }
 
+/// One `<slot>` tag of a finding.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ComponentSlotOutletSite {
+    /// 1-based line of the `<slot>` tag.
+    pub line: u32,
+    /// 0-based byte column of the `<slot>` tag.
+    pub col: u32,
+    /// Whether the tag has fallback content. Each inspected caller renders it.
+    pub has_fallback: bool,
+}
+
+/// A named slot of a Vue component that no inspected reachable caller fills.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct AbsentComponentSlot {
+    /// Source path of the component.
+    #[serde(serialize_with = "serde_path::serialize")]
+    pub path: PathBuf,
+    /// Filename stem of the component.
+    pub component_name: String,
+    /// Slot name as the template spells it.
+    pub slot_name: String,
+    /// 1-based line of the first `<slot>` tag with this name.
+    pub line: u32,
+    /// 0-based byte column of the first `<slot>` tag with this name.
+    pub col: u32,
+    /// Every `<slot>` tag with this name, in source order.
+    pub outlets: Vec<ComponentSlotOutletSite>,
+    /// Every inspected reachable caller, sorted by position.
+    pub inspected_call_sites: Vec<ComponentPropCallSite>,
+    /// What the finding means, and the limits of the static evidence.
+    pub explanation: String,
+}
+
+const SLOT_EXPLANATION: &str = "No inspected reachable caller fills this named slot. Review the API intent before you change the component; static analysis does not prove that no other caller exists.";
+
+impl AbsentComponentSlot {
+    /// Build the raw finding. `outlets` holds at least one tag, and the first
+    /// tag gives the position of the finding.
+    #[must_use]
+    pub fn new(
+        path: PathBuf,
+        component_name: String,
+        slot_name: String,
+        outlets: Vec<ComponentSlotOutletSite>,
+        inspected_call_sites: Vec<ComponentPropCallSite>,
+    ) -> Self {
+        let (line, col) = outlets
+            .first()
+            .map_or((1, 0), |outlet| (outlet.line, outlet.col));
+        Self {
+            path,
+            component_name,
+            slot_name,
+            line,
+            col,
+            outlets,
+            inspected_call_sites,
+            explanation: SLOT_EXPLANATION.to_string(),
+        }
+    }
+
+    /// Whether a tag of this slot has fallback content.
+    #[must_use]
+    pub fn has_fallback(&self) -> bool {
+        self.outlets.iter().any(|outlet| outlet.has_fallback)
+    }
+
+    /// Explain the finding for a reader of the source file.
+    #[must_use]
+    pub fn message(&self) -> String {
+        format!(
+            "No inspected caller of '{}' fills the slot '{}'. {}",
+            self.component_name,
+            self.slot_name,
+            if self.has_fallback() {
+                "Each caller renders the fallback content."
+            } else {
+                "The slot has no fallback content."
+            }
+        )
+    }
+}
+
+/// Wire-shape envelope for an [`AbsentComponentSlot`] finding. There is no
+/// automatic fix: a removed outlet also removes the fallback content that
+/// each caller renders.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct AbsentComponentSlotFinding {
+    /// The slot, its tags and its callers.
+    #[serde(flatten)]
+    pub slot: AbsentComponentSlot,
+    /// Stable identity of the file, component and slot name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finding_id: Option<String>,
+    /// Manual review and line suppression.
+    pub actions: Vec<FindingAction>,
+    /// Audit evidence for a new finding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub introduced: Option<AuditIntroduced>,
+    /// Severity after file overrides.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_effective_severity"
+    )]
+    pub effective_severity: Option<EffectiveSeverity>,
+}
+
+impl AbsentComponentSlotFinding {
+    /// Offer manual review, and suppression in a markup comment above the tag.
+    #[must_use]
+    pub fn with_actions(slot: AbsentComponentSlot) -> Self {
+        let (description, note) = if slot.has_fallback() {
+            (
+                "Replace the slot with its fallback content",
+                "Each inspected caller renders the fallback content. Keep that content when you remove the `<slot>` tag. Suppress a slot that is an intentional extension point.",
+            )
+        } else {
+            (
+                "Remove the empty slot",
+                "Remove each `<slot>` tag of this name, and the `$slots` checks, wrapper markup and `defineSlots` entry that only serve it. Suppress a slot that is an intentional extension point.",
+            )
+        };
+        Self {
+            actions: vec![
+                manual_framework_fix(FixActionType::ReviewAbsentComponentSlot, description, note),
+                suppress_line("<!-- fallow-ignore-next-line absent-component-slot -->"),
+            ],
+            slot,
+            finding_id: None,
+            introduced: None,
+            effective_severity: None,
+        }
+    }
+}
+
+impl GatedFinding for AbsentComponentSlotFinding {
+    fn effective_severity(&self) -> Option<EffectiveSeverity> {
+        self.effective_severity
+    }
+
+    fn set_effective_severity(&mut self, severity: Option<EffectiveSeverity>) {
+        self.effective_severity = severity;
+    }
+}
+
 /// The most call sites that one finding lists. `call_site_count` holds the
 /// full count.
 pub const MAX_INSPECTED_CALL_SITES: usize = 20;

@@ -1975,6 +1975,21 @@ fn absent_component_prop_results(root: &Path) -> AnalysisResults {
             line: 6,
             col: 4,
         }));
+    results.absent_component_slots.push(
+        fallow_types::results::AbsentComponentSlotFinding::with_actions(
+            fallow_types::results::AbsentComponentSlot::new(
+                root.join("src/Notice.vue"),
+                "Notice".to_string(),
+                "footer".to_string(),
+                vec![fallow_types::results::ComponentSlotOutletSite {
+                    line: 6,
+                    col: 4,
+                    has_fallback: true,
+                }],
+                Vec::new(),
+            ),
+        ),
+    );
     results
         .unused_frozen_object_members
         .push(UnusedFrozenObjectMemberFinding::with_actions(

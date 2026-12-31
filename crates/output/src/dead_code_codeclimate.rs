@@ -33,10 +33,7 @@ mod namespace_escape;
 mod test_only_export;
 #[path = "dead_code_codeclimate_write_outside_transaction.rs"]
 mod write_outside_transaction;
-use caller_review::{
-    push_absent_component_prop_findings, push_constant_parameter_findings,
-    push_unused_argument_key_findings, push_unused_return_key_findings,
-};
+use caller_review::push_caller_review_findings;
 use catalog_findings::{
     push_empty_catalog_group_findings, push_misconfigured_dependency_override_findings,
     push_unresolved_catalog_reference_findings, push_unused_catalog_entry_findings,
@@ -1812,30 +1809,7 @@ impl CodeClimateBuilder<'_> {
             self.root,
             self.rules.unrendered_components,
         );
-        push_absent_component_prop_findings(
-            &mut self.cc_rows,
-            &self.results.absent_component_props,
-            self.root,
-            self.rules.absent_component_props,
-        );
-        push_constant_parameter_findings(
-            &mut self.cc_rows,
-            &self.results.constant_parameters,
-            self.root,
-            self.rules.constant_parameters,
-        );
-        push_unused_return_key_findings(
-            &mut self.cc_rows,
-            &self.results.unused_return_keys,
-            self.root,
-            self.rules.unused_return_keys,
-        );
-        push_unused_argument_key_findings(
-            &mut self.cc_rows,
-            &self.results.unused_argument_keys,
-            self.root,
-            self.rules.unused_argument_keys,
-        );
+        push_caller_review_findings(&mut self.cc_rows, self.results, self.root, self.rules);
         push_unused_component_prop_findings(
             &mut self.cc_rows,
             &self.results.unused_component_props,

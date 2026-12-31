@@ -45,6 +45,7 @@ pub(super) fn classify_ignore_findings_fields(results: &AnalysisResults) {
         constant_parameters: _constant_parameters,
         unused_return_keys: _unused_return_keys,
         unused_argument_keys: _unused_argument_keys,
+        absent_component_slots: _absent_component_slots,
         unused_component_emits: _unused_component_emits,
         unused_component_inputs: _unused_component_inputs,
         unused_component_outputs: _unused_component_outputs,

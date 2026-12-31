@@ -32,6 +32,14 @@ pub(super) fn apply_component_contracts(
             .map_or(&[], |facts| facts.aliases.as_slice()),
     );
     crate::component_contracts::merge(&mut combined.component_contracts, callers, 0, None);
+    if let Some(slots) = combined
+        .component_contracts
+        .as_mut()
+        .and_then(|facts| facts.slots.as_mut())
+        && !slots.outlets.is_empty()
+    {
+        slots.forwarded |= crate::sfc_slots::forwards_slots(source);
+    }
     if let Some(facts) = &mut combined.component_contracts {
         credit_template_prop_declarations(
             kind,

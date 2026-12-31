@@ -112,6 +112,7 @@ export const RULE_DEFAULTS = {
   "unused-return-key": true,
   "unused-frozen-object-member": true,
   "unused-argument-key": true,
+  "absent-component-slot": true,
   "unused-component-emit": true,
   "unused-component-input": true,
   "unused-component-output": true,
@@ -385,6 +386,10 @@ export const DIAGNOSTIC_CATEGORIES: ReadonlyArray<DiagnosticCategory> = [
   {
     "code": "unused-argument-key",
     "label": "Unused Argument Keys"
+  },
+  {
+    "code": "absent-component-slot",
+    "label": "Absent Component Slots"
   },
   {
     "code": "unused-component-emit",

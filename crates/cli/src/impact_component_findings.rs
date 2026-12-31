@@ -42,6 +42,16 @@ pub(super) fn collect_component_findings(
             Some(finding.key.label()),
         );
     }
+    for finding in &results.absent_component_slots {
+        push(
+            &finding.slot.path,
+            "absent-component-slot",
+            Some(format!(
+                "{}#{}",
+                finding.slot.component_name, finding.slot.slot_name
+            )),
+        );
+    }
     for finding in &results.absent_component_props {
         push(
             &finding.prop.path,

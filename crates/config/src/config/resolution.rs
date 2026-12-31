@@ -1684,17 +1684,38 @@ impl ResolvedConfig {
     }
 
     /// Whether the run reads the component contracts of the modules: the
-    /// `absent-component-prop` rule is on, globally or in an override.
+    /// `absent-component-prop` or `absent-component-slot` rule is on, globally
+    /// or in an override.
     ///
     /// A run for which this is `false` does not collect the contracts. The
     /// parse cache records which entries hold them.
     #[must_use]
     pub fn reads_component_contracts(&self) -> bool {
+        self.absent_component_props_enabled() || self.absent_component_slots_enabled()
+    }
+
+    /// Whether the `absent-component-prop` rule is on, globally or in an
+    /// override.
+    #[must_use]
+    pub fn absent_component_props_enabled(&self) -> bool {
         self.rules.absent_component_props != crate::Severity::Off
             || self.overrides.iter().any(|overrides| {
                 overrides
                     .rules
                     .absent_component_props
+                    .is_some_and(|severity| severity != crate::Severity::Off)
+            })
+    }
+
+    /// Whether the `absent-component-slot` rule is on, globally or in an
+    /// override.
+    #[must_use]
+    pub fn absent_component_slots_enabled(&self) -> bool {
+        self.rules.absent_component_slots != crate::Severity::Off
+            || self.overrides.iter().any(|overrides| {
+                overrides
+                    .rules
+                    .absent_component_slots
                     .is_some_and(|severity| severity != crate::Severity::Off)
             })
     }

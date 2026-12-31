@@ -19,6 +19,7 @@ mod http_stub;
 mod linked_cwd_root_tests;
 
 mod absent_component_prop_tests;
+mod absent_component_slot_tests;
 mod advisory_component_gate_tests;
 mod agent_tests;
 mod analysis_coverage_tests;

@@ -707,6 +707,16 @@ impl<'a> CompactLineBuilder<'a> {
                 key.label()
             ));
         }
+        for finding in &self.results.absent_component_slots {
+            let slot = &finding.slot;
+            self.lines.push(format!(
+                "absent-component-slot:{}:{}:{}#{} (review candidate)",
+                self.rel(&slot.path),
+                slot.line,
+                slot.component_name,
+                slot.slot_name
+            ));
+        }
         for finding in &self.results.constant_parameters {
             self.lines.push(format!(
                 "constant-parameter:{}:{}:{}({}) {} (review candidate)",

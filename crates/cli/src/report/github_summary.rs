@@ -1250,6 +1250,13 @@ const AUDIT_COMPONENT_ROWS: &[AuditRowSpec] = &[
     ("Unused argument key", "unused_argument_keys", |it| {
         markdown_table_code_span(&argument_key_label(it))
     }),
+    ("Absent component slot", "absent_component_slots", |it| {
+        markdown_table_code_span(&format!(
+            "{}#{}",
+            s(it, "component_name"),
+            s(it, "slot_name")
+        ))
+    }),
     ("Constant parameter", "constant_parameters", |it| {
         markdown_table_code_span(&format!(
             "{}({})",

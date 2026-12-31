@@ -46,6 +46,7 @@ constant-parameter
 unused-return-key
 unused-frozen-object-member
 unused-argument-key
+absent-component-slot
 unused-component-emit
 unused-component-input
 unused-component-output

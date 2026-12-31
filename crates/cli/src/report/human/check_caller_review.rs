@@ -3,7 +3,7 @@
 use super::*;
 use crate::report::Level;
 use crate::report::human::DetailLines;
-use fallow_types::results::ConstantParameterFinding;
+use fallow_types::results::{AbsentComponentSlot, ConstantParameterFinding};
 use std::fmt::Write as _;
 
 /// The most callers that the line of one finding names.
@@ -14,7 +14,8 @@ pub(super) fn has_caller_review(results: &AnalysisResults) -> bool {
     !(results.absent_component_props.is_empty()
         && results.constant_parameters.is_empty()
         && results.unused_return_keys.is_empty()
-        && results.unused_argument_keys.is_empty())
+        && results.unused_argument_keys.is_empty()
+        && results.absent_component_slots.is_empty())
 }
 
 pub(super) fn push_caller_review_sections(
@@ -33,6 +34,18 @@ pub(super) fn push_caller_review_sections(
         props,
         |finding| finding.prop.path.as_path(),
         |finding| format_absent_component_prop(finding, root),
+    );
+    let slots = &results.absent_component_slots;
+    push_caller_review_section(
+        lines,
+        root,
+        (
+            "Absent component slots",
+            caller_review_level(slots.iter().map(|finding| finding.effective_severity)),
+        ),
+        slots,
+        |finding| finding.slot.path.as_path(),
+        |finding| format_absent_component_slot(&finding.slot, root),
     );
     push_constant_parameter_section(lines, results, root);
     let keys = &results.unused_return_keys;
@@ -110,6 +123,9 @@ pub(super) fn collect_caller_rules(
     root: &Path,
     resolver: &OwnershipResolver,
 ) {
+    for p in &results.absent_component_props {
+        insert_matching_rule(rules, &p.prop.path, root, resolver);
+    }
     for p in &results.constant_parameters {
         insert_matching_rule(rules, &p.parameter.path, root, resolver);
     }
@@ -118,6 +134,9 @@ pub(super) fn collect_caller_rules(
     }
     for p in &results.unused_argument_keys {
         insert_matching_rule(rules, &p.key.path, root, resolver);
+    }
+    for p in &results.absent_component_slots {
+        insert_matching_rule(rules, &p.slot.path, root, resolver);
     }
 }
 
@@ -145,6 +164,28 @@ fn push_caller_review_section<T>(
     });
     push_section_footer_with_count(lines, title, items.len());
     lines.push(String::new());
+}
+
+fn format_absent_component_slot(slot: &AbsentComponentSlot, root: &Path) -> DetailLines {
+    let callers = slot
+        .inspected_call_sites
+        .iter()
+        .map(|site| format!("{}:{}", format_display_path(&site.path, root), site.line))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let fallback = if slot.has_fallback() {
+        "present"
+    } else {
+        "absent"
+    };
+    DetailLines(vec![
+        format!(
+            ":{} {} slot \"{}\" (fallback: {fallback})",
+            slot.line, slot.component_name, slot.slot_name
+        ),
+        slot.explanation.clone(),
+        format!("Inspected callers: {callers}"),
+    ])
 }
 
 fn format_absent_component_prop(finding: &AbsentComponentPropFinding, root: &Path) -> DetailLines {

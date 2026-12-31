@@ -36,10 +36,7 @@ mod component_framework;
 use component_framework::push_component_framework_sarif_results;
 #[path = "dead_code_sarif_caller_review.rs"]
 mod caller_review;
-use caller_review::{
-    push_absent_component_prop_sarif_results, push_constant_parameter_sarif_results,
-    push_unused_key_sarif_results,
-};
+use caller_review::{push_absent_component_prop_sarif_results, push_caller_review_sarif_results};
 
 fn relative_uri(path: &Path, root: &Path) -> String {
     encode_sarif_uri(
@@ -1580,8 +1577,7 @@ fn push_component_contract_sarif_results(
     push_component_member_sarif_results(sarif_results, ctx, snippets);
     push_component_framework_sarif_results(sarif_results, ctx, snippets);
     push_component_shape_sarif_results(sarif_results, ctx, snippets);
-    push_constant_parameter_sarif_results(sarif_results, ctx, snippets);
-    push_unused_key_sarif_results(sarif_results, ctx, snippets);
+    push_caller_review_sarif_results(sarif_results, ctx, snippets);
 }
 
 /// Push SARIF results for unused component props, emits, inputs, and outputs.

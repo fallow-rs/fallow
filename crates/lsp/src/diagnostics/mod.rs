@@ -1,3 +1,4 @@
+pub mod absent_component_slots;
 pub mod absent_props;
 mod component_health;
 pub mod constant_parameters;
@@ -149,6 +150,7 @@ pub fn build_diagnostics(input: DiagnosticInput<'_>) -> FxHashMap<Uri, Vec<Diagn
     constant_parameters::push_constant_parameter_diagnostics(&mut map, results, &mut mapper);
     unused_return_keys::push_unused_return_key_diagnostics(&mut map, results, &mut mapper);
     unused_argument_keys::push_unused_argument_key_diagnostics(&mut map, results, &mut mapper);
+    absent_component_slots::push_absent_component_slot_diagnostics(&mut map, results, &mut mapper);
     quality::push_duplicate_export_diagnostics(&mut map, results, &mut mapper);
     quality::push_duplicate_export_alias_diagnostics(&mut map, results, &mut mapper);
     quality::push_duplication_diagnostics(&mut map, duplication, &mut mapper);
@@ -596,6 +598,7 @@ mod severity_gate {
             constant_parameters: _,
             unused_return_keys: _,
             unused_argument_keys: _,
+            absent_component_slots: _,
             unused_component_emits: _,
             unused_component_inputs: _,
             unused_component_outputs: _,
@@ -1560,6 +1563,27 @@ mod severity_gate {
                                 argument_field_count: 2,
                                 argument_fields: vec![],
                             },
+                        ),
+                    );
+                }),
+            ),
+            (
+                "absent-component-slot",
+                S::WARNING,
+                Box::new(|root, r| {
+                    r.absent_component_slots.push(
+                        fallow_types::results::AbsentComponentSlotFinding::with_actions(
+                            fallow_types::results::AbsentComponentSlot::new(
+                                root.join("Notice.vue"),
+                                "Notice".to_string(),
+                                "footer".to_string(),
+                                vec![fallow_types::results::ComponentSlotOutletSite {
+                                    line: 1,
+                                    col: 0,
+                                    has_fallback: true,
+                                }],
+                                Vec::new(),
+                            ),
                         ),
                     );
                 }),

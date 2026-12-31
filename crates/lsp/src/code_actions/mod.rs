@@ -179,6 +179,7 @@ fn line_suppression_actions(
         && results.constant_parameters.is_empty()
         && results.unused_return_keys.is_empty()
         && results.unused_argument_keys.is_empty()
+        && results.absent_component_slots.is_empty()
         && results.namespace_escapes.is_empty()
         && results.test_only_exports.is_empty()
         && results.low_signal_tests.is_empty()
@@ -236,6 +237,28 @@ fn line_suppression_actions(
                     ),
                 }
             })
+        },
+    ));
+    actions.extend(document.suppress_markup_lines(
+        fallow_types::rules::Rule::AbsentComponentSlot,
+        &results.absent_component_slots,
+        |finding| (&finding.slot.path, finding.slot.line),
+        |finding, anchor| {
+            let slot = &finding.slot;
+            anchor
+                .content
+                .get(slot.col as usize..)?
+                .starts_with("<slot")
+                .then(|| line_suppression::Suppression {
+                    title: format!(
+                        "Keep the slot '{}' of '{}' (suppress on this line)",
+                        slot.slot_name, slot.component_name
+                    ),
+                    diagnostic: crate::diagnostics::absent_component_slots::diagnostic(
+                        finding,
+                        &mut crate::position::PositionMapper::default(),
+                    ),
+                })
         },
     ));
     if let Some(root) = root {

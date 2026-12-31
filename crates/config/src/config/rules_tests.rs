@@ -48,6 +48,7 @@ fn rules_default_severities() {
     assert_eq!(rules.constant_parameters, Severity::Off);
     assert_eq!(rules.unused_return_keys, Severity::Off);
     assert_eq!(rules.unused_argument_keys, Severity::Off);
+    assert_eq!(rules.absent_component_slots, Severity::Off);
     assert_eq!(rules.low_signal_tests, Severity::Warn);
     assert_eq!(rules.missing_unique_constraints, Severity::Warn);
     assert_eq!(rules.unused_dependencies, Severity::Error);
@@ -379,6 +380,7 @@ fn apply_partial_all_fields_set() {
         constant_parameters: Some(Severity::Off),
         unused_return_keys: Some(Severity::Off),
         unused_argument_keys: Some(Severity::Off),
+        absent_component_slots: Some(Severity::Off),
         unused_component_emits: Some(Severity::Off),
         unused_component_inputs: Some(Severity::Off),
         unused_component_outputs: Some(Severity::Off),
@@ -444,8 +446,7 @@ fn apply_partial_all_fields_set() {
         dropped_mapped_column: Some(Severity::Off),
     };
     rules.apply_partial(&partial);
-    let not_off = rules_not_at(&rules, "off");
-    assert!(not_off.is_empty(), "rules not set to off: {not_off:?}");
+    assert_eq!(rules_not_at(&rules, "off"), Vec::<String>::new());
 }
 
 #[test]

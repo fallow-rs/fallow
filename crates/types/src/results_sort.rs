@@ -101,6 +101,7 @@ impl AnalysisResults {
             &mut self.constant_parameters,
             &mut self.unused_return_keys,
             &mut self.unused_argument_keys,
+            &mut self.absent_component_slots,
             &mut self.absent_component_props,
             &mut self.unused_component_props,
             &mut self.unused_component_emits,
@@ -455,6 +456,7 @@ fn push_component_tasks<'a>(
     constant_parameters: &'a mut [super::ConstantParameterFinding],
     unused_return_keys: &'a mut [super::UnusedReturnKeyFinding],
     unused_argument_keys: &'a mut [super::UnusedArgumentKeyFinding],
+    absent_component_slots: &'a mut [super::AbsentComponentSlotFinding],
     absent_component_props: &'a mut [super::AbsentComponentPropFinding],
     unused_component_props: &'a mut [super::UnusedComponentPropFinding],
     unused_component_emits: &'a mut [super::UnusedComponentEmitFinding],
@@ -476,6 +478,12 @@ fn push_component_tasks<'a>(
     );
     push_task_if_nonempty(tasks, constant_parameters, sort_constant_parameters);
     push_key_tasks(tasks, unused_return_keys, unused_argument_keys);
+    push_sort_if_needed(tasks, absent_component_slots, |a, b| {
+        cmp_paths(&a.slot.path, &b.slot.path)
+            .then(a.slot.line.cmp(&b.slot.line))
+            .then(a.slot.col.cmp(&b.slot.col))
+            .then_with(|| a.slot.slot_name.cmp(&b.slot.slot_name))
+    });
     push_sort_if_needed(tasks, absent_component_props, |a, b| {
         cmp_paths(&a.prop.path, &b.prop.path)
             .then(a.prop.line.cmp(&b.prop.line))

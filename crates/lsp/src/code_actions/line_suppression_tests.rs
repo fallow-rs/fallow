@@ -34,7 +34,7 @@ struct Case {
     add: fn(&mut AnalysisResults, PathBuf),
 }
 
-const CASES: [Case; 9] = [
+const CASES: [Case; 10] = [
     Case {
         token: "absent-component-prop",
         source: "type Props = {\n\thighlight?: boolean\n};\n",
@@ -70,6 +70,15 @@ const CASES: [Case; 9] = [
         title: "Keep the argument key 'source' of 'describe' (suppress on this line)",
         reads_saved_file: true,
         add: add_unused_argument_key,
+    },
+    Case {
+        token: "absent-component-slot",
+        source: "<template>\n  <slot name=\"footer\" />\n</template>\n",
+        moved_anchor: Some("<template>\n  <p>footer</p>\n</template>\n"),
+        indent: "  ",
+        title: "Keep the slot 'footer' of 'Notice' (suppress on this line)",
+        reads_saved_file: true,
+        add: add_absent_component_slot,
     },
     Case {
         token: "namespace-escape",
@@ -188,6 +197,32 @@ fn add_unused_argument_key(results: &mut AnalysisResults, path: PathBuf) {
             argument_field_count: 2,
             argument_fields: vec![],
         }));
+}
+
+fn slot_finding(
+    path: PathBuf,
+    line: u32,
+    col: u32,
+) -> fallow_types::results::AbsentComponentSlotFinding {
+    fallow_types::results::AbsentComponentSlotFinding::with_actions(
+        fallow_types::results::AbsentComponentSlot::new(
+            path,
+            "Notice".to_string(),
+            "footer".to_string(),
+            vec![fallow_types::results::ComponentSlotOutletSite {
+                line,
+                col,
+                has_fallback: true,
+            }],
+            Vec::new(),
+        ),
+    )
+}
+
+fn add_absent_component_slot(results: &mut AnalysisResults, path: PathBuf) {
+    results
+        .absent_component_slots
+        .push(slot_finding(path, FINDING_LINE, 2));
 }
 
 fn add_namespace_escape(results: &mut AnalysisResults, path: PathBuf) {
@@ -324,6 +359,17 @@ fn line_actions(
         .collect()
 }
 
+/// The comment that the action of `case` inserts. A slot is in markup, where a
+/// `//` comment is visible text.
+fn comment(case: &Case, indent: &str) -> String {
+    let token = case.token;
+    if token == "absent-component-slot" {
+        format!("{indent}<!-- fallow-ignore-next-line {token} -->\n")
+    } else {
+        format!("{indent}// fallow-ignore-next-line {token}\n")
+    }
+}
+
 #[test]
 fn each_rule_inserts_its_comment_above_the_line_of_the_finding() {
     let finding_index = FINDING_LINE - 1;
@@ -347,10 +393,7 @@ fn each_rule_inserts_its_comment_above_the_line_of_the_finding() {
         );
         let start = Position::new(finding_index, 0);
         assert_eq!(edit.range, Range { start, end: start }, "{token}");
-        assert_eq!(
-            edit.new_text,
-            format!("{}// fallow-ignore-next-line {token}\n", case.indent)
-        );
+        assert_eq!(edit.new_text, comment(case, case.indent));
 
         for line in [finding_index - 1, finding_index + 1] {
             let actions = line_actions(&results, &path, line, case.source);
@@ -380,7 +423,7 @@ fn each_rule_inserts_its_comment_above_the_line_of_the_finding() {
 
 #[test]
 fn one_response_offers_the_rules_in_a_fixed_order() {
-    let source = "type Props = {\n  highlight, compact, Formats, seam, 0x10, source\n};\n";
+    let source = "type Props = {\n  highlight, compact, Formats, seam, 0x10, source <slot\n};\n";
     let project = tempfile::tempdir().expect("project");
     let path = project.path().join("app.ts");
     std::fs::write(&path, source).expect("source");
@@ -392,14 +435,12 @@ fn one_response_offers_the_rules_in_a_fixed_order() {
     results.constant_parameters[0].parameter.col = 13;
     results.unused_return_keys[0].key.col = 37;
     results.unused_argument_keys[0].key.col = 43;
+    results.absent_component_slots[0].slot.col = 50;
 
     let comments: Vec<String> = line_actions(&results, &path, FINDING_LINE - 1, source)
         .into_iter()
         .map(|(_, edit)| edit.new_text)
         .collect();
-    let expected: Vec<String> = CASES
-        .iter()
-        .map(|case| format!("  // fallow-ignore-next-line {}\n", case.token))
-        .collect();
+    let expected: Vec<String> = CASES.iter().map(|case| comment(case, "  ")).collect();
     assert_eq!(comments, expected);
 }

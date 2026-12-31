@@ -178,9 +178,10 @@ pub mod editor_results {
         WriteOutsideTransaction,
     };
     pub use fallow_types::results::{
-        ArgumentField, ConstantParameter, ConstantParameterCallSite, ConstantParameterFinding,
-        ConstantParameterReason, ConstantParameterValue, ConstantParameterValueKind,
-        UnusedArgumentKey, UnusedArgumentKeyFinding, UnusedReturnKey, UnusedReturnKeyFinding,
+        AbsentComponentSlot, AbsentComponentSlotFinding, ArgumentField, ConstantParameter,
+        ConstantParameterCallSite, ConstantParameterFinding, ConstantParameterReason,
+        ConstantParameterValue, ConstantParameterValueKind, UnusedArgumentKey,
+        UnusedArgumentKeyFinding, UnusedReturnKey, UnusedReturnKeyFinding,
     };
     pub use fallow_types::results::{DuplicateExportAlias, DuplicateExportAliasLocation};
     pub use fallow_types::results::{

@@ -146,6 +146,7 @@ const OVERRIDE_EFFECTS: &[(OverrideEffect, &[Rule])] = &[
             Rule::UnusedFrozenObjectMember,
             Rule::UnusedReturnKey,
             Rule::UnusedArgumentKey,
+            Rule::AbsentComponentSlot,
             Rule::WeakenedTest,
             Rule::WriteOutsideTransaction,
         ],

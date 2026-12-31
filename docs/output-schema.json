@@ -7097,6 +7097,10 @@
           "type": "integer",
           "description": "Keys of object arguments that the called function never reads."
         },
+        "absent_component_slots": {
+          "type": "integer",
+          "description": "Named Vue slots that no inspected reachable caller fills."
+        },
         "unused_component_emits": {
           "type": "integer",
           "description": "Vue `<script setup>` emits emitted nowhere inside their own SFC."
@@ -8284,6 +8288,13 @@
           },
           "description": "Keys of object arguments that the called function never reads. Off by default."
         },
+        "absent_component_slots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AbsentComponentSlotFinding"
+          },
+          "description": "Named Vue slots that no inspected reachable caller fills. Off by default."
+        },
         "unused_component_emits": {
           "type": "array",
           "items": {
@@ -8950,6 +8961,11 @@
           "type": "string",
           "const": "review-unused-argument-key",
           "description": "Check the values of an unread argument key for side effects."
+        },
+        {
+          "type": "string",
+          "const": "review-absent-component-slot",
+          "description": "Replace the outlet with its fallback content, or remove an empty outlet\n(manual; used by absent-component-slot findings)."
         },
         {
           "type": "string",
@@ -57468,6 +57484,120 @@
       ],
       "description": "One object literal property that passes an unread key."
     },
+    "AbsentComponentSlotFinding": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Source path of the component."
+        },
+        "component_name": {
+          "type": "string",
+          "description": "Filename stem of the component."
+        },
+        "slot_name": {
+          "type": "string",
+          "description": "Slot name as the template spells it."
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line of the first `<slot>` tag with this name."
+        },
+        "col": {
+          "type": "integer",
+          "description": "0-based byte column of the first `<slot>` tag with this name."
+        },
+        "outlets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ComponentSlotOutletSite"
+          },
+          "description": "Every `<slot>` tag with this name, in source order."
+        },
+        "inspected_call_sites": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ComponentPropCallSite"
+          },
+          "description": "Every inspected reachable caller, sorted by position."
+        },
+        "explanation": {
+          "type": "string",
+          "description": "What the finding means, and the limits of the static evidence."
+        },
+        "finding_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Stable identity of the file, component and slot name."
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FindingAction"
+          },
+          "description": "Manual review and line suppression."
+        },
+        "introduced": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuditIntroduced"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Audit evidence for a new finding."
+        },
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Severity after file overrides."
+        }
+      },
+      "required": [
+        "path",
+        "component_name",
+        "slot_name",
+        "line",
+        "col",
+        "outlets",
+        "inspected_call_sites",
+        "explanation",
+        "actions"
+      ],
+      "description": "Wire-shape envelope for an [`AbsentComponentSlot`] finding. There is no\nautomatic fix: a removed outlet also removes the fallback content that\neach caller renders."
+    },
+    "ComponentSlotOutletSite": {
+      "type": "object",
+      "properties": {
+        "line": {
+          "type": "integer",
+          "description": "1-based line of the `<slot>` tag."
+        },
+        "col": {
+          "type": "integer",
+          "description": "0-based byte column of the `<slot>` tag."
+        },
+        "has_fallback": {
+          "type": "boolean",
+          "description": "Whether the tag has fallback content. Each inspected caller renders it."
+        }
+      },
+      "required": [
+        "line",
+        "col",
+        "has_fallback"
+      ],
+      "description": "One `<slot>` tag of a finding."
+    },
     "FindingLocation": {
       "type": "object",
       "properties": {
@@ -60698,6 +60828,82 @@
       ],
       "description": "An unread argument key needs manual review because each value can have side\neffects."
     },
+    "AbsentComponentSlotFindingDetails": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Source path of the component."
+        },
+        "component_name": {
+          "type": "string",
+          "description": "Filename stem of the component."
+        },
+        "slot_name": {
+          "type": "string",
+          "description": "Slot name as the template spells it."
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line of the first `<slot>` tag with this name."
+        },
+        "col": {
+          "type": "integer",
+          "description": "0-based byte column of the first `<slot>` tag with this name."
+        },
+        "outlets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ComponentSlotOutletSite"
+          },
+          "description": "Every `<slot>` tag with this name, in source order."
+        },
+        "inspected_call_sites": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ComponentPropCallSite"
+          },
+          "description": "Every inspected reachable caller, sorted by position."
+        },
+        "explanation": {
+          "type": "string",
+          "description": "What the finding means, and the limits of the static evidence."
+        },
+        "introduced": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuditIntroduced"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Audit evidence for a new finding."
+        },
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Severity after file overrides."
+        }
+      },
+      "required": [
+        "path",
+        "component_name",
+        "slot_name",
+        "line",
+        "col",
+        "outlets",
+        "inspected_call_sites",
+        "explanation"
+      ],
+      "description": "Wire-shape envelope for an [`AbsentComponentSlot`] finding. There is no\nautomatic fix: a removed outlet also removes the fallback content that\neach caller renders."
+    },
     "UnusedComponentEmitFindingDetails": {
       "type": "object",
       "properties": {
@@ -63732,6 +63938,45 @@
             },
             "details": {
               "$ref": "#/definitions/UnusedArgumentKeyFindingDetails"
+            }
+          },
+          "required": [
+            "rule",
+            "finding_id",
+            "severity",
+            "location",
+            "actions",
+            "details"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "rule": {
+              "const": "absent-component-slot"
+            },
+            "finding_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "location": {
+              "$ref": "#/definitions/FindingLocation"
+            },
+            "severity": {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            "actions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/FindingAction"
+              },
+              "description": "Manual review and line suppression."
+            },
+            "attribution": {
+              "type": "object"
+            },
+            "details": {
+              "$ref": "#/definitions/AbsentComponentSlotFindingDetails"
             }
           },
           "required": [
