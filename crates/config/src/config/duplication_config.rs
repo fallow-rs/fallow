@@ -383,6 +383,7 @@ const NO_AUDIT_KEYS: &super::AuditConfig = &super::AuditConfig {
     cache_max_size_mb: None,
     type_aware: None,
     approved_dependencies: Vec::new(),
+    added_dependency_scope: super::AddedDependencyScope::Manifest,
 };
 
 impl Default for DuplicationConfig {

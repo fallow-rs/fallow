@@ -39,8 +39,9 @@ pub(super) fn options_with_audit_config(
         cache_max_size_mb: _,
         // The resolved run supplies the semantic settings.
         type_aware: _,
-        // `diff_risk` reads approved additions directly from `ResolvedConfig::audit`.
+        // `diff_risk` reads these keys directly from `ResolvedConfig::audit`.
         approved_dependencies: _,
+        added_dependency_scope: _,
     } = config;
     let css = options.css != Some(false) && css.unwrap_or(true);
     let css_deep = css && options.css_deep.or(*css_deep).unwrap_or(true);
