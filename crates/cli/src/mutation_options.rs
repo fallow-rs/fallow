@@ -98,6 +98,15 @@ pub struct InspectArgs {
     pub authored_mutants: Option<PathBuf>,
 }
 
+/// The document that `fallow mutation export` writes (`--export-format`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum MutationExportFormat {
+    /// `mutation-testing-report-schema` version 2 (default)
+    Json,
+    /// One HTML page with no script and no network request
+    Html,
+}
+
 #[derive(Subcommand)]
 pub enum MutationSubcommand {
     /// Show one mutant of a saved report against the current file. Runs no code.
@@ -166,17 +175,21 @@ pub enum MutationSubcommand {
     /// `--base` (default: the base ref that `fallow mutation` detects).
     VerifyTests,
     /// Write a saved report in the open `mutation-testing-report-schema`
-    /// format. Runs no code.
+    /// format, or as one HTML page. Runs no code.
     ///
-    /// Mutation dashboards and HTML report viewers read this JSON format. The
+    /// Mutation dashboards and HTML report viewers read the JSON format. The
     /// document holds the source of each mutated file, so each file must be
-    /// as the run saw it. Without `--report`, it reads the report that the
-    /// last run saved in the Fallow cache.
+    /// as the run saw it. `--export-format html` writes the results as one
+    /// page that needs no network and no script. Without `--report`, it reads
+    /// the report that the last run saved in the Fallow cache.
     Export {
         /// A saved `fallow mutation --format json` report (default: the report
         /// of the last run).
         #[arg(long, value_name = "PATH")]
         report: Option<PathBuf>,
+        /// The format of the export. Use `-o <path>` to write it to a file.
+        #[arg(long, default_value = "json")]
+        export_format: MutationExportFormat,
     },
     /// Run the test command so that it records the dry-run facts of this
     /// scope (Vitest only).

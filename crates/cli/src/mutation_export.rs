@@ -82,7 +82,7 @@ pub fn export(
             }
         };
         let replacements = replacements(&source, path);
-        let lines = LineStarts::new(&source);
+        let lines = LineIndex::new(&source);
         mutants.sort_by_key(|mutant| (mutant.span, mutant.mutant_id.as_str()));
         let results: Vec<Value> = mutants
             .iter()
@@ -184,7 +184,7 @@ fn replacements(source: &str, path: &str) -> FxHashMap<(String, (u32, u32)), Str
 
 fn mutant_result(
     source: &str,
-    lines: &LineStarts,
+    lines: &LineIndex,
     mutant: &SavedMutant,
     replacements: &FxHashMap<(String, (u32, u32)), String>,
     partial: Option<&str>,
@@ -331,15 +331,28 @@ fn schema_status(mutant: &SavedMutant, status: MutantStatus) -> (&'static str, O
     }
 }
 
-/// The start offset of each line, with the line breaks of a browser viewer:
-/// `\r\n`, `\r`, `\n`, U+2028 and U+2029.
-struct LineStarts(Vec<usize>);
+/// The lines of a source, with the line breaks of a browser viewer: `\r\n`,
+/// `\r`, `\n`, U+2028 and U+2029. A minified file has thousands of mutants on
+/// one line, so each lookup is a binary search and not a scan of the line.
+pub(super) struct LineIndex {
+    /// The start offset of each line.
+    starts: Vec<usize>,
+    /// For each character that is not ASCII: its end offset, and how many
+    /// bytes more than UTF-16 code units the source has up to that offset.
+    wide: Vec<(usize, usize)>,
+}
 
-impl LineStarts {
-    fn new(source: &str) -> Self {
+impl LineIndex {
+    pub(super) fn new(source: &str) -> Self {
         let mut starts = vec![0];
+        let mut wide = Vec::new();
+        let mut surplus = 0;
         let mut chars = source.char_indices().peekable();
         while let Some((index, character)) = chars.next() {
+            if !character.is_ascii() {
+                surplus += character.len_utf8() - character.len_utf16();
+                wide.push((index + character.len_utf8(), surplus));
+            }
             let end = match character {
                 '\r' if chars.peek().is_some_and(|(_, next)| *next == '\n') => {
                     chars.next();
@@ -350,7 +363,46 @@ impl LineStarts {
             };
             starts.push(end);
         }
-        Self(starts)
+        Self { starts, wide }
+    }
+
+    /// The number of UTF-16 code units before `offset`.
+    fn units(&self, offset: usize) -> usize {
+        let count = self.wide.partition_point(|&(end, _)| end <= offset);
+        offset - count.checked_sub(1).map_or(0, |last| self.wide[last].1)
+    }
+
+    /// The index of the line that holds `offset`.
+    fn line_of(&self, offset: usize) -> usize {
+        self.starts.partition_point(|&start| start <= offset) - 1
+    }
+
+    /// The text of the line at `line`, without its line break, as offsets.
+    fn line_bounds(&self, source: &str, line: usize) -> (usize, usize) {
+        let start = self.starts[line];
+        let end = self.starts.get(line + 1).copied().unwrap_or(source.len());
+        let text = source[start..end].trim_end_matches(['\r', '\n', '\u{2028}', '\u{2029}']);
+        (start, start + text.len())
+    }
+
+    /// Each line of `source`, without its line break.
+    pub(super) fn lines<'a>(&self, source: &'a str) -> impl Iterator<Item = &'a str> {
+        (0..self.starts.len()).map(|line| {
+            let (start, end) = self.line_bounds(source, line);
+            &source[start..end]
+        })
+    }
+
+    /// The code before `start` on its line, and after `end` on its line.
+    pub(super) fn context<'a>(
+        &self,
+        source: &'a str,
+        start: usize,
+        end: usize,
+    ) -> (&'a str, &'a str) {
+        let (line_start, _) = self.line_bounds(source, self.line_of(start));
+        let (_, line_end) = self.line_bounds(source, self.line_of(end));
+        (&source[line_start..start], &source[end..line_end.max(end)])
     }
 
     /// The 1-based line and column of each end of `span`. A column counts
@@ -363,15 +415,38 @@ impl LineStarts {
     }
 
     fn position(&self, source: &str, offset: usize) -> Value {
-        let mut offset = offset.min(source.len());
-        while !source.is_char_boundary(offset) {
-            offset -= 1;
-        }
-        let line = self.0.partition_point(|&start| start <= offset);
-        let line_start = self.0[line - 1];
-        let column = source[line_start..offset].encode_utf16().count() + 1;
-        json!({ "line": line, "column": column })
+        let offset = floor_char_boundary(source, offset);
+        let line = self.line_of(offset);
+        let column = self.units(offset) - self.units(self.starts[line]) + 1;
+        json!({ "line": line + 1, "column": column })
     }
+
+    /// The byte offset of a `position` value: the inverse of `position`.
+    pub(super) fn offset(&self, source: &str, position: &Value) -> usize {
+        let number = |key: &str| {
+            position[key]
+                .as_u64()
+                .and_then(|value| usize::try_from(value).ok())
+                .unwrap_or(1)
+        };
+        let line = number("line").clamp(1, self.starts.len()) - 1;
+        let units = self
+            .units(self.starts[line])
+            .saturating_add(number("column").saturating_sub(1));
+        let count = self
+            .wide
+            .partition_point(|&(end, surplus)| end - surplus <= units);
+        let surplus = count.checked_sub(1).map_or(0, |last| self.wide[last].1);
+        floor_char_boundary(source, units.saturating_add(surplus))
+    }
+}
+
+fn floor_char_boundary(source: &str, offset: usize) -> usize {
+    let mut offset = offset.min(source.len());
+    while !source.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    offset
 }
 
 fn language(path: &str) -> &'static str {

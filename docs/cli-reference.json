@@ -10786,8 +10786,8 @@
           "path": "mutation export",
           "aliases": [],
           "help_group": null,
-          "about": "Write a saved report in the open `mutation-testing-report-schema` format. Runs no code",
-          "long_about": "Write a saved report in the open `mutation-testing-report-schema` format. Runs no code.\n\nMutation dashboards and HTML report viewers read this JSON format. The document holds the source of each mutated file, so each file must be as the run saw it. Without `--report`, it reads the report that the last run saved in the Fallow cache.",
+          "about": "Write a saved report in the open `mutation-testing-report-schema` format, or as one HTML page. Runs no code",
+          "long_about": "Write a saved report in the open `mutation-testing-report-schema` format, or as one HTML page. Runs no code.\n\nMutation dashboards and HTML report viewers read the JSON format. The document holds the source of each mutated file, so each file must be as the run saw it. `--export-format html` writes the results as one page that needs no network and no script. Without `--report`, it reads the report that the last run saved in the Fallow cache.",
           "hidden": false,
           "usage": "fallow mutation export [OPTIONS]",
           "always_json": false,
@@ -10811,6 +10811,46 @@
               "default": null,
               "env": null,
               "help": "A saved `fallow mutation --format json` report (default: the report of the last run)",
+              "long_help": null,
+              "hidden": false,
+              "hidden_in_short_help": false,
+              "global": false,
+              "help_heading": null,
+              "required": false,
+              "conflicts_with": [],
+              "negates": null,
+              "negated_by": null
+            },
+            {
+              "id": "export_format",
+              "long": "--export-format",
+              "short": null,
+              "aliases": [],
+              "value_name": "EXPORT_FORMAT",
+              "value_names": [
+                "EXPORT_FORMAT"
+              ],
+              "value_optional": false,
+              "action": "set",
+              "takes_value": true,
+              "multiple": false,
+              "possible_values": [
+                {
+                  "name": "json",
+                  "aliases": [],
+                  "help": "`mutation-testing-report-schema` version 2 (default)",
+                  "hidden": false
+                },
+                {
+                  "name": "html",
+                  "aliases": [],
+                  "help": "One HTML page with no script and no network request",
+                  "hidden": false
+                }
+              ],
+              "default": "json",
+              "env": null,
+              "help": "The format of the export. Use `-o <path>` to write it to a file",
               "long_help": null,
               "hidden": false,
               "hidden_in_short_help": false,

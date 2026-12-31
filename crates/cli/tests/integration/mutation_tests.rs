@@ -741,6 +741,24 @@ fn export_writes_the_last_run_in_the_report_schema_format() {
     let human_document: serde_json::Value = serde_json::from_str(&human.stdout).unwrap();
     assert_eq!(human_document, document);
 
+    let page_path = project.path().join("report.html");
+    let export_page = [
+        "export",
+        "--export-format",
+        "html",
+        "--format",
+        "json",
+        "-o",
+    ];
+    let page = mutation(
+        project.path(),
+        &[&export_page[..], &[page_path.to_str().unwrap()]].concat(),
+    );
+    assert_eq!(page.code, 0, "{}", page.stderr);
+    let html = fs::read_to_string(&page_path).expect("page");
+    assert!(html.starts_with("<!DOCTYPE html>"));
+    assert_eq!(html.matches("<li class=\"s-").count(), mutants);
+
     let plan = project.path().join("plan.json");
     let (_, plan_value) = json_mutation(project.path(), &["--all", "--plan"]);
     fs::write(&plan, serde_json::to_string(&plan_value).unwrap()).expect("plan");

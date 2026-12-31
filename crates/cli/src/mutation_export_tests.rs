@@ -321,3 +321,18 @@ fn the_error_names_the_cause_for_each_file() {
         error.message
     );
 }
+
+#[test]
+fn a_location_leads_back_to_its_offset_after_each_character() {
+    let source = "a\u{e9}\u{1f600}b\r\n\u{2028}\u{4e2d}c\rd\u{1f600}\n";
+    let lines = LineIndex::new(source);
+    for (offset, _) in source.char_indices().chain([(source.len(), ' ')]) {
+        let position = lines.position(source, offset);
+        assert_eq!(lines.offset(source, &position), offset, "{position}");
+        let line = lines.starts[usize::try_from(position["line"].as_u64().unwrap()).unwrap() - 1];
+        assert_eq!(
+            position["column"],
+            source[line..offset].encode_utf16().count() + 1
+        );
+    }
+}
