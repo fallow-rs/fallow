@@ -620,8 +620,12 @@ error by suppressing a downstream detector.
   `index.node`). Production files of such a package may use dependencies
   declared in ancestor manifests (both for `unlisted-dependency` and for
   ancestor dependency credit). Bundled-sibling credit in
-  `unused_deps_bundled.rs` still requires `"private": true` or an unnamed
-  manifest.
+  `unused_deps_bundled.rs` still requires `"private": true`, an unnamed
+  manifest, or a TypeScript runtime entry (`is_source_only`). That entry is the
+  `.` subpath of `exports`, any subpath when there is no `.`, or `main` and
+  `module` without `exports`. Each runtime condition must name a TypeScript
+  file. A `publishConfig` with `main`, `module`, `exports` or `directory`
+  removes this credit.
 - A Pinia state key read through the `$state` object of a known store is a
   read of that store member: `store.$state.key`, `store.$state['key']` and
   `const { key } = store.$state`. Any other use of a store `$state` value (a

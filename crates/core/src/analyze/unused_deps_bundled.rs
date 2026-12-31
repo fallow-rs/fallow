@@ -11,9 +11,76 @@ use super::{
 };
 
 impl WorkspaceManifest<'_> {
-    const fn is_private_or_unnamed(&self) -> bool {
-        self.is_private || self.is_unnamed
+    /// Whether a consumer can only use the source of this workspace, not a
+    /// package that it installs from a registry.
+    const fn is_inlined(&self) -> bool {
+        self.is_source_only || self.is_unnamed
     }
+}
+
+/// Whether a package is private or has a TypeScript file as its runtime entry.
+/// Node does not run TypeScript from `node_modules`, so a consumer has to bundle
+/// such a package.
+///
+/// The `.` subpath of `exports` decides when there is one, because a package can
+/// add compiled files for some subpaths. A `publishConfig` that replaces the
+/// entry or the directory describes a different, published package.
+pub(super) fn is_source_only(pkg: &PackageJson) -> bool {
+    if pkg.private == Some(true) {
+        return true;
+    }
+    let replaces_entry = pkg.publish_config.as_ref().is_some_and(|publish| {
+        ["main", "module", "exports", "directory"]
+            .iter()
+            .any(|field| publish.get(field).is_some())
+    });
+    if replaces_entry {
+        return false;
+    }
+    let Some(exports) = &pkg.exports else {
+        let entries: Vec<&str> = [&pkg.main, &pkg.module]
+            .into_iter()
+            .filter_map(Option::as_deref)
+            .collect();
+        return all_typescript(&entries);
+    };
+    let subpaths = exports
+        .as_object()
+        .filter(|map| map.keys().any(|key| key.starts_with('.')));
+    match subpaths {
+        Some(map) => match map.get(".") {
+            Some(entry) => all_typescript(&runtime_targets(entry)),
+            None => map
+                .values()
+                .any(|entry| all_typescript(&runtime_targets(entry))),
+        },
+        None => all_typescript(&runtime_targets(exports)),
+    }
+}
+
+/// The files that one `exports` entry names, without those of the `types`
+/// conditions.
+fn runtime_targets(entry: &serde_json::Value) -> Vec<&str> {
+    match entry {
+        serde_json::Value::String(target) => vec![target],
+        serde_json::Value::Array(targets) => targets.iter().flat_map(runtime_targets).collect(),
+        serde_json::Value::Object(conditions) => conditions
+            .iter()
+            .filter(|(condition, _)| !condition.starts_with("types"))
+            .flat_map(|(_, target)| runtime_targets(target))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn all_typescript(targets: &[&str]) -> bool {
+    let has_suffix =
+        |target: &str, suffixes: &[&str]| suffixes.iter().any(|suffix| target.ends_with(suffix));
+    !targets.is_empty()
+        && targets.iter().all(|target| {
+            has_suffix(target, &[".ts", ".tsx", ".mts", ".cts"])
+                && !has_suffix(target, &[".d.ts", ".d.mts", ".d.cts"])
+        })
 }
 
 /// Build bundling signal derived from a workspace's `package.json` scripts.
@@ -145,7 +212,9 @@ impl BundledWorkspacePackages<'_> {
 /// A private or unnamed sibling is never installed from a registry, so a
 /// consumer that depends on it or bundles its source directly needs the
 /// sibling's third-party packages resolvable from the consumer's manifest. See
-/// discussion #2244.
+/// discussion #2244. A sibling with a TypeScript entry (`is_source_only`) counts
+/// as private here, because its author can leave out `"private": true` (issue
+/// #8046).
 ///
 /// Credit flows through two paths, both restricted to private or unnamed
 /// workspaces because a published sibling brings its own dependency tree:
@@ -168,17 +237,14 @@ pub(super) fn collect_bundled_workspace_usage<'a>(
     workspace_used_packages: &FxHashMap<&'a Path, FxHashSet<&'a str>>,
     externalizing: &FxHashSet<usize>,
 ) -> FxHashMap<&'a Path, BundledWorkspacePackages<'a>> {
-    if !manifests
-        .iter()
-        .any(WorkspaceManifest::is_private_or_unnamed)
-    {
+    if !manifests.iter().any(WorkspaceManifest::is_inlined) {
         return FxHashMap::default();
     }
 
     let private_by_name: FxHashMap<&str, usize> = manifests
         .iter()
         .enumerate()
-        .filter(|(_, manifest)| manifest.is_private && !manifest.is_unnamed)
+        .filter(|(_, manifest)| manifest.is_source_only && !manifest.is_unnamed)
         .map(|(index, manifest)| (manifest.name.as_str(), index))
         .collect();
     let source_index = PrivateSourceBundleIndex::new(graph, config, manifests, ownership);
@@ -371,7 +437,7 @@ impl<'a, 'm> PrivateSourceBundleIndex<'a, 'm> {
                 continue;
             };
             if target_ws != consumer_index
-                && self.manifests[target_ws].is_private_or_unnamed()
+                && self.manifests[target_ws].is_inlined()
                 && visited.insert(target)
             {
                 pending.push(target);
@@ -412,7 +478,7 @@ fn collect_private_file_runtime_packages<'a>(
                 continue;
             };
             let manifest = &manifests[ws_index];
-            if !manifest.is_private_or_unnamed() {
+            if !manifest.is_inlined() {
                 continue;
             }
             if manifest.shipped.contains(package_name.as_str())
