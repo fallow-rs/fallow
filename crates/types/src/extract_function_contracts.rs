@@ -46,13 +46,17 @@ pub struct FunctionContractFacts {
     pub augmentation_names: Vec<Box<str>>,
 }
 
-/// A `typeof` type of a local function or of an import binding.
+/// A `typeof` type or an import alias of a local function or of an import
+/// binding.
 #[derive(Debug, Clone, PartialEq, Eq, bitcode::Encode, bitcode::Decode)]
 pub struct TypeQuery {
     /// The binding that the type names.
     pub target: CallTarget,
     /// Dot-separated names after the binding, as in `typeof tax.getTax`.
     pub member_path: Box<str>,
+    /// `true` for an import alias. The alias is also a value, and the facts do
+    /// not hold the calls through it.
+    pub is_alias: bool,
 }
 
 impl FunctionContractFacts {
@@ -162,8 +166,9 @@ crate::flag_set! {
         /// The code spreads the result, which runs each getter.
         COPIED,
         /// A type annotation, an assertion or a `satisfies` constraint applies
-        /// to the result, or an expression hides a call of a method. The rule
-        /// accepts this for a direct read, but not for a copy.
+        /// to the result, or an optional chain or a decorator is around a call
+        /// of a method. The rule accepts this for a direct read, but not for a
+        /// copy.
         UNSAFE_COPY,
     }
 }
@@ -286,7 +291,7 @@ pub struct ReturnKey {
     pub opaque_method: bool,
     /// A copy of the object can need this key in a way that a direct read
     /// does not: a spread runs a getter, and a method of the copy can type its
-    /// receiver or pass it to an inherited method.
+    /// receiver.
     pub used_by_copy: bool,
     /// The source token when it differs from the property name.
     pub spelling: Option<Box<str>>,

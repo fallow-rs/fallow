@@ -66,7 +66,9 @@ use crate::MemberKind;
 /// 4103: a Node call of `require.resolve("tsx/cli")` is a command of that runner.
 /// 4104: an `import()` of a join on the module directory loads the files of
 /// that directory, and a named import of `dirname` gives the module directory.
-pub const CACHE_VERSION: u32 = 4104;
+/// 4105: record import aliases of functions, and the return keys that a getter
+/// or an inherited method can read.
+pub const CACHE_VERSION: u32 = 4105;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
@@ -132,7 +134,7 @@ assert_cached_type_size!(CachedNamespaceObjectAlias, 72);
 // older shape wrote does not decode, and the entry then parses again on each
 // run that reads call facts, so a shape change needs a `CACHE_VERSION` bump.
 assert_cached_type_size!(fallow_types::extract::FunctionContractFacts, 208);
-assert_cached_type_size!(fallow_types::extract::TypeQuery, 24);
+assert_cached_type_size!(fallow_types::extract::TypeQuery, 32);
 assert_cached_type_size!(fallow_types::extract::FunctionContract, 72);
 assert_cached_type_size!(fallow_types::extract::ReturnKey, 48);
 assert_cached_type_size!(fallow_types::extract::ReturnKeyRead, 32);

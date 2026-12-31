@@ -122,7 +122,7 @@ fn object_keys<'a>(
         let token = key.span().source_text(semantic.source_text());
         keys.push(ReturnKey {
             spelling: (token != name.as_ref()).then(|| token.into()),
-            opaque_method: opaque_method && !accessor,
+            opaque_method,
             used_by_copy: accessor,
             name: name.into_owned(),
             span_start: key.span().start,
@@ -131,20 +131,21 @@ fn object_keys<'a>(
     }
     let names = methods.names?;
     // An inherited method, such as `valueOf`, can read the whole object.
-    let mut open = methods.open
-        || names
-            .iter()
-            .any(|(name, invokes)| *invokes && !seen.contains(name.as_str()));
+    if names
+        .iter()
+        .any(|(name, invokes)| *invokes && !seen.contains(name.as_str()))
+    {
+        return None;
+    }
     for key in &mut keys {
         if let Some(invokes) = names.get(&key.name) {
             if key.opaque_method && *invokes {
                 return None;
             }
-            open |= *invokes && key.used_by_copy;
             key.read_by_method = true;
         }
     }
-    if open {
+    if methods.open {
         for key in &mut keys {
             key.used_by_copy = true;
         }
@@ -174,8 +175,8 @@ struct MethodReads<'s, 'a> {
     /// The methods belong to a literal that spreads a result, not to a
     /// returned literal.
     spreads: bool,
-    /// A method has a typed receiver or uses `super`, so a copy can need a key
-    /// that `names` does not hold.
+    /// A method has a typed receiver, so a copy can need a key that `names`
+    /// does not hold.
     open: bool,
 }
 
@@ -349,7 +350,7 @@ impl<'a> Visit<'a> for MethodReads<'_, 'a> {
 
     // An inherited method gets the whole receiver.
     fn visit_super(&mut self, _: &Super) {
-        self.open = true;
+        self.names = None;
     }
 
     fn visit_this_expression(&mut self, expr: &ThisExpression) {
@@ -689,13 +690,29 @@ fn property_reads(nodes: &AstNodes<'_>, node: NodeId, span: Span) -> Option<Vec<
         }
         _ => return None,
     };
-    let (outer, span) = unwrap_upward(nodes, parent, nodes.kind(parent).span());
-    let invokes = match nodes.parent_kind(outer) {
-        AstKind::CallExpression(call) => call.callee.span() == span,
-        AstKind::TaggedTemplateExpression(tagged) => tagged.tag.span() == span,
-        _ => false,
-    };
-    (!is_write(nodes, parent)).then(|| vec![ReturnKeyRead { name, invokes }])
+    (!is_write(nodes, parent)).then(|| {
+        let invokes = is_invoked(nodes, parent);
+        vec![ReturnKeyRead { name, invokes }]
+    })
+}
+
+/// `true` when the code calls the value of `member` with the object as the
+/// receiver. Parentheses, an optional chain and a type assertion keep the
+/// receiver: `(value?.method)()`.
+fn is_invoked(nodes: &AstNodes<'_>, member: NodeId) -> bool {
+    let (mut node, mut span) = unwrap_upward(nodes, member, nodes.kind(member).span());
+    loop {
+        let parent = nodes.parent_id(node);
+        let wrapper = match nodes.kind(parent) {
+            AstKind::ChainExpression(chain) => chain.span,
+            AstKind::TSTypeAssertion(cast) => cast.span,
+            AstKind::CallExpression(call) => return call.callee.span() == span,
+            AstKind::TaggedTemplateExpression(tagged) => return tagged.tag.span() == span,
+            AstKind::Decorator(_) => return true,
+            _ => return false,
+        };
+        (node, span) = unwrap_upward(nodes, parent, wrapper);
+    }
 }
 
 /// The expression around a member, past the end of an optional chain.
@@ -709,10 +726,10 @@ fn through_chain(nodes: &AstNodes<'_>, member: NodeId) -> (NodeId, Span) {
 }
 
 /// `true` when the access at `member` can need a key of the object that
-/// [`property_reads`] does not show. An optional chain or an angle-bracket
-/// assertion hides a call: `(value?.method)()`. An assertion or a constraint
-/// can declare the receiver, as in `(value.method as (this: Pair) => void)()`,
-/// or more names for the property, as in `value["a" as "a" | "b"]`.
+/// [`property_reads`] does not show. An assertion or a constraint can declare
+/// the receiver, as in `(value.method as (this: Pair) => void)()`, or more
+/// names for the property, as in `value["a" as "a" | "b"]`. A call behind an
+/// optional chain or in a decorator also counts, which can only hide a finding.
 fn has_unsafe_access(nodes: &AstNodes<'_>, member: NodeId) -> bool {
     if matches!(nodes.kind(member), AstKind::ComputedMemberExpression(access) if untyped(&access.expression).is_none())
     {
@@ -821,15 +838,18 @@ pub(super) fn type_queries(
             queries.push(TypeQuery {
                 target,
                 member_path: Box::default(),
+                is_alias: false,
             });
         }
         for reference in scoping.get_resolved_references(symbol) {
-            if let Some(member_path) = type_query_path(semantic.nodes(), reference.node_id())
-                && seen.insert((target, member_path.clone()))
+            if let Some((member_path, is_alias)) =
+                type_query_path(semantic.nodes(), reference.node_id())
+                && seen.insert((target, member_path.clone(), is_alias))
             {
                 queries.push(TypeQuery {
                     target,
                     member_path,
+                    is_alias,
                 });
             }
         }
@@ -838,8 +858,8 @@ pub(super) fn type_queries(
 }
 
 /// The names after the identifier at `node` when it is the root of a `typeof`
-/// type or of an import alias.
-fn type_query_path(nodes: &AstNodes<'_>, node: NodeId) -> Option<Box<str>> {
+/// type or of an import alias, and `true` for an import alias.
+fn type_query_path(nodes: &AstNodes<'_>, node: NodeId) -> Option<(Box<str>, bool)> {
     let mut path = String::new();
     for ancestor in nodes.ancestors(node) {
         match ancestor.kind() {
@@ -849,10 +869,8 @@ fn type_query_path(nodes: &AstNodes<'_>, node: NodeId) -> Option<Box<str>> {
                 }
                 path.push_str(name.right.name.as_str());
             }
-            // `import alias = tax.getTax` hides the callers of the function.
-            AstKind::TSTypeQuery(_) | AstKind::TSImportEqualsDeclaration(_) => {
-                return Some(path.into());
-            }
+            AstKind::TSTypeQuery(_) => return Some((path.into(), false)),
+            AstKind::TSImportEqualsDeclaration(_) => return Some((path.into(), true)),
             _ => return None,
         }
     }
