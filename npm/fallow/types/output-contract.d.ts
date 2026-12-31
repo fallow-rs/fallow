@@ -17866,8 +17866,8 @@ is_used: boolean
  */
 import_count: number
 /**
- * Used packages that list this dependency in their installed
- * `peerDependencies`, required or optional, sorted by name. The
+ * Used packages that list this dependency as a peer in their
+ * installed manifest, required or optional, sorted by name. The
  * unused-dependency check credits such a peer, because the package that
  * lists it loads it at runtime. Absent when no used package lists it.
  */

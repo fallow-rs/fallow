@@ -29179,7 +29179,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Used packages that list this dependency in their installed\n`peerDependencies`, required or optional, sorted by name. The\nunused-dependency check credits such a peer, because the package that\nlists it loads it at runtime. Absent when no used package lists it."
+          "description": "Used packages that list this dependency as a peer in their\ninstalled manifest, required or optional, sorted by name. The\nunused-dependency check credits such a peer, because the package that\nlists it loads it at runtime. Absent when no used package lists it."
         },
         "sources": {
           "type": "array",

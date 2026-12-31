@@ -17,7 +17,7 @@ use super::{
     is_package_json_ignored_under,
 };
 
-/// Looks up the `peerDependencies` of installed packages for peer closures.
+/// Looks up the peers of installed packages for peer closures.
 ///
 /// One resolver serves the root closure and every workspace closure, also from
 /// parallel threads. The cache key is the folder that holds a `node_modules`
@@ -71,7 +71,7 @@ enum SeedOrigin {
     Imported,
     /// Seeded from scripts, plugin references, or credited plugin tooling.
     Extra,
-    /// Discovered from an installed manifest's `peerDependencies`.
+    /// Discovered from the peers of an installed manifest.
     ExpandedPeer,
 }
 
@@ -177,7 +177,7 @@ enum InstalledManifest {
     Peers(Arc<[InstalledPeer]>),
 }
 
-/// One entry of an installed package's `peerDependencies`.
+/// One peer of an installed package.
 struct InstalledPeer {
     name: String,
     /// `peerDependenciesMeta.<name>.optional` is set.
@@ -235,8 +235,8 @@ impl PeerDependencyResolver {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Every package that a seed package lists in `peerDependencies`, directly
-    /// or through another credited peer, mapped to the packages that list it.
+    /// Every package that a seed package lists as a peer, directly or through
+    /// another credited peer, mapped to the packages that list it.
     ///
     /// Optional peers (`peerDependenciesMeta.<name>.optional`) count too: a
     /// project lists an optional peer of a package it uses to turn on a feature
@@ -453,7 +453,7 @@ impl PeerDependencyResolver {
 
 /// The packages that give `package_name` peer-dependency credit in the
 /// unused-dependency check: each one is used, or credited itself, and lists
-/// `package_name` in its installed `peerDependencies`, required or optional.
+/// `package_name` as a peer in its installed manifest, required or optional.
 ///
 /// The check runs one closure for the root manifest and one for each
 /// workspace, and this function runs the same closures. The root closure

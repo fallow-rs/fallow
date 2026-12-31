@@ -723,12 +723,30 @@ impl PackageJson {
             .map_or_default(|d| d.keys().cloned().collect())
     }
 
-    /// Get every peer dependency name, required or optional.
+    /// Every peer name, required or optional. A name can come two times.
+    ///
+    /// Some packages, such as `knex` and `sequelize`, name their optional
+    /// peers only in `peerDependenciesMeta`. pnpm reads such an entry as an
+    /// optional peer with the range `*`, so it counts here too.
+    pub fn peer_names(&self) -> impl Iterator<Item = &str> {
+        let declared = self.peer_dependencies.iter().flat_map(StdHashMap::keys);
+        let optional = self.peer_dependencies_meta.iter().flatten();
+        declared
+            .chain(
+                optional
+                    .filter(|(_, meta)| meta.optional)
+                    .map(|(name, _)| name),
+            )
+            .map(String::as_str)
+    }
+
+    /// Get every peer dependency name one time, sorted; see [`Self::peer_names`].
     #[must_use]
     pub fn peer_dependency_names(&self) -> Vec<String> {
-        self.peer_dependencies
-            .as_ref()
-            .map_or_default(|deps| deps.keys().cloned().collect())
+        let mut names: Vec<String> = self.peer_names().map(str::to_owned).collect();
+        names.sort_unstable();
+        names.dedup();
+        names
     }
 
     /// Whether `peerDependenciesMeta` marks the peer `dep` as optional.
@@ -1741,9 +1759,26 @@ mod tests {
         }"#,
         )
         .unwrap();
-        let mut names = pkg.peer_dependency_names();
-        names.sort_unstable();
-        assert_eq!(names, vec!["react", "typescript"]);
+        assert_eq!(pkg.peer_dependency_names(), ["react", "typescript"]);
+    }
+
+    /// An entry that is not optional and not in `peerDependencies` names no
+    /// peer, as in pnpm.
+    #[test]
+    fn package_json_peer_dependency_names_include_optional_peers_only_in_meta() {
+        let pkg: PackageJson = serde_json::from_str(
+            r#"{
+            "peerDependencies": {"pg-query-stream": "^4"},
+            "peerDependenciesMeta": {
+                "pg-query-stream": {"optional": true},
+                "pg": {"optional": true},
+                "mysql": {"optional": false},
+                "tedious": {}
+            }
+        }"#,
+        )
+        .unwrap();
+        assert_eq!(pkg.peer_dependency_names(), ["pg", "pg-query-stream"]);
     }
 
     #[test]
