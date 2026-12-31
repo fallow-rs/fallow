@@ -66,7 +66,7 @@ in a workspace package, the pnpm 12 shim writes the workspace root
 `.pnpm/node_modules` path into `NODE_PATH` without `.bin/..`, so use
 `pnpm exec fallow` or add `fallow` to the workspace root.
 
-The type checker reads the package files of a pnpm global virtual store only
+The type checker reads the package files of a pnpm or Bun global store only
 when a dependency link in a `node_modules` directory of the project leads into
 that store. Fallow applies the same rule to the declaration paths in the
 result. It refuses each other file outside the project, also the index files of

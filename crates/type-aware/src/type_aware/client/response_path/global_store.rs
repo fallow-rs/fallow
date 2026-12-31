@@ -1,4 +1,4 @@
-//! Find the pnpm global virtual store that a project links to.
+//! Find the pnpm or Bun global store that a project links to.
 //!
 //! The companion reads the declaration files of such a store only when a
 //! dependency link of the project leads into it (see `read-scope.mjs` of the

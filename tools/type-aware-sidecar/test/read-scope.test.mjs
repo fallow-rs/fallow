@@ -656,6 +656,56 @@ test("the read scope allows dependency types in a verified pnpm global virtual s
   });
 });
 
+test("the read scope allows a linked Bun global store only with an item that Bun writes", () => {
+  withLayout(({ root, outside }) => {
+    const cache = path.join(outside, "bun-cache");
+    const install = (entry, name) => {
+      const dir = path.join(cache, "links", entry, "node_modules", name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, "index.d.ts"), "export {};\n");
+      return dir;
+    };
+    const dep = install("dep@1.0.0+f4eacebf2041cd4f-82478634913774ae", "dep");
+    const transitive = install("@scope+sub@2.0.0-0123456789abcdef", path.join("@scope", "sub"));
+    const staged = install("dep@1.0.0-0123456789abcdef.tmp-1f", "dep");
+    // Bun links the entry into `.bun`, and the package through that link.
+    const local = path.join(root, "node_modules", ".bun", "dep@1.0.0+f4eacebf2041cd4f");
+    mkdirSync(path.dirname(local), { recursive: true });
+    symlinkSync(path.dirname(path.dirname(dep)), local, "junction");
+    const localDep = path.join(local, "node_modules", "dep");
+    symlinkSync(localDep, path.join(root, "node_modules", "dep"), "junction");
+    const readable = (file) => {
+      const [linked, ...others] = [path.join(root, "node_modules", "dep"), localDep].map((dir) => {
+        const scope = createReadScope(root);
+        const isLinked = scope.readable(path.join(dir, "index.d.ts"));
+        return [isLinked, scope.readable(file)];
+      });
+      assert.deepEqual(others, [linked], "the link through .bun gives the same result");
+      return linked;
+    };
+    const declaration = path.join(transitive, "index.d.ts");
+
+    writeFileSync(path.join(cache, "dep@1.0.0@@@1"), "");
+    writeFileSync(path.join(cache, "notes.npm"), "");
+    assert.deepEqual(readable(declaration), [false, false], "no item of a Bun cache");
+
+    for (const item of ["other@1.0.0@@@1", path.join("@scope", "sub@2.0.0@@@1")]) {
+      mkdirSync(path.join(cache, item), { recursive: true });
+      assert.deepEqual(readable(declaration), [true, true], item);
+      rmSync(path.join(cache, item), { recursive: true });
+    }
+    const customRegistry = path.join(cache, "11e2af7323ef853b-989bedd61b5fc47e.npm");
+    writeFileSync(customRegistry, "");
+    assert.deepEqual(readable(declaration), [true, true], "a manifest of a custom registry");
+    rmSync(customRegistry);
+    const manifest = path.join(cache, "11e2af7323ef853b.npm");
+    writeFileSync(manifest, "");
+    assert.deepEqual(readable(declaration), [true, true], "a registry manifest");
+    assert.deepEqual(readable(path.join(staged, "index.d.ts")), [true, false]);
+    assert.deepEqual(readable(manifest), [true, false]);
+  });
+});
+
 test("a reset checks the project link of a pnpm store again", () => {
   withPnpmGlobalVirtualStore(({ root, subDir }) => {
     const scope = createReadScope(root);

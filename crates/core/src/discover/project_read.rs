@@ -5,7 +5,7 @@
 //! a file or lists a directory. Each read here goes through the bounded read
 //! helper, so a file that resolves outside the read scope of the project (see
 //! [`fallow_config::project_scope_base`]), is not a regular file or is too large counts
-//! as a missing file. A linked pnpm store package is the exception (see
+//! as a missing file. A linked package of a global store is the exception (see
 //! [`fallow_io::global_store`]). No message names the content of a file.
 
 use std::borrow::Cow;

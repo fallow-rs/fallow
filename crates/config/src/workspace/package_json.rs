@@ -121,8 +121,8 @@ pub(super) fn read_manifest_in(
 ///   project scope base `scope`. That covers the `.pnpm` and `.bun` stores
 ///   of the project, a pnpm link from a workspace package into the store at
 ///   the root, and a workspace link such as
-///   `node_modules/@x/pkg -> ../packages/pkg`. A link to a package of a pnpm
-///   global virtual store is also accepted (see [`fallow_io::global_store`]).
+///   `node_modules/@x/pkg -> ../packages/pkg`. A link to a package of a pnpm or
+///   Bun global store is also accepted (see [`fallow_io::global_store`]).
 ///   Any other link out of the project and a `node_modules` directory above
 ///   the scope base are refused.
 /// - Elsewhere, the resolved file must be in the resolved directory of

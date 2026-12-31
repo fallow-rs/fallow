@@ -189,7 +189,7 @@ impl PeerDependencyResolver {
     /// must resolve inside the scope base of that root (see
     /// [`fallow_config::project_scope_base`]), so a pnpm or Bun store link
     /// of a workspace package into the root store loads. A link to a package
-    /// of a pnpm global virtual store loads too.
+    /// of a pnpm or Bun global store loads too.
     pub(super) fn new(project_root: &Path) -> Self {
         Self::with_workspace_names(project_root, FxHashSet::default())
     }

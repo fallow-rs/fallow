@@ -17,7 +17,7 @@ pub mod atomic_file;
 pub mod audit_snapshot;
 /// Run-scoped directory cache for path canonicalization.
 pub mod canonical_cache;
-/// The package files of a pnpm store that a project links to.
+/// The package files of a pnpm or Bun global store that a project links to.
 pub mod global_store;
 /// The installed files that a run reads.
 pub mod installed_reads;

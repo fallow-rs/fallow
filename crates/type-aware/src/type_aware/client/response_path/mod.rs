@@ -7,7 +7,7 @@
 //! companion also reads the library files of its compiler package, which can
 //! be installed outside the project (`npx`, `npm -g`). A returned path, with
 //! its `..` segments applied to the root, must stay inside one of those
-//! directories. The companion also reads the packages of a pnpm global virtual
+//! directories. The companion also reads the packages of a pnpm or Bun global
 //! store that a dependency link of the project leads into (see
 //! [`global_store`]). The caller drops each entry with another path.
 
@@ -23,7 +23,7 @@ pub(super) struct ResponseScope {
     root: PathBuf,
     base: PathBuf,
     allowed: Vec<PathBuf>,
-    /// Whether the project links to each pnpm store directory seen so far.
+    /// Whether the project links to each global store directory seen so far.
     linked_stores: RefCell<FxHashMap<PathBuf, bool>>,
 }
 
@@ -53,7 +53,7 @@ impl ResponseScope {
 
     /// True when the root-relative `path`, with each `..` and `.` applied to
     /// the root by text, stays inside an allowed directory or names a package
-    /// file of a pnpm store that the project links to. An absolute path is
+    /// file of a global store that the project links to. An absolute path is
     /// never allowed, because the protocol names root-relative paths.
     pub(super) fn allows(&self, path: &Path) -> bool {
         let mut joined = self.root.clone();
