@@ -6,15 +6,16 @@ use serde::{
     de::{Error, IgnoredAny, MapAccess, Visitor},
 };
 
-use fallow_io::snapshot_checkout::{CheckoutPath, checkout_path};
-
 use super::pnpm_catalog::PnpmCatalogData;
 
 #[path = "package_json_exports.rs"]
 mod exports;
+#[path = "package_json_installed_peer.rs"]
+mod installed_peer;
 #[path = "package_json_wireit.rs"]
 mod wireit;
 use exports::extract_exports_subdirectories;
+use installed_peer::installed_place;
 
 /// Type alias for standard `HashMap` used in serde-deserialized structs.
 /// `rustc-hash` v2 does not have a `serde` feature, so fields deserialized
@@ -121,8 +122,8 @@ pub(super) fn read_manifest_in(
 ///   project scope base `scope`. That covers the `.pnpm` and `.bun` stores
 ///   of the project, a pnpm link from a workspace package into the store at
 ///   the root, and a workspace link such as
-///   `node_modules/@x/pkg -> ../packages/pkg`. A link to a package of a pnpm
-///   global virtual store is also accepted (see [`fallow_io::pnpm_store`]).
+///   `node_modules/@x/pkg -> ../packages/pkg`. A link to a package of a pnpm or
+///   Bun global store is also accepted (see [`fallow_io::global_store`]).
 ///   Any other link out of the project and a `node_modules` directory above
 ///   the scope base are refused.
 /// - Elsewhere, the resolved file must be in the resolved directory of
@@ -155,13 +156,7 @@ fn manifest_location<'p>(
                 return None;
             }
             let target = fallow_io::canonical_cache::canonicalize(path).ok()?;
-            if target.starts_with(&base) || fallow_io::pnpm_store::is_package_file(path, &target) {
-                return Some(Cow::Borrowed(path));
-            }
-            return match checkout_path(&base, &target)? {
-                CheckoutPath::Shared { .. } => Some(Cow::Borrowed(path)),
-                CheckoutPath::BaseVersion(place) => Some(Cow::Owned(place)),
-            };
+            return installed_place(&base, path, &target);
         }
         prefix.push(component);
     }

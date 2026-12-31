@@ -149,7 +149,9 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// Version 4019 reads the packages of a linked pnpm global virtual store
 /// (#8134). A version-4018 snapshot holds findings that an unread package
 /// caused.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4019;
+/// Version 4020 reads the packages of a linked Bun global store (#8156). A
+/// version-4019 snapshot holds findings that an unread package caused.
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4020;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a
