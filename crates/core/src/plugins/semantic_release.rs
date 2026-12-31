@@ -3,9 +3,12 @@
 //! Detects semantic-release projects and marks config files as always used.
 //! Parses JS/CJS/MJS, JSON, YAML, extensionless `.releaserc`, and `package.json`
 //! `release` configs to credit `extends`, `plugins` (packages and local files),
-//! and shell commands configured under `@semantic-release/exec`.
+//! the `preset` packages of the commit plugins, and shell commands configured
+//! under `@semantic-release/exec`.
 
-use oxc_ast::ast::{ArrayExpressionElement, Expression, ObjectPropertyKind, PropertyKey};
+use oxc_ast::ast::{
+    ArrayExpressionElement, Expression, ObjectExpression, ObjectPropertyKind, PropertyKey,
+};
 
 use super::config_modules::{config_dir, credit_module, credit_shell_command, read_data_config};
 use super::config_parser::{self, ParsedConfigAst};
@@ -29,6 +32,12 @@ const TOOLING_DEPENDENCIES: &[&str] = &[
     "@semantic-release/npm",
     "@semantic-release/github",
     "@semantic-release/git",
+];
+
+/// The plugins that load a `conventional-changelog-*` package for `preset`.
+const PRESET_PLUGINS: &[&str] = &[
+    "@semantic-release/commit-analyzer",
+    "@semantic-release/release-notes-generator",
 ];
 
 define_plugin! {
@@ -63,65 +72,102 @@ struct SemanticReleaseConfig {
 }
 
 fn extract_semantic_release_config(ast: &ParsedConfigAst<'_, '_>) -> SemanticReleaseConfig {
-    SemanticReleaseConfig {
+    let mut config = SemanticReleaseConfig {
         extends: ast.string_or_array(&["extends"]),
-        plugins: ast.shallow_strings("plugins"),
-        exec_commands: extract_exec_commands(ast),
-    }
+        ..SemanticReleaseConfig::default()
+    };
+    ast.read(|program| {
+        config_parser::read_each_config(program, |object| {
+            let plugins = config_parser::property_expr(object, "plugins")?;
+            collect_plugins(plugins, &mut config);
+            None::<Vec<()>>
+        })
+    });
+    config
 }
 
-/// Extract `*Cmd` shell commands from `["@semantic-release/exec", { ... }]`
-/// tuples in `plugins`.
-fn extract_exec_commands(ast: &ParsedConfigAst<'_, '_>) -> Vec<String> {
-    ast.read(|program| {
-        let obj = config_parser::find_config_object(program)?;
-        let plugins = config_parser::property_expr(obj, "plugins")
-            .and_then(config_parser::array_expression)?;
-        let mut commands = Vec::new();
-        for element in &plugins.elements {
-            let Some(Expression::ArrayExpression(tuple)) = element.as_expression() else {
-                continue;
-            };
-            let Some(name) = tuple
-                .elements
-                .first()
-                .and_then(ArrayExpressionElement::as_expression)
-                .and_then(config_parser::expression_to_string)
-            else {
-                continue;
-            };
-            if name != "@semantic-release/exec" {
-                continue;
-            }
-            let Some(options) = tuple
-                .elements
-                .get(1)
-                .and_then(ArrayExpressionElement::as_expression)
-                .and_then(config_parser::object_expression)
-            else {
-                continue;
-            };
-            for prop in &options.properties {
-                let ObjectPropertyKind::ObjectProperty(prop) = prop else {
-                    continue;
-                };
-                let key_name = match &prop.key {
-                    PropertyKey::StaticIdentifier(id) => Some(id.name.as_str()),
-                    PropertyKey::StaticStringLiteral(lit) | PropertyKey::StringLiteral(lit) => {
-                        lit.value.as_str()
-                    }
-                    _ => None,
-                };
-                if key_name.is_some_and(|key| key.ends_with("Cmd"))
-                    && let Some(cmd) = config_parser::expression_to_string(&prop.value)
-                {
-                    commands.push(cmd);
+/// Collect the entries of a `plugins` list or of a spread argument. A condition
+/// gives the entries of each branch, because either branch can run.
+fn collect_plugins(expr: &Expression<'_>, config: &mut SemanticReleaseConfig) {
+    match expr.get_inner_expression() {
+        Expression::ArrayExpression(list) => {
+            for element in &list.elements {
+                if let ArrayExpressionElement::SpreadElement(spread) = element {
+                    collect_plugins(&spread.argument, config);
+                } else if let Some(entry) = element.as_expression() {
+                    collect_plugin(entry, config);
                 }
             }
         }
-        Some(commands)
-    })
-    .unwrap_or_default()
+        Expression::ConditionalExpression(conditional) => {
+            collect_plugins(&conditional.consequent, config);
+            collect_plugins(&conditional.alternate, config);
+        }
+        Expression::LogicalExpression(logical) => collect_plugins(&logical.right, config),
+        entry => collect_plugin(entry, config),
+    }
+}
+
+/// Collect one entry: a plugin name, or a `[name, options]` tuple.
+fn collect_plugin(entry: &Expression<'_>, config: &mut SemanticReleaseConfig) {
+    let (name, options) = match entry.get_inner_expression() {
+        Expression::ArrayExpression(tuple) => {
+            let item = |index: usize| {
+                tuple
+                    .elements
+                    .get(index)
+                    .and_then(ArrayExpressionElement::as_expression)
+            };
+            (item(0), item(1).and_then(config_parser::object_expression))
+        }
+        Expression::ConditionalExpression(conditional) => {
+            collect_plugin(&conditional.consequent, config);
+            collect_plugin(&conditional.alternate, config);
+            return;
+        }
+        Expression::LogicalExpression(logical) => {
+            collect_plugin(&logical.right, config);
+            return;
+        }
+        name => (Some(name), None),
+    };
+    let Some(name) = name.and_then(config_parser::expression_to_string) else {
+        return;
+    };
+    if let Some(options) = options {
+        if name == "@semantic-release/exec" {
+            collect_exec_commands(options, &mut config.exec_commands);
+        } else if PRESET_PLUGINS.contains(&name.as_str())
+            && let Some(preset) = config_parser::property_string(options, "preset")
+        {
+            // Both plugins load the preset with this prefix and in lower case.
+            config
+                .plugins
+                .push(format!("conventional-changelog-{}", preset.to_lowercase()));
+        }
+    }
+    config.plugins.push(name);
+}
+
+/// Collect the `*Cmd` shell commands of the `@semantic-release/exec` options.
+fn collect_exec_commands(options: &ObjectExpression<'_>, commands: &mut Vec<String>) {
+    for prop in &options.properties {
+        let ObjectPropertyKind::ObjectProperty(prop) = prop else {
+            continue;
+        };
+        let key_name = match &prop.key {
+            PropertyKey::StaticIdentifier(id) => Some(id.name.as_str()),
+            PropertyKey::StaticStringLiteral(lit) | PropertyKey::StringLiteral(lit) => {
+                lit.value.as_str()
+            }
+            _ => None,
+        };
+        if key_name.is_some_and(|key| key.ends_with("Cmd"))
+            && let Some(cmd) = config_parser::expression_to_string(&prop.value)
+        {
+            commands.push(cmd);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -175,6 +221,66 @@ mod tests {
         let deps = &result.referenced_dependencies;
         assert!(deps.contains(&"@semantic-release/commit-analyzer".to_string()));
         assert!(deps.contains(&"@semantic-release/npm".to_string()));
+    }
+
+    #[test]
+    fn conditional_plugins_credit_each_branch() {
+        let source = r#"
+            const line = process.env.LINE;
+            export default {
+                plugins: [
+                    line ? "./scripts/maintenance.mjs" : "semantic-release-slack",
+                    line && ["@semantic-release/exec", { prepareCmd: "node release/prepare.js" }],
+                    ...(line ? ["semantic-release-docker"] : []),
+                ],
+            };
+        "#;
+        let result = SemanticReleasePlugin.resolve_fixture(
+            Path::new("/project/release.config.mjs"),
+            source,
+            Path::new("/project"),
+        );
+        assert_eq!(
+            result.referenced_dependencies,
+            [
+                "semantic-release-slack",
+                "@semantic-release/exec",
+                "semantic-release-docker"
+            ]
+        );
+        assert_eq!(
+            result.setup_files,
+            [
+                Path::new("/project/scripts/maintenance.mjs"),
+                Path::new("/project/release/prepare.js")
+            ]
+        );
+    }
+
+    #[test]
+    fn preset_credits_the_conventional_changelog_package() {
+        let source = r#"{
+            "plugins": [
+                ["@semantic-release/commit-analyzer", { "preset": "conventionalcommits" }],
+                ["@semantic-release/release-notes-generator", { "preset": "Angular" }],
+                ["semantic-release-slack", { "preset": "eslint" }]
+            ]
+        }"#;
+        let result = SemanticReleasePlugin.resolve_fixture(
+            Path::new(".releaserc.json"),
+            source,
+            Path::new("/project"),
+        );
+        assert_eq!(
+            result.referenced_dependencies,
+            [
+                "conventional-changelog-conventionalcommits",
+                "@semantic-release/commit-analyzer",
+                "conventional-changelog-angular",
+                "@semantic-release/release-notes-generator",
+                "semantic-release-slack"
+            ]
+        );
     }
 
     #[test]
