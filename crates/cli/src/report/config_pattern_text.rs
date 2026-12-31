@@ -1,7 +1,7 @@
 //! The text of the config entries that had no effect outside JSON and SARIF:
 //! the unmatched patterns (`ignoreFindings`, `ignoreDependencies`,
 //! `circularDependencies.allow`, `ignoreExports`, `duplication.ignore`,
-//! `health.ignore`), the
+//! `health.ignore`, `entry`, `supportEntry`, `dynamicallyLoaded`), the
 //! redundant entries (`entry`, `ignoreDependencies`, `ignorePatterns`), the
 //! `overrides` rules that cannot change a result, the `overrides[].files`
 //! globs that matched no file, the requested checks that did not run
@@ -119,7 +119,9 @@ pub fn print_section_stderr_notes(
 /// One note line per config setting with unmatched patterns, in the order
 /// `ignoreFindings`, `ignoreDependencies`, `circularDependencies.allow`, then one note line per config
 /// setting with redundant entries, in the order `entry`,
-/// `ignoreDependencies`, `ignorePatterns`, then one note line per `overrides`
+/// `ignoreDependencies`, `ignorePatterns`, then the notes of the `entry`,
+/// `supportEntry` and `dynamicallyLoaded` patterns that matched no file, then
+/// one note line per `overrides`
 /// rule that had no effect, then one note line per `overrides[].files` glob
 /// that matched no file, then one note line per requested rule that is off,
 /// then one note line for the packages that look published.
@@ -286,11 +288,46 @@ pub fn stderr_notes(diagnostics: &[WorkspaceDiagnostic]) -> Vec<String> {
                 patterns.join(", ")
             ))
         })
+        .chain(unmatched_entry_notes(diagnostics))
         .chain(override_notes)
         .chain(override_glob_notes)
         .chain(threshold_notes)
         .chain(requested_notes)
         .chain(candidate_note)
+        .collect()
+}
+
+/// One note line per setting and hint for the `entry`, `supportEntry` and
+/// `dynamicallyLoaded` patterns that matched no file, in the order of the
+/// first pattern of each line.
+fn unmatched_entry_notes(diagnostics: &[WorkspaceDiagnostic]) -> Vec<String> {
+    let mut groups: Vec<((&str, &str), Vec<String>)> = Vec::new();
+    for diagnostic in diagnostics {
+        let Some((setting, pattern)) = diagnostic.kind.unmatched_entry_pattern() else {
+            continue;
+        };
+        let Some(hint) = diagnostic.kind.unmatched_entry_pattern_hint() else {
+            continue;
+        };
+        let pattern = single_line(pattern);
+        match groups.iter_mut().find(|(key, _)| *key == (setting, hint)) {
+            Some((_, patterns)) => patterns.push(pattern),
+            None => groups.push(((setting, hint), vec![pattern])),
+        }
+    }
+    groups
+        .into_iter()
+        .map(|((setting, hint), patterns)| {
+            let noun = if patterns.len() == 1 {
+                "pattern"
+            } else {
+                "patterns"
+            };
+            format!(
+                "Note: {setting} {noun} matched no file this run: {} ({hint}).",
+                patterns.join(", ")
+            )
+        })
         .collect()
 }
 

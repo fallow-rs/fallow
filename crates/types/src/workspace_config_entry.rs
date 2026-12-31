@@ -26,7 +26,8 @@ impl WorkspaceDiagnosticKind {
     /// The config setting and the entry of a config entry that had no effect
     /// in the run: an unmatched pattern (`ignoreDependencies`,
     /// `ignoreFindings`, `circularDependencies.allow`, `ignoreExports`,
-    /// `duplication.ignore`, `health.ignore`) or a redundant entry (`entry`,
+    /// `duplication.ignore`, `health.ignore`, `entry`, `supportEntry`,
+    /// `dynamicallyLoaded`) or a redundant entry (`entry`,
     /// `ignoreDependencies`, `ignorePatterns`). `None` for every other kind.
     ///
     /// The human note, the SARIF configuration notifications, the Markdown
@@ -43,6 +44,9 @@ impl WorkspaceDiagnosticKind {
                 Some(("ignoreFindings", pattern.as_str()))
             }
             Self::EntryPatternRedundant { pattern } => Some(("entry", pattern.as_str())),
+            Self::EntryPatternUnmatched { .. }
+            | Self::SupportEntryPatternUnmatched { .. }
+            | Self::DynamicallyLoadedPatternUnmatched { .. } => self.unmatched_entry_pattern(),
             Self::IgnorePatternsEntryRedundant { pattern } => {
                 Some(("ignorePatterns", pattern.as_str()))
             }
@@ -59,6 +63,36 @@ impl WorkspaceDiagnosticKind {
             Self::HealthIgnoreUnmatched { pattern } => Some(("health.ignore", pattern.as_str())),
             _ => None,
         }
+    }
+
+    /// The config setting and the pattern of an `entry`, `supportEntry` or
+    /// `dynamicallyLoaded` pattern that matched no file. `None` for every
+    /// other kind.
+    #[must_use]
+    pub fn unmatched_entry_pattern(&self) -> Option<(&'static str, &str)> {
+        match self {
+            Self::EntryPatternUnmatched { pattern } => Some(("entry", pattern.as_str())),
+            Self::SupportEntryPatternUnmatched { pattern } => {
+                Some(("supportEntry", pattern.as_str()))
+            }
+            Self::DynamicallyLoadedPatternUnmatched { pattern } => {
+                Some(("dynamicallyLoaded", pattern.as_str()))
+            }
+            _ => None,
+        }
+    }
+
+    /// The next step for an [`Self::unmatched_entry_pattern`], as one clause
+    /// for a one-line note. `None` for every other kind.
+    #[must_use]
+    pub fn unmatched_entry_pattern_hint(&self) -> Option<&'static str> {
+        let (_, pattern) = self.unmatched_entry_pattern()?;
+        Some(if pattern.starts_with('!') {
+            "a ! prefix does not exclude files in this list; remove the entry"
+        } else {
+            "patterns are project-root-relative file globs, and fallow skips files in .gitignore; \
+             check for typos"
+        })
     }
 
     /// The rule, the `files` globs and the reason of an
@@ -183,6 +217,11 @@ pub(super) fn config_entry_message(kind: &WorkspaceDiagnosticKind) -> String {
             "entry pattern '{pattern}' matched only files that fallow already detects as entry \
              points in this run, so it has no effect. Remove it from the config."
         ),
+        WorkspaceDiagnosticKind::EntryPatternUnmatched { .. }
+        | WorkspaceDiagnosticKind::SupportEntryPatternUnmatched { .. }
+        | WorkspaceDiagnosticKind::DynamicallyLoadedPatternUnmatched { .. } => {
+            unmatched_entry_message(kind)
+        }
         WorkspaceDiagnosticKind::IgnoreDependenciesEntryRedundant { pattern } => format!(
             "ignoreDependencies entry '{pattern}' hid no dependency finding in this run, so it \
              has no effect. Remove it from the config."
@@ -245,6 +284,24 @@ pub(super) fn config_entry_message(kind: &WorkspaceDiagnosticKind) -> String {
         ),
         _ => String::new(),
     }
+}
+
+fn unmatched_entry_message(kind: &WorkspaceDiagnosticKind) -> String {
+    let Some((setting, pattern)) = kind.unmatched_entry_pattern() else {
+        return String::new();
+    };
+    if pattern.starts_with('!') {
+        return format!(
+            "{setting} pattern '{pattern}' matched no file in this run, so it has no effect. A ! \
+             prefix does not exclude files in this list. Remove it from the config, and write the \
+             other patterns so that they do not match these files."
+        );
+    }
+    format!(
+        "{setting} pattern '{pattern}' matched no file in this run, so it has no effect. A \
+         pattern is a glob of files, not folders, relative to the project root. Fallow skips the \
+         files that .gitignore excludes. Fix the pattern, or remove it from the config."
+    )
 }
 
 fn ineffective_override_message(rule: &str, files: &[String], reason: &str) -> String {

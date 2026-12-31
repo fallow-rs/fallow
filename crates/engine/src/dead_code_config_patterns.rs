@@ -21,6 +21,8 @@ use fallow_config::{
 /// - each `ignoreExports` file glob that matched no file, and each
 ///   `ignoreExports` name that no file of its glob declares;
 /// - each `duplication.ignore` and `health.ignore` glob that matched no file;
+/// - each `entry`, `supportEntry` and `dynamicallyLoaded` pattern that matched
+///   no file. Only the patterns of the config count, not those of a plugin;
 /// - each `overrides` rule that cannot change a result of this config;
 /// - each `overrides[].files` glob that matched no project file.
 ///
@@ -31,8 +33,8 @@ use fallow_config::{
 /// run shows. A `--production` run checks fewer files and dependency
 /// sections, so it reports no redundant entry (issue #3824), no unmatched
 /// `circularDependencies.allow` entry (a cycle through a test file is not
-/// in that run) and no unmatched ignore list entry (a glob for test files
-/// matches no file of that run).
+/// in that run) and no unmatched ignore list or entry pattern (a glob for test
+/// files matches no file of that run).
 /// A normal run does not report an `ignoreDependencies` entry that a
 /// `--production` run could need, because following the note would add a
 /// finding to that run.
@@ -78,10 +80,13 @@ pub fn config_pattern_diagnostics(
     } else {
         (Vec::new(), Vec::new())
     };
-    let ignore_lists = if checks_redundancy {
-        unmatched_ignore_list_kinds(config)
+    let (ignore_lists, entry_patterns) = if checks_redundancy {
+        (
+            unmatched_ignore_list_kinds(config),
+            unmatched_entry_pattern_kinds(config),
+        )
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
     };
     let finding_patterns = config.ignore_findings.unmatched_patterns();
     let unmatched_cycles = if checks_redundancy {
@@ -130,6 +135,7 @@ pub fn config_pattern_diagnostics(
             }
         }))
         .chain(ignore_lists)
+        .chain(entry_patterns)
         .chain(ineffective_overrides.map(|entry| {
             WorkspaceDiagnosticKind::OverrideRuleIneffective {
                 rule: entry.rule.to_owned(),
@@ -193,6 +199,35 @@ fn unmatched_ignore_list_kinds(config: &ResolvedConfig) -> Vec<WorkspaceDiagnost
             pattern: pattern.clone(),
         });
     files.chain(names).chain(duplicates).chain(health).collect()
+}
+
+/// The `entry`, `supportEntry` and `dynamicallyLoaded` patterns that matched
+/// no file of the latest dead-code pass, in that order and in config order per
+/// setting (issue #8147).
+fn unmatched_entry_pattern_kinds(config: &ResolvedConfig) -> Vec<WorkspaceDiagnosticKind> {
+    type Kind = fn(String) -> WorkspaceDiagnosticKind;
+    let effect = &config.ignore_list_effect;
+    let lists: [(_, _, Kind); 3] = [
+        (&effect.entry_files, &config.entry_patterns, |pattern| {
+            WorkspaceDiagnosticKind::EntryPatternUnmatched { pattern }
+        }),
+        (
+            &effect.support_entry_files,
+            &config.support_entry_patterns,
+            |pattern| WorkspaceDiagnosticKind::SupportEntryPatternUnmatched { pattern },
+        ),
+        (
+            &effect.dynamically_loaded_files,
+            &config.dynamically_loaded,
+            |pattern| WorkspaceDiagnosticKind::DynamicallyLoadedPatternUnmatched { pattern },
+        ),
+    ];
+    lists
+        .into_iter()
+        .flat_map(|(record, patterns, kind)| {
+            record.ineffective(patterns).into_iter().cloned().map(kind)
+        })
+        .collect()
 }
 
 /// Whether at least one rule that `ignoreDependencies` controls is on. With

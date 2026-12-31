@@ -55,6 +55,11 @@ impl WorkspaceDiagnosticKind {
             Self::IgnoreDependenciesGlobUnmatched { .. } => "ignore-dependencies-glob-unmatched",
             Self::IgnoreFindingsPatternUnmatched { .. } => "ignore-findings-pattern-unmatched",
             Self::EntryPatternRedundant { .. } => "entry-pattern-redundant",
+            Self::EntryPatternUnmatched { .. } => "entry-pattern-unmatched",
+            Self::SupportEntryPatternUnmatched { .. } => "support-entry-pattern-unmatched",
+            Self::DynamicallyLoadedPatternUnmatched { .. } => {
+                "dynamically-loaded-pattern-unmatched"
+            }
             Self::IgnoreDependenciesEntryRedundant { .. } => "ignore-dependencies-entry-redundant",
             Self::IgnorePatternsEntryRedundant { .. } => "ignore-patterns-entry-redundant",
             Self::IgnoreExportsFileUnmatched { .. } => "ignore-exports-file-unmatched",
@@ -126,6 +131,9 @@ impl WorkspaceDiagnosticKind {
             | Self::IgnoreDependenciesGlobUnmatched { .. }
             | Self::IgnoreFindingsPatternUnmatched { .. }
             | Self::EntryPatternRedundant { .. }
+            | Self::EntryPatternUnmatched { .. }
+            | Self::SupportEntryPatternUnmatched { .. }
+            | Self::DynamicallyLoadedPatternUnmatched { .. }
             | Self::IgnoreDependenciesEntryRedundant { .. }
             | Self::IgnorePatternsEntryRedundant { .. }
             | Self::IgnoreExportsFileUnmatched { .. }
@@ -323,6 +331,9 @@ impl WorkspaceDiagnosticKind {
             | Self::IgnoreDependenciesGlobUnmatched { .. }
             | Self::IgnoreFindingsPatternUnmatched { .. }
             | Self::EntryPatternRedundant { .. }
+            | Self::EntryPatternUnmatched { .. }
+            | Self::SupportEntryPatternUnmatched { .. }
+            | Self::DynamicallyLoadedPatternUnmatched { .. }
             | Self::IgnoreDependenciesEntryRedundant { .. }
             | Self::IgnorePatternsEntryRedundant { .. }
             | Self::IgnoreExportsFileUnmatched { .. }
@@ -410,6 +421,9 @@ impl WorkspaceDiagnosticKind {
             | Self::IgnoreDependenciesGlobUnmatched { .. }
             | Self::IgnoreFindingsPatternUnmatched { .. }
             | Self::EntryPatternRedundant { .. }
+            | Self::EntryPatternUnmatched { .. }
+            | Self::SupportEntryPatternUnmatched { .. }
+            | Self::DynamicallyLoadedPatternUnmatched { .. }
             | Self::IgnoreDependenciesEntryRedundant { .. }
             | Self::IgnorePatternsEntryRedundant { .. }
             | Self::IgnoreExportsFileUnmatched { .. }
@@ -499,6 +513,9 @@ impl WorkspaceDiagnosticKind {
             | Self::IgnoreDependenciesGlobUnmatched { .. }
             | Self::IgnoreFindingsPatternUnmatched { .. }
             | Self::EntryPatternRedundant { .. }
+            | Self::EntryPatternUnmatched { .. }
+            | Self::SupportEntryPatternUnmatched { .. }
+            | Self::DynamicallyLoadedPatternUnmatched { .. }
             | Self::IgnoreDependenciesEntryRedundant { .. }
             | Self::IgnorePatternsEntryRedundant { .. }
             | Self::IgnoreExportsFileUnmatched { .. }
@@ -589,6 +606,9 @@ impl WorkspaceDiagnosticKind {
             | Self::IgnoreDependenciesGlobUnmatched { .. }
             | Self::IgnoreFindingsPatternUnmatched { .. }
             | Self::EntryPatternRedundant { .. }
+            | Self::EntryPatternUnmatched { .. }
+            | Self::SupportEntryPatternUnmatched { .. }
+            | Self::DynamicallyLoadedPatternUnmatched { .. }
             | Self::IgnoreDependenciesEntryRedundant { .. }
             | Self::IgnorePatternsEntryRedundant { .. }
             | Self::IgnoreExportsFileUnmatched { .. }

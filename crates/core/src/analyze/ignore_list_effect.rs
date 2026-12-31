@@ -1,7 +1,7 @@
-//! Which entries of `ignoreExports`, `duplication.ignore`, `health.ignore`
-//! and `overrides[].files` match a file or an export of the module graph
-//! (issues #5167 and #5227). The dead-code envelope reports each entry that
-//! matches nothing.
+//! Which entries of `ignoreExports`, `duplication.ignore`, `health.ignore`,
+//! `overrides[].files`, `entry`, `supportEntry` and `dynamicallyLoaded`
+//! match a file or an export of the module graph (issues #5167, #5227 and
+//! #8147). The dead-code envelope reports each entry that matches nothing.
 
 use fallow_config::{IgnoreExportName, ResolvedConfig};
 use rustc_hash::FxHashSet;
@@ -16,9 +16,9 @@ use crate::graph::{ModuleGraph, ModuleNode};
 /// an `export *` can forward any name, so it gives every name of its rules an
 /// effect: the check never reports a name that a star re-export can supply.
 ///
-/// A `duplication.ignore`, `health.ignore` or `overrides[].files` glob has an
-/// effect when it matches a module or any other project file, see
-/// [`ResolvedConfig::path_glob_effect`]. Other analyses (for example security
+/// Each other glob has an effect when it matches a module or any other
+/// project file, see [`ResolvedConfig::path_glob_effect`]. A `dynamicallyLoaded`
+/// glob can name data files, which are not in the graph. Other analyses (for example security
 /// and styling) also apply the overrides, so a project file outside the graph
 /// counts too. Production runs report only `overrides[].files`, so they check
 /// only those globs.
@@ -79,21 +79,25 @@ pub(super) fn record(graph: &ModuleGraph, config: &ResolvedConfig) {
                 &config.duplication.ignore,
                 &config.health.ignore,
                 &override_globs,
+                &config.entry_patterns,
+                &config.support_entry_patterns,
+                &config.dynamically_loaded,
             ],
             graph.modules().iter().map(|module| module.path.as_path()),
         )
         .into_iter();
     effect.ignore_export_files.record(file_hits);
     effect.ignore_export_names.record(name_hits);
-    effect
-        .duplication_ignore
-        .record(path_hits.next().unwrap_or_default());
-    effect
-        .health_ignore
-        .record(path_hits.next().unwrap_or_default());
-    effect
-        .override_files
-        .record(path_hits.next().unwrap_or_default());
+    for record in [
+        &effect.duplication_ignore,
+        &effect.health_ignore,
+        &effect.override_files,
+        &effect.entry_files,
+        &effect.support_entry_files,
+        &effect.dynamically_loaded_files,
+    ] {
+        record.record(path_hits.next().unwrap_or_default());
+    }
 }
 
 fn mark_declared_names(

@@ -1,6 +1,7 @@
-//! Which entries of `ignoreExports`, `duplication.ignore`, `health.ignore`
-//! and `overrides[].files` matched a file or an export in the latest
-//! dead-code pass (issues #5167 and #5227).
+//! Which entries of `ignoreExports`, `duplication.ignore`, `health.ignore`,
+//! `overrides[].files`, `entry`, `supportEntry` and `dynamicallyLoaded`
+//! matched a file or an export in the latest dead-code pass (issues #5167,
+//! #5227 and #8147).
 
 use std::path::Path;
 
@@ -30,6 +31,12 @@ pub struct IgnoreListEffect {
     /// One flag per glob of [`ResolvedConfig::override_globs`]: it matched a
     /// file.
     pub override_files: EntryEffectRecord,
+    /// One flag per `entry` pattern: it matched a file.
+    pub entry_files: EntryEffectRecord,
+    /// One flag per `supportEntry` pattern: it matched a file.
+    pub support_entry_files: EntryEffectRecord,
+    /// One flag per `dynamicallyLoaded` pattern: it matched a file.
+    pub dynamically_loaded_files: EntryEffectRecord,
 }
 
 /// One glob of an `overrides[].files` list.
@@ -98,6 +105,10 @@ impl ResolvedConfig {
 /// files there, so a glob that matches only such files has no effect.
 const SKIPPED_DIRECTORIES: [&str; 2] = ["node_modules", ".git"];
 
+/// The characters with a meaning in a glob. A glob without them matches only
+/// the path that it spells.
+const GLOB_SYNTAX: [char; 7] = ['*', '?', '[', ']', '{', '}', '\\'];
+
 impl ResolvedConfig {
     /// One flag list per glob list of `lists`, with one flag per glob: `true`
     /// when the glob matches the root-relative path of one of `paths`, or of
@@ -108,7 +119,8 @@ impl ResolvedConfig {
     /// files, so `paths` alone does not prove that a glob matches nothing. A
     /// project walk with the ignore files of source discovery checks the globs
     /// that matched none of `paths`, and it ends once every glob has an
-    /// effect. A config without stale globs does not start the walk.
+    /// effect. A config without stale globs does not start the walk, and
+    /// neither does a stale glob that is a plain path to a missing file.
     #[must_use]
     pub fn path_glob_effect<'p>(
         &self,
@@ -130,7 +142,16 @@ impl ResolvedConfig {
                 return hits;
             }
         }
-        self.mark_project_files(&unique, &mut remaining, &mut hits);
+        // The walk can only match a plain path that exists. A path that does
+        // exist still needs the walk, which obeys the ignore files and
+        // compares the letter case.
+        remaining.retain(|&index| {
+            let glob = unique[index].matcher.glob().glob();
+            glob.contains(GLOB_SYNTAX) || self.root.join(glob).symlink_metadata().is_ok()
+        });
+        if !remaining.is_empty() {
+            self.mark_project_files(&unique, &mut remaining, &mut hits);
+        }
         hits
     }
 
