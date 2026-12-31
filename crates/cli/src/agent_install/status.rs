@@ -3,7 +3,10 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use fallow_output::{AgentStatusOutput, AgentSurfaceState as SurfaceState, AgentSurfaceStatus};
+use fallow_output::{
+    AgentGateState, AgentGateStatus, AgentGuardrailGate, AgentStatusOutput,
+    AgentSurfaceState as SurfaceState, AgentSurfaceStatus,
+};
 
 use super::status_mcp::{
     McpLauncherMissingCause, has_project_mcp_launcher, has_user_mcp_launcher, mcp_missing_detail,
@@ -318,13 +321,16 @@ pub fn run_agent_status(
         errln!("{}", mcp::NESTED_CODEX_GATE_WARNING);
     }
     let root_arg = root_explicit.then(|| super::root_arg(&root));
-    let next_actions = status_next_actions(&surfaces, root_arg.as_deref());
+    let gates = super::guardrails::status(&root);
+    let mut next_actions = status_next_actions(&surfaces, root_arg.as_deref());
+    next_actions.extend(enable_guardrails_action(&gates, root_arg.as_deref()));
     let report = AgentStatusOutput {
         schema_version: SCHEMA_VERSION,
         fallow_version: env!("CARGO_PKG_VERSION"),
         root: root.display().to_string().replace('\\', "/"),
         evidence: hosts::detect(&root, home.as_deref()),
         surfaces: surfaces.into_iter().map(Into::into).collect(),
+        gates,
         next_actions,
     };
     match output {
@@ -1017,6 +1023,27 @@ fn status_next_actions(surfaces: &[SurfaceStatus], root_arg: Option<&str>) -> Ve
     next
 }
 
+/// The command that turns the guardrail gates on, when the config has one off.
+fn enable_guardrails_action(
+    gates: &[AgentGateStatus],
+    root_arg: Option<&str>,
+) -> Option<NextAction> {
+    gates
+        .iter()
+        .any(|gate| gate.state == AgentGateState::Off)
+        .then(|| NextAction {
+            id: "enable-guardrails",
+            command: format!(
+                "{}{}",
+                super::guardrails::ENABLE_COMMAND,
+                root_arg.unwrap_or_default()
+            ),
+            reason: "Fails a commit, and the audit in CI, when a change adds a finding to a baseline or weakens a check. The command edits the fallow config. Add --dry-run to preview it."
+                .to_string(),
+            mutating: true,
+        })
+}
+
 fn push_gate_next_actions(surfaces: &[SurfaceStatus], scope: &str, next: &mut Vec<NextAction>) {
     if surfaces
         .iter()
@@ -1144,6 +1171,27 @@ fn render_human(report: &AgentStatusOutput) -> String {
                 let _ = writeln!(out, "  {:<40}  {state:<10}  {label}", row.path);
             }
         }
+    }
+    out.push('\n');
+    for gate in &report.gates {
+        let name = match gate.gate {
+            AgentGuardrailGate::BaselineGrowth => "baseline growth gate",
+            AgentGuardrailGate::GuardrailWeakening => "guardrail weakening gate",
+        };
+        let state = match gate.state {
+            AgentGateState::On => "on",
+            AgentGateState::Off => "off",
+            AgentGateState::Unknown => "unknown",
+        };
+        let detail = gate
+            .detail
+            .as_ref()
+            .map_or_default(|detail| format!("  {detail}"));
+        let _ = writeln!(
+            out,
+            "  {name:<40}  {state:<10}  {}{detail}",
+            gate.config_key
+        );
     }
     if !report.next_actions.is_empty() {
         out.push('\n');

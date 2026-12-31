@@ -210,6 +210,12 @@ pub struct AuditOutput<Verdict, Summary, Attribution, DeadCode, Duplication, Com
     /// [`crate::GateOutcomes`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate_outcomes: Option<crate::GateOutcomes>,
+    /// The guardrails that the change weakens and the baseline entries that it
+    /// adds. Present when the weakening gate or the baseline growth gate is
+    /// on. An agent gate also gets it for a gate that is off, with `enforced:
+    /// false`. The verdict of a gate stays in `gate_outcomes`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guardrails: Option<crate::GuardrailsReport>,
     /// `_meta` block. A `--format json` run of the CLI always sets
     /// `telemetry.analysis_run_id`. With `--explain`, it also holds the metric
     /// and rule definitions.
@@ -236,7 +242,8 @@ pub struct AuditOutput<Verdict, Summary, Attribution, DeadCode, Duplication, Com
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diff_risk: Option<crate::DiffRiskReport>,
     /// Changes of the gate settings (`audit.failOnWeakening`, `audit.gate`,
-    /// `audit.failOnFindings`) and of the `sealed` flag of each config source
+    /// `audit.failOnFindings`, `audit.failOnBaselineGrowth`, and the paths of
+    /// the `baselines` section) and of the `sealed` flag of each config source
     /// between the base and the head config chain. A `relaxed` record gives a
     /// `policy-relaxed` weakening signal. Absent when the change touches no
     /// config file, or changes none of these values.
@@ -823,6 +830,7 @@ mod tests {
                 complexity: None::<serde_json::Value>,
                 diff_risk: None,
                 policy_changes: None,
+                guardrails: None,
                 cleared_complexity: None,
                 workspace_changes: None,
                 workspace_diagnostics: Vec::new(),

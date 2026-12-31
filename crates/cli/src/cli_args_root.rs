@@ -535,6 +535,8 @@ pub struct GlobalArgs {
     /// base ref (such as in a shallow clone) exits with code 2. Applies to
     /// `dead-code`, `architecture`, `duplication`, `health`, `audit`, and bare
     /// `fallow`, and sets `gate_outcomes["baseline-growth"]` in JSON output.
+    /// For `fallow audit`, `audit.failOnBaselineGrowth` in the config also
+    /// turns the gate on.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Gates")]
     pub fail_on_baseline_growth: bool,
 

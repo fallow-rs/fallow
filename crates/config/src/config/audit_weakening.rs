@@ -23,8 +23,9 @@ pub enum WeakeningKind {
     TrustedFileEdited,
     /// A change of the config relaxed a gate setting: it removed a kind from
     /// `audit.failOnWeakening`, moved `audit.gate` from `all` to `new-only`,
-    /// turned off `audit.failOnFindings`, or removed the `sealed` flag of a
-    /// config source.
+    /// turned off `audit.failOnFindings` or `audit.failOnBaselineGrowth`,
+    /// pointed a `baselines` key at another file, or removed the `sealed` flag
+    /// of a config source.
     PolicyRelaxed,
     /// A Prisma or Drizzle model lost a unique constraint, while the model
     /// still has the fields of that constraint.
@@ -39,6 +40,20 @@ impl WeakeningKind {
         Self::SuppressionAdded,
         Self::SecurityCheckRemoved,
         Self::TrustedFileEdited,
+        Self::PolicyRelaxed,
+        Self::UniqueConstraintRemoved,
+    ];
+
+    /// The kinds that `fallow setup agent install` arms in a new setup.
+    ///
+    /// `test-weakened` is not in the list: a refactor often moves or merges
+    /// tests, and the signal cannot tell that from a lost test.
+    /// `trusted-file-edited` asks for a review of each edit, which a commit
+    /// gate cannot give. An agent gate reports both kinds without a failure.
+    pub const AGENT_SETUP: [Self; 5] = [
+        Self::ThresholdLowered,
+        Self::SuppressionAdded,
+        Self::SecurityCheckRemoved,
         Self::PolicyRelaxed,
         Self::UniqueConstraintRemoved,
     ];

@@ -9,9 +9,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
 
-use super::{
-    BaselineGrowth, add_grown_counts, add_new_occurrences, display_key, key_counts, object,
-};
+use super::{BaselineGrowth, GrownKey, add_grown_counts, add_new_occurrences, key_counts, object};
 use crate::baseline::{BaselineFile, BaselineKind};
 
 const CLONES: &str = "normalized_clone_fingerprints";
@@ -60,7 +58,7 @@ pub fn compare_v3_duplication(base: &Value, head: &str) -> Result<BaselineGrowth
         let short = short_clone_key(key, 16);
         for _ in 0..count {
             if !take(key) && !short.as_deref().is_some_and(&mut take) {
-                added.push(display_key(key));
+                added.push(GrownKey::occurrence(key));
             }
         }
     }
@@ -202,6 +200,7 @@ mod tests {
         categories
             .into_iter()
             .flat_map(|grown| grown.keys)
+            .map(|key| key.to_string())
             .collect()
     }
 

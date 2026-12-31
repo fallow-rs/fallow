@@ -59,6 +59,16 @@ pub enum AgentCli {
         /// Allow the project-scope commit gate script to fall back to `fallow` on `PATH`.
         #[arg(long, help_heading = "Gates")]
         no_local_only: bool,
+
+        /// Turn on `audit.failOnBaselineGrowth` and `audit.failOnWeakening` in the project config, so `fallow audit` fails when a change adds a finding to a baseline or weakens a check. A new setup does this without the flag. An existing setup needs the flag.
+        ///
+        /// The commit gate and CI read the same keys. The command creates `.fallowrc.json` when the project has no config, and sets `minimumVersion`. It keeps a kinds list that the config already has.
+        #[arg(long, help_heading = "Gates", conflicts_with = "no_guardrails")]
+        guardrails: bool,
+
+        /// Do not turn on the baseline growth gate and the guardrail weakening gate in a new setup. This flag does not turn off a gate that the config already has.
+        #[arg(long, help_heading = "Gates")]
+        no_guardrails: bool,
     },
 
     /// Show whether coding-agent files and hooks are installed, stale, edited, absent, or foreign.
@@ -84,6 +94,47 @@ pub enum AgentCli {
     },
 }
 
+/// The message for gate flags that the rest of an `install` command line makes
+/// useless.
+fn gate_flag_conflict(subcommand: &AgentCli) -> Option<&'static str> {
+    let AgentCli::Install {
+        user,
+        without,
+        strict,
+        no_strict,
+        local_only,
+        no_local_only,
+        guardrails,
+        no_guardrails,
+        ..
+    } = subcommand
+    else {
+        return None;
+    };
+    let without_hooks = without.contains(&StepArg::Hooks);
+    if (*strict || *no_strict) && without_hooks {
+        return Some(
+            "--strict and --no-strict set the gate script, so they need the hooks step; remove --without hooks",
+        );
+    }
+    if (*local_only || *no_local_only) && without_hooks {
+        return Some(
+            "--local-only and --no-local-only set the gate script, so they need the hooks step; remove --without hooks",
+        );
+    }
+    if (*guardrails || *no_guardrails) && (*user || without_hooks) {
+        return Some(
+            "--guardrails and --no-guardrails set the gates of the project config for the commit gate; remove --user and --without hooks",
+        );
+    }
+    if (*local_only || *no_local_only) && *user {
+        return Some(
+            "--local-only and --no-local-only only apply to project-scope gates; remove --user",
+        );
+    }
+    None
+}
+
 pub fn run_agent_command(
     root: &Path,
     root_explicit: bool,
@@ -91,38 +142,10 @@ pub fn run_agent_command(
     output: fallow_config::OutputFormat,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
+    if let Some(message) = gate_flag_conflict(&subcommand) {
+        return crate::error::emit_input_error(message, output);
+    }
     match subcommand {
-        AgentCli::Install {
-            without,
-            strict,
-            no_strict,
-            ..
-        } if (strict || no_strict) && without.contains(&StepArg::Hooks) => {
-            crate::error::emit_input_error(
-                "--strict and --no-strict set the gate script, so they need the hooks step; remove --without hooks",
-                output,
-            )
-        }
-        AgentCli::Install {
-            without,
-            local_only,
-            no_local_only,
-            ..
-        } if (local_only || no_local_only) && without.contains(&StepArg::Hooks) => {
-            crate::error::emit_input_error(
-                "--local-only and --no-local-only set the gate script, so they need the hooks step; remove --without hooks",
-                output,
-            )
-        }
-        AgentCli::Install {
-            user: true,
-            local_only,
-            no_local_only,
-            ..
-        } if local_only || no_local_only => crate::error::emit_input_error(
-            "--local-only and --no-local-only only apply to project-scope gates; remove --user",
-            output,
-        ),
         AgentCli::Install {
             harness,
             user,
@@ -135,6 +158,8 @@ pub fn run_agent_command(
             no_strict,
             local_only,
             no_local_only,
+            guardrails,
+            no_guardrails,
         } => run_agent_install(
             &AgentInstallOptions {
                 root,
@@ -150,6 +175,10 @@ pub fn run_agent_command(
                 without: &without,
                 strict: crate::setup_hooks::strict_choice(strict, no_strict),
                 local_only: crate::setup_hooks::local_only_choice(local_only, no_local_only),
+                guardrails: crate::agent_install::guardrails::Request::from_flags(
+                    guardrails,
+                    no_guardrails,
+                ),
             },
             output,
             json_style,

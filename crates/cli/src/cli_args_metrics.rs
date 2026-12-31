@@ -316,7 +316,7 @@ const BRIEF_VIEWS: [&str; 4] = [
 ];
 
 /// Audit arguments outside the standalone decision report.
-const AUDIT_ONLY_OPTIONS: [&str; 35] = [
+const AUDIT_ONLY_OPTIONS: [&str; 36] = [
     "production_dead_code",
     "production_health",
     "production_duplication",
@@ -336,6 +336,7 @@ const AUDIT_ONLY_OPTIONS: [&str; 35] = [
     "no_fail_on_findings",
     "fail_on_weakening",
     "no_fail_on_weakening",
+    "no_fail_on_baseline_growth",
     "gate_test_files",
     "no_gate_test_files",
     "runtime_coverage",
@@ -519,6 +520,17 @@ pub struct AuditArgs {
         help_heading = "Gates"
     )]
     pub no_fail_on_weakening: bool,
+
+    /// Turn the baseline growth gate off for this run, also when the config
+    /// sets `audit.failOnBaselineGrowth`. The review brief and the walkthrough
+    /// views have no baseline growth gate and reject this option.
+    #[arg(
+        long,
+        conflicts_with = "fail_on_baseline_growth",
+        conflicts_with_all = BRIEF_VIEWS,
+        help_heading = "Gates"
+    )]
+    pub no_fail_on_baseline_growth: bool,
 
     /// Gate complexity findings in test files like findings in other
     /// files. Overrides `audit.gateTestFiles` in the config file.

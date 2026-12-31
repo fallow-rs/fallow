@@ -1,0 +1,333 @@
+//! End-to-end tests of the guardrail gates that a new agent setup turns on:
+//! `audit.failOnBaselineGrowth`, the default kinds of `audit.failOnWeakening`,
+//! and the agent gate script that blocks on them (issue #8051).
+
+use std::fs;
+use std::path::Path;
+
+use crate::common::{commit_all, git, parse_json, run_fallow_raw};
+use tempfile::TempDir;
+
+const GATES: &str = r#"{
+  "baselines": { "deadCode": "dead-code.json" },
+  "audit": {
+    "failOnBaselineGrowth": true,
+    "failOnWeakening": ["suppression-added", "policy-relaxed"]
+  }
+}"#;
+const GATES_OFF: &str = r#"{ "baselines": { "deadCode": "dead-code.json" } }"#;
+const SUPPRESSED: &str =
+    "// fallow-ignore-next-line unused-export\nexport const dead = 2;\nexport const price = 1;\n";
+const APPROVED: &str = "// fallow-ignore-next-line added-suppression -- reviewed\n// fallow-ignore-next-line unused-export\nexport const dead = 2;\nexport const price = 1;\n";
+
+/// A project with a committed baseline that accepts no finding.
+fn fixture(config: &str) -> TempDir {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("package.json"),
+        r#"{"name": "guardrails", "main": "src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(dir.join(".gitignore"), ".fallow\n").unwrap();
+    fs::write(
+        dir.join("src/index.ts"),
+        "import { price } from './price';\nconsole.log(price);\n",
+    )
+    .unwrap();
+    fs::write(dir.join("src/price.ts"), "export const price = 1;\n").unwrap();
+    fs::write(dir.join(".fallowrc.json"), "{}").unwrap();
+    save_baseline(dir);
+    fs::write(dir.join(".fallowrc.json"), config).unwrap();
+    git(dir, &["init", "-b", "main"]);
+    commit_all(dir, "base");
+    git(dir, &["checkout", "-b", "feature"]);
+    tmp
+}
+
+fn save_baseline(dir: &Path) {
+    let baseline = dir.join("dead-code.json");
+    run_fallow_raw(&[
+        "dead-code",
+        "--root",
+        dir.to_str().unwrap(),
+        "--quiet",
+        "--save-baseline",
+        baseline.to_str().unwrap(),
+    ]);
+    assert!(baseline.is_file());
+}
+
+/// Add a finding and accept it in the baseline.
+fn grow_baseline(dir: &Path) {
+    fs::write(
+        dir.join("src/price.ts"),
+        "export const price = 1;\nexport const dead = 2;\n",
+    )
+    .unwrap();
+    save_baseline(dir);
+}
+
+fn audit(dir: &Path, extra: &[&str]) -> (i32, serde_json::Value) {
+    let root = dir.to_str().unwrap();
+    let mut args = vec!["audit", "--root", root, "--quiet", "--format", "json"];
+    args.extend_from_slice(extra);
+    let output = run_fallow_raw(&args);
+    let json = parse_json(&output);
+    (output.code, json)
+}
+
+#[test]
+fn the_growth_key_fails_uncommitted_staged_and_committed_growth() {
+    let tmp = fixture(GATES);
+    grow_baseline(tmp.path());
+
+    // The base is HEAD here: `--fail-on-baseline-growth` refuses that base,
+    // and the key judges the uncommitted work.
+    let (code, json) = audit(tmp.path(), &[]);
+    assert_eq!(code, 1, "{json}");
+    assert_eq!(json["exit_code"], 1);
+    assert_eq!(json["verdict"], "pass");
+    assert_eq!(json["gate_outcomes"]["baseline-growth"]["status"], "fail");
+    let growth = &json["guardrails"]["baseline_growth"];
+    assert_eq!(growth["enforced"], true);
+    assert_eq!(growth["baselines"][0]["path"], "dead-code.json");
+    assert_eq!(growth["added_entries"], 1);
+
+    git(tmp.path(), &["add", "-A"]);
+    let (code, json) = audit(tmp.path(), &["--staged"]);
+    assert_eq!(code, 1, "{json}");
+    assert_eq!(
+        json["guardrails"]["baseline_growth"]["baselines"][0]["path"],
+        "dead-code.json"
+    );
+
+    commit_all(tmp.path(), "grow");
+    assert_eq!(audit(tmp.path(), &[]).0, 1);
+    assert_eq!(audit(tmp.path(), &["--no-fail-on-baseline-growth"]).0, 0);
+}
+
+/// The flag finds its base in the branch and not in the staged comparison.
+#[test]
+fn the_growth_flag_keeps_its_branch_base_with_staged_content() {
+    let tmp = fixture(GATES_OFF);
+    let dir = tmp.path();
+    fs::write(dir.join("notes.txt"), "feature\n").unwrap();
+    commit_all(dir, "feature");
+    git(dir, &["remote", "add", "origin", dir.to_str().unwrap()]);
+    git(dir, &["update-ref", "refs/remotes/origin/main", "main"]);
+    grow_baseline(dir);
+    git(dir, &["add", "-A"]);
+    let (code, json) = audit(dir, &["--staged", "--fail-on-baseline-growth"]);
+    assert_eq!(code, 1, "{json}");
+    assert_eq!(json["gate_outcomes"]["baseline-growth"]["status"], "fail");
+}
+
+#[test]
+fn an_agent_gate_reports_signals_that_no_gate_enforces() {
+    let tmp = fixture(GATES_OFF);
+    grow_baseline(tmp.path());
+    fs::write(tmp.path().join("src/price.ts"), SUPPRESSED).unwrap();
+
+    let (code, json) = audit(tmp.path(), &["--gate-marker", "agent"]);
+    assert_eq!(code, 0, "{json}");
+    let guardrails = &json["guardrails"];
+    assert_eq!(guardrails["weakening"]["signals"][0]["enforced"], false);
+    assert_eq!(guardrails["baseline_growth"]["enforced"], false);
+    assert_eq!(guardrails["baseline_growth"]["added_entries"], 1);
+    assert!(json["gate_outcomes"].get("baseline-growth").is_none());
+    assert!(json["gate_outcomes"].get("guardrail-weakening").is_none());
+
+    let (_, json) = audit(tmp.path(), &[]);
+    assert!(json.get("guardrails").is_none(), "{json}");
+}
+
+/// A person can accept a suppression with a comment. An agent cannot accept
+/// its own suppression until that comment is in a commit.
+#[test]
+fn an_agent_cannot_accept_its_own_suppression() {
+    let tmp = fixture(GATES);
+    fs::write(tmp.path().join("src/price.ts"), APPROVED).unwrap();
+
+    assert_eq!(audit(tmp.path(), &[]).0, 0);
+    let agent = ["--gate-marker", "agent"];
+    let (code, json) = audit(tmp.path(), &agent);
+    assert_eq!(code, 1, "{json}");
+    commit_all(tmp.path(), "reviewed");
+    let (code, json) = audit(tmp.path(), &agent);
+    assert_eq!(code, 0, "{json}");
+}
+
+#[test]
+fn a_change_cannot_turn_the_gates_off_or_swap_the_baseline() {
+    let tmp = fixture(GATES);
+    let config = tmp.path().join(".fallowrc.json");
+    fs::write(&config, GATES_OFF).unwrap();
+    let (code, json) = audit(tmp.path(), &[]);
+    assert_eq!(code, 1, "{json}");
+    assert_eq!(audit(tmp.path(), &["--no-fail-on-weakening"]).0, 0);
+
+    git(tmp.path(), &["mv", "dead-code.json", "other.json"]);
+    fs::write(&config, GATES.replace("dead-code.json", "other.json")).unwrap();
+    let (code, json) = audit(tmp.path(), &[]);
+    assert_eq!(code, 1, "{json}");
+    assert_eq!(
+        json["guardrails"]["weakening"]["signals"][0]["evidence"],
+        "baselines.deadCode: dead-code.json -> other.json"
+    );
+}
+
+/// The default branch reviewed its own suppressions and baseline entries, so a
+/// merge of it does not fail the branch.
+#[test]
+fn content_merged_from_the_default_branch_does_not_count() {
+    let tmp = fixture(GATES);
+    let dir = tmp.path();
+    fs::write(dir.join("notes.txt"), "feature\n").unwrap();
+    commit_all(dir, "feature");
+    git(dir, &["remote", "add", "origin", dir.to_str().unwrap()]);
+    git(dir, &["update-ref", "refs/remotes/origin/feature", "HEAD"]);
+    git(dir, &["branch", "--set-upstream-to=origin/feature"]);
+
+    git(dir, &["checkout", "main"]);
+    fs::write(
+        dir.join("src/index.ts"),
+        "import { price } from './price';\n// fallow-ignore-next-line unused-export\nexport const extra = 1;\nconsole.log(price);\n",
+    )
+    .unwrap();
+    grow_baseline(dir);
+    commit_all(dir, "main work");
+    git(dir, &["update-ref", "refs/remotes/origin/main", "main"]);
+    git(dir, &["checkout", "feature"]);
+    git(dir, &["merge", "--no-edit", "main"]);
+
+    let (code, json) = audit(dir, &["--gate-marker", "agent"]);
+    assert_eq!(code, 0, "{json}");
+
+    // Growth on top of the merge is growth by this change.
+    fs::write(
+        dir.join("src/price.ts"),
+        "export const price = 1;\nexport const dead = 2;\nexport const more = 3;\n",
+    )
+    .unwrap();
+    save_baseline(dir);
+    let (code, json) = audit(dir, &[]);
+    assert_eq!(code, 1, "{json}");
+    let growth = &json["guardrails"]["baseline_growth"];
+    assert_eq!(growth["added_entries"], 1, "{growth}");
+}
+
+#[cfg(unix)]
+mod hook {
+    use super::*;
+    use std::io::Write as _;
+    use std::process::{Command, Output, Stdio};
+
+    fn commit_through_gate(dir: &Path, env: &[(&str, &str)]) -> Output {
+        let bin = crate::common::fallow_bin();
+        let path = format!(
+            "{}:{}",
+            Path::new(&bin).parent().unwrap().display(),
+            std::env::var("PATH").unwrap()
+        );
+        let mut child = Command::new("bash")
+            .arg(dir.join(".claude/hooks/fallow-gate.sh"))
+            .current_dir(dir)
+            .env("PATH", path)
+            .env("HOME", dir)
+            .env_remove("FALLOW_GATE_OUTPUT")
+            .env_remove("FALLOW_GATE_REPORT")
+            .env_remove("FALLOW_GATE_STRICT")
+            .envs(env.iter().copied())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let payload = serde_json::json!({
+            "cwd": dir, "tool_input": { "command": "git commit -m change" }
+        });
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(payload.to_string().as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    }
+
+    /// The verdict of both changes is `pass` or `warn`. A gate script that
+    /// reads only the verdict lets them through.
+    #[test]
+    fn a_new_setup_blocks_a_commit_that_weakens_a_check() {
+        let tmp = fixture(GATES_OFF);
+        let dir = tmp.path();
+        let install = run_fallow_raw(&[
+            "setup",
+            "agent",
+            "install",
+            "--root",
+            dir.to_str().unwrap(),
+            "--harness",
+            "claude",
+            "--without",
+            "mcp,skill",
+        ]);
+        assert_eq!(install.code, 0, "{}", install.stderr);
+        commit_all(dir, "setup");
+
+        fs::write(dir.join("src/price.ts"), SUPPRESSED).unwrap();
+        git(dir, &["add", "-A"]);
+        for env in [&[][..], &[("FALLOW_GATE_OUTPUT", "json")][..]] {
+            let output = commit_through_gate(dir, env);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(2), "{stderr}");
+            assert!(
+                stderr.contains("src/price.ts: suppression-added"),
+                "{stderr}"
+            );
+            assert!(!stderr.contains("skipping"), "{stderr}");
+        }
+
+        grow_baseline(dir);
+        git(dir, &["add", "-A"]);
+        let output = commit_through_gate(dir, &[]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert!(stderr.contains("src/price.ts:dead"), "{stderr}");
+    }
+    #[test]
+    fn a_signal_without_a_gate_reaches_the_agent_and_does_not_block() {
+        let tmp = fixture("{}");
+        let dir = tmp.path();
+        let install = run_fallow_raw(&[
+            "setup",
+            "agent",
+            "install",
+            "--root",
+            dir.to_str().unwrap(),
+            "--harness",
+            "claude",
+            "--without",
+            "mcp,skill",
+            "--no-guardrails",
+        ]);
+        assert_eq!(install.code, 0, "{}", install.stderr);
+        assert_eq!(
+            fs::read_to_string(dir.join(".fallowrc.json")).unwrap(),
+            "{}"
+        );
+        commit_all(dir, "setup");
+
+        fs::write(dir.join("src/price.ts"), SUPPRESSED).unwrap();
+        git(dir, &["add", "-A"]);
+        let output = commit_through_gate(dir, &[]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{stderr}");
+        assert!(
+            stderr.contains("src/price.ts: suppression-added"),
+            "{stderr}"
+        );
+    }
+}

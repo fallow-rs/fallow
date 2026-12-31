@@ -2,6 +2,19 @@
 
 Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 
+## Guardrail gates of an agent setup (2026-12-31)
+
+A new `fallow setup agent install` turns on two audit gates in the project config ([#8051](https://github.com/fallow-rs/fallow/issues/8051)).
+
+- **A new setup changes the config.** It sets `audit.failOnBaselineGrowth: true`, `audit.failOnWeakening` with five kinds, and `minimumVersion`. It creates `.fallowrc.json` when the project has no config. `fallow audit` in CI reads the same keys, so it can fail too. `--no-guardrails` skips the step. An existing setup keeps its config until a run with `--guardrails`.
+- **`audit.failOnBaselineGrowth`** is a new optional key with the default `false`. An older Fallow version rejects it with exit 2. The key covers only the baselines that the config or an audit flag names. It uses the audit base and accepts HEAD as the base. `--fail-on-baseline-growth` and `--baseline-base` keep their behavior. The new flag `--no-fail-on-baseline-growth` turns the key off for one run.
+- **`fallow-gate.sh` blocks on every enforced gate.** Before, the script read only `verdict`. An audit that exited 1 with `verdict: "pass"` or `"warn"` did not block the command. Now the script exits 2 and prints the gate lines of the audit. It also blocks when a gate failed and the audit exits 2 because Fallow cannot compare a gate setting. Run `fallow setup agent install` again to update an installed script.
+- **The audit JSON has the optional object `guardrails`.** It is present when one of the two gates is on, or with `--gate-marker agent`. With the marker, it also lists signals that no gate enforces (`enforced: false`). Such a signal does not change the exit code.
+- **Content of the default branch does not count.** A suppression or a baseline key that arrives in a merge of the default branch gives no signal in the two gates.
+- **An agent cannot approve its own suppression.** With `--gate-marker agent`, a new `added-suppression` comment counts only after a commit has it. Other runs accept it as before.
+- **`policy_changes[]` has new `key` values**: `audit.failOnBaselineGrowth`, `baselines.deadCode`, `baselines.health` and `baselines.duplication`. To turn the growth key off or to replace a baseline path is a `relaxed` record. If the base config arms `policy-relaxed`, the gate also fails a change that removes the gate from the config.
+- **`fallow setup agent`** adds the step `guardrails`, the reasons `existing_setup`, `fallow_too_old` and `config_not_editable`, the status array `gates[]`, and the action `enable-guardrails`. No `schema_version` moves.
+
 ## `dynamicallyLoaded` scopes computed imports for caller-closed rules (2026-12-31)
 
 This change applies when `dynamicallyLoaded` matches at least one non-excluded

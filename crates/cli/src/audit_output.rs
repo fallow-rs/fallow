@@ -160,7 +160,7 @@ pub(super) fn audit_gate_outcomes(result: &AuditResult) -> Option<fallow_output:
         result
             .weakening_gate
             .as_ref()
-            .map(|gate| gate.outcome(result.shallow_clone_without_base)),
+            .and_then(|gate| gate.outcome(result.shallow_clone_without_base)),
     )
 }
 
@@ -1141,6 +1141,13 @@ pub(super) fn build_audit_json_output(result: &AuditResult) -> Result<serde_json
     fallow_output::audit_output::audit_render_model(
         AuditJsonOutputInput {
             gate_outcomes: audit_gate_outcomes(result),
+            guardrails: fallow_output::GuardrailsReport::new(
+                result
+                    .weakening_gate
+                    .as_ref()
+                    .map(super::weakening_gate::WeakeningGateResult::guardrail),
+                crate::baseline_growth::recorded_guardrail(),
+            ),
             header: audit_json_header_input(result),
             meta: result
                 .check

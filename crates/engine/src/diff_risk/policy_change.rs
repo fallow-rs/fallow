@@ -1,7 +1,7 @@
 //! Changes of the keys that control the audit gates and the seal of a config
 //! source.
 //!
-//! The detector compares four keys between the base and the head config
+//! The detector compares these keys between the base and the head config
 //! chain (see [`super::config_chain`]):
 //!
 //! - `audit.failOnWeakening`, as the set of armed kinds. `true` arms every
@@ -9,7 +9,12 @@
 //!   not arm relaxes the gate, also when the head arms another kind.
 //! - `audit.gate`. A move from `all` to `new-only` relaxes the gate, because
 //!   `new-only` checks fewer findings.
-//! - `audit.failOnFindings`. A move from `true` to `false` relaxes the gate.
+//! - `audit.failOnFindings` and `audit.failOnBaselineGrowth`. A move from
+//!   `true` to `false` relaxes the gate.
+//! - `baselines.deadCode`, `baselines.health` and `baselines.duplication`. A
+//!   move to another file relaxes the baseline growth gate, because the gate
+//!   accepts a file that the base does not have. A first path and a removed
+//!   path are edits.
 //! - `sealed`, per source file. The loader reads `sealed` from each source
 //!   and does not merge it, so a child with `sealed: false` does not unseal
 //!   its parent. A source that drops its seal, or leaves the chain with its
@@ -41,8 +46,13 @@ struct PolicyKey {
     /// The normalized value, `None` for a value of a type that the loader
     /// rejects. `None` as input is a key that no source sets.
     normalize: fn(Option<&Value>) -> Option<Normalized>,
+    /// Whether a value that only an unreadable source can set gives an
+    /// `unknown` record. Without it, a key that no readable base source sets
+    /// gives no record: most shared configs do not set such a key, and each
+    /// `unknown` record fails an armed gate.
+    opaque: bool,
     /// The evidence of a change and whether the change relaxes the gate.
-    compare: fn(&Normalized, &Normalized) -> (String, bool),
+    compare: fn(&str, &Normalized, &Normalized) -> (String, bool),
 }
 
 /// A normalized key value.
@@ -51,6 +61,8 @@ enum Normalized {
     Kinds(Vec<String>),
     Text(String),
     Flag(bool),
+    /// A file path, `None` when no source sets the key.
+    File(Option<String>),
 }
 
 impl Normalized {
@@ -60,6 +72,7 @@ impl Normalized {
             Self::Kinds(kinds) => kinds.is_empty(),
             Self::Text(mode) => mode == "new-only",
             Self::Flag(on) => !on,
+            Self::File(path) => path.is_none(),
         }
     }
 
@@ -71,6 +84,7 @@ impl Normalized {
                 .all(|kind| kinds.iter().any(|armed| armed == kind.as_str())),
             Self::Text(mode) => mode == "all",
             Self::Flag(on) => *on,
+            Self::File(_) => false,
         }
     }
 
@@ -80,6 +94,7 @@ impl Normalized {
             Self::Kinds(kinds) => kinds.join(", "),
             Self::Text(mode) => mode.clone(),
             Self::Flag(on) => on.to_string(),
+            Self::File(path) => path.clone().unwrap_or_else(|| "none".to_owned()),
         }
     }
 }
@@ -89,19 +104,50 @@ const POLICY_KEYS: &[PolicyKey] = &[
         name: "audit.failOnWeakening",
         path: &["audit", "failOnWeakening"],
         normalize: armed_kinds,
+        opaque: true,
         compare: compare_kinds,
     },
     PolicyKey {
         name: "audit.gate",
         path: &["audit", "gate"],
         normalize: gate_mode,
+        opaque: true,
         compare: compare_gate,
     },
     PolicyKey {
         name: "audit.failOnFindings",
         path: &["audit", "failOnFindings"],
         normalize: flag,
+        opaque: true,
         compare: compare_flag,
+    },
+    PolicyKey {
+        name: "audit.failOnBaselineGrowth",
+        path: &["audit", "failOnBaselineGrowth"],
+        normalize: flag,
+        opaque: false,
+        compare: compare_flag,
+    },
+    PolicyKey {
+        name: "baselines.deadCode",
+        path: &["baselines", "deadCode"],
+        normalize: file_path,
+        opaque: false,
+        compare: compare_file,
+    },
+    PolicyKey {
+        name: "baselines.health",
+        path: &["baselines", "health"],
+        normalize: file_path,
+        opaque: false,
+        compare: compare_file,
+    },
+    PolicyKey {
+        name: "baselines.duplication",
+        path: &["baselines", "duplication"],
+        normalize: file_path,
+        opaque: false,
+        compare: compare_file,
     },
 ];
 
@@ -144,7 +190,20 @@ fn flag(value: Option<&Value>) -> Option<Normalized> {
     }
 }
 
-fn compare_kinds(base: &Normalized, head: &Normalized) -> (String, bool) {
+fn file_path(value: Option<&Value>) -> Option<Normalized> {
+    match value {
+        None | Some(Value::Null) => Some(Normalized::File(None)),
+        Some(Value::String(path)) => {
+            let path = path.replace('\\', "/");
+            Some(Normalized::File(Some(
+                path.trim_start_matches("./").to_owned(),
+            )))
+        }
+        Some(_) => None,
+    }
+}
+
+fn compare_kinds(name: &str, base: &Normalized, head: &Normalized) -> (String, bool) {
     let (Normalized::Kinds(base), Normalized::Kinds(head)) = (base, head) else {
         return (String::new(), false);
     };
@@ -159,29 +218,34 @@ fn compare_kinds(base: &Normalized, head: &Normalized) -> (String, bool) {
         .map(|kind| format!("+ {kind}"));
     let relaxed = !removed.is_empty();
     let parts: Vec<String> = removed.into_iter().chain(added).collect();
-    (
-        format!("audit.failOnWeakening: {}", parts.join(", ")),
-        relaxed,
-    )
+    (format!("{name}: {}", parts.join(", ")), relaxed)
 }
 
-fn compare_gate(base: &Normalized, head: &Normalized) -> (String, bool) {
+fn compare_gate(name: &str, base: &Normalized, head: &Normalized) -> (String, bool) {
     let (Normalized::Text(base), Normalized::Text(head)) = (base, head) else {
         return (String::new(), false);
     };
     (
-        format!("audit.gate: {base} -> {head}"),
+        format!("{name}: {base} -> {head}"),
         base == "all" && head == "new-only",
     )
 }
 
-fn compare_flag(base: &Normalized, head: &Normalized) -> (String, bool) {
+fn compare_flag(name: &str, base: &Normalized, head: &Normalized) -> (String, bool) {
     let (Normalized::Flag(base), Normalized::Flag(head)) = (base, head) else {
         return (String::new(), false);
     };
+    (format!("{name}: {base} -> {head}"), *base && !*head)
+}
+
+fn compare_file(name: &str, base: &Normalized, head: &Normalized) -> (String, bool) {
+    let relaxed = matches!(
+        (base, head),
+        (Normalized::File(Some(_)), Normalized::File(Some(_)))
+    );
     (
-        format!("audit.failOnFindings: {base} -> {head}"),
-        *base && !*head,
+        format!("{name}: {} -> {}", base.display(), head.display()),
+        relaxed,
     )
 }
 
@@ -309,7 +373,8 @@ fn compare_key(
         let same_sources = !packages_changed
             && base.opaque_entries() == head.opaque_entries()
             && local_value(base, key.path) == local_value(head, key.path);
-        if same_sources || base_is_default {
+        let is_unused = !key.opaque && local_value(base, key.path).is_none();
+        if same_sources || base_is_default || is_unused {
             return;
         }
         // A head value that is the most strict value cannot relax the gate.
@@ -338,7 +403,7 @@ fn compare_key(
             if before == after {
                 return;
             }
-            let (evidence, relaxed) = (key.compare)(&before, &after);
+            let (evidence, relaxed) = (key.compare)(key.name, &before, &after);
             let classification = if relaxed {
                 PolicyChangeClassification::Relaxed
             } else {
@@ -766,6 +831,25 @@ mod tests {
         );
     }
 
+    /// A removed local value can uncover the value of the unreadable source.
+    #[test]
+    fn a_baseline_key_is_unknown_only_when_the_base_sets_it() {
+        let gates =
+            r#""audit": {"failOnBaselineGrowth": true}, "baselines": {"deadCode": "a.json"}"#;
+        let base = format!(r#"{{"extends": "npm:@acme/config", {gates}}}"#);
+        let keys: Vec<String> = changes(&root(&base), &root(r#"{"extends": "npm:@acme/config"}"#))
+            .into_iter()
+            .map(|(key, class, _)| format!("{key} {class}"))
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "audit.failOnBaselineGrowth unknown",
+                "baselines.deadCode unknown"
+            ]
+        );
+    }
+
     #[test]
     fn a_reversed_order_of_opaque_parents_is_unknown() {
         let base = root(r#"{"extends": ["npm:@acme/a", "npm:@acme/b"]}"#);
@@ -853,6 +937,10 @@ mod tests {
                 "audit.failOnWeakening",
                 "audit.gate",
                 "audit.failOnFindings",
+                "audit.failOnBaselineGrowth",
+                "baselines.deadCode",
+                "baselines.health",
+                "baselines.duplication",
                 "sealed"
             ]
         );

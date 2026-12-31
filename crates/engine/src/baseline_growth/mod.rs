@@ -40,11 +40,42 @@ pub struct GrownCategory {
     /// The category as the baseline file names it, for example `unused_files`.
     pub category: String,
     /// The new keys, sorted.
-    pub keys: Vec<String>,
+    pub keys: Vec<GrownKey>,
+}
+
+/// One new key of a baseline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrownKey {
+    /// The key as a message shows it. A health key has its counts at the base
+    /// and now, so the text depends on the base.
+    text: String,
+    /// The entry that grew, equal for every base: the key, or for health the
+    /// path with the metric.
+    bucket: String,
+    /// How many findings the base does not cover.
+    overflow: u64,
+}
+
+impl GrownKey {
+    /// One more occurrence of `key`.
+    fn occurrence(key: &str) -> Self {
+        let text = display_key(key);
+        Self {
+            bucket: text.clone(),
+            text,
+            overflow: 1,
+        }
+    }
+}
+
+impl std::fmt::Display for GrownKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
 }
 
 impl BaselineGrowth {
-    fn from_map(grown: BTreeMap<String, Vec<String>>) -> Self {
+    fn from_map(grown: BTreeMap<String, Vec<GrownKey>>) -> Self {
         Self {
             categories: grown
                 .into_iter()
@@ -52,6 +83,32 @@ impl BaselineGrowth {
                 .map(|(category, keys)| GrownCategory { category, keys })
                 .collect(),
         }
+    }
+
+    /// Keep only the growth that `other` has too. `other` compares the same
+    /// baseline with another base, so each entry keeps the smaller growth.
+    pub fn retain_common(&mut self, other: Self) {
+        let mut other: BTreeMap<String, Vec<GrownKey>> = other
+            .categories
+            .into_iter()
+            .map(|grown| (grown.category, grown.keys))
+            .collect();
+        for grown in &mut self.categories {
+            let theirs = by_bucket(other.remove(&grown.category).unwrap_or_default());
+            grown.keys = by_bucket(std::mem::take(&mut grown.keys))
+                .into_iter()
+                .filter_map(|(bucket, ours)| {
+                    let theirs = theirs.get(&bucket)?;
+                    Some(if total_overflow(theirs) < total_overflow(&ours) {
+                        theirs.clone()
+                    } else {
+                        ours
+                    })
+                })
+                .flatten()
+                .collect();
+        }
+        self.categories.retain(|grown| !grown.keys.is_empty());
     }
 
     /// The number of new keys in all categories.
@@ -65,6 +122,19 @@ impl BaselineGrowth {
     pub fn is_empty(&self) -> bool {
         self.categories.is_empty()
     }
+}
+
+fn by_bucket(keys: Vec<GrownKey>) -> BTreeMap<String, Vec<GrownKey>> {
+    let mut buckets: BTreeMap<String, Vec<GrownKey>> = BTreeMap::new();
+    for key in keys {
+        buckets.entry(key.bucket.clone()).or_default().push(key);
+    }
+    buckets
+}
+
+fn total_overflow(keys: &[GrownKey]) -> u64 {
+    keys.iter()
+        .fold(0, |total, key| total.saturating_add(key.overflow))
 }
 
 /// Compare a baseline (`head`) with its version at the base ref (`base`).
@@ -106,7 +176,7 @@ pub fn compare_files(kind: BaselineKind, base: &str, head: &str) -> Result<Basel
 
 pub(crate) fn baseline_growth(kind: BaselineKind, base: &Value, head: &Value) -> BaselineGrowth {
     let (base, head) = (object(base), object(head));
-    let mut grown: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut grown: BTreeMap<String, Vec<GrownKey>> = BTreeMap::new();
     match kind {
         BaselineKind::DeadCode => {
             for &category in BaselineData::FINDING_FIELDS {
@@ -154,7 +224,7 @@ fn key_counts<'a>(object: &'a Map<String, Value>, category: &str) -> BTreeMap<&'
 
 /// One entry for each occurrence of a key beyond its count at the base.
 fn add_new_occurrences(
-    grown: &mut BTreeMap<String, Vec<String>>,
+    grown: &mut BTreeMap<String, Vec<GrownKey>>,
     category: &str,
     base: &Map<String, Value>,
     head: &Map<String, Value>,
@@ -168,7 +238,7 @@ fn add_new_occurrences(
 
 /// Push one entry for each occurrence of a head key beyond its `known` count.
 fn push_new_occurrences(
-    grown: &mut BTreeMap<String, Vec<String>>,
+    grown: &mut BTreeMap<String, Vec<GrownKey>>,
     category: &str,
     known: &BTreeMap<String, usize>,
     head: &Map<String, Value>,
@@ -177,7 +247,7 @@ fn push_new_occurrences(
     for (key, now) in key_counts(head, category) {
         let before = known.get(key).copied().unwrap_or(0);
         added.extend(std::iter::repeat_n(
-            display_key(key),
+            GrownKey::occurrence(key),
             now.saturating_sub(before),
         ));
     }
@@ -187,7 +257,7 @@ fn push_new_occurrences(
 }
 
 fn add_grown_counts(
-    grown: &mut BTreeMap<String, Vec<String>>,
+    grown: &mut BTreeMap<String, Vec<GrownKey>>,
     category: &str,
     base: &Map<String, Value>,
     head: &Map<String, Value>,
@@ -212,7 +282,7 @@ fn add_grown_counts(
             let now = bucket_count(Some(count));
             let before = bucket_count(base_counts.and_then(|counts| counts.get(finding)));
             if now > before {
-                push_grown_bucket(&mut added, path, finding, before, now);
+                push_grown_bucket(&mut added, (path, finding), finding, before, now);
             }
         }
     }
@@ -222,7 +292,7 @@ fn add_grown_counts(
 }
 
 fn add_grown_known_dimensions(
-    added: &mut Vec<String>,
+    added: &mut Vec<GrownKey>,
     path: &str,
     base_counts: Option<&Map<String, Value>>,
     head_counts: &Map<String, Value>,
@@ -241,12 +311,18 @@ fn add_grown_known_dimensions(
 /// names the severity that actually grew, with its exact available allowance
 /// below `now`.
 fn push_dimension_overflow(
-    added: &mut Vec<String>,
+    added: &mut Vec<GrownKey>,
     path: &str,
     dimension: GrowthHealthDimension,
     head_slots: [usize; 3],
     mut available: [usize; 3],
 ) {
+    // A finding can move between severities, so one bucket has all of them.
+    let metric = GrowthHealthCategory {
+        dimension,
+        severity: GROWTH_HEALTH_SEVERITIES[0],
+    }
+    .key();
     for severity_idx in (0..3).rev() {
         let now = head_slots[severity_idx];
         if now == 0 {
@@ -264,7 +340,7 @@ fn push_dimension_overflow(
                 severity: GROWTH_HEALTH_SEVERITIES[severity_idx],
             }
             .key();
-            push_grown_bucket(added, path, finding, covered as u64, now as u64);
+            push_grown_bucket(added, (path, metric), finding, covered as u64, now as u64);
         }
     }
 }
@@ -280,12 +356,22 @@ fn consume_slots(slots: &mut [usize], mut take: usize) {
     }
 }
 
-fn push_grown_bucket(added: &mut Vec<String>, path: &str, finding: &str, before: u64, now: u64) {
+fn push_grown_bucket(
+    added: &mut Vec<GrownKey>,
+    (path, metric): (&str, &str),
+    finding: &str,
+    before: u64,
+    now: u64,
+) {
     let key = display_key(path);
-    added.push(if before == 0 {
-        format!("{key} {finding} (count {now})")
-    } else {
-        format!("{key} {finding} (count {before} -> {now})")
+    added.push(GrownKey {
+        text: if before == 0 {
+            format!("{key} {finding} (count {now})")
+        } else {
+            format!("{key} {finding} (count {before} -> {now})")
+        },
+        bucket: format!("{key} {metric}"),
+        overflow: now - before,
     });
 }
 
@@ -444,7 +530,12 @@ mod tests {
         growth
             .categories
             .iter()
-            .map(|grown| (grown.category.clone(), grown.keys.clone()))
+            .map(|grown| {
+                (
+                    grown.category.clone(),
+                    grown.keys.iter().map(ToString::to_string).collect(),
+                )
+            })
             .collect()
     }
 
@@ -631,5 +722,38 @@ mod tests {
                 "base={base_bucket} head={head_bucket}"
             );
         }
+    }
+
+    /// The default branch raised a count and the change raises it again. The
+    /// text of the key has the base count, so it differs for each base.
+    #[test]
+    fn growth_after_a_merge_of_the_default_branch_stays() {
+        let health = |critical: u64, high: u64| {
+            json!({"identity_finding_counts": {"src/a.ts\0f": {
+                "complexity_critical": {"count": critical},
+                "complexity_high": {"count": high},
+            }}})
+        };
+        let growth = |base: &Value, head: &Value| baseline_growth(BaselineKind::Health, base, head);
+        let head = health(3, 0);
+        for base in [health(1, 0), health(0, 0)] {
+            let mut grown = growth(&base, &head);
+            grown.retain_common(growth(&health(2, 0), &head));
+            assert_eq!(
+                grown.categories[0].keys[0].to_string(),
+                "src/a.ts:f complexity_critical (count 2 -> 3)"
+            );
+        }
+        let mut merged = growth(&health(1, 0), &health(2, 0));
+        merged.retain_common(growth(&health(2, 0), &health(2, 0)));
+        assert!(merged.is_empty());
+
+        let duplicated = |count: usize| json!({"unused_files": vec!["a.ts"; count]});
+        let dead_code = |base: usize, head: usize| {
+            baseline_growth(BaselineKind::DeadCode, &duplicated(base), &duplicated(head))
+        };
+        let mut grown = dead_code(0, 2);
+        grown.retain_common(dead_code(1, 2));
+        assert_eq!(grown.added_entries(), 1);
     }
 }

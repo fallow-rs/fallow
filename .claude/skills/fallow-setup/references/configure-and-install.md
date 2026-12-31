@@ -41,8 +41,8 @@ A dev dependency pins one Fallow version for every developer, every agent, and C
 `fallow setup agent install` wires Fallow into Claude Code, Codex, Grok Build (formerly Cursor), OpenCode, Gemini CLI, and GitHub Copilot in one pass. It detects the harnesses from the project, the home directory, and the session environment. `--harness` selects them explicitly.
 
 1. Run `fallow setup agent install --dry-run --format json --quiet`. Each entry in `steps[]` has a `step`, a `status`, and a `path`. Show the plan to the user.
-2. Run `fallow setup agent install`. Add `--without <step>` to skip a step. The steps are `guide`, `skill`, `mcp`, and `hooks`.
-3. Run `fallow setup agent status --format json --quiet`. Check only the entries of the harnesses that step 1 selected. Status also lists the other harnesses (for example `.cursor/mcp.json` in a Claude-only project) as `absent`, which is correct. Act on `next_actions[]` for a `stale` entry of a selected harness. For an `edited` skill, review the local edits before you use `--force`.
+2. Run `fallow setup agent install`. Add `--without <step>` to skip a step. The steps are `guide`, `skill`, `mcp`, and `hooks`. A new setup also turns on two audit gates in the fallow config (the `guardrails` row): `audit.failOnBaselineGrowth` and `audit.failOnWeakening`. CI reads the same keys. Tell the user, and add `--no-guardrails` when the user does not want them.
+3. Run `fallow setup agent status --format json --quiet`. Check only the entries of the harnesses that step 1 selected. Status also lists the other harnesses (for example `.cursor/mcp.json` in a Claude-only project) as `absent`, which is correct. `gates[]` shows whether the two audit gates are on. Act on `next_actions[]` for a `stale` entry of a selected harness. For an `edited` skill, review the local edits before you use `--force`.
 
 The steps write these items:
 

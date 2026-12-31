@@ -173,6 +173,9 @@ fallow_types::flag_set! {
         /// regardless; this only re-expands the human render (collapse-by-default).
         /// Only consulted on the brief path.
         SHOW_DEPRIORITIZED,
+        /// The gate of a coding agent runs the audit (`--gate-marker agent`).
+        /// The report then holds the guardrail signals that no gate enforces.
+        AGENT_GATE,
     }
 }
 
@@ -1016,6 +1019,8 @@ fn execute_audit_for_host(
             changed_files_count,
             base_ref: base.git_ref,
             base_description: base.description,
+            inherited_refs: base.inherited_refs,
+            staged_host: (host_root != opts.root).then_some(host_root),
             shas: AuditShas {
                 base_sha: audit.base_sha,
                 head_sha: audit.head_sha,
@@ -1036,6 +1041,9 @@ struct AuditFinishInput<'a> {
     changed_files_count: usize,
     base_ref: String,
     base_description: Option<String>,
+    inherited_refs: Vec<String>,
+    /// The checkout of a staged audit.
+    staged_host: Option<&'a Path>,
     shas: AuditShas,
     start: Instant,
     skipped: Vec<fallow_output::SkippedAnalysis>,
@@ -1177,6 +1185,9 @@ fn finish_audit_result(
             root: opts.root,
             base_ref: &input.base_ref,
             changed_files: &changed_files,
+            inherited_refs: &input.inherited_refs,
+            staged_host: input.staged_host,
+            agent_gate: opts.flags.contains(AuditFlags::AGENT_GATE),
         },
     );
 
@@ -1497,6 +1508,8 @@ fn benchmark_audit_review_brief_started_at(
             changed_files_count,
             base_ref: "benchmark-base".to_owned(),
             base_description: None,
+            inherited_refs: Vec::new(),
+            staged_host: None,
             shas: AuditShas {
                 base_sha: None,
                 head_sha: Some("benchmark-head".to_owned()),

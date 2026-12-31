@@ -1,5 +1,6 @@
 //! Assemble review evidence for the audit brief on each host.
 mod focus;
+pub mod guardrail_scope;
 pub mod score;
 pub mod security_scan;
 pub mod weakening;

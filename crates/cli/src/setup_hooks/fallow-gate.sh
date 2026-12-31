@@ -5027,6 +5027,41 @@ gate_version_from() {
   [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" = "$2" ]
 }
 
+# Prints what the audit in $TMP_ERR says about a failed gate that the verdict
+# does not hold, such as the weakening gate and the baseline growth gate. The
+# text names each signal and each new baseline entry. Prints nothing when no
+# such gate failed. A failed gate of another kind has other text, so with $1 =
+# all the function prints the whole error output then.
+gate_failure_lines() {
+  local lines
+  lines="$(awk '/^[^ ]/ { failed = / gate failed: / } failed' "$TMP_ERR" 2>/dev/null || true)"
+  if [ -z "$lines" ] && [ "${1:-}" = all ]; then
+    lines="$(cat "$TMP_ERR" 2>/dev/null || true)"
+  fi
+  [ -n "$lines" ] || return 0
+  printf '%s\n' "$lines" | LC_ALL=C tr -d '\000-\010\013-\037\177' |
+    sed -n "1,${GATE_MAX_FINDINGS}s/^/  /p"
+  if [ "$(printf '%s\n' "$lines" | grep -c .)" -gt "$GATE_MAX_FINDINGS" ]; then
+    echo "  ... and more. Run $AUDIT_COMMAND to see each line."
+  fi
+}
+
+# Prints the block message of a change that weakens a check. The steps keep a
+# coding agent from a pass that it gets by a change of the gate itself.
+print_guardrail_message() {
+  local lines
+  lines="$(gate_failure_lines "${1:-}")"
+  if [ -z "$lines" ]; then
+    [ "${1:-}" = all ] || return 0
+    lines="  $AUDIT_COMMAND exited 1. Run it to see the failed gate."
+  fi
+  echo "fallow-gate: blocked: this change weakens a check, or another gate of the audit failed:"
+  printf '%s\n' "$lines"
+  echo "fallow-gate: fix the code, and undo each change that the lines above name."
+  echo "fallow-gate: do not change the fallow config, the baseline or this hook to pass."
+  echo "fallow-gate: if the change is necessary, stop. Tell the user the file, the line above and the reason. The user can review the change and commit it in a terminal."
+}
+
 # Prints the block message for the report in $TMP_JSON. The message names the
 # findings that caused the block and the path of the full report.
 print_block_message() {
@@ -5057,7 +5092,9 @@ print_block_message() {
   count="$(printf '%s' "$findings" | grep -c . || true)"
   {
     echo "fallow-gate: blocked by fallow ${VERSION:-unknown} at $BIN_DESC"
-    if [ "$count" -gt 0 ]; then
+    if [ "$VERDICT" != fail ]; then
+      print_guardrail_message all
+    elif [ "$count" -gt 0 ]; then
       echo "fallow-gate: verdict fail, $count finding(s) caused the block:"
       printf '%s\n' "$findings" | sed -n "1,${GATE_MAX_FINDINGS}s/^/  /p"
       if [ "$count" -gt "$GATE_MAX_FINDINGS" ]; then
@@ -5066,6 +5103,7 @@ print_block_message() {
     else
       echo "fallow-gate: verdict fail. Read the full report for the findings."
     fi
+    [ "$VERDICT" != fail ] || print_guardrail_message
     [ "$AUDIT_VIEW" != index ] || echo "$GATE_INDEX_NOTE"
     echo "fallow-gate: full report: $report_path"
   } >&2
@@ -5223,12 +5261,25 @@ audit_content() {
     MSG="$(jq -r '.message // empty' <"$TMP_JSON" 2>/dev/null || true)"
   fi
 
-  if [ "$VERDICT" = "fail" ]; then
+  # A gate of the audit can fail while the verdict is `pass` or `warn`: the
+  # weakening gate and the baseline growth gate do not change the verdict. The
+  # audit then exits 1 with a complete report.
+  BLOCKED=0
+  case "$VERDICT:$IS_ERROR:$STATUS" in
+    fail:*) BLOCKED=1 ;;
+    pass:false:1 | warn:false:1) BLOCKED=1 ;;
+  esac
+  if [ "$BLOCKED" -eq 1 ]; then
     if [ "$GATE_EVENT" = beforeShellExecution ]; then
       print_block_message 2>&1
     elif [ "${FALLOW_GATE_OUTPUT:-}" = "json" ]; then
       [ "$AUDIT_VIEW" != index ] || echo "$GATE_INDEX_NOTE" >&2
       echo "fallow-gate: blocked by fallow ${VERSION:-unknown} at $BIN_DESC" >&2
+      if [ "$VERDICT" = fail ]; then
+        print_guardrail_message >&2
+      else
+        print_guardrail_message all >&2
+      fi
       cat "$TMP_JSON" >&2
     else
       print_block_message
@@ -5254,7 +5305,12 @@ audit_content() {
   # A report has one of three verdicts, and `fail` blocks above. Any other text
   # is a failed read, or more than one report.
   case "$VERDICT" in
-    pass | warn) ;;
+    pass | warn)
+      # The change can weaken a check that no gate enforces. The audit says so
+      # in a note, and the command still runs.
+      awk '/^[^ ]/ { note = /^Note: this change / } note' "$TMP_ERR" |
+        LC_ALL=C tr -d '\000-\010\013-\037\177' >&2 || true
+      ;;
     *) gate_skip_audit "cannot read audit report" "run $AUDIT_COMMAND --format json to see the error." ;;
   esac
 }

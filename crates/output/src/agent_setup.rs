@@ -94,6 +94,9 @@ pub enum AgentStep {
     Mcp,
     /// The commit and push gate.
     Hooks,
+    /// The baseline growth gate and the guardrail weakening gate in the
+    /// project config.
+    Guardrails,
 }
 
 impl AgentStep {
@@ -105,6 +108,7 @@ impl AgentStep {
             Self::Skill => "skill",
             Self::Mcp => "mcp",
             Self::Hooks => "hooks",
+            Self::Guardrails => "guardrails",
         }
     }
 }
@@ -148,11 +152,19 @@ pub enum AgentStepReason {
     /// In project scope, the path or a directory on the way to it is a
     /// symlink that resolves outside the project root, or a dangling link.
     SymlinkedPath,
+    /// Fallow already set up an agent in this project, so the guardrail gates
+    /// stay as the project has them. `--guardrails` turns them on.
+    ExistingSetup,
+    /// The fallow in `node_modules` rejects the config keys of the step.
+    FallowTooOld,
+    /// Fallow cannot edit the project config: it is code, it is above the
+    /// root, or it does not load.
+    ConfigNotEditable,
 }
 
 impl AgentStepReason {
     /// Every reason.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 19] = [
         Self::SkillNameTaken,
         Self::SkillNotEmbedded,
         Self::McpEntryUnavailable,
@@ -169,6 +181,9 @@ impl AgentStepReason {
         Self::NotAnObject,
         Self::ManagedBlockMalformed,
         Self::SymlinkedPath,
+        Self::ExistingSetup,
+        Self::FallowTooOld,
+        Self::ConfigNotEditable,
     ];
 
     /// The value of the reason in a report.
@@ -191,6 +206,9 @@ impl AgentStepReason {
             Self::NotAnObject => "not_an_object",
             Self::ManagedBlockMalformed => "managed_block_malformed",
             Self::SymlinkedPath => "symlinked_path",
+            Self::ExistingSetup => "existing_setup",
+            Self::FallowTooOld => "fallow_too_old",
+            Self::ConfigNotEditable => "config_not_editable",
         }
     }
 }
@@ -339,6 +357,45 @@ pub struct AgentSurfaceStatus {
     pub detail: Option<String>,
 }
 
+/// A gate of `fallow audit` that protects the checks of the project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum AgentGuardrailGate {
+    /// A change that adds a finding to a baseline fails.
+    BaselineGrowth,
+    /// A change that weakens a check fails.
+    GuardrailWeakening,
+}
+
+/// Whether the project config turns a gate on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum AgentGateState {
+    /// The gate is on.
+    On,
+    /// The gate is off.
+    Off,
+    /// The config does not load, or it is code that status does not run.
+    Unknown,
+}
+
+/// One guardrail gate of the status report.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct AgentGateStatus {
+    /// The gate.
+    pub gate: AgentGuardrailGate,
+    /// Whether the project config turns the gate on.
+    pub state: AgentGateState,
+    /// The config key of the gate.
+    pub config_key: String,
+    /// The weakening kinds that fail the run, or why the state is unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
 /// The report of `fallow setup agent status`.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -357,6 +414,8 @@ pub struct AgentStatusOutput {
     pub evidence: Vec<AgentDetection>,
     /// The state of each surface.
     pub surfaces: Vec<AgentSurfaceStatus>,
+    /// The guardrail gates that the project config sets.
+    pub gates: Vec<AgentGateStatus>,
     /// The commands to run next.
     pub next_actions: Vec<AgentNextAction>,
 }

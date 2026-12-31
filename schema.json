@@ -5968,7 +5968,7 @@
           ]
         },
         "failOnWeakening": {
-          "description": "Fail `fallow audit` with exit code 1 when the change weakens a guardrail (default: off; CLI override: `--fail-on-weakening` and `--no-fail-on-weakening`).\n\n`true` gates every weakening kind. A list gates only the listed kinds: `test-weakened` (a test removed, skipped or focused, or fewer assertions), `threshold-lowered` (a lower coverage threshold or a less strict Fallow rule), `suppression-added` (a new suppression comment or a new Fallow ignore entry), `security-check-removed` (a security step removed from a CI workflow, or a security sink swapped in a source file), `trusted-file-edited` (a change of a file in the `allowedFiles` of a proof producer rule), `policy-relaxed` (a config change that removes a kind from this key, moves `gate` from `all` to `new-only`, turns off `failOnFindings`, or removes the `sealed` flag of a config source), and `unique-constraint-removed` (a Prisma or Drizzle model that loses a unique constraint or a primary key and keeps its fields). The `guardrail-weakening` entry of `gate_outcomes` reports the result. When the CI security scan cannot compare every selected file, the gate fails. When `policy-relaxed` is armed and a config source that Fallow cannot read, such as an `npm:` extends target, can set one of these values, the gate also fails. The gate is independent of the audit verdict, and the review brief never applies it. Some kinds come from the `weakened-test` and `added-suppression` rules, so a rule set to `off` gives no signal for its kinds. A change can edit this key in its own config, so a CI job that must keep the gate on passes `--fail-on-weakening` on the command line. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.",
+          "description": "Fail `fallow audit` with exit code 1 when the change weakens a guardrail (default: off; CLI override: `--fail-on-weakening` and `--no-fail-on-weakening`).\n\n`true` gates every weakening kind. A list gates only the listed kinds: `test-weakened` (a test removed, skipped or focused, or fewer assertions), `threshold-lowered` (a lower coverage threshold or a less strict Fallow rule), `suppression-added` (a new suppression comment or a new Fallow ignore entry), `security-check-removed` (a security step removed from a CI workflow, or a security sink swapped in a source file), `trusted-file-edited` (a change of a file in the `allowedFiles` of a proof producer rule), `policy-relaxed` (a config change that removes a kind from this key, moves `gate` from `all` to `new-only`, turns off `failOnFindings` or `failOnBaselineGrowth`, points a `baselines` key at another file, or removes the `sealed` flag of a config source), and `unique-constraint-removed` (a Prisma or Drizzle model that loses a unique constraint or a primary key and keeps its fields). The `guardrail-weakening` entry of `gate_outcomes` reports the result. When the CI security scan cannot compare every selected file, the gate fails. When `policy-relaxed` is armed and a config source that Fallow cannot read, such as an `npm:` extends target, can set one of these values, the gate also fails. The gate is independent of the audit verdict, and the review brief never applies it. Some kinds come from the `weakened-test` and `added-suppression` rules, so a rule set to `off` gives no signal for its kinds. When the config at the base of the change arms `policy-relaxed`, a change that removes the kind or this key still fails with that signal. A CI job that must not depend on the config passes `--fail-on-weakening` on the command line. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.",
           "anyOf": [
             {
               "$ref": "#/$defs/FailOnWeakening"
@@ -5976,6 +5976,13 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "failOnBaselineGrowth": {
+          "description": "Fail `fallow audit` with exit code 1 when a baseline of the `baselines` section, or of a baseline flag, has a key that the same file at the audit base does not have (default: `false`; CLI override: `--fail-on-baseline-growth` and `--no-fail-on-baseline-growth`).\n\nThe gate stops a change that adds a finding and saves it in the baseline. A baseline file that does not exist at the audit base passes, so a project can add its first baseline. A run without a baseline passes. Keys that the change merged from the remote default branch do not count. The `baseline-growth` entry of `gate_outcomes` reports the result. The gate is independent of the audit verdict, and the review brief never applies it. The key applies to `fallow audit` only. Other commands use `--fail-on-baseline-growth`. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.",
+          "type": [
+            "boolean",
+            "null"
           ]
         },
         "gateTestFiles": {
@@ -6169,7 +6176,7 @@
           "const": "trusted-file-edited"
         },
         {
-          "description": "A change of the config relaxed a gate setting: it removed a kind from\n`audit.failOnWeakening`, moved `audit.gate` from `all` to `new-only`,\nturned off `audit.failOnFindings`, or removed the `sealed` flag of a\nconfig source.",
+          "description": "A change of the config relaxed a gate setting: it removed a kind from\n`audit.failOnWeakening`, moved `audit.gate` from `all` to `new-only`,\nturned off `audit.failOnFindings` or `audit.failOnBaselineGrowth`,\npointed a `baselines` key at another file, or removed the `sealed` flag\nof a config source.",
           "type": "string",
           "const": "policy-relaxed"
         },
