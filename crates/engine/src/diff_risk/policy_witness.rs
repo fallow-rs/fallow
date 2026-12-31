@@ -433,6 +433,13 @@ pub struct PolicyPlan {
     opaque_changed: Option<String>,
 }
 
+impl PolicyPlan {
+    /// The rule pack files whose content the change edits.
+    pub(super) fn changed_packs(&self) -> impl Iterator<Item = &Path> {
+        self.base_packs.keys().map(PathBuf::as_path)
+    }
+}
+
 /// The inputs of [`plan`].
 pub(super) struct PlanInput<'a> {
     pub(super) base: &'a ConfigChain,

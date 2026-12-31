@@ -278,6 +278,7 @@ pub(crate) fn detect_with_policy(
     let report = DiffRiskReport {
         findings,
         policy_changes: config.policy_changes,
+        policy_files: config.policy_files,
         lost_proof_rule: config.lost_proof_rule,
         removed_uniques: removed_uniques::removed_uniques(input, &mut base, &files),
     };
@@ -490,6 +491,7 @@ fn is_tool_config(rel: &str) -> bool {
 #[derive(Default)]
 struct ConfigChanges {
     policy_changes: Vec<fallow_output::PolicyChange>,
+    policy_files: Vec<String>,
     policy_plan: Option<policy_witness::PolicyPlan>,
     lost_proof_rule: Option<fallow_output::WeakeningSignal>,
 }
@@ -601,6 +603,7 @@ fn detect_config_changes(
     );
     let changes = ConfigChanges {
         policy_changes,
+        policy_files: policy_files(&base, &head, policy_plan.as_ref(), &root),
         policy_plan,
         lost_proof_rule,
     };
@@ -626,6 +629,31 @@ fn detect_config_changes(
         });
     }
     changes
+}
+
+/// The files that decide the policy records, relative to `root`. Empty when a
+/// source is a code config, because its imports can decide the values too.
+fn policy_files(
+    base: &config_chain::ConfigChain,
+    head: &config_chain::ConfigChain,
+    plan: Option<&policy_witness::PolicyPlan>,
+    root: &Path,
+) -> Vec<String> {
+    let mut files: Vec<&Path> = base.files().chain(head.files()).collect();
+    if files
+        .iter()
+        .any(|file| config_chain::is_code_config_path(file))
+    {
+        return Vec::new();
+    }
+    files.extend(
+        plan.into_iter()
+            .flat_map(policy_witness::PolicyPlan::changed_packs),
+    );
+    let mut paths: Vec<String> = files.into_iter().map(|file| rel_path(file, root)).collect();
+    paths.sort_unstable();
+    paths.dedup();
+    paths
 }
 
 /// Whether a changed file can install other content for one of `packages`

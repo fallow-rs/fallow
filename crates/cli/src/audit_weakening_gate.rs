@@ -62,13 +62,19 @@ impl WeakeningGate {
     }
 
     /// Keep `policy-relaxed` armed when the change removes it from the config
-    /// key. Without this, a change could turn the gate off and pass it.
+    /// key, or when the change sets the key over a base value that Fallow
+    /// cannot read. Without this, a change could turn the gate off and pass it.
     fn with_base_policy(mut self, policy_changes: &[PolicyChange]) -> Self {
         let kind = WeakeningKind::PolicyRelaxed;
         let removed = |change: &PolicyChange| {
-            change.key == "audit.failOnWeakening"
-                && serde_json::from_value::<fallow_config::FailOnWeakening>(change.before.clone())
+            let overrides_unknown = !change.base_known
+                && change.head_path.is_some()
+                && change.classification == PolicyChangeClassification::Unknown;
+            let base_arms = || {
+                serde_json::from_value::<fallow_config::FailOnWeakening>(change.before.clone())
                     .is_ok_and(|value| value.kinds().contains(&kind))
+            };
+            change.key == "audit.failOnWeakening" && (overrides_unknown || base_arms())
         };
         if self.from_config && policy_changes.iter().any(removed) {
             self.armed[kind as usize] = true;
@@ -220,6 +226,14 @@ pub(super) fn evaluate(
     let reads = |kind| scan.agent_gate || gate.arms(kind);
     let mut signals = super::weakening::signals_from_diff_risk(diff_risk);
     let mut incomplete = Vec::new();
+    // Each file of the config chain can select the value, so one local edit
+    // makes every policy change a part of the change.
+    let policy_inherited = !diff_risk.policy_changes.is_empty()
+        && !diff_risk.policy_files.is_empty()
+        && diff_risk
+            .policy_files
+            .iter()
+            .all(|file| scan.inherits(file));
     if reads(WeakeningKind::SecurityCheckRemoved) {
         let result = super::security_scan::compute_security_step_signals(
             scan.root,
@@ -237,12 +251,9 @@ pub(super) fn evaluate(
                 .policy_changes
                 .iter()
                 .filter(|change| change.classification == PolicyChangeClassification::Unknown)
-                .filter(|change| {
-                    change
-                        .head_path
-                        .as_ref()
-                        .is_none_or(|file| !scan.inherits(file))
-                })
+                // Only a head value that a local file sets can come from the
+                // default branch. A package decides the other values.
+                .filter(|change| change.head_path.is_none() || !policy_inherited)
                 .map(|change| Incomplete::Policy {
                     file: change
                         .head_path
@@ -264,7 +275,13 @@ pub(super) fn evaluate(
             },
         ));
     }
-    signals.retain(|signal| reads(signal.kind) && !scan.inherits(&signal.file));
+    signals.retain(|signal| {
+        let inherited = match signal.kind {
+            WeakeningKind::PolicyRelaxed => policy_inherited,
+            _ => scan.inherits(&signal.file),
+        };
+        reads(signal.kind) && !inherited
+    });
     if scan.agent_gate {
         let mut accepted = vec!["HEAD".to_owned()];
         accepted.extend_from_slice(scan.inherited_refs);

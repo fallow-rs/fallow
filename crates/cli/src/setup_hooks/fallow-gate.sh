@@ -5263,11 +5263,16 @@ audit_content() {
 
   # A gate of the audit can fail while the verdict is `pass` or `warn`: the
   # weakening gate and the baseline growth gate do not change the verdict. The
-  # audit then exits 1 with a complete report.
+  # audit then exits 1 with a complete report. It exits 2 when a gate failed
+  # and one comparison of that gate is not complete. An exit 2 without a failed
+  # gate is an error of the run.
   BLOCKED=0
   case "$VERDICT:$IS_ERROR:$STATUS" in
     fail:*) BLOCKED=1 ;;
     pass:false:1 | warn:false:1) BLOCKED=1 ;;
+    pass:false:2 | warn:false:2)
+      if grep -q ' gate failed: ' "$TMP_ERR"; then BLOCKED=1; fi
+      ;;
   esac
   if [ "$BLOCKED" -eq 1 ]; then
     if [ "$GATE_EVENT" = beforeShellExecution ]; then

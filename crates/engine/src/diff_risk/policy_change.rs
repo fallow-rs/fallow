@@ -47,9 +47,10 @@ struct PolicyKey {
     /// rejects. `None` as input is a key that no source sets.
     normalize: fn(Option<&Value>) -> Option<Normalized>,
     /// Whether a value that only an unreadable source can set gives an
-    /// `unknown` record. Without it, a key that no readable base source sets
-    /// gives no record: most shared configs do not set such a key, and each
-    /// `unknown` record fails an armed gate.
+    /// `unknown` record. Without it, a key that no readable source sets gives
+    /// no record: most shared configs do not set such a key, and each
+    /// `unknown` record fails an armed gate. A first baseline path gives no
+    /// record either.
     opaque: bool,
     /// The evidence of a change and whether the change relaxes the gate.
     compare: fn(&str, &Normalized, &Normalized) -> (String, bool),
@@ -373,7 +374,10 @@ fn compare_key(
         let same_sources = !packages_changed
             && base.opaque_entries() == head.opaque_entries()
             && local_value(base, key.path) == local_value(head, key.path);
-        let is_unused = !key.opaque && local_value(base, key.path).is_none();
+        let first_file = matches!(after, Some(Normalized::File(Some(_))));
+        let is_unused = !key.opaque
+            && local_value(base, key.path).is_none()
+            && (first_file || local_value(head, key.path).is_none());
         if same_sources || base_is_default || is_unused {
             return;
         }
@@ -833,7 +837,7 @@ mod tests {
 
     /// A removed local value can uncover the value of the unreadable source.
     #[test]
-    fn a_baseline_key_is_unknown_only_when_the_base_sets_it() {
+    fn a_baseline_key_is_unknown_only_when_a_readable_source_sets_it() {
         let gates =
             r#""audit": {"failOnBaselineGrowth": true}, "baselines": {"deadCode": "a.json"}"#;
         let base = format!(r#"{{"extends": "npm:@acme/config", {gates}}}"#);
@@ -848,6 +852,12 @@ mod tests {
                 "baselines.deadCode unknown"
             ]
         );
+        let off = r#"{"extends": "npm:@acme/config", "audit": {"failOnBaselineGrowth": false}, "baselines": {"deadCode": "a.json"}}"#;
+        let keys: Vec<String> = changes(&root(r#"{"extends": "npm:@acme/config"}"#), &root(off))
+            .into_iter()
+            .map(|(key, class, _)| format!("{key} {class}"))
+            .collect();
+        assert_eq!(keys, ["audit.failOnBaselineGrowth unknown"]);
     }
 
     #[test]

@@ -218,6 +218,103 @@ fn content_merged_from_the_default_branch_does_not_count() {
     assert_eq!(growth["added_entries"], 1, "{growth}");
 }
 
+/// The file that sets a weaker value can be on the default branch already. The
+/// change that selects this file still weakens the gate.
+#[test]
+fn a_change_cannot_select_a_weaker_config_of_the_default_branch() {
+    let strict = r#"{ "extends": "./strict.json" }"#;
+    let tmp = fixture(strict);
+    let dir = tmp.path();
+    fs::write(dir.join("notes.txt"), "feature\n").unwrap();
+    commit_all(dir, "feature");
+    git(dir, &["remote", "add", "origin", dir.to_str().unwrap()]);
+    git(dir, &["update-ref", "refs/remotes/origin/feature", "HEAD"]);
+    git(dir, &["branch", "--set-upstream-to=origin/feature"]);
+    git(dir, &["checkout", "main"]);
+    fs::write(dir.join("strict.json"), GATES).unwrap();
+    let loose = GATES.replace(r#""suppression-added", "#, "");
+    fs::write(dir.join("loose.json"), loose).unwrap();
+    commit_all(dir, "main configs");
+    git(dir, &["update-ref", "refs/remotes/origin/main", "main"]);
+    git(dir, &["checkout", "feature"]);
+    fs::write(dir.join("strict.json"), GATES).unwrap();
+    commit_all(dir, "the same config on the branch");
+    git(dir, &["update-ref", "refs/remotes/origin/feature", "HEAD"]);
+    git(dir, &["merge", "--no-edit", "main"]);
+    let (code, json) = audit(dir, &[]);
+    assert_eq!(code, 0, "{json}");
+
+    fs::write(
+        dir.join(".fallowrc.json"),
+        r#"{ "extends": "./loose.json" }"#,
+    )
+    .unwrap();
+    commit_all(dir, "select the weaker config");
+    let (code, json) = audit(dir, &[]);
+    assert_eq!(code, 1, "{json}");
+    let signal = &json["guardrails"]["weakening"]["signals"][0];
+    assert_eq!(signal["kind"], "policy-relaxed", "{json}");
+    assert_eq!(signal["file"], "loose.json");
+}
+
+fn install_gate_package(dir: &Path) {
+    let package = dir.join("node_modules/@acme/config");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(
+        package.join("package.json"),
+        r#"{ "name": "@acme/config", "main": "fallow.json" }"#,
+    )
+    .unwrap();
+    fs::write(package.join("fallow.json"), GATES).unwrap();
+}
+
+/// A local value can replace a gate that a package sets, so Fallow cannot
+/// show that the gate stays on.
+#[test]
+fn a_change_cannot_override_the_gate_of_a_package() {
+    let tmp = fixture(r#"{ "extends": "npm:@acme/config" }"#);
+    let dir = tmp.path();
+    install_gate_package(dir);
+    fs::write(
+        dir.join(".fallowrc.json"),
+        r#"{ "extends": "npm:@acme/config", "audit": { "failOnWeakening": false } }"#,
+    )
+    .unwrap();
+    let (code, json) = audit(dir, &[]);
+    assert_eq!(code, 2, "{json}");
+    assert_eq!(
+        json["gate_outcomes"]["guardrail-weakening"]["status"],
+        "fail"
+    );
+}
+
+/// A first baseline passes, and the note tells the user about it.
+#[test]
+fn a_first_baseline_passes_with_a_note() {
+    let tmp = fixture(GATES);
+    let dir = tmp.path();
+    let config = GATES.replace("dead-code.json", "first.json");
+    git(dir, &["checkout", "main"]);
+    fs::write(dir.join(".fallowrc.json"), &config).unwrap();
+    commit_all(dir, "no baseline file yet");
+    git(dir, &["checkout", "-B", "feature"]);
+    fs::copy(dir.join("dead-code.json"), dir.join("first.json")).unwrap();
+    let root = dir.to_str().unwrap();
+    for extra in [&[][..], &["--no-fail-on-baseline-growth"][..]] {
+        let mut args = vec!["audit", "--root", root, "--gate-marker", "agent"];
+        args.extend_from_slice(extra);
+        let output = run_fallow_raw(&args);
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        assert!(
+            output
+                .stderr
+                .contains("Note: this change adds the dead-code baseline first.json."),
+            "{extra:?}: {}",
+            output.stderr
+        );
+    }
+}
+
 #[cfg(unix)]
 mod hook {
     use super::*;
@@ -297,6 +394,42 @@ mod hook {
         assert_eq!(output.status.code(), Some(2), "{stderr}");
         assert!(stderr.contains("src/price.ts:dead"), "{stderr}");
     }
+    /// The audit exits 2 when it cannot compare a gate setting. The gate failed,
+    /// so the hook blocks and does not skip.
+    #[test]
+    fn a_gate_that_cannot_compare_a_setting_blocks_the_commit() {
+        let tmp = fixture(GATES);
+        let dir = tmp.path();
+        fs::write(dir.join(".gitignore"), ".fallow\nnode_modules\n").unwrap();
+        let install = run_fallow_raw(&[
+            "setup",
+            "agent",
+            "install",
+            "--root",
+            dir.to_str().unwrap(),
+            "--harness",
+            "claude",
+            "--without",
+            "mcp,skill",
+        ]);
+        assert_eq!(install.code, 0, "{}", install.stderr);
+        commit_all(dir, "setup");
+        install_gate_package(dir);
+        fs::write(
+            dir.join(".fallowrc.json"),
+            r#"{ "extends": "npm:@acme/config" }"#,
+        )
+        .unwrap();
+        git(dir, &["add", "-A"]);
+        let output = commit_through_gate(dir, &[]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert!(
+            stderr.contains("policy-relaxed: audit.failOnWeakening"),
+            "{stderr}"
+        );
+    }
+
     #[test]
     fn a_signal_without_a_gate_reaches_the_agent_and_does_not_block() {
         let tmp = fixture("{}");

@@ -1147,6 +1147,7 @@ mod tests {
                 suppression: None,
             }],
             policy_changes: Vec::new(),
+            policy_files: Vec::new(),
             lost_proof_rule: None,
             removed_uniques: Vec::new(),
         };

@@ -228,12 +228,16 @@ impl GrowthGate {
         }
     }
 
-    /// Print one line for each baseline that grows, for a run that does not
-    /// enforce the gate.
+    /// Print one line for each baseline that is new or grows, for a run that
+    /// does not enforce the gate.
     fn note_growth(&self) {
         for judged in &self.baselines {
-            let Verdict::Compared(growth) = &judged.verdict else {
-                continue;
+            let growth = match &judged.verdict {
+                Verdict::New => {
+                    self.note_new(judged);
+                    continue;
+                }
+                Verdict::Compared(growth) => growth,
             };
             let added = growth.added_entries();
             if added > 0 {
@@ -248,17 +252,26 @@ impl GrowthGate {
         }
     }
 
+    /// Print one line for a baseline that the base does not have. The agent
+    /// gate forwards the lines that start with `Note: this change `.
+    fn note_new(&self, judged: &JudgedBaseline) {
+        errln!(
+            "Note: this change adds the {} baseline {}. {} does not have it, so it is a new \
+             baseline and passes the growth gate. The next change compares against it.",
+            judged.kind.as_str(),
+            fallow_output::display_path(&judged.path),
+            self.base
+                .as_ref()
+                .map_or_else(|| "The base".to_owned(), ResolvedBase::label),
+        );
+    }
+
     /// Print the verdict for each baseline and report whether the gate failed.
     fn report(&self) -> bool {
         let base = self.base.as_ref().map_or_default(ResolvedBase::label);
         for judged in &self.baselines {
             match &judged.verdict {
-                Verdict::New => errln!(
-                    "Note: {} found no {} at {base}, so it is a new \
-                     baseline. The gate passes. The next change compares against it.",
-                    self.switch.name(),
-                    fallow_output::display_path(&judged.path),
-                ),
+                Verdict::New => self.note_new(judged),
                 Verdict::Compared(growth) if !growth.is_empty() => {
                     errln!(
                         "Baseline growth gate failed: {} has {} {} that {base} does not have. \

@@ -833,7 +833,7 @@ fn find_base_code_config(
     None
 }
 
-fn is_code_config_path(path: &Path) -> bool {
+pub fn is_code_config_path(path: &Path) -> bool {
     matches!(
         path.extension().and_then(std::ffi::OsStr::to_str),
         Some("ts" | "mts" | "js" | "mjs")

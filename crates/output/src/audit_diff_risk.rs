@@ -242,6 +242,11 @@ pub struct DiffRiskReport {
     /// `policy_changes` array, not in this section.
     #[serde(skip)]
     pub policy_changes: Vec<PolicyChange>,
+    /// The files that decide `policy_changes`: each readable source of the
+    /// base and the head config chain and each changed rule pack, relative to
+    /// the analysis root. Empty when Fallow does not know all of them.
+    #[serde(skip)]
+    pub policy_files: Vec<String>,
     /// The signal of a config change that ends a proof producer rule. It is
     /// not a finding: the weakening gate and the review brief report it.
     #[serde(skip)]
@@ -361,6 +366,7 @@ impl From<Vec<DiffRiskFinding>> for DiffRiskReport {
         Self {
             findings,
             policy_changes: Vec::new(),
+            policy_files: Vec::new(),
             lost_proof_rule: None,
             removed_uniques: Vec::new(),
         }
