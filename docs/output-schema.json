@@ -15961,6 +15961,60 @@
           "properties": {
             "kind": {
               "type": "string",
+              "const": "entry-pattern-unmatched"
+            },
+            "pattern": {
+              "type": "string",
+              "description": "The `entry` pattern, as written in the config."
+            }
+          },
+          "required": [
+            "kind",
+            "pattern"
+          ],
+          "description": "An `entry` pattern that matched no project file (issue #8147). The\ncheck reads the analyzed files and the other project files, but not\nthe files that `.gitignore` excludes. Not for a pattern of a plugin or\na `package.json`, nor a `--production` run. `path` is the root. Not\ndegraded."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "support-entry-pattern-unmatched"
+            },
+            "pattern": {
+              "type": "string",
+              "description": "The `supportEntry` pattern, as written in the config."
+            }
+          },
+          "required": [
+            "kind",
+            "pattern"
+          ],
+          "description": "A `supportEntry` pattern that matched no project file (issue #8147).\nSame conditions as [`Self::EntryPatternUnmatched`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "dynamically-loaded-pattern-unmatched"
+            },
+            "pattern": {
+              "type": "string",
+              "description": "The `dynamicallyLoaded` pattern, as written in the config."
+            }
+          },
+          "required": [
+            "kind",
+            "pattern"
+          ],
+          "description": "A `dynamicallyLoaded` pattern that matched no project file (issue\n#8147). Same conditions as [`Self::EntryPatternUnmatched`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
               "const": "ignore-dependencies-entry-redundant"
             },
             "pattern": {
@@ -21265,6 +21319,10 @@
         "scoped_unused_classes": {
           "type": "integer",
           "description": "Total Vue `<style scoped>` classes used nowhere else in their component\n(cleanup candidates), across all SFCs."
+        },
+        "scoped_blocks_unchecked": {
+          "type": "integer",
+          "description": "Scoped style blocks skipped by the unused-class check because they\ndeclare a non-CSS language. These do not count as candidates."
         },
         "duplicate_declaration_blocks": {
           "type": "integer",
@@ -49827,6 +49885,60 @@
             "pattern"
           ],
           "description": "An `entry` pattern matched only files that another source (a\n`package.json` field or script, a plugin, `dynamicallyLoaded`) makes\nruntime entry points (issue #3824). Not for a pattern that matches no\nfile, nor a `--production` run. `path` is the root. Not degraded."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "entry-pattern-unmatched"
+            },
+            "pattern": {
+              "type": "string",
+              "description": "The `entry` pattern, as written in the config."
+            }
+          },
+          "required": [
+            "kind",
+            "pattern"
+          ],
+          "description": "An `entry` pattern that matched no project file (issue #8147). The\ncheck reads the analyzed files and the other project files, but not\nthe files that `.gitignore` excludes. Not for a pattern of a plugin or\na `package.json`, nor a `--production` run. `path` is the root. Not\ndegraded."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "support-entry-pattern-unmatched"
+            },
+            "pattern": {
+              "type": "string",
+              "description": "The `supportEntry` pattern, as written in the config."
+            }
+          },
+          "required": [
+            "kind",
+            "pattern"
+          ],
+          "description": "A `supportEntry` pattern that matched no project file (issue #8147).\nSame conditions as [`Self::EntryPatternUnmatched`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "dynamically-loaded-pattern-unmatched"
+            },
+            "pattern": {
+              "type": "string",
+              "description": "The `dynamicallyLoaded` pattern, as written in the config."
+            }
+          },
+          "required": [
+            "kind",
+            "pattern"
+          ],
+          "description": "A `dynamicallyLoaded` pattern that matched no project file (issue\n#8147). Same conditions as [`Self::EntryPatternUnmatched`]."
         },
         {
           "type": "object",

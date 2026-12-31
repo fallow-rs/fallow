@@ -217,43 +217,124 @@ fn token_span_for_raw_instance(
     (first.start <= last.end).then_some((first.start, last.end))
 }
 
-fn span_is_atomic_invocation(file: &FileData, start: u32, end: u32) -> bool {
-    file.file_tokens
-        .atomic_invocation_spans
+fn span_is_atomic_invocation(file: &FileData, offset: usize, start: u32, end: u32) -> bool {
+    let prev_start = offset
+        .checked_sub(1)
+        .and_then(|prev| file.span(prev))
+        .map(|span| span.start);
+    file.file_tokens.atomic_invocation_spans.iter().any(|span| {
+        span.start <= start && end <= span.end && prev_start.is_none_or(|prev| prev < span.start)
+    }) && !file
+        .file_tokens
+        .literal_argument_spans
         .iter()
-        .any(|span| span.start <= start && end <= span.end)
-        && !file
-            .file_tokens
-            .literal_argument_spans
-            .iter()
-            .any(|span| span.start <= start && start < span.end)
+        .any(|span| span.start <= start && start < span.end)
 }
 
-/// Return true when the entire clone group is just repeated invocation syntax,
-/// optionally wrapped by a return/await/expression statement. Those findings
-/// tend to be non-actionable: the shared abstraction is already the callee.
-/// A clone that starts inside an object or array literal argument does not
-/// hold the callee. It is copied data, so it is not invocation syntax.
+/// Compare two tokens by their source text and syntax kind, ignoring local vs
+/// free identifier roles so two calls to the same callee match even when one
+/// binding is local and the other is imported.
+fn callee_tokens_equal(
+    a: crate::duplication::tokenize::TokenKindRef<'_>,
+    b: crate::duplication::tokenize::TokenKindRef<'_>,
+) -> bool {
+    use crate::duplication::tokenize::TokenKindRef;
+    match (a, b) {
+        (TokenKindRef::Identifier(left, _), TokenKindRef::Identifier(right, _)) => left == right,
+        _ => a == b,
+    }
+}
+
+/// Return true when two atomic-invocation clone instances share the same
+/// callee prefix (every token from the invocation start up to the first `(`).
+/// In `exact` mode `file.file_tokens.tokens` may be compacted into `file.exact`,
+/// where matched tokens are already exact-text equal.
+fn same_atomic_callee(
+    first_file: &FileData,
+    first_offset: usize,
+    other_file: &FileData,
+    other_offset: usize,
+    length: usize,
+) -> bool {
+    use crate::duplication::tokenize::{PunctuationType, TokenKindRef};
+
+    if first_file.file_tokens.tokens.is_empty() || other_file.file_tokens.tokens.is_empty() {
+        return true;
+    }
+
+    for i in 0..length {
+        let Some(left) = first_file.file_tokens.tokens.get(first_offset + i) else {
+            return false;
+        };
+        let Some(right) = other_file.file_tokens.tokens.get(other_offset + i) else {
+            return false;
+        };
+        if !callee_tokens_equal(left.kind, right.kind) {
+            return false;
+        }
+        if left.kind == TokenKindRef::Punctuation(PunctuationType::OpenParen) {
+            return true;
+        }
+    }
+    true
+}
+
+/// Validate a single clone instance against the atomic invocation criteria and
+/// confirm it shares the same callee as `first_instance` (if already recorded).
+fn instance_matches_atomic_invocation<'a>(
+    file_id: usize,
+    offset: usize,
+    length: usize,
+    files: &'a [FileData],
+    first_instance: &mut Option<(&'a FileData, usize)>,
+) -> bool {
+    let Some(file) = files.get(file_id) else {
+        return false;
+    };
+    let Some((start, end)) = token_span_for_raw_instance(file, offset, length) else {
+        return false;
+    };
+    if !span_is_atomic_invocation(file, offset, start, end) {
+        return false;
+    }
+    match *first_instance {
+        Some((first_file, first_offset)) => {
+            same_atomic_callee(first_file, first_offset, file, offset, length)
+        }
+        None => {
+            *first_instance = Some((file, offset));
+            true
+        }
+    }
+}
+
+/// Return true when the entire clone group is just repeated invocation syntax
+/// to the same callee, optionally wrapped by a return/await/expression
+/// statement. Those findings tend to be non-actionable: the shared abstraction
+/// is already the callee. Requiring the clone to start at the first token of
+/// the invocation and share the same callee keeps duplicated argument
+/// expressions (including whole object literals) passed to different callees,
+/// as well as duplicated trailing arguments or member calls with differing
+/// receivers.
 fn is_atomic_invocation_group(rg: &RawGroup, files: &[FileData]) -> bool {
     if rg.instances.len() < 2 {
         return false;
     }
 
+    let mut first_instance: Option<(&FileData, usize)> = None;
+
     // Fast path when instances are already strictly sorted (unique), avoiding
     // a per-group FxHashSet allocation.
     if rg.instances.windows(2).all(|pair| pair[0] < pair[1]) {
-        for &(file_id, offset) in &rg.instances {
-            let Some(file) = files.get(file_id) else {
-                return false;
-            };
-            let Some((start, end)) = token_span_for_raw_instance(file, offset, rg.length) else {
-                return false;
-            };
-            if !span_is_atomic_invocation(file, start, end) {
-                return false;
-            }
-        }
-        return true;
+        return rg.instances.iter().all(|&(file_id, offset)| {
+            instance_matches_atomic_invocation(
+                file_id,
+                offset,
+                rg.length,
+                files,
+                &mut first_instance,
+            )
+        });
     }
 
     let mut seen: FxHashSet<(usize, usize)> = FxHashSet::default();
@@ -263,13 +344,13 @@ fn is_atomic_invocation_group(rg: &RawGroup, files: &[FileData]) -> bool {
         if !seen.insert((file_id, offset)) {
             continue;
         }
-        let Some(file) = files.get(file_id) else {
-            return false;
-        };
-        let Some((start, end)) = token_span_for_raw_instance(file, offset, rg.length) else {
-            return false;
-        };
-        if !span_is_atomic_invocation(file, start, end) {
+        if !instance_matches_atomic_invocation(
+            file_id,
+            offset,
+            rg.length,
+            files,
+            &mut first_instance,
+        ) {
             return false;
         }
         checked += 1;
@@ -1219,5 +1300,51 @@ mod tests {
         ];
         let result = remove_line_subsets(groups);
         assert_eq!(result.len(), 2); // B survives because b.ts instance is not contained
+    }
+
+    #[test]
+    fn span_is_atomic_invocation_requires_clone_to_start_at_invocation() {
+        use crate::duplication::tokenize::{
+            IdentifierRole, PunctuationType, SourceToken, TokenKind,
+        };
+        use oxc_span::Span;
+
+        let source = "(charge)(compute(order.total) + order.tax);";
+        let mut file = make_file_data(source);
+        // Tokens: 0=`charge` (1..7), 1=`(` (8..9), 2=`compute` (9..16), 3=`(` (16..17), ...
+        file.file_tokens.tokens = vec![
+            SourceToken {
+                kind: TokenKind::Identifier("charge".to_string(), IdentifierRole::Free),
+                span: Span::new(1, 7),
+            },
+            SourceToken {
+                kind: TokenKind::Punctuation(PunctuationType::OpenParen),
+                span: Span::new(8, 9),
+            },
+            SourceToken {
+                kind: TokenKind::Identifier("compute".to_string(), IdentifierRole::Free),
+                span: Span::new(9, 16),
+            },
+        ]
+        .into();
+        file.file_tokens.atomic_invocation_spans = vec![
+            Span::new(0, 43), // (charge)(...);
+            Span::new(0, 42), // (charge)(...)
+            Span::new(9, 29), // compute(order.total)
+        ];
+
+        // Clone starts at the first token inside `(charge)(...)` even when leading `(` has no token.
+        assert!(span_is_atomic_invocation(&file, 0, 1, 42));
+        assert!(span_is_atomic_invocation(&file, 0, 1, 43));
+
+        // Clone starts at `(` after callee: previous token (`charge`) is inside the call span.
+        assert!(!span_is_atomic_invocation(&file, 1, 8, 42));
+        assert!(!span_is_atomic_invocation(&file, 1, 8, 43));
+
+        // Clone starts at inner call `compute` but extends into the outer call: not filtered.
+        assert!(!span_is_atomic_invocation(&file, 2, 9, 42));
+
+        // Clone covers only the inner call itself: previous token `(` starts before `compute`'s span.
+        assert!(span_is_atomic_invocation(&file, 2, 9, 29));
     }
 }

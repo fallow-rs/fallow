@@ -319,6 +319,7 @@ fn print_audit_human(result: &AuditResult, quiet: bool, explain: bool, output: O
             || h.report.css_analytics.as_ref().is_some_and(|c| {
                 fallow_output::styling_candidate_count(&c.summary) > 0
                     || c.summary.keyframes_unchecked > 0
+                    || c.summary.scoped_blocks_unchecked > 0
             })
     });
 
@@ -640,21 +641,24 @@ fn print_audit_styling_summary(result: &AuditResult, show_headers: bool) {
         return;
     };
     let findings = &health.report.styling_findings;
-    let descriptive = health.report.css_analytics.as_ref().map_or(0, |css| {
-        fallow_output::styling_candidate_count(&css.summary)
-    });
-    let unchecked_keyframes = health
-        .report
-        .css_analytics
-        .as_ref()
-        .and_then(|css| fallow_output::keyframes_unchecked_clause(&css.summary));
-    if findings.is_empty() && descriptive == 0 && unchecked_keyframes.is_none() {
+    let summary = health.report.css_analytics.as_ref().map(|css| &css.summary);
+    let descriptive = summary.map_or(0, fallow_output::styling_candidate_count);
+    let unchecked_keyframes = summary.and_then(fallow_output::keyframes_unchecked_clause);
+    let unchecked_scoped = summary.and_then(|s| s.scoped_blocks_unchecked_note());
+    if findings.is_empty()
+        && descriptive == 0
+        && unchecked_keyframes.is_none()
+        && unchecked_scoped.is_none()
+    {
         return;
     }
     print_audit_section_header(
         show_headers,
         "── Styling ────────────────────────────────────────",
     );
+    if let Some(note) = unchecked_scoped {
+        textln!("  {note}");
+    }
     if let Some(clause) = unchecked_keyframes {
         textln!("  @keyframes: {clause}");
     }

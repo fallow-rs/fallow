@@ -308,6 +308,9 @@ fn write_css_analytics_section(out: &mut String, report: &crate::HealthReport) {
         s.unused_font_faces,
         s.unused_theme_tokens,
     );
+    if let Some(note) = s.scoped_blocks_unchecked_note() {
+        let _ = writeln!(out, "- {note}");
+    }
     write_css_candidate_details(out, css);
     out.push('\n');
 }

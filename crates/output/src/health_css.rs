@@ -1184,6 +1184,10 @@ pub struct CssAnalyticsSummary {
     /// Total Vue `<style scoped>` classes used nowhere else in their component
     /// (cleanup candidates), across all SFCs.
     pub scoped_unused_classes: u32,
+    /// Scoped style blocks skipped by the unused-class check because they
+    /// declare a non-CSS language. These do not count as candidates.
+    #[serde(default)]
+    pub scoped_blocks_unchecked: u32,
     /// Number of distinct declaration blocks (4+ declarations) that appear in
     /// two or more rules across the project (copy-paste consolidation
     /// candidates). Located in `duplicate_declaration_blocks`.
@@ -1247,6 +1251,18 @@ pub struct CssAnalyticsSummary {
     /// truncated at the per-file cap, so a consumer knows the per-rule detail is
     /// incomplete without walking every file.
     pub notable_truncated_files: u32,
+}
+
+impl CssAnalyticsSummary {
+    /// Coverage note shared by health and audit summaries.
+    #[must_use]
+    pub fn scoped_blocks_unchecked_note(&self) -> Option<String> {
+        let count = self.scoped_blocks_unchecked;
+        (count > 0).then(|| {
+            let suffix = if count == 1 { "" } else { "s" };
+            format!("{count} scoped style block{suffix} skipped by the unused-class check (non-CSS language)")
+        })
+    }
 }
 
 #[cfg(test)]

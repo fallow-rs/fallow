@@ -557,6 +557,24 @@ kind: "entry-pattern-redundant"
  */
 pattern: string
 } | {
+kind: "entry-pattern-unmatched"
+/**
+ * The `entry` pattern, as written in the config.
+ */
+pattern: string
+} | {
+kind: "support-entry-pattern-unmatched"
+/**
+ * The `supportEntry` pattern, as written in the config.
+ */
+pattern: string
+} | {
+kind: "dynamically-loaded-pattern-unmatched"
+/**
+ * The `dynamicallyLoaded` pattern, as written in the config.
+ */
+pattern: string
+} | {
 kind: "ignore-dependencies-entry-redundant"
 /**
  * The `ignoreDependencies` entry, as written in the config.
@@ -1304,6 +1322,24 @@ pattern: string
 kind: "entry-pattern-redundant"
 /**
  * The `entry` pattern, as written in the config.
+ */
+pattern: string
+} | {
+kind: "entry-pattern-unmatched"
+/**
+ * The `entry` pattern, as written in the config.
+ */
+pattern: string
+} | {
+kind: "support-entry-pattern-unmatched"
+/**
+ * The `supportEntry` pattern, as written in the config.
+ */
+pattern: string
+} | {
+kind: "dynamically-loaded-pattern-unmatched"
+/**
+ * The `dynamicallyLoaded` pattern, as written in the config.
  */
 pattern: string
 } | {
@@ -15118,6 +15154,11 @@ keyframes_unchecked: number
  * (cleanup candidates), across all SFCs.
  */
 scoped_unused_classes: number
+/**
+ * Scoped style blocks skipped by the unused-class check because they
+ * declare a non-CSS language. These do not count as candidates.
+ */
+scoped_blocks_unchecked?: number
 /**
  * Number of distinct declaration blocks (4+ declarations) that appear in
  * two or more rules across the project (copy-paste consolidation

@@ -408,6 +408,43 @@ impl ResultScope for ChangedPathScope<'_> {
     }
 }
 
+/// Move the first unlisted caller matching `matches` to the front of each
+/// unlisted dependency and binary finding, keeping every caller and the
+/// relative order of the rest.
+pub fn prefer_unlisted_callers(results: &mut AnalysisResults, matches: impl Fn(&Path) -> bool) {
+    fn prefer<T>(sites: &mut [T], path: impl Fn(&T) -> &Path, matches: &impl Fn(&Path) -> bool) {
+        if let Some(index) = sites.iter().position(|site| matches(path(site)))
+            && index > 0
+        {
+            sites[..=index].rotate_right(1);
+        }
+    }
+
+    for finding in &mut results.unlisted_dependencies {
+        prefer(&mut finding.dep.imported_from, |site| &site.path, &matches);
+    }
+    for finding in &mut results.unlisted_binaries {
+        prefer(&mut finding.binary.used_in, |site| &site.path, &matches);
+    }
+}
+
+/// Move the first changed caller to the front of each unlisted dependency and
+/// binary finding so JSON, GitHub summary, MCP, and programmatic outputs lead
+/// with a file touched by the change while keeping the full caller list.
+pub(super) fn prefer_changed_unlisted_callers(
+    results: &mut AnalysisResults,
+    root: &Path,
+    changed_files: &FxHashSet<PathBuf>,
+) {
+    if changed_files.is_empty()
+        || (results.unlisted_dependencies.is_empty() && results.unlisted_binaries.is_empty())
+    {
+        return;
+    }
+    let changed = ChangedPathScope::new(root, changed_files);
+    prefer_unlisted_callers(results, |path| changed.contains(path));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

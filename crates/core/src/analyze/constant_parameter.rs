@@ -216,6 +216,10 @@ struct ConstantParameterInput<'a> {
     /// The JSDoc visibility tags that mark an export as public API. The
     /// extraction results hold each tag as written, so the rule filters them.
     keep_export_tags: &'a fallow_config::KeepExportTags,
+    /// Non-excluded analyzed code modules matched by `dynamicallyLoaded`.
+    /// When non-empty, unknown-source `import()` and `require()` loads are
+    /// scoped to these modules instead of blocking every export in the project.
+    dynamically_loaded_modules: &'a [FileId],
 }
 
 /// One parameter, or one option key of an object-pattern parameter, that
@@ -631,9 +635,57 @@ impl<'a> Gate<'a> {
         }
     }
 
+    /// Block each function that the value surface of `file` exposes, including
+    /// namespace re-exports and ambiguous `export *` contributors.
+    fn block_surface_with_ambiguities(&mut self, file: FileId, reason: Abstain) {
+        let graph = self.input.graph;
+        let mut stack = vec![file];
+        let mut visited_files = FxHashSet::default();
+        let mut visited_bindings = FxHashSet::default();
+        while let Some(current) = stack.pop() {
+            if !visited_files.insert(current) {
+                continue;
+            }
+            let bindings = graph
+                .unique_export_bindings(current, ExportNamespace::Value)
+                .into_iter()
+                .chain(graph.ambiguous_star_export_bindings_on(current, ExportNamespace::Value));
+            for binding in bindings {
+                if !visited_bindings.insert(binding) {
+                    continue;
+                }
+                if let Some(source) = binding.namespace_source() {
+                    stack.push(source);
+                } else if let Some(id) = self.binding_contract(binding) {
+                    self.block(id, reason);
+                }
+            }
+        }
+    }
+
+    /// Scope unknown-source loads to the matched `dynamicallyLoaded` modules.
+    fn block_scoped_opaque_loads(&mut self, reason: Abstain) {
+        let has_opaque_load = self.input.modules.iter().any(|module| {
+            !self.input.excluded.contains(&module.file_id)
+                && facts(module).is_some_and(|facts| !facts.opaque_loads.is_empty())
+        });
+        if !has_opaque_load {
+            return;
+        }
+        tracing::debug!(
+            modules = self.input.dynamically_loaded_modules.len(),
+            "constant-parameter: scoping unknown-source loads to dynamicallyLoaded modules"
+        );
+        for &file in self.input.dynamically_loaded_modules {
+            self.block_surface_with_ambiguities(file, reason);
+        }
+    }
+
     /// Block each function that a load with an unknown source in a module
-    /// of the analysis can call. A name that the code reads on the loaded
-    /// value blocks each export of that name, also through a re-export. A
+    /// of the analysis can call. When `dynamicallyLoaded` matches at least one
+    /// non-excluded code module, unknown-source loads are scoped to those
+    /// matched modules. Otherwise, a name that the code reads on the loaded
+    /// value blocks each export of that name, also through a re-export, and a
     /// value that escapes blocks each export.
     ///
     /// A function that returns a loaded value is a loader. Each call of a
@@ -642,6 +694,10 @@ impl<'a> Gate<'a> {
     /// hold is an escape.
     fn block_opaque_loads(&mut self) {
         let reason = Abstain::OpaqueModuleLoad;
+        if !self.input.dynamically_loaded_modules.is_empty() {
+            self.block_scoped_opaque_loads(reason);
+            return;
+        }
         let mut names: FxHashSet<&'a str> = FxHashSet::default();
         let mut pending: Vec<(FnId, bool)> = Vec::new();
         for module in self.input.modules {
@@ -841,6 +897,7 @@ impl<'a> Gate<'a> {
         for escape in &facts.escapes {
             self.block((file, escape.contract), Abstain::ValueReference);
         }
+        self.block_import_aliases(module, facts);
         self.collect_calls(module, facts);
         self.block_unrecorded_imports(module, Some(facts));
     }
@@ -952,6 +1009,34 @@ impl<'a> Gate<'a> {
                 },
             };
             self.block_import_name(module, index, name, Abstain::ValueReference);
+        }
+    }
+
+    /// The facts do not hold the calls through `import alias = tax.getTax`,
+    /// so the alias is an escape of each function that it names.
+    fn block_import_aliases(&mut self, module: &ModuleInfo, facts: &FunctionContractFacts) {
+        for alias in facts.type_queries.iter().filter(|query| query.is_alias) {
+            let index = match alias.target {
+                CallTarget::Local(contract) => {
+                    self.block((module.file_id, contract), Abstain::ValueReference);
+                    continue;
+                }
+                CallTarget::Import(index) => index as usize,
+            };
+            let Some(import) = module.imports.get(index) else {
+                continue;
+            };
+            // A type-only import gives no value to call.
+            if import.is_type_only {
+                continue;
+            }
+            let member = alias.member_path.split('.').next();
+            match import_export_name(import.imported_name())
+                .or_else(|| member.filter(|name| !name.is_empty()))
+            {
+                Some(name) => self.block_import_name(module, index, name, Abstain::ValueReference),
+                None => self.block_import_surface(module, index, Abstain::NamespaceEscape),
+            }
         }
     }
 
@@ -1400,6 +1485,34 @@ fn module_reason(
     None
 }
 
+/// `true` for an analyzed JS, TS, or component module that can export runtime
+/// code reached by `import()` or `require()`. Excludes declaration files and
+/// non-code assets such as CSS, HTML, and GraphQL.
+fn is_code_module_path(path: &Path) -> bool {
+    !is_declaration_path(path)
+        && path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| {
+                matches!(
+                    extension,
+                    "js" | "jsx"
+                        | "mjs"
+                        | "cjs"
+                        | "gjs"
+                        | "ts"
+                        | "tsx"
+                        | "mts"
+                        | "cts"
+                        | "gts"
+                        | "vue"
+                        | "svelte"
+                        | "astro"
+                        | "mdx"
+                )
+            })
+}
+
 /// `true` for a file that holds only JavaScript or TypeScript module code.
 /// Another host, such as an HTML page, can call a function from markup or
 /// an inline script that the facts do not see.
@@ -1566,6 +1679,27 @@ pub(super) fn populate(input: &mut super::PostDetectionInput<'_, '_>) {
             .map(|node| node.file_id)
             .collect()
     };
+    let dynamically_loaded_modules: Vec<FileId> =
+        crate::discover::compile_dynamically_loaded_glob_set(&config.dynamically_loaded)
+            .map_or_else(Vec::new, |glob_set| {
+                input
+                    .modules
+                    .iter()
+                    .filter(|module| !input.excluded.contains(&module.file_id))
+                    .filter(|module| {
+                        input.graph.module(module.file_id).is_some_and(|node| {
+                            if !is_code_module_path(&node.path) {
+                                return false;
+                            }
+                            let relative =
+                                node.path.strip_prefix(&config.root).unwrap_or(&node.path);
+                            let relative = relative.to_string_lossy().replace('\\', "/");
+                            glob_set.is_match(relative)
+                        })
+                    })
+                    .map(|module| module.file_id)
+                    .collect()
+            });
     let suppressions = input.suppressions;
     let is_suppressed =
         |file: FileId, line: u32| suppressions.is_suppressed(file, line, Rule::ConstantParameter);
@@ -1583,6 +1717,7 @@ pub(super) fn populate(input: &mut super::PostDetectionInput<'_, '_>) {
         excluded: input.excluded,
         type_aware: parameters && config.type_aware.enabled,
         keep_export_tags: &config.keep_export_tags,
+        dynamically_loaded_modules: &dynamically_loaded_modules,
     };
     let gate = closed_callers(&caller_input);
     if return_keys {

@@ -257,6 +257,7 @@ mod unused_return_key_tests;
 
 const EMITS_V4_ENVELOPE: bool = true;
 
+mod entry_patterns_unmatched_tests;
 mod missing_unique_constraint_tests;
 mod monorepo_report_paths_tests;
 mod mutation_cause_tests;

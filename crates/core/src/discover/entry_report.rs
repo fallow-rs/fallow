@@ -68,8 +68,8 @@ pub fn record_entry_pattern_effect(
 /// (issue #3824).
 ///
 /// A pattern that matches no file gets `true`: it adds nothing either, but
-/// the hint is about entries that duplicate what fallow already detects, so a
-/// pattern that matches nothing is out of scope here.
+/// the hint is about entries that duplicate what fallow already detects. The
+/// `entry-pattern-unmatched` entry reports a pattern that matches nothing.
 fn manual_entry_pattern_effect(
     config: &ResolvedConfig,
     files: &[DiscoveredFile],

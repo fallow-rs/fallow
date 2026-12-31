@@ -87,6 +87,25 @@ impl ModuleGraph {
         self.collect_ambiguous_star_exports(self.effective_exports.ambiguous_names_on(file_id))
     }
 
+    /// Contributing bindings for each `export *` collision on one module in one namespace.
+    #[must_use]
+    pub fn ambiguous_star_export_bindings_on(
+        &self,
+        file_id: FileId,
+        namespace: ExportNamespace,
+    ) -> FxHashSet<EffectiveExportBinding> {
+        if !self.has_star_re_exports() {
+            return FxHashSet::default();
+        }
+        let mut bindings = FxHashSet::default();
+        for (barrel, name, ns) in self.effective_exports.ambiguous_names_on(file_id) {
+            if ns == namespace {
+                bindings.extend(self.star_contributor_bindings(barrel, name, namespace));
+            }
+        }
+        bindings
+    }
+
     /// Declarations that lost export credit to a collision anywhere in the project.
     #[must_use]
     pub fn ambiguity_participants(&self) -> AmbiguityParticipants {

@@ -279,8 +279,8 @@ impl<'s, 'a> TokenExtractor<'s, 'a> {
 
     /// Record the atomic invocation `span` of a call or `new` expression, plus
     /// the spans of its object and array literal arguments. The literal spans
-    /// let the filter keep a clone that starts inside one literal argument,
-    /// such as a copied `props` block in `defineComponent({ ... })`.
+    /// exempt clones that start inside one literal argument, including nested
+    /// calls inside a copied literal.
     fn push_atomic_call_spans(
         &mut self,
         span: Span,

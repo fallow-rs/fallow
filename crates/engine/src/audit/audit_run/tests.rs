@@ -2017,3 +2017,110 @@ fn absorb_inherited_merges_suppression_lines_without_double_counting_and_remaps_
         Some(&[1, 3, 3, 5, 7][..])
     );
 }
+
+fn unlisted_caller_analyses(root: &Path) -> StubAnalyses {
+    let mut analyses = StubAnalyses::new(root);
+    let sites = ["src/a.ts", "src/b.ts", "src/c.ts"];
+    analyses
+        .results
+        .unlisted_dependencies
+        .push(UnlistedDependencyFinding::with_actions(
+            UnlistedDependency {
+                package_name: "left-pad".to_string(),
+                imported_from: sites
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| ImportSite {
+                        path: root.join(p),
+                        line: u32::try_from(i + 1).expect("small line"),
+                        col: 0,
+                    })
+                    .collect(),
+            },
+        ));
+    analyses.results.unlisted_binaries.push(
+        fallow_types::output_dead_code::UnlistedBinaryFinding::with_actions(
+            fallow_types::results::UnlistedBinary {
+                binary_name: "biome".to_string(),
+                used_in: sites
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| fallow_types::results::BinaryUseSite {
+                        path: root.join(p),
+                        line: u32::try_from(i + 4).expect("small line"),
+                        col: 0,
+                        script_name: None,
+                    })
+                    .collect(),
+            },
+        ),
+    );
+    analyses
+}
+
+#[test]
+fn unscoped_attribute_prefers_changed_unlisted_caller_and_preserves_other_callers() {
+    let root = PathBuf::from("/repo");
+    let run_case = |changed_rels: &[&str], gate: AuditGate, base: AuditBase| {
+        let mut head = unlisted_caller_analyses(&root);
+        let changed: FxHashSet<PathBuf> = changed_rels.iter().map(|rel| root.join(rel)).collect();
+        let _ = attribute(
+            &mut head,
+            AuditAttributionInput {
+                root: &root,
+                gate,
+                worsened: AuditWorsened::Off,
+                fail_on_findings: false,
+                gate_test_files: false,
+                base_ref: "main",
+                base,
+                renames: &[],
+                changed_files: &changed,
+                unscoped_changed_files: None,
+                shared_diff: None,
+                finding_diff: None,
+            },
+        );
+        let deps: Vec<PathBuf> = head.results.unlisted_dependencies[0]
+            .dep
+            .imported_from
+            .iter()
+            .map(|site| site.path.clone())
+            .collect();
+        let bins: Vec<PathBuf> = head.results.unlisted_binaries[0]
+            .binary
+            .used_in
+            .iter()
+            .map(|site| site.path.clone())
+            .collect();
+        (deps, bins)
+    };
+    let paths = |rels: [&str; 3]| rels.map(|rel| root.join(rel)).to_vec();
+    let with_base = || AuditBase {
+        snapshot: Some(AuditKeySnapshot::default()),
+        ..AuditBase::default()
+    };
+
+    // Promote index 2 (src/c.ts) so rotate_right(1) is distinct from swap(0, 2).
+    let expected_c_first = paths(["src/c.ts", "src/a.ts", "src/b.ts"]);
+    for (gate, base) in [
+        (AuditGate::NewOnly, with_base()),
+        (AuditGate::All, AuditBase::default()),
+    ] {
+        let (deps, bins) = run_case(&["src/c.ts"], gate, base);
+        assert_eq!(deps, expected_c_first, "gate={gate:?}");
+        assert_eq!(bins, expected_c_first, "gate={gate:?}");
+    }
+
+    // Multiple changed callers: promote the first matching caller deterministically.
+    let expected_b_first = paths(["src/b.ts", "src/a.ts", "src/c.ts"]);
+    let (deps, bins) = run_case(&["src/b.ts", "src/c.ts"], AuditGate::NewOnly, with_base());
+    assert_eq!(deps, expected_b_first);
+    assert_eq!(bins, expected_b_first);
+
+    // No caller changed (e.g. manifest removed a dependency): preserve path order.
+    let expected_original = paths(["src/a.ts", "src/b.ts", "src/c.ts"]);
+    let (deps, bins) = run_case(&["package.json"], AuditGate::NewOnly, with_base());
+    assert_eq!(deps, expected_original);
+    assert_eq!(bins, expected_original);
+}

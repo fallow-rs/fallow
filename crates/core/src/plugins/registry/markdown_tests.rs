@@ -43,10 +43,7 @@ fn markdown_requires_an_active_declaration() {
     fs::write(root.join("index.ts"), "export {};").unwrap();
     fs::write(root.join("docs/foo.ts"), "export const foo = 1;").unwrap();
     fs::write(root.join("docs/start.md"), "import './foo'\n").unwrap();
-    for session in [
-        AnalysisSession::load(root, None).unwrap(),
-        AnalysisSession::from_resolved_config(configure(root, MarkdownDialect::Mdx)).unwrap(),
-    ] {
+    let assert_no_markdown = |session: &AnalysisSession| {
         assert!(
             !session
                 .files()
@@ -60,7 +57,11 @@ fn markdown_requires_an_active_declaration() {
                 .iter()
                 .any(|f| f.file.path.ends_with("foo.ts"))
         );
-    }
+    };
+    assert_no_markdown(&AnalysisSession::load(root, None).unwrap());
+    assert_no_markdown(
+        &AnalysisSession::from_resolved_config(configure(root, MarkdownDialect::Mdx)).unwrap(),
+    );
 }
 
 const PAGE: &str = r#"# Guide

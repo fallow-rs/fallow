@@ -24,9 +24,9 @@ struct CallerReads<'a> {
     awaited: bool,
     /// A caller spreads the object, which runs each getter.
     copied: bool,
-    /// A type can require a key of the object, or a caller can call a method
-    /// that the reads do not show. The rule accepts this for a direct read,
-    /// but not for a copy.
+    /// A caller has a use with [`ResultFlags::UNSAFE_COPY`], or a type names
+    /// the function. The rule accepts this for a direct read, but not for a
+    /// copy.
     unsafe_copy: bool,
 }
 
@@ -124,10 +124,10 @@ impl<'a> Gate<'a> {
                 known_calls += usize::from(*invokes);
             }
         }
-        // A copy inherits each other method that a caller invokes, for
+        // The object inherits each other method that a caller invokes, for
         // example `valueOf`. Such a method gets the whole object.
         let calls = names.values().filter(|invokes| **invokes).count();
-        (has_read && (!caller.copied || calls == known_calls)).then_some(caller)
+        (has_read && calls == known_calls).then_some(caller)
     }
 
     /// Fill `memo` for `id` and for each function that forwards its result.
