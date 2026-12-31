@@ -222,3 +222,84 @@ fn a_join_of_a_local_path_binding_is_a_reference_and_not_a_fork() {
         "a local path binding is not node:path, so the call is not a fork of the file"
     );
 }
+
+#[test]
+fn an_import_of_a_dynamic_segment_loads_the_files_of_the_directory() {
+    let prefixes = |source: &str| -> Vec<String> {
+        parse_source(source)
+            .dynamic_import_patterns
+            .iter()
+            .map(|pattern| pattern.prefix.clone())
+            .collect()
+    };
+    let named = "import path, { dirname } from 'node:path';\n\
+         import { fileURLToPath, pathToFileURL } from 'node:url';\n\
+         const DIR = dirname(fileURLToPath(import.meta.url));\n\
+         export const load = (file) => import(path.join(DIR, file));\n\
+         export const nested = (file) => import(pathToFileURL(path.join(DIR, 'jobs', file)).href);\n";
+    assert_eq!(prefixes(named), ["./", "./jobs/"]);
+
+    let common_js = "import path from 'node:path';\n\
+         const DIR = path.join(__dirname, '..', 'migrations');\n\
+         export const load = (file) => import(path.join(DIR, file));\n";
+    assert_eq!(prefixes(common_js), ["../migrations/"]);
+
+    let other = "import path from 'node:path';\n\
+         import { dirname } from './paths';\n\
+         import { fileURLToPath } from 'node:url';\n\
+         const DIR = dirname(fileURLToPath(import.meta.url));\n\
+         export const a = (file) => import(path.join(DIR, file));\n\
+         export const b = (dir, file) => import(path.join(dir, file));\n\
+         export const c = (dir) => import(path.join(__dirname, dir, 'index.js'));\n";
+    assert!(prefixes(other).is_empty());
+}
+
+#[test]
+fn a_join_of_only_the_module_directory_is_that_directory() {
+    let prefixes = |source: &str| -> Vec<String> {
+        parse_source(source)
+            .dynamic_import_patterns
+            .iter()
+            .map(|pattern| pattern.prefix.clone())
+            .collect()
+    };
+    let namespace = "import path from 'node:path';\n\
+         const DIR = path.join(__dirname);\n\
+         export const load = (file) => import(path.join(DIR, file));\n";
+    assert_eq!(prefixes(namespace), ["./"]);
+
+    let named = "import { join, resolve as abs } from 'node:path';\n\
+         const DIR = abs(import.meta.dirname);\n\
+         export const load = (file) => import(join(DIR, file));\n";
+    assert_eq!(prefixes(named), ["./"]);
+
+    let other = "import { join } from 'node:path';\n\
+         const DIR = require.resolve(__dirname);\n\
+         export const load = (file) => import(join(DIR, file));\n";
+    assert!(prefixes(other).is_empty());
+}
+
+#[test]
+fn static_text_in_the_dynamic_segment_narrows_the_import_pattern() {
+    let source = "import path from 'node:path';\n\
+         export const a = (name) => import(path.join(__dirname, `${name}.job.ts`));\n\
+         export const b = (name) => import(path.join(__dirname, name + '.job.ts'));\n\
+         export const c = (name) => import(path.join(__dirname, 'x', `../other/job-${name}`));\n\
+         export const d = (name) => import(path.join(__dirname, 'jobs/' + name + '.ts'));\n\
+         export const e = (name) => import(path.resolve(__dirname, `/abs/${name}`));\n";
+    let info = parse_source(source);
+    let patterns: Vec<(&str, Option<&str>)> = info
+        .dynamic_import_patterns
+        .iter()
+        .map(|pattern| (pattern.prefix.as_str(), pattern.suffix.as_deref()))
+        .collect();
+    assert_eq!(
+        patterns,
+        [
+            ("./", Some(".job.ts")),
+            ("./", Some(".job.ts")),
+            ("./other/job-", None),
+            ("./jobs/", Some(".ts")),
+        ]
+    );
+}

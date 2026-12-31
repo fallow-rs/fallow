@@ -1537,7 +1537,10 @@ impl<'a> ModuleInfoExtractor {
                     self.mark_opaque_module_load(span);
                 }
             }
-            _ => self.mark_opaque_module_load(span),
+            _ => {
+                self.record_joined_import_pattern(source, span);
+                self.mark_opaque_module_load(span);
+            }
         }
     }
 
