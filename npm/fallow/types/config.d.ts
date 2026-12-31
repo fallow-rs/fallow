@@ -401,6 +401,13 @@ export type AuditGate = "new-only" | "all";
  * via the `definition` "AuditWorsened".
  */
 export type AuditWorsened = "warn" | "error" | "off";
+/**
+ * Value of `audit.addedDependencyScope`: what the `added-dependency` rule compares a changed manifest with.
+ *
+ * This interface was referenced by `FallowConfig`'s JSON-Schema
+ * via the `definition` "AddedDependencyScope".
+ */
+export type AddedDependencyScope = "manifest" | "repository";
 
 /**
  * Configuration file schema for `.fallowrc.json`, `.fallowrc.jsonc`, `fallow.toml`, and `.fallow.toml`.
@@ -4178,6 +4185,16 @@ export interface AuditConfig {
    * Entries waive `added-dependency` only and never bypass `bannedDependencies`. As with other config arrays, a child config using `extends` replaces a parent `audit.approvedDependencies` list. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
    */
   approvedDependencies?: readonly ApprovedDependencyRule[];
+  /**
+   * Selects which added packages the `added-dependency` diff-risk rule reports (default: `manifest`).
+   *
+   * `manifest` reports each package that the changed `package.json` did not declare at the audit base. `repository` reports only external packages that are new to the project: it skips workspace dependencies, and packages that the root manifest or a workspace manifest had in `dependencies`, `devDependencies`, or `optionalDependencies` at the base. The section and the version do not count, so a package that is a development dependency in one workspace can become a runtime dependency in another without a finding. When two workspaces add the same new package, each manifest gets a finding.
+   *
+   * `repository` compares the package that an entry installs: `"x": "npm:y@1"` counts as `y`, also when it replaces an existing `"x": "^1.0.0"`. A `catalog:` entry counts by its key. The lockfile does not count, so a transitive package is new when a manifest first declares it.
+   *
+   * The project is the analysis root and its workspaces, without `ignoreWorkspaces`. A workspace name with a plain version range counts as a workspace dependency. The audit still lists new workspace dependencies in `workspace_changes`. The key has no effect while `rules.added-dependency` is `off`, its default. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
+   */
+  addedDependencyScope?: "manifest" | "repository";
 }
 /**
  * Growth allowed above a saved health anchor under the new-only gate.
@@ -7053,6 +7070,16 @@ export interface AuditConfig1 {
    * Entries waive `added-dependency` only and never bypass `bannedDependencies`. As with other config arrays, a child config using `extends` replaces a parent `audit.approvedDependencies` list. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
    */
   approvedDependencies?: readonly ApprovedDependencyRule[];
+  /**
+   * Selects which added packages the `added-dependency` diff-risk rule reports (default: `manifest`).
+   *
+   * `manifest` reports each package that the changed `package.json` did not declare at the audit base. `repository` reports only external packages that are new to the project: it skips workspace dependencies, and packages that the root manifest or a workspace manifest had in `dependencies`, `devDependencies`, or `optionalDependencies` at the base. The section and the version do not count, so a package that is a development dependency in one workspace can become a runtime dependency in another without a finding. When two workspaces add the same new package, each manifest gets a finding.
+   *
+   * `repository` compares the package that an entry installs: `"x": "npm:y@1"` counts as `y`, also when it replaces an existing `"x": "^1.0.0"`. A `catalog:` entry counts by its key. The lockfile does not count, so a transitive package is new when a manifest first declares it.
+   *
+   * The project is the analysis root and its workspaces, without `ignoreWorkspaces`. A workspace name with a plain version range counts as a workspace dependency. The audit still lists new workspace dependencies in `workspace_changes`. The key has no effect while `rules.added-dependency` is `off`, its default. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
+   */
+  addedDependencyScope?: "manifest" | "repository";
 }
 /**
  * Baseline file paths for each analysis, used by every command that accepts a

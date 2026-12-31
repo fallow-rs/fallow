@@ -947,6 +947,13 @@ file is not empty.
   honors only a suppression that names its rule, so a new blanket
   `fallow-ignore` comment cannot hide itself. The rule tokens are in
   `NON_CORE_KINDS`, so the dead-code stale-suppression pass ignores them.
+  `added-dependency` compares a manifest with its own base text. With
+  `audit.addedDependencyScope: repository`, `diff_risk/dependency_scope.rs`
+  also compares it with the root and workspace manifests of the merge base. It
+  copies the files that workspace discovery reads from `git ls-tree` to a
+  temporary folder and runs the discovery there, so a deleted workspace still
+  counts. When git or the temporary folder fails, each added external package
+  stays a finding.
   `dropped-mapped-column` applies the added SQL migrations to the Prisma or
   Drizzle schema of the merge base and reports what the end state lacks. The
   schema model is `crates/extract/src/orm_schema/`. The rule starts its

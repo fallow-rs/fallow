@@ -16,6 +16,8 @@
 //! - `diverged-clone-sibling`: one copy of a base clone group was edited out
 //!   of the group, and no sibling changed. Needs the base snapshot.
 //! - `added-dependency`: a new `package.json` dependency. Off by default.
+//!   `audit.addedDependencyScope` selects the comparison (see
+//!   `dependency_scope.rs`).
 //! - `dropped-mapped-column`: a new SQL migration that removes a column that
 //!   the Prisma or Drizzle schema of the merge base maps.
 //!
@@ -25,6 +27,7 @@
 pub mod clones;
 mod config_chain;
 mod config_change;
+mod dependency_scope;
 mod dropped_columns;
 mod npm_source;
 mod policy_change;
@@ -40,7 +43,14 @@ use std::path::{Path, PathBuf};
 
 use crate::changed_files::RenamedFile;
 use crate::module_graph::relative_key_path;
-use fallow_config::{ApprovedDependencyRule, ResolvedConfig, RulesConfig, Severity};
+use crate::programmatic::dependency_deltas::{
+    DependencyChange, WorkspaceLookup, is_manifest_path, is_workspace_dependency,
+    manifest_dependency_deltas_with_workspaces, manifest_dependency_sections,
+};
+use dependency_scope::{AddedPackage, BasePackages};
+use fallow_config::{
+    AddedDependencyScope, ApprovedDependencyRule, ResolvedConfig, RulesConfig, Severity,
+};
 use fallow_io::read_guard::{self, ReadRefusal};
 use fallow_output::{
     DiffRiskAction, DiffRiskActionType, DiffRiskFinding, DiffRiskLocation, DiffRiskReport,
@@ -88,6 +98,18 @@ impl<'a> DiffRiskRules<'a> {
         match self {
             Self::Config(config) => &config.audit.approved_dependencies,
             Self::Rules(_) => &[],
+        }
+    }
+
+    /// The config when `added-dependency` compares with the whole repository.
+    fn repository_scope(self) -> Option<&'a ResolvedConfig> {
+        match self {
+            Self::Config(config)
+                if config.audit.added_dependency_scope == AddedDependencyScope::Repository =>
+            {
+                Some(config)
+            }
+            Self::Config(_) | Self::Rules(_) => None,
         }
     }
 }
@@ -201,12 +223,7 @@ pub(crate) fn detect_with_policy(
             );
             (
                 config.ignore_workspaces.snapshot_for(input.root),
-                Some(
-                    crate::programmatic::dependency_deltas::WorkspaceLookup::new(
-                        &discovered,
-                        input.root,
-                    ),
-                ),
+                Some(WorkspaceLookup::new(&discovered, input.root)),
             )
         }
         _ => (
@@ -216,11 +233,11 @@ pub(crate) fn detect_with_policy(
     };
     let files = read_files(input, &mut base, &ignored_workspaces);
     let mut raw = Vec::new();
-    let approved = input.rules.approved_dependencies();
+    let mut base_packages = None;
     for file in &files {
         let rules = input.rules.for_path(&file.abs);
         if rules.added_dependency != Severity::Off
-            && crate::programmatic::dependency_deltas::is_manifest_path(&file.rel)
+            && is_manifest_path(&file.rel)
             && workspaces.is_none()
         {
             let discovered = match input.rules {
@@ -233,21 +250,21 @@ pub(crate) fn detect_with_policy(
                 }
                 DiffRiskRules::Rules(_) => crate::discover::discover_workspace_packages(input.root),
             };
-            workspaces = Some(
-                crate::programmatic::dependency_deltas::WorkspaceLookup::new(
-                    &discovered,
-                    input.root,
-                ),
-            );
+            workspaces = Some(WorkspaceLookup::new(&discovered, input.root));
         }
-        detect_file(
-            input.root,
-            file,
-            &rules,
-            workspaces.as_ref(),
-            approved,
-            &mut raw,
-        );
+        if let Some(config) = input.rules.repository_scope()
+            && rules.added_dependency != Severity::Off
+            && base_packages.is_none()
+            && is_manifest_path(&file.rel)
+        {
+            base_packages = Some(BasePackages::read(input.root, config, &mut base));
+        }
+        let dependencies = AddedDependencyInput {
+            workspaces: workspaces.as_ref(),
+            approved: input.rules.approved_dependencies(),
+            base_packages: base_packages.as_ref(),
+        };
+        detect_file(input.root, file, &rules, &dependencies, &mut raw);
     }
     let config = detect_config_changes(input, &mut base, &mut raw);
     detect_removed_tests(input.root, &files, &mut raw);
@@ -311,7 +328,7 @@ fn is_rule_relevant(root: &Path, rel: &str) -> bool {
         || takes_suppression_comments(rel)
         || is_js_test_code(root, rel)
         || text::is_coverage_config_path(rel)
-        || crate::programmatic::dependency_deltas::is_manifest_path(rel)
+        || is_manifest_path(rel)
         || dropped_columns::is_migration_path(rel)
         || removed_uniques::is_prisma_schema(rel)
 }
@@ -635,8 +652,7 @@ fn detect_file(
     root: &Path,
     file: &FileTexts,
     rules: &RulesConfig,
-    workspaces: Option<&crate::programmatic::dependency_deltas::WorkspaceLookup>,
-    approved_dependencies: &[ApprovedDependencyRule],
+    dependencies: &AddedDependencyInput<'_>,
     raw: &mut Vec<RawFinding>,
 ) {
     let base = file.base.as_deref().unwrap_or("");
@@ -695,10 +711,8 @@ fn detect_file(
         }
     }
 
-    if rules.added_dependency != Severity::Off
-        && crate::programmatic::dependency_deltas::is_manifest_path(rel)
-    {
-        detect_added_dependencies(rel, base, head, workspaces, approved_dependencies, raw);
+    if rules.added_dependency != Severity::Off && is_manifest_path(rel) {
+        detect_added_dependencies(rel, base, head, dependencies, raw);
     }
 }
 
@@ -745,74 +759,122 @@ fn detect_weakened_tests(
     }
 }
 
+/// What `added-dependency` compares a changed manifest with, next to the base
+/// text of that manifest.
+#[derive(Clone, Copy, Default)]
+struct AddedDependencyInput<'a> {
+    workspaces: Option<&'a WorkspaceLookup>,
+    approved: &'a [ApprovedDependencyRule],
+    /// The packages of the whole project at the base. `None` when
+    /// `audit.addedDependencyScope` is `manifest`.
+    base_packages: Option<&'a BasePackages>,
+}
+
 fn detect_added_dependencies(
     rel: &str,
     base: &str,
     head: &str,
-    workspaces: Option<&crate::programmatic::dependency_deltas::WorkspaceLookup>,
-    approved_dependencies: &[ApprovedDependencyRule],
+    input: &AddedDependencyInput<'_>,
     raw: &mut Vec<RawFinding>,
 ) {
-    let ws_names = workspaces.and_then(|lookup| lookup.names_for(rel));
-    let deltas = crate::programmatic::dependency_deltas::manifest_dependency_deltas_with_workspaces(
-        base, head, ws_names,
-    );
+    let ws_names = input.workspaces.and_then(|lookup| lookup.names_for(rel));
+    let added = match input.base_packages {
+        None => packages_added_to_manifest(base, head, ws_names),
+        Some(packages) => packages.new_packages(base, head, ws_names),
+    };
     let is_approved = |name: &str, section: &str| {
-        approved_dependencies
+        input
+            .approved
             .iter()
             .any(|rule| rule.matches(rel, name, section))
     };
-    for (added, is_workspace) in deltas.added.into_iter().map(|entry| (entry, false)).chain(
-        deltas
-            .workspace_added
-            .into_iter()
-            .map(|entry| (entry, true)),
-    ) {
-        if !is_approved(&added.name, &added.section) {
-            raw.push(added_dependency_finding(rel, &added, is_workspace));
-            continue;
-        }
-        for (section, to, line) in
-            crate::programmatic::dependency_deltas::manifest_dependency_sections(head, &added.name)
-        {
-            if section == added.section || is_approved(&added.name, &section) {
+    for (name, occurrences) in added {
+        // An unapproved first section gives the one finding of the package.
+        // An approved one does not cover the other sections.
+        let reported = match occurrences.first() {
+            Some((section, ..)) if !is_approved(&name, section) => 1,
+            _ => occurrences.len(),
+        };
+        for (section, to, line) in occurrences.into_iter().take(reported) {
+            if is_approved(&name, &section) {
                 continue;
             }
-            let workspace_entry = crate::programmatic::dependency_deltas::is_workspace_dependency(
-                &added.name,
-                &to,
-                ws_names,
-            );
-            let other = crate::programmatic::dependency_deltas::DependencyChange {
-                name: added.name.clone(),
+            let kind = match input.base_packages {
+                Some(BasePackages::Known(_)) => AddedDependencyKind::NewToRepository,
+                None if is_workspace_dependency(&name, &to, ws_names) => {
+                    AddedDependencyKind::Workspace
+                }
+                None | Some(BasePackages::Unavailable) => AddedDependencyKind::External,
+            };
+            let entry = DependencyChange {
+                name: name.clone(),
                 section,
                 from: None,
                 to,
                 line,
             };
-            raw.push(added_dependency_finding(rel, &other, workspace_entry));
+            raw.push(added_dependency_finding(rel, &entry, kind));
         }
     }
 }
 
+/// The packages that `head` adds to the manifest, workspace packages last,
+/// each with its `(section, range, line)` occurrences.
+fn packages_added_to_manifest(
+    base: &str,
+    head: &str,
+    ws_names: Option<&FxHashSet<String>>,
+) -> Vec<AddedPackage> {
+    let deltas = manifest_dependency_deltas_with_workspaces(base, head, ws_names);
+    deltas
+        .added
+        .into_iter()
+        .chain(deltas.workspace_added)
+        .map(|added| {
+            let occurrences = manifest_dependency_sections(head, &added.name);
+            (added.name, occurrences)
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy)]
+enum AddedDependencyKind {
+    Workspace,
+    External,
+    /// No manifest of the project installed the package at the base.
+    NewToRepository,
+}
+
 fn added_dependency_finding(
     rel: &str,
-    entry: &crate::programmatic::dependency_deltas::DependencyChange,
-    is_workspace: bool,
+    entry: &DependencyChange,
+    kind: AddedDependencyKind,
 ) -> RawFinding {
-    let (message, evidence) = if is_workspace {
-        (
-            format!(
-                "The change adds the internal workspace dependency `{}`",
-                entry.name
-            ),
-            format!("{}@{} ({}, workspace)", entry.name, entry.to, entry.section),
-        )
-    } else {
-        (
-            format!("The change adds the dependency `{}`", entry.name),
-            format!("{}@{} ({})", entry.name, entry.to, entry.section),
-        )
+    let DependencyChange {
+        name, to, section, ..
+    } = entry;
+    let (message, evidence) = match kind {
+        AddedDependencyKind::Workspace => (
+            format!("The change adds the internal workspace dependency `{name}`"),
+            format!("{name}@{to} ({section}, workspace)"),
+        ),
+        AddedDependencyKind::External => (
+            format!("The change adds the dependency `{name}`"),
+            format!("{name}@{to} ({section})"),
+        ),
+        AddedDependencyKind::NewToRepository => (
+            match dependency_scope::aliased_package(name, to) {
+                Some(package) => format!(
+                    "The change adds the dependency `{name}`, which installs the package `{package}` that is new to the repository"
+                ),
+                None => {
+                    format!(
+                        "The change adds the dependency `{name}`, which is new to the repository"
+                    )
+                }
+            },
+            format!("{name}@{to} ({section})"),
+        ),
     };
     RawFinding {
         rule: DiffRiskRule::AddedDependency,
@@ -1226,15 +1288,20 @@ mod tests {
             "src/__generated__/graphql.ts",
             "src/generated/client.ts",
         ] {
-            detect_file(root, &file(rel, "", head), &rules, None, &[], &mut raw);
+            detect_file(
+                root,
+                &file(rel, "", head),
+                &rules,
+                &AddedDependencyInput::default(),
+                &mut raw,
+            );
         }
         assert!(raw.is_empty(), "{:?}", rules_of(&raw));
         detect_file(
             root,
             &file("src/schema.ts", "", head),
             &rules,
-            None,
-            &[],
+            &AddedDependencyInput::default(),
             &mut raw,
         );
         assert_eq!(
@@ -1253,24 +1320,21 @@ mod tests {
             root,
             &file("test-d/hooks.ts", "", head),
             &rules,
-            None,
-            &[],
+            &AddedDependencyInput::default(),
             &mut raw,
         );
         detect_file(
             root,
             &file("src/a.test-d.ts", "", head),
             &rules,
-            None,
-            &[],
+            &AddedDependencyInput::default(),
             &mut raw,
         );
         detect_file(
             root,
             &file("src/a.test.ts", "", head),
             &rules,
-            None,
-            &[],
+            &AddedDependencyInput::default(),
             &mut raw,
         );
         assert!(raw.is_empty(), "{:?}", rules_of(&raw));
@@ -1278,8 +1342,7 @@ mod tests {
             root,
             &file("src/a.ts", "", head),
             &rules,
-            None,
-            &[],
+            &AddedDependencyInput::default(),
             &mut raw,
         );
         assert_eq!(
@@ -1299,12 +1362,24 @@ mod tests {
         let head = "it.skip('a', f);\n";
         let mut raw = Vec::new();
         let rust = file("crates/cli/tests/integration/a_tests.rs", base, head);
-        detect_file(root, &rust, &rules, None, &[], &mut raw);
+        detect_file(
+            root,
+            &rust,
+            &rules,
+            &AddedDependencyInput::default(),
+            &mut raw,
+        );
         detect_removed_tests(root, std::slice::from_ref(&rust), &mut raw);
         assert!(raw.is_empty(), "{:?}", rules_of(&raw));
 
         let js = file("src/a.test.ts", base, head);
-        detect_file(root, &js, &rules, None, &[], &mut raw);
+        detect_file(
+            root,
+            &js,
+            &rules,
+            &AddedDependencyInput::default(),
+            &mut raw,
+        );
         detect_removed_tests(root, std::slice::from_ref(&js), &mut raw);
         assert_eq!(
             rules_of(&raw),
@@ -1329,8 +1404,7 @@ mod tests {
             root,
             &file("packages/app/package.json", base, head),
             &rules,
-            None,
-            &[],
+            &AddedDependencyInput::default(),
             &mut raw,
         );
         assert_eq!(raw.len(), 2);
@@ -1356,8 +1430,10 @@ mod tests {
             root,
             &file("packages/app/package.json", base, head),
             &rules,
-            None,
-            &approved,
+            &AddedDependencyInput {
+                approved: &approved,
+                ..AddedDependencyInput::default()
+            },
             &mut filtered,
         );
         assert_eq!(filtered.len(), 1);
@@ -1396,8 +1472,10 @@ mod tests {
             root,
             &file("packages/app/package.json", base, head),
             &rules,
-            None,
-            &approved,
+            &AddedDependencyInput {
+                approved: &approved,
+                ..AddedDependencyInput::default()
+            },
             &mut raw,
         );
         let evidences: Vec<&str> = raw.iter().map(|f| f.evidence.as_str()).collect();

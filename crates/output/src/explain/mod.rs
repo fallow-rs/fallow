@@ -742,7 +742,7 @@ fn audit_rule_guide(id: &str) -> Option<RuleGuide> {
         },
         "fallow/added-dependency" => RuleGuide {
             example: "A change adds `\"left-pad\": \"^1.3.0\"` to `dependencies`.",
-            how_to_fix: "Verify that the package exists, is actively maintained, and does not duplicate an existing dependency. Approve a reviewed addition in `audit.approvedDependencies` (matching exact `package`, optional `manifest`, and optional `section`, with optional `reason` review metadata) while keeping the rule enabled for other packages.",
+            how_to_fix: "Verify that the package exists, is actively maintained, and does not duplicate an existing dependency. Approve a reviewed addition in `audit.approvedDependencies` (matching exact `package`, optional `manifest`, and optional `section`, with optional `reason` review metadata) while keeping the rule enabled for other packages. In a monorepo, set `audit.addedDependencyScope` to `repository` to report only external packages that are new to the project.",
         },
         "fallow/dropped-mapped-column" => RuleGuide {
             example: "A change removes `legacyName` from the `User` model in `schema.prisma` and adds a migration with `ALTER TABLE \"User\" DROP COLUMN \"legacyName\"`. The version that still runs during the deploy selects `legacyName` in each query of `User`, so those queries fail.",

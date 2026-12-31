@@ -1290,6 +1290,16 @@ pub struct AuditConfig {
     /// Entries waive `added-dependency` only and never bypass `bannedDependencies`. As with other config arrays, a child config using `extends` replaces a parent `audit.approvedDependencies` list. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub approved_dependencies: Vec<ApprovedDependencyRule>,
+
+    /// Selects which added packages the `added-dependency` diff-risk rule reports (default: `manifest`).
+    ///
+    /// `manifest` reports each package that the changed `package.json` did not declare at the audit base. `repository` reports only external packages that are new to the project: it skips workspace dependencies, and packages that the root manifest or a workspace manifest had in `dependencies`, `devDependencies`, or `optionalDependencies` at the base. The section and the version do not count, so a package that is a development dependency in one workspace can become a runtime dependency in another without a finding. When two workspaces add the same new package, each manifest gets a finding.
+    ///
+    /// `repository` compares the package that an entry installs: `"x": "npm:y@1"` counts as `y`, also when it replaces an existing `"x": "^1.0.0"`. A `catalog:` entry counts by its key. The lockfile does not count, so a transitive package is new when a manifest first declares it.
+    ///
+    /// The project is the analysis root and its workspaces, without `ignoreWorkspaces`. A workspace name with a plain version range counts as a workspace dependency. The audit still lists new workspace dependencies in `workspace_changes`. The key has no effect while `rules.added-dependency` is `off`, its default. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
+    #[serde(default, skip_serializing_if = "AddedDependencyScope::is_default")]
+    pub added_dependency_scope: AddedDependencyScope,
 }
 
 impl AuditConfig {
@@ -1311,6 +1321,7 @@ impl AuditConfig {
             && self.cache_max_size_mb.is_none()
             && self.type_aware.is_none()
             && self.approved_dependencies.is_empty()
+            && self.added_dependency_scope.is_default()
     }
 
     /// Validation errors for `audit.approvedDependencies` entries.
@@ -1337,6 +1348,26 @@ impl AuditGate {
     #[must_use]
     pub const fn is_default(&self) -> bool {
         matches!(self, Self::NewOnly)
+    }
+}
+
+/// Value of `audit.addedDependencyScope`: what the `added-dependency` rule compares a changed manifest with.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum AddedDependencyScope {
+    /// Compare with the same manifest at the audit base (default).
+    #[default]
+    Manifest,
+    /// Compare with the root manifest and every workspace manifest at the audit base, and skip workspace dependencies.
+    Repository,
+}
+
+impl AddedDependencyScope {
+    /// True for the default `manifest` scope, so serialization can omit it.
+    #[must_use]
+    pub const fn is_default(&self) -> bool {
+        matches!(self, Self::Manifest)
     }
 }
 

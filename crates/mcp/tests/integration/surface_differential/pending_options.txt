@@ -6,6 +6,7 @@
 # an option that is missing from both CASES and this file, or when a listed option
 # is stale or duplicated.
 $schema
+audit.addedDependencyScope
 audit.approvedDependencies
 audit.cacheMaxAgeDays
 audit.cacheMaxSizeMb

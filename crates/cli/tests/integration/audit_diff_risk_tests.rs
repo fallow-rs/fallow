@@ -383,6 +383,91 @@ fn approved_dependency_allows_reviewed_package_while_blocking_other_additions() 
     );
 }
 
+/// `audit.addedDependencyScope: repository` reports only external packages
+/// that no workspace installed at the base (issue #8034).
+#[test]
+fn repository_scope_reports_only_packages_new_to_the_repository() {
+    let tmp = fixture(None);
+    let dir = tmp.path();
+    let write = |path: &str, text: &str| {
+        let file = dir.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    };
+    write("pnpm-workspace.yaml", "packages:\n  - 'packages/**'\n");
+    write(
+        "packages/group/shared/package.json",
+        r#"{"name":"@acme/shared","devDependencies":{"typescript":"^5.0.0"},"peerDependencies":{"vue":"^3.0.0"}}"#,
+    );
+    write(
+        "packages/old/package.json",
+        r#"{"name":"@acme/old","dependencies":{"dayjs":"^1.0.0"}}"#,
+    );
+    write(
+        "fixtures/a/package.json",
+        r#"{"name":"fixture","dependencies":{"left-pad":"^1.0.0"}}"#,
+    );
+    commit_all(dir, "workspaces");
+
+    fs::remove_dir_all(dir.join("packages/old")).unwrap();
+    write(
+        "packages/app/package.json",
+        r#"{"name":"@acme/app","dependencies":{"@acme/shared":"workspace:*","@acme/old":"^1.0.0","dayjs":"^1.1.0","left-pad":"^1.0.0","ts5":"npm:typescript@5","vue":"^3.0.0","zod":"^4.0.0"},"devDependencies":{"typescript":"^5.0.0"}}"#,
+    );
+    write(
+        "packages/group/shared/package.json",
+        r#"{"name":"@acme/shared","devDependencies":{"typescript":"npm:other@5","zod":"^4.0.0"},"peerDependencies":{"vue":"^3.0.0"}}"#,
+    );
+
+    let added = |config: &str| -> Vec<String> {
+        write(".fallowrc.json", config);
+        let (_, json) = audit_json(dir, &[]);
+        assert_eq!(
+            json["workspace_changes"]["workspace_dependency_added"][0],
+            "packages/app/package.json::@acme/shared",
+            "{json}"
+        );
+        let mut added: Vec<String> = findings(&json)
+            .into_iter()
+            .filter(|finding| finding["rule"] == "added-dependency")
+            .map(|finding| {
+                let path = finding["path"].as_str().unwrap();
+                format!("{path} {}", finding["evidence"].as_str().unwrap())
+            })
+            .collect();
+        added.sort();
+        added
+    };
+
+    assert_eq!(
+        added(
+            r#"{"rules":{"added-dependency":"warn"},"audit":{"addedDependencyScope":"repository"}}"#
+        ),
+        [
+            "packages/app/package.json @acme/old@^1.0.0 (dependencies)",
+            "packages/app/package.json left-pad@^1.0.0 (dependencies)",
+            "packages/app/package.json vue@^3.0.0 (dependencies)",
+            "packages/app/package.json zod@^4.0.0 (dependencies)",
+            "packages/group/shared/package.json typescript@npm:other@5 (devDependencies)",
+            "packages/group/shared/package.json zod@^4.0.0 (devDependencies)",
+        ]
+    );
+    assert_eq!(
+        added(r#"{"rules":{"added-dependency":"warn"}}"#),
+        [
+            "packages/app/package.json @acme/old@^1.0.0 (dependencies)",
+            "packages/app/package.json @acme/shared@workspace:* (dependencies, workspace)",
+            "packages/app/package.json dayjs@^1.1.0 (dependencies)",
+            "packages/app/package.json left-pad@^1.0.0 (dependencies)",
+            "packages/app/package.json ts5@npm:typescript@5 (dependencies)",
+            "packages/app/package.json typescript@^5.0.0 (devDependencies)",
+            "packages/app/package.json vue@^3.0.0 (dependencies)",
+            "packages/app/package.json zod@^4.0.0 (dependencies)",
+            "packages/group/shared/package.json zod@^4.0.0 (devDependencies)",
+        ]
+    );
+}
+
 const CLONE: &str = "export function total(items: { price: number; quantity: number }[]): number {\n  let sum = 0;\n  for (const item of items) {\n    if (item.quantity > 0) {\n      sum += item.price * item.quantity;\n    }\n  }\n  const rounded = Math.round(sum * 100) / 100;\n  if (rounded < 0) {\n    throw new Error('negative total');\n  }\n  return rounded;\n}\n";
 
 #[test]

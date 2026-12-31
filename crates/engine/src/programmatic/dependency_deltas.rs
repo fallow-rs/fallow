@@ -369,6 +369,23 @@ pub fn manifest_dependency_sections(head: &str, name: &str) -> Vec<(String, Stri
     occurrences
 }
 
+/// Every `(section, name, range)` entry of `text`, in section precedence
+/// order.
+#[must_use]
+pub fn manifest_dependency_specifiers(text: &str) -> Vec<(&'static str, String, String)> {
+    let Ok(Value::Object(manifest)) = serde_json::from_str::<Value>(text) else {
+        return Vec::new();
+    };
+    DEPENDENCY_SECTIONS
+        .iter()
+        .filter_map(|section| Some((*section, manifest.get(*section)?.as_object()?)))
+        .flat_map(|(section, deps)| deps.iter().map(move |(name, range)| (section, name, range)))
+        .filter_map(|(section, name, range)| {
+            Some((section, name.clone(), range.as_str()?.to_owned()))
+        })
+        .collect()
+}
+
 /// Every `name -> (section, range)` pair across the dependency sections. A
 /// later section never overrides an earlier one, so a package listed as both
 /// a peer and a runtime dependency keeps its `dependencies` range.
