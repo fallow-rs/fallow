@@ -18,6 +18,9 @@ use super::super::config_parser;
 use super::super::config_parser_array_pushes::collect_added_entries;
 use super::is_path_like_extends;
 
+/// The keys whose value holds more config objects.
+const NESTED_CONFIG_KEYS: &[&str] = &["overrides", "extends"];
+
 /// Maximum number of config objects collected from one ESLint config file.
 const MAX_CONFIG_OBJECTS: usize = 64;
 
@@ -39,7 +42,7 @@ pub(super) fn extract_settings_dependencies(
     ast: &config_parser::ParsedConfigAst<'_, '_>,
 ) -> Vec<String> {
     ast.read(|program| {
-        let mut collector = ConfigObjectCollector::new(program);
+        let mut collector = ConfigObjectCollector::new(program, &["settings"]);
         collector.collect_exported();
 
         let mut deps = Vec::new();
@@ -63,16 +66,29 @@ const IMPORT_TYPESCRIPT_RESOLVER: &str = "eslint-import-resolver-typescript";
 /// of the same name in `eslint-plugin-import` sets the Node resolver.
 const IMPORT_X_PLUGIN: &str = "eslint-plugin-import-x";
 
+/// Every config object that the export of an ESLint config can reach. From a
+/// spread before a property of `replaced_keys`, only `overrides` and `extends`
+/// are followed, because the property replaces what the spread sets for it.
+pub(super) fn exported_config_objects<'a>(
+    program: &'a Program<'a>,
+    replaced_keys: &'static [&'static str],
+) -> Vec<&'a ObjectExpression<'a>> {
+    let mut collector = ConfigObjectCollector::new(program, replaced_keys);
+    collector.collect_exported();
+    collector.objects
+}
+
 /// Resolve an ESLint import resolver name to a package dependency.
 ///
 /// - `"typescript"` -> `Some("eslint-import-resolver-typescript")`
-/// - `"node"` / `"webpack"` -> `None` (built-in)
+/// - `"node"` -> `None` (`eslint-plugin-import` depends on it, and
+///   `eslint-plugin-import-x` has its own node resolver)
 /// - `"eslint-import-resolver-typescript"` -> `Some("eslint-import-resolver-typescript")`
 /// - `"@scope/custom-resolver/dist"` -> `Some("@scope/custom-resolver")`
 /// - `"./local-resolver.js"` -> `None` (local path)
 pub(super) fn resolve_eslint_resolver_name(name: &str) -> Option<String> {
     if name.is_empty()
-        || matches!(name, "node" | "webpack")
+        || name == "node"
         || is_path_like_extends(name)
         || is_windows_absolute_path(name)
     {
@@ -88,7 +104,7 @@ pub(super) fn resolve_eslint_resolver_name(name: &str) -> Option<String> {
     }
 }
 
-fn resolve_eslint_parser_setting_name(name: &str) -> Option<String> {
+pub(super) fn resolve_eslint_parser_setting_name(name: &str) -> Option<String> {
     if name.is_empty() || is_path_like_extends(name) || is_windows_absolute_path(name) {
         return None;
     }
@@ -159,7 +175,16 @@ fn collect_object_settings_deps(
     };
 
     let mut extracted = ImportSettings::default();
-    collect_settings_from_object(settings, MAX_SETTING_VALUE_DEPTH, true, &mut extracted);
+    visit_properties(
+        settings,
+        MAX_SETTING_VALUE_DEPTH,
+        true,
+        &mut |key, value, unconditional| {
+            if let Some(slot) = extracted.slot_mut(key) {
+                slot.set(value, unconditional);
+            }
+        },
+    );
 
     // `eslint-plugin-import` reads `import/resolver`.
     push_slot_deps(
@@ -228,11 +253,13 @@ fn push_slot_deps(
     }
 }
 
-fn collect_settings_from_object<'a>(
+/// Calls `visit` for each property that `obj` or a spread in it can set, in
+/// source order. The flag is true when every run of the config sets it.
+fn visit_properties<'a>(
     obj: &'a ObjectExpression<'a>,
     depth: u8,
     unconditional: bool,
-    out: &mut ImportSettings<'a>,
+    visit: &mut dyn FnMut(&str, &'a Expression<'a>, bool),
 ) {
     if depth == 0 {
         return;
@@ -240,48 +267,95 @@ fn collect_settings_from_object<'a>(
     for prop in &obj.properties {
         match prop {
             ObjectPropertyKind::ObjectProperty(prop) => {
-                if let Some(key) = config_parser::property_key_to_string(&prop.key)
-                    && let Some(slot) = out.slot_mut(&key)
-                {
-                    slot.set(&prop.value, unconditional);
+                if let Some(key) = config_parser::property_key_to_string(&prop.key) {
+                    visit(&key, &prop.value, unconditional);
                 }
             }
             ObjectPropertyKind::MethodProperty(_) => {}
             ObjectPropertyKind::SpreadProperty(spread) => {
-                collect_settings_from_expr(&spread.argument, depth - 1, unconditional, out);
+                visit_expression_properties(&spread.argument, depth - 1, unconditional, visit);
             }
         }
     }
 }
 
-fn collect_settings_from_expr<'a>(
+/// [`visit_properties`] for each object literal that `expr` can give.
+fn visit_expression_properties<'a>(
     expr: &'a Expression<'a>,
     depth: u8,
     unconditional: bool,
-    out: &mut ImportSettings<'a>,
+    visit: &mut dyn FnMut(&str, &'a Expression<'a>, bool),
 ) {
+    let unconditional =
+        unconditional && matches!(expr.get_inner_expression(), Expression::ObjectExpression(_));
+    for obj in object_branches(expr, depth) {
+        visit_properties(obj, depth - 1, unconditional, visit);
+    }
+}
+
+/// The object literals that `expr` can give. A condition or a logical operator
+/// can give more than one.
+fn object_branches<'a>(expr: &'a Expression<'a>, depth: u8) -> Vec<&'a ObjectExpression<'a>> {
     if depth == 0 {
-        return;
+        return Vec::new();
     }
     match expr.get_inner_expression() {
-        Expression::ObjectExpression(obj) => {
-            collect_settings_from_object(obj, depth - 1, unconditional, out);
-        }
+        Expression::ObjectExpression(obj) => vec![obj],
         Expression::ConditionalExpression(cond) => {
-            collect_settings_from_expr(&cond.consequent, depth - 1, false, out);
-            collect_settings_from_expr(&cond.alternate, depth - 1, false, out);
+            let mut objects = object_branches(&cond.consequent, depth - 1);
+            objects.extend(object_branches(&cond.alternate, depth - 1));
+            objects
         }
         Expression::LogicalExpression(logic) => {
+            let mut objects = object_branches(&logic.right, depth - 1);
             if matches!(
                 logic.operator,
                 LogicalOperator::Or | LogicalOperator::Coalesce
             ) {
-                collect_settings_from_expr(&logic.left, depth - 1, false, out);
+                objects.extend(object_branches(&logic.left, depth - 1));
             }
-            collect_settings_from_expr(&logic.right, depth - 1, false, out);
+            objects
         }
-        _ => {}
+        _ => Vec::new(),
     }
+}
+
+/// The values that `key` of `obj` can have. A later static property replaces
+/// the values before it.
+pub(super) fn property_values<'a>(
+    obj: &'a ObjectExpression<'a>,
+    key: &str,
+) -> Vec<&'a Expression<'a>> {
+    let mut slot = SettingsSlot::default();
+    visit_properties(
+        obj,
+        MAX_SETTING_VALUE_DEPTH,
+        true,
+        &mut |name, value, unconditional| {
+            if name == key {
+                slot.set(value, unconditional);
+            }
+        },
+    );
+    slot.values
+}
+
+/// The object literals that one of `values` can give.
+pub(super) fn value_objects<'a>(values: &[&'a Expression<'a>]) -> Vec<&'a ObjectExpression<'a>> {
+    values
+        .iter()
+        .flat_map(|value| object_branches(value, MAX_SETTING_VALUE_DEPTH))
+        .collect()
+}
+
+/// Each value of each object literal that `expr` can give, for a map whose
+/// keys do not matter.
+pub(super) fn map_values<'a>(expr: &'a Expression<'a>) -> Vec<&'a Expression<'a>> {
+    let mut values = Vec::new();
+    visit_expression_properties(expr, MAX_SETTING_VALUE_DEPTH, true, &mut |_, value, _| {
+        values.push(value);
+    });
+    values
 }
 
 fn is_statically_truthy_setting(expr: &Expression<'_>) -> bool {
@@ -409,10 +483,11 @@ struct ConfigObjectCollector<'a> {
     in_progress: FxHashSet<&'a str>,
     param_scopes: Vec<FxHashMap<&'a str, &'a Expression<'a>>>,
     steps: usize,
+    replaced_keys: &'static [&'static str],
 }
 
 impl<'a> ConfigObjectCollector<'a> {
-    fn new(program: &'a Program<'a>) -> Self {
+    fn new(program: &'a Program<'a>, replaced_keys: &'static [&'static str]) -> Self {
         Self {
             program,
             objects: Vec::new(),
@@ -426,6 +501,7 @@ impl<'a> ConfigObjectCollector<'a> {
             in_progress: FxHashSet::default(),
             param_scopes: Vec::new(),
             steps: 0,
+            replaced_keys,
         }
     }
 
@@ -505,31 +581,48 @@ impl<'a> ConfigObjectCollector<'a> {
         if depth == 0 {
             return;
         }
-        // A later static `settings` property replaces any `settings` from
-        // earlier spreads in the same object literal.
-        let last_settings_index = obj.properties.iter().rposition(|prop| {
+        // A later static property replaces the value from earlier spreads in
+        // the same object literal.
+        let last_replaced_index = obj.properties.iter().rposition(|prop| {
             matches!(
                 prop,
                 ObjectPropertyKind::ObjectProperty(p)
-                    if config_parser::property_key_to_string(&p.key).as_deref() == Some("settings")
+                    if config_parser::property_key_to_string(&p.key)
+                        .is_some_and(|key| self.replaced_keys.contains(&key.as_str()))
             )
         });
         for (idx, prop) in obj.properties.iter().enumerate() {
             match prop {
                 ObjectPropertyKind::ObjectProperty(p) => {
-                    if matches!(
-                        config_parser::property_key_to_string(&p.key).as_deref(),
-                        Some("overrides" | "extends")
-                    ) {
+                    if config_parser::property_key_to_string(&p.key)
+                        .is_some_and(|key| NESTED_CONFIG_KEYS.contains(&key.as_str()))
+                    {
                         self.walk_expr(&p.value, depth - 1, hops);
                     }
                 }
                 ObjectPropertyKind::SpreadProperty(spread)
-                    if last_settings_index.is_none_or(|last| idx > last) =>
+                    if last_replaced_index.is_none_or(|last| idx > last) =>
                 {
                     self.walk_expr(&spread.argument, depth - 1, hops);
                 }
-                ObjectPropertyKind::MethodProperty(_) | ObjectPropertyKind::SpreadProperty(_) => {}
+                // A later property replaces only its own key of the spread.
+                ObjectPropertyKind::SpreadProperty(spread) => {
+                    for replaced in value_objects(&[&spread.argument]) {
+                        for key in NESTED_CONFIG_KEYS {
+                            let is_replaced = obj.properties[idx..].iter().any(|later| {
+                                later
+                                    .key()
+                                    .is_some_and(|name| name.is_specific_static_name(key))
+                            });
+                            if !is_replaced
+                                && let Some(p) = config_parser::find_property(replaced, key)
+                            {
+                                self.walk_expr(&p.value, depth - 1, hops);
+                            }
+                        }
+                    }
+                }
+                ObjectPropertyKind::MethodProperty(_) => {}
             }
         }
     }
