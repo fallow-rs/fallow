@@ -231,7 +231,8 @@ fn uppercase_first(source: &str) -> String {
     output
 }
 
-/// Parse defaults and computed keys as parameters so earlier bindings stay local.
+/// Parse defaults, computed keys and type annotations as parameters so earlier
+/// bindings stay local.
 pub(super) fn merge_svelte_pattern_usage(
     usage: &mut TemplateUsage,
     pattern: &str,
@@ -239,7 +240,7 @@ pub(super) fn merge_svelte_pattern_usage(
     bound_targets: &FxHashMap<String, String>,
     locals: &[String],
 ) -> Vec<String> {
-    if !pattern.contains(['=', '[']) {
+    if !pattern.contains(['=', '[', ':']) {
         return extract_pattern_binding_names(pattern);
     }
     analyze_template_snippet_into(
