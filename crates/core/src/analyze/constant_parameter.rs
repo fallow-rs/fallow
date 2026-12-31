@@ -10,6 +10,8 @@
 
 use std::path::{Path, PathBuf};
 
+#[path = "unused_argument_key.rs"]
+mod unused_argument_key;
 #[path = "unused_return_key.rs"]
 mod unused_return_key;
 use fallow_types::extract::{
@@ -281,7 +283,7 @@ struct Gate<'a> {
     all_exports_blocked: Reasons,
 }
 
-/// Resolve calls for both rules before either rule applies its own call threshold.
+/// Resolve calls for each rule before a rule applies its own call threshold.
 fn closed_callers<'a>(input: &'a ConstantParameterInput<'a>) -> Gate<'a> {
     let mut gate = Gate::new(input);
     let broken: Vec<&ModuleInfo> = input
@@ -1687,7 +1689,8 @@ pub(super) fn populate(input: &mut super::PostDetectionInput<'_, '_>) {
     let config = input.config;
     let parameters = config.constant_parameters_enabled();
     let return_keys = config.unused_return_keys_enabled();
-    if !parameters && !return_keys {
+    let argument_keys = config.unused_argument_keys_enabled();
+    if !parameters && !return_keys && !argument_keys {
         return;
     }
     let matchers = super::unused_exports::compile_plugin_matchers(input.plugin_result);
@@ -1749,6 +1752,9 @@ pub(super) fn populate(input: &mut super::PostDetectionInput<'_, '_>) {
     let gate = closed_callers(&caller_input);
     if return_keys {
         input.results.unused_return_keys = gate.unused_return_keys(suppressions);
+    }
+    if argument_keys {
+        input.results.unused_argument_keys = gate.unused_argument_keys(suppressions);
     }
     if !parameters {
         return;

@@ -5,9 +5,19 @@
 //! remap, or the detector reports a position in the body as a position in the
 //! file.
 
+use fallow_types::extract::{ArgFact, ObjectReads};
 use oxc_span::Span;
 
 use super::{ModuleInfoExtractor, PendingBindingForward};
+
+/// The start of each key of an object literal argument.
+fn object_key_starts(arg: &mut ArgFact) -> impl Iterator<Item = &mut u32> {
+    let keys = match arg {
+        ArgFact::Object(keys) => keys.as_mut_slice(),
+        _ => &mut [],
+    };
+    keys.iter_mut().filter_map(|key| key.span_start.as_mut())
+}
 
 impl ModuleInfoExtractor {
     pub(crate) fn remap_spans_with(&mut self, mut remap: impl FnMut(Span) -> Span) {
@@ -86,6 +96,11 @@ impl ModuleInfoExtractor {
                 for key in &mut param.keys {
                     key.span_start = remap_start(key.span_start);
                 }
+                if let Some(ObjectReads::UnreadDeclared(keys)) = &mut param.object_reads {
+                    for key in keys {
+                        key.span_start = remap_start(key.span_start);
+                    }
+                }
             }
         }
         for site in self
@@ -95,6 +110,9 @@ impl ModuleInfoExtractor {
             .flat_map(|calls| calls.sites.iter_mut())
         {
             site.span_start = remap_start(site.span_start);
+            for start in site.args.iter_mut().flat_map(object_key_starts) {
+                *start = remap_start(*start);
+            }
         }
         for escape in &mut self.function_contracts.escapes {
             escape.span_start = remap_start(escape.span_start);

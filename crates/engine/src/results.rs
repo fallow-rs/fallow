@@ -70,11 +70,11 @@ pub use fallow_types::results::{
     UnusedSvelteEvent, WriteOutsideTransaction,
 };
 pub use fallow_types::results::{
-    CandidateArgument, ConstantParameter, ConstantParameterCallSite, ConstantParameterCandidates,
-    ConstantParameterEvidence, ConstantParameterFinding, ConstantParameterReason,
-    ConstantParameterValue, ConstantParameterValueKind, MethodClassCandidate,
-    UnusedDefaultCandidate, UnusedReturnKey, UnusedReturnKeyFinding,
-    constant_parameter_explanation,
+    ArgumentField, CandidateArgument, ConstantParameter, ConstantParameterCallSite,
+    ConstantParameterCandidates, ConstantParameterEvidence, ConstantParameterFinding,
+    ConstantParameterReason, ConstantParameterValue, ConstantParameterValueKind,
+    MethodClassCandidate, UnusedArgumentKey, UnusedArgumentKeyFinding, UnusedDefaultCandidate,
+    UnusedReturnKey, UnusedReturnKeyFinding, constant_parameter_explanation,
 };
 pub use fallow_types::results::{
     EffectCatchSite, EffectLayerKind, UnproducedCatchTag, UnusedEffectLayer, UnusedTaggedError,

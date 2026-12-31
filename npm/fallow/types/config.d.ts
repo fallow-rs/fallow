@@ -591,7 +591,7 @@ export interface FallowConfig {
         [k: string]: BannedDependencyEntry;
       };
   /**
-   * Project-root-relative glob patterns for files loaded at runtime in ways static import analysis cannot trace (such as dynamic path resolution or config-driven loading). Matching files become entry points so they and their imports stay reachable (default: `[]`, for example `["plugins/** /*.ts", "locales/** /*.json"]`). A single `*` matches within one path segment; use `**` to match across directories. When these globs match an analyzed JS, TS, or component module, `constant-parameter` and `unused-return-key` scope computed `import()` and `require()` loads to those files. List every file that a computed load can reach.
+   * Project-root-relative glob patterns for files loaded at runtime in ways static import analysis cannot trace (such as dynamic path resolution or config-driven loading). Matching files become entry points so they and their imports stay reachable (default: `[]`, for example `["plugins/** /*.ts", "locales/** /*.json"]`). A single `*` matches within one path segment; use `**` to match across directories. When these globs match an analyzed JS, TS, or component module, `constant-parameter`, `unused-return-key` and `unused-argument-key` scope computed `import()` and `require()` loads to those files. List every file that a computed load can reach.
    */
   dynamicallyLoaded?: readonly string[];
   /**
@@ -611,7 +611,7 @@ export interface FallowConfig {
   /**
    * Ordered list of per-file rule severity overrides layered on top of top-level `rules`. Each entry specifies `files` (glob patterns) and `rules` (partial map of rules to `error`, `warn`, or `off`). Entries apply in order, and later entries win if multiple entries match the same file. A single `*` matches within one path segment; use `**` to match across directories.
    *
-   * An override can turn on a rule that is `off` at the top level only for the security rules and for `absent-component-prop`, `added-dependency`, `added-suppression`, `code-duplication`, `constant-parameter`, `diverged-clone-sibling`, `dropped-mapped-column`, `duplicate-prop-shape`, `high-cognitive-complexity`, `high-crap-score`, `high-cyclomatic-complexity`, `introduced-clone-group`, `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`, `low-signal-test`, `missing-unique-constraint`, `prop-drilling`, `stale-suppression` (only for `code-duplication` markers), `test-only-branch`, `test-only-export`, `test-only-file`, `thin-wrapper`, `unused-frozen-object-member`, `unused-return-key`, `weakened-test` and `write-outside-transaction`. The detector of each other rule does not run while the top-level rule is `off`, and fallow reports the entry as an `override-rule-ineffective` diagnostic. Turn such a rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependency`, `unused-dev-dependency`, `unused-optional-dependency`, `unlisted-dependency`, `unlisted-binary`, `type-only-dependency`, `test-only-dependency`, `dev-dependency-in-production`, `duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.
+   * An override can turn on a rule that is `off` at the top level only for the security rules and for `absent-component-prop`, `added-dependency`, `added-suppression`, `code-duplication`, `constant-parameter`, `diverged-clone-sibling`, `dropped-mapped-column`, `duplicate-prop-shape`, `high-cognitive-complexity`, `high-crap-score`, `high-cyclomatic-complexity`, `introduced-clone-group`, `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`, `low-signal-test`, `missing-unique-constraint`, `prop-drilling`, `stale-suppression` (only for `code-duplication` markers), `test-only-branch`, `test-only-export`, `test-only-file`, `thin-wrapper`, `unused-argument-key`, `unused-frozen-object-member`, `unused-return-key`, `weakened-test` and `write-outside-transaction`. The detector of each other rule does not run while the top-level rule is `off`, and fallow reports the entry as an `override-rule-ineffective` diagnostic. Turn such a rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependency`, `unused-dev-dependency`, `unused-optional-dependency`, `unlisted-dependency`, `unlisted-binary`, `type-only-dependency`, `test-only-dependency`, `dev-dependency-in-production`, `duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.
    */
   overrides?: readonly ConfigOverride[];
   /**
@@ -2054,6 +2054,11 @@ export interface RulesConfig {
    * Keys of returned objects that no caller reads. Defaults to `off`.
    */
   "unused-return-key"?: "error" | "warn" | "off";
+  /**
+   * Keys of object arguments that the called function never reads. Defaults
+   * to `off`.
+   */
+  "unused-argument-key"?: "error" | "warn" | "off";
   /**
    * Events declared with `defineEmits` in Vue `<script setup>` that are
    * never emitted inside the component (no matching `emit('<name>')` call).
@@ -3501,7 +3506,8 @@ export interface ConfigOverride {
  * `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`,
  * `low-signal-test`, `missing-unique-constraint`, `prop-drilling`, `stale-suppression` (only for
  * `code-duplication` markers), `test-only-branch`, `test-only-export`,
- * `test-only-file`, `thin-wrapper`, `unused-return-key`, `weakened-test` and
+ * `test-only-file`, `thin-wrapper`, `unused-argument-key`,
+ * `unused-return-key`, `weakened-test` and
  * `write-outside-transaction`. The detector of each other rule does not
  * run, and fallow reports the entry as an `override-rule-ineffective`
  * diagnostic.
@@ -3623,6 +3629,10 @@ export interface PartialRulesConfig {
    * Override severity for `unused-return-key` on matching files. Omit to inherit from top-level `rules`.
    */
   "unused-return-key"?: Severity | null;
+  /**
+   * Override severity for `unused-argument-key` on matching files. Omit to inherit from top-level `rules`.
+   */
+  "unused-argument-key"?: Severity | null;
   /**
    * Override severity for `unused-component-emit` on matching files. Omit to inherit from top-level `rules`.
    */
@@ -5344,6 +5354,11 @@ export interface RulesConfig1 {
    */
   "unused-return-key"?: "error" | "warn" | "off";
   /**
+   * Keys of object arguments that the called function never reads. Defaults
+   * to `off`.
+   */
+  "unused-argument-key"?: "error" | "warn" | "off";
+  /**
    * Events declared with `defineEmits` in Vue `<script setup>` that are
    * never emitted inside the component (no matching `emit('<name>')` call).
    *
@@ -6520,6 +6535,10 @@ export interface PartialRulesConfig1 {
    * Override severity for `unused-return-key` on matching files. Omit to inherit from top-level `rules`.
    */
   "unused-return-key"?: Severity | null;
+  /**
+   * Override severity for `unused-argument-key` on matching files. Omit to inherit from top-level `rules`.
+   */
+  "unused-argument-key"?: Severity | null;
   /**
    * Override severity for `unused-component-emit` on matching files. Omit to inherit from top-level `rules`.
    */

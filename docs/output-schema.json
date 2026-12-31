@@ -7093,6 +7093,10 @@
           "type": "integer",
           "description": "Keys that no caller reads on a returned object."
         },
+        "unused_argument_keys": {
+          "type": "integer",
+          "description": "Keys of object arguments that the called function never reads."
+        },
         "unused_component_emits": {
           "type": "integer",
           "description": "Vue `<script setup>` emits emitted nowhere inside their own SFC."
@@ -8273,6 +8277,13 @@
           },
           "description": "Keys that no caller reads on a returned object. Off by default."
         },
+        "unused_argument_keys": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/UnusedArgumentKeyFinding"
+          },
+          "description": "Keys of object arguments that the called function never reads. Off by default."
+        },
         "unused_component_emits": {
           "type": "array",
           "items": {
@@ -8934,6 +8945,11 @@
           "type": "string",
           "const": "review-unused-frozen-object-member",
           "description": "Check the initializer of an unread frozen object key for side effects\nbefore removing it (manual; used by unused-frozen-object-member findings)."
+        },
+        {
+          "type": "string",
+          "const": "review-unused-argument-key",
+          "description": "Check the values of an unread argument key for side effects."
         },
         {
           "type": "string",
@@ -57329,6 +57345,129 @@
       ],
       "description": "Wire-shape envelope for an [`UnusedMember`] finding consumed under the\n`unused_frozen_object_members` key (an unread static key of an internal\n`Object.freeze({ ... })` literal map). Emits a manual review action and\na line-level suppress action: initializer expressions can have side\neffects, so removal is never auto-applied."
     },
+    "UnusedArgumentKeyFinding": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "File of the function."
+        },
+        "function_name": {
+          "type": "string",
+          "description": "Local name of the function."
+        },
+        "parameter_name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Name of the object parameter. Absent when the function destructures\nthe parameter in its parameter list."
+        },
+        "parameter_index": {
+          "type": "integer",
+          "description": "0-based index of the parameter. A TypeScript `this` parameter does not\ncount."
+        },
+        "key_name": {
+          "type": "string",
+          "description": "Property name in the object argument."
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line of the property in the parameter type, or of the\nparameter when it has no type."
+        },
+        "col": {
+          "type": "integer",
+          "description": "0-based byte column of that position."
+        },
+        "call_site_count": {
+          "type": "integer",
+          "description": "The count of calls that fallow read for this parameter."
+        },
+        "argument_field_count": {
+          "type": "integer",
+          "description": "The count of calls that pass the key."
+        },
+        "argument_fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ArgumentField"
+          },
+          "description": "The first properties that pass the key, in path and source order, at\nmost 20."
+        },
+        "finding_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Stable identity of the file, function, parameter and key."
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FindingAction"
+          },
+          "description": "Manual review and line suppression."
+        },
+        "introduced": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuditIntroduced"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Audit evidence for a new finding."
+        },
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Severity after file overrides."
+        }
+      },
+      "required": [
+        "path",
+        "function_name",
+        "parameter_index",
+        "key_name",
+        "line",
+        "col",
+        "call_site_count",
+        "argument_field_count",
+        "argument_fields",
+        "actions"
+      ],
+      "description": "An unread argument key needs manual review because each value can have side\neffects."
+    },
+    "ArgumentField": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Caller source path."
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line of the property."
+        },
+        "col": {
+          "type": "integer",
+          "description": "0-based byte column of the property."
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "col"
+      ],
+      "description": "One object literal property that passes an unread key."
+    },
     "FindingLocation": {
       "type": "object",
       "properties": {
@@ -60474,6 +60613,91 @@
       ],
       "description": "A returned key needs manual review because its value can have side effects."
     },
+    "UnusedArgumentKeyFindingDetails": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "File of the function."
+        },
+        "function_name": {
+          "type": "string",
+          "description": "Local name of the function."
+        },
+        "parameter_name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Name of the object parameter. Absent when the function destructures\nthe parameter in its parameter list."
+        },
+        "parameter_index": {
+          "type": "integer",
+          "description": "0-based index of the parameter. A TypeScript `this` parameter does not\ncount."
+        },
+        "key_name": {
+          "type": "string",
+          "description": "Property name in the object argument."
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line of the property in the parameter type, or of the\nparameter when it has no type."
+        },
+        "col": {
+          "type": "integer",
+          "description": "0-based byte column of that position."
+        },
+        "call_site_count": {
+          "type": "integer",
+          "description": "The count of calls that fallow read for this parameter."
+        },
+        "argument_field_count": {
+          "type": "integer",
+          "description": "The count of calls that pass the key."
+        },
+        "argument_fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ArgumentField"
+          },
+          "description": "The first properties that pass the key, in path and source order, at\nmost 20."
+        },
+        "introduced": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuditIntroduced"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Audit evidence for a new finding."
+        },
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Severity after file overrides."
+        }
+      },
+      "required": [
+        "path",
+        "function_name",
+        "parameter_index",
+        "key_name",
+        "line",
+        "col",
+        "call_site_count",
+        "argument_field_count",
+        "argument_fields"
+      ],
+      "description": "An unread argument key needs manual review because each value can have side\neffects."
+    },
     "UnusedComponentEmitFindingDetails": {
       "type": "object",
       "properties": {
@@ -63469,6 +63693,45 @@
             },
             "details": {
               "$ref": "#/definitions/UnusedReturnKeyFindingDetails"
+            }
+          },
+          "required": [
+            "rule",
+            "finding_id",
+            "severity",
+            "location",
+            "actions",
+            "details"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "rule": {
+              "const": "unused-argument-key"
+            },
+            "finding_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "location": {
+              "$ref": "#/definitions/FindingLocation"
+            },
+            "severity": {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            "actions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/FindingAction"
+              },
+              "description": "Manual review and line suppression."
+            },
+            "attribution": {
+              "type": "object"
+            },
+            "details": {
+              "$ref": "#/definitions/UnusedArgumentKeyFindingDetails"
             }
           },
           "required": [

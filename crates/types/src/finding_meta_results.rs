@@ -522,6 +522,17 @@ pub const FINDING_RESULT_META: &[FindingResultMeta] = &[
         counts_in_total: true,
     },
     FindingResultMeta {
+        code: "unused-argument-key",
+        sarif_description: "The called function never reads this key of its object argument. Check each value for side effects before removal.",
+        meta_description: "The called function never reads this key of its object argument. Check each value for side effects before removal.",
+        meta_docs_path: "rules/unused-argument-key",
+        meta_name: "Unused argument keys",
+        summary_label: "Unused argument keys",
+        docs_anchor: "unused-argument-keys",
+        result_key: "unused_argument_keys",
+        counts_in_total: true,
+    },
+    FindingResultMeta {
         code: "unused-component-emit",
         sarif_description: "A Vue <script setup> defineEmits event is emitted nowhere in its own component",
         meta_description: "A Vue script setup defineEmits event is emitted nowhere in its own component.",

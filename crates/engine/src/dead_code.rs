@@ -1177,6 +1177,12 @@ fn apply_component_dead_code_override_rules(
             .unused_return_keys
             != Severity::Off
     });
+    results.unused_argument_keys.retain(|p| {
+        config
+            .resolve_rules_for_path(&p.key.path)
+            .unused_argument_keys
+            != Severity::Off
+    });
     results.unused_component_emits.retain(|e| {
         config
             .resolve_rules_for_path(&e.emit.path)
@@ -1412,6 +1418,9 @@ fn clear_base_component_dead_code(results: &mut AnalysisResults, rules: &RulesCo
     }
     if rules.unused_return_keys == Severity::Off {
         results.unused_return_keys.clear();
+    }
+    if rules.unused_argument_keys == Severity::Off {
+        results.unused_argument_keys.clear();
     }
     if rules.unused_component_emits == Severity::Off {
         results.unused_component_emits.clear();

@@ -34,7 +34,7 @@ struct Case {
     add: fn(&mut AnalysisResults, PathBuf),
 }
 
-const CASES: [Case; 8] = [
+const CASES: [Case; 9] = [
     Case {
         token: "absent-component-prop",
         source: "type Props = {\n\thighlight?: boolean\n};\n",
@@ -61,6 +61,15 @@ const CASES: [Case; 8] = [
         title: "Keep the returned key '16' of 'make' (suppress on this line)",
         reads_saved_file: true,
         add: add_unused_return_key,
+    },
+    Case {
+        token: "unused-argument-key",
+        source: "interface Input {\n  'source': string;\n}\n",
+        moved_anchor: Some("interface Input {\n  'origin': string;\n}\n"),
+        indent: "  ",
+        title: "Keep the argument key 'source' of 'describe' (suppress on this line)",
+        reads_saved_file: true,
+        add: add_unused_argument_key,
     },
     Case {
         token: "namespace-escape",
@@ -161,6 +170,24 @@ fn add_unused_return_key(results: &mut AnalysisResults, path: PathBuf) {
     });
     finding.spelling = Some("0x10".into());
     results.unused_return_keys.push(finding);
+}
+
+fn add_unused_argument_key(results: &mut AnalysisResults, path: PathBuf) {
+    use fallow_types::results::{UnusedArgumentKey, UnusedArgumentKeyFinding};
+    results
+        .unused_argument_keys
+        .push(UnusedArgumentKeyFinding::with_actions(UnusedArgumentKey {
+            path,
+            function_name: "describe".into(),
+            parameter_name: Some("input".into()),
+            parameter_index: 0,
+            key_name: "source".into(),
+            line: FINDING_LINE,
+            col: 2,
+            call_site_count: 2,
+            argument_field_count: 2,
+            argument_fields: vec![],
+        }));
 }
 
 fn add_namespace_escape(results: &mut AnalysisResults, path: PathBuf) {
@@ -353,7 +380,7 @@ fn each_rule_inserts_its_comment_above_the_line_of_the_finding() {
 
 #[test]
 fn one_response_offers_the_rules_in_a_fixed_order() {
-    let source = "type Props = {\n  highlight, compact, Formats, seam, 0x10\n};\n";
+    let source = "type Props = {\n  highlight, compact, Formats, seam, 0x10, source\n};\n";
     let project = tempfile::tempdir().expect("project");
     let path = project.path().join("app.ts");
     std::fs::write(&path, source).expect("source");
@@ -364,6 +391,7 @@ fn one_response_offers_the_rules_in_a_fixed_order() {
     results.absent_component_props[0].prop.col = 2;
     results.constant_parameters[0].parameter.col = 13;
     results.unused_return_keys[0].key.col = 37;
+    results.unused_argument_keys[0].key.col = 43;
 
     let comments: Vec<String> = line_actions(&results, &path, FINDING_LINE - 1, source)
         .into_iter()

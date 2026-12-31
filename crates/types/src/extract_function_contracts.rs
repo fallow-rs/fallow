@@ -359,6 +359,30 @@ pub struct ParamFact {
     /// not absent or an empty object literal, because such a default can
     /// set a key that no caller passes.
     pub keys: Vec<OptionKeyFact>,
+    /// The properties that the function reads on the object, when the reads
+    /// are complete and the function owns the type of the parameter. `None`
+    /// for each other parameter.
+    pub object_reads: Option<ObjectReads>,
+}
+
+/// The complete property reads of an object parameter.
+#[derive(Debug, Clone, PartialEq, Eq, bitcode::Encode, bitcode::Decode)]
+pub enum ObjectReads {
+    /// The parameter has a type. Each declared property that the function does
+    /// not read, in source order. Never empty.
+    UnreadDeclared(Vec<DeclaredKey>),
+    /// The parameter has no type. Each property that the function reads,
+    /// sorted. Never empty.
+    Untyped(Vec<Box<str>>),
+}
+
+/// A property in the type of a parameter.
+#[derive(Debug, Clone, PartialEq, Eq, bitcode::Encode, bitcode::Decode)]
+pub struct DeclaredKey {
+    /// The property name.
+    pub name: Box<str>,
+    /// Start byte of the name in the type.
+    pub span_start: u32,
 }
 
 /// One key of an object-pattern [`ParamFact`]: `retries` in
@@ -581,6 +605,10 @@ pub struct KeyArg {
     pub key: Box<str>,
     /// The value of the key.
     pub value: KeyValue,
+    /// Start byte of the last property with this key. `None` when a type
+    /// assertion or a `satisfies` constraint applies to the object, because
+    /// that type can require the key.
+    pub span_start: Option<u32>,
 }
 
 /// The value of one [`KeyArg`]. The same facts as [`ArgFact`], with no

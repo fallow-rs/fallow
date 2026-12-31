@@ -586,6 +586,12 @@
     },
     {
       "section": "flags:dead-code-filters",
+      "row": "unused-argument-key",
+      "column": "Description",
+      "seed": "Callers set this key in an object argument but the function never reads it"
+    },
+    {
+      "section": "flags:dead-code-filters",
       "row": "unused-catalog-entry",
       "column": "Description",
       "seed": "Catalog entry not referenced by any workspace package"
@@ -1555,6 +1561,12 @@
       "row": "untested-file",
       "column": "Description",
       "seed": "Runtime-reachable file has no test dependency path"
+    },
+    {
+      "section": "rules",
+      "row": "unused-argument-key",
+      "column": "Description",
+      "seed": "Callers set this key in an object argument but the function never reads it; Off by default. Check each value for side effects before you remove the key. No automatic fix."
     },
     {
       "section": "rules",

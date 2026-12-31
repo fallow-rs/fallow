@@ -442,16 +442,6 @@ fn apply_dead_code_finding_meta(bare_id: &str, m: &mut RuleMeta) {
 
 fn apply_source_finding_meta(bare_id: &str, m: &mut RuleMeta) -> bool {
     match bare_id {
-        "unused-return-key" => {
-            m.note = Some(
-                "Off by default. Check the value for side effects before you remove the key. No automatic fix.",
-            );
-        }
-        "constant-parameter" => {
-            m.note = Some(
-                "Opt-in manual review candidate; defaults to off. Inspect the calls and the intent of the parameter before changing the function. No automatic fix.",
-            );
-        }
         "absent-component-prop" => {
             m.note = Some(
                 "Opt-in manual review candidate; defaults to off. Inspect caller evidence and defaults before changing the component. No automatic fix.",
@@ -534,13 +524,28 @@ fn apply_source_finding_meta(bare_id: &str, m: &mut RuleMeta) -> bool {
         "stale-suppression" => {
             m.note = Some("Fix by removing the stale suppression marker itself");
         }
-        _ => return apply_component_structure_finding_meta(bare_id, m),
+        _ => return apply_opt_in_review_finding_meta(bare_id, m),
     }
     true
 }
 
-fn apply_component_structure_finding_meta(bare_id: &str, m: &mut RuleMeta) -> bool {
+fn apply_opt_in_review_finding_meta(bare_id: &str, m: &mut RuleMeta) -> bool {
     match bare_id {
+        "unused-return-key" => {
+            m.note = Some(
+                "Off by default. Check the value for side effects before you remove the key. No automatic fix.",
+            );
+        }
+        "unused-argument-key" => {
+            m.note = Some(
+                "Off by default. Check each value for side effects before you remove the key. No automatic fix.",
+            );
+        }
+        "constant-parameter" => {
+            m.note = Some(
+                "Opt-in manual review candidate; defaults to off. Inspect the calls and the intent of the parameter before changing the function. No automatic fix.",
+            );
+        }
         "prop-drilling" => {
             m.note = Some(
                 "Opt-in: error gates CI; warn remains advisory even with --fail-on-findings. Defaults to off. Source-hop overrides decide severity.",

@@ -445,7 +445,8 @@ crate::flag_set! {
         COMPLEXITY,
         /// Security rules read `security_facts`.
         SECURITY_FACTS,
-        /// `constant-parameter` and `unused-return-key` rules read `import_binding_references`.
+        /// `constant-parameter`, `unused-return-key` and `unused-argument-key` rules
+        /// read `import_binding_references`.
         IMPORT_BINDING_REFERENCES,
     }
 }

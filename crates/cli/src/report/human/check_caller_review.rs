@@ -6,8 +6,16 @@ use crate::report::human::DetailLines;
 use fallow_types::results::ConstantParameterFinding;
 use std::fmt::Write as _;
 
-/// The most callers that one constant parameter line names.
+/// The most callers that the line of one finding names.
 const MAX_LISTED_CALLERS: usize = 3;
+
+/// `true` when `push_caller_review_sections` prints a section.
+pub(super) fn has_caller_review(results: &AnalysisResults) -> bool {
+    !(results.absent_component_props.is_empty()
+        && results.constant_parameters.is_empty()
+        && results.unused_return_keys.is_empty()
+        && results.unused_argument_keys.is_empty())
+}
 
 pub(super) fn push_caller_review_sections(
     lines: &mut Vec<String>,
@@ -44,6 +52,56 @@ pub(super) fn push_caller_review_sections(
             )])
         },
     );
+    let keys = &results.unused_argument_keys;
+    push_caller_review_section(
+        lines,
+        root,
+        (
+            "Unused argument keys",
+            caller_review_level(keys.iter().map(|finding| finding.effective_severity)),
+        ),
+        keys,
+        |finding| finding.key.path.as_path(),
+        |finding| {
+            let key = &finding.key;
+            let sites = key
+                .argument_fields
+                .iter()
+                .map(|field| (&field.path, field.line));
+            DetailLines(vec![
+                format!(
+                    ":{} {} ({} of {} calls pass it)",
+                    key.line,
+                    key.label(),
+                    key.argument_field_count,
+                    key.call_site_count
+                ),
+                format!(
+                    "Passed at: {}",
+                    list_sites(sites, key.argument_field_count, root)
+                ),
+            ])
+        },
+    );
+}
+
+/// The first positions of a list with `total` entries: `a.ts:3, b.ts:5 (+2 more)`.
+fn list_sites<'a>(
+    sites: impl ExactSizeIterator<Item = (&'a PathBuf, u32)>,
+    total: u32,
+    root: &Path,
+) -> String {
+    let listed = sites.len().min(MAX_LISTED_CALLERS);
+    let mut text = sites
+        .take(MAX_LISTED_CALLERS)
+        .map(|(path, line)| format!("{}:{line}", format_display_path(path, root)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let more = (total as usize).saturating_sub(listed);
+    if more > 0 {
+        let _ = write!(text, " (+{more} more)");
+    }
+    text
 }
 
 pub(super) fn collect_caller_rules(
@@ -56,6 +114,9 @@ pub(super) fn collect_caller_rules(
         insert_matching_rule(rules, &p.parameter.path, root, resolver);
     }
     for p in &results.unused_return_keys {
+        insert_matching_rule(rules, &p.key.path, root, resolver);
+    }
+    for p in &results.unused_argument_keys {
         insert_matching_rule(rules, &p.key.path, root, resolver);
     }
 }
@@ -158,18 +219,11 @@ fn format_constant_parameter(finding: &ConstantParameterFinding, root: &Path) ->
         1 => ", 1 condition read".to_string(),
         count => format!(", {count} condition reads"),
     };
-    let mut callers = parameter
+    let sites = parameter
         .inspected_call_sites
         .iter()
-        .take(MAX_LISTED_CALLERS)
-        .map(|site| format!("{}:{}", format_display_path(&site.path, root), site.line))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let listed = parameter.inspected_call_sites.len().min(MAX_LISTED_CALLERS);
-    let more = (parameter.call_site_count as usize).saturating_sub(listed);
-    if more > 0 {
-        let _ = write!(callers, " (+{more} more)");
-    }
+        .map(|site| (&site.path, site.line));
+    let callers = list_sites(sites, parameter.call_site_count, root);
     DetailLines(vec![
         format!(
             ":{} {}({}): {} ({} calls{reads})",

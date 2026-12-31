@@ -1988,6 +1988,20 @@ fn absent_component_prop_results(root: &Path) -> AnalysisResults {
             },
         ));
     results
+        .unused_argument_keys
+        .push(UnusedArgumentKeyFinding::with_actions(UnusedArgumentKey {
+            path: root.join("src/describe.ts"),
+            function_name: "describe".to_string(),
+            parameter_name: Some("input".to_string()),
+            parameter_index: 0,
+            key_name: "source".to_string(),
+            line: 6,
+            col: 4,
+            call_site_count: 2,
+            argument_field_count: 2,
+            argument_fields: vec![],
+        }));
+    results
         .constant_parameters
         .push(ConstantParameterFinding::with_actions(ConstantParameter {
             path: root.join("src/format.ts"),

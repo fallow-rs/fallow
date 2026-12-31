@@ -194,6 +194,7 @@ mod orchestration {
         absent_component_props: Severity::Off,
         constant_parameters: Severity::Off,
         unused_return_keys: Severity::Off,
+        unused_argument_keys: Severity::Off,
         unused_component_emits: Severity::Off,
         unused_component_inputs: Severity::Off,
         unused_component_outputs: Severity::Off,

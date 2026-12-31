@@ -459,6 +459,11 @@ fn check_summary_framework_categories(
             severity_to_level(rules.unused_return_keys),
         ),
         (
+            "Unused argument keys",
+            results.unused_argument_keys.len(),
+            severity_to_level(rules.unused_argument_keys),
+        ),
+        (
             "Unused component emits",
             results.unused_component_emits.len(),
             severity_to_level(rules.unused_component_emits),

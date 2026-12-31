@@ -508,6 +508,8 @@ fn build_contract(
             fact.keys = member_keys::member_keys(semantic, param, *symbol);
         }
     }
+    let binding = (candidate, symbol);
+    object_reads::add_object_reads(semantic, binding, params, &param_symbols, &mut facts);
 
     let incomplete = incomplete_reason(semantic, candidate, symbol, &scan, is_arrow);
     let scope = SelfCallScope {
@@ -577,6 +579,7 @@ fn param_facts(
             condition_reads: 0,
             written: pattern_written(scoping, &param.pattern),
             keys: option_keys(scoping, param),
+            object_reads: None,
         });
     }
     if let Some(rest) = &params.rest {
@@ -592,6 +595,7 @@ fn param_facts(
             condition_reads: 0,
             written: pattern_written(scoping, &rest.rest.argument),
             keys: Vec::new(),
+            object_reads: None,
         });
     }
     (facts, symbols)
@@ -1191,12 +1195,19 @@ fn arg_fact(context: &ArgContext<'_, '_>, argument: &Argument<'_>) -> ArgFact {
         return ArgFact::Unknown;
     };
     let scoping = context.scoping;
+    let is_typed = return_keys::untyped(expr).is_none();
     let expr = unwrap_transparent(expr);
     if let Some(literal) = literal_value(scoping, expr) {
         return ArgFact::Literal(literal);
     }
     if let Expression::ObjectExpression(object) = expr {
-        return values::object_arg(scoping, context.values, object, context.pass_through_keys);
+        return values::object_arg(
+            scoping,
+            context.values,
+            object,
+            context.pass_through_keys,
+            is_typed,
+        );
     }
     if let Some(index) = pass_through_param(scoping, expr, context.pass_through) {
         return ArgFact::Param(index);
@@ -1288,9 +1299,16 @@ fn result_used(nodes: &AstNodes<'_>, call_id: NodeId) -> bool {
 #[path = "function_contracts_member_keys.rs"]
 mod member_keys;
 
+#[path = "function_contracts_object_reads.rs"]
+mod object_reads;
+
 #[path = "function_contracts_values.rs"]
 mod values;
 
 #[cfg(test)]
 #[path = "function_contracts_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "function_contracts_object_reads_tests.rs"]
+mod object_reads_tests;

@@ -200,7 +200,8 @@ pub struct ConfigOverride {
     /// `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`,
     /// `low-signal-test`, `missing-unique-constraint`, `prop-drilling`, `stale-suppression` (only for
     /// `code-duplication` markers), `test-only-branch`, `test-only-export`,
-    /// `test-only-file`, `thin-wrapper`, `unused-return-key`, `weakened-test` and
+    /// `test-only-file`, `thin-wrapper`, `unused-argument-key`,
+    /// `unused-return-key`, `weakened-test` and
     /// `write-outside-transaction`. The detector of each other rule does not
     /// run, and fallow reports the entry as an `override-rule-ineffective`
     /// diagnostic.
@@ -1562,7 +1563,8 @@ impl ResolvedConfig {
     }
 
     /// Whether the run reads the call facts of the modules: the
-    /// `constant-parameter` or `unused-return-key` rule is on, globally or in an override, the
+    /// `constant-parameter`, `unused-return-key` or `unused-argument-key` rule is on, globally or
+    /// in an override, the
     /// `low-signal-test` rule is on with `no-production-reach` active (outside
     /// production mode), a `proof-producer` rule names a `module` factory, or a
     /// section set [`ResolvedConfigFlags::CALL_FACTS_REQUESTED`].
@@ -1576,6 +1578,7 @@ impl ResolvedConfig {
             .contains(ResolvedConfigFlags::CALL_FACTS_REQUESTED)
             || self.constant_parameters_enabled()
             || self.unused_return_keys_enabled()
+            || self.unused_argument_keys_enabled()
             || self.low_signal_no_production_reach_enabled()
             || self.rule_packs.iter().any(|pack| {
                 pack.rules
@@ -1733,6 +1736,20 @@ impl ResolvedConfig {
                 overrides
                     .rules
                     .unused_frozen_object_members
+                    .is_some_and(|severity| severity != crate::Severity::Off)
+            })
+    }
+
+    /// Whether the `unused-argument-key` rule is on, globally or in an
+    /// override. A section that requests the call facts does not turn the
+    /// rule on.
+    #[must_use]
+    pub fn unused_argument_keys_enabled(&self) -> bool {
+        self.rules.unused_argument_keys != crate::Severity::Off
+            || self.overrides.iter().any(|overrides| {
+                overrides
+                    .rules
+                    .unused_argument_keys
                     .is_some_and(|severity| severity != crate::Severity::Off)
             })
     }

@@ -35,6 +35,13 @@ pub(super) fn collect_component_findings(
             )),
         );
     }
+    for finding in &results.unused_argument_keys {
+        push(
+            &finding.key.path,
+            "unused-argument-key",
+            Some(finding.key.label()),
+        );
+    }
     for finding in &results.absent_component_props {
         push(
             &finding.prop.path,

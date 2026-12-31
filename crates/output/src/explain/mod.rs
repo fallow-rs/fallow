@@ -457,6 +457,14 @@ pub const CHECK_RULES: &[RuleDef] = &[
         docs_path: "rules/unused-return-key",
     },
     RuleDef {
+        id: "fallow/unused-argument-key",
+        category: "Dead code",
+        name: "Unused argument keys",
+        short: "Callers set this key in an object argument but the function never reads it",
+        full: "Set `unused-argument-key` to `warn` or `error` to enable this rule. The default is `off`. Fallow checks each object parameter of a module-level function. It must see every caller, as for `constant-parameter`. When `dynamicallyLoaded` matches at least one analyzed JS, TS, or component module, fallow assumes a computed `import()` or `require()` reaches only those matched files. One call is sufficient. The function must read another key of the parameter by name, or destructure the parameter with static keys and no rest element. Each call must pass an object literal with static keys, or omit the argument. At least one call outside a test file must pass the key. Fallow skips the parameter if the function uses the object in another way: a write, a computed key, a method call on the object, or the object passed on, returned or copied. It also skips the parameter if other code can name its type: an imported, exported, generic or extended type, a type with a second reference, or a JSDoc type. It skips a function whose own type comes from an annotation, `as` or `satisfies`. The finding points to the property in the parameter type, or to the parameter when it has no type. It lists the calls that pass the key.",
+        docs_path: "rules/unused-argument-key",
+    },
+    RuleDef {
         id: "fallow/constant-parameter",
         category: "Dead code",
         name: "Constant parameters",
@@ -765,6 +773,10 @@ fn source_dead_code_rule_guide(id: &str) -> Option<RuleGuide> {
         "fallow/unused-return-key" => RuleGuide {
             example: "`getStats()` returns `total` and `sorted`. The only caller reads `total`, so fallow reports `sorted`.",
             how_to_fix: "Check the value for side effects before you remove the key. Fallow offers no automatic fix. To keep the key, put `// fallow-ignore-next-line unused-return-key` above it.",
+        },
+        "fallow/unused-argument-key" => RuleGuide {
+            example: "Each call of `describe` passes `name` and `source`. The function reads only `input.name`, so fallow reports `source`.",
+            how_to_fix: "Check the value of the key in each call for side effects. Then remove the key from the parameter type and from each call. Fallow offers no automatic fix. To keep the key, put `// fallow-ignore-next-line unused-argument-key` above the reported line.",
         },
         "fallow/unused-file" => RuleGuide {
             example: "`src/old-widget.ts` is not imported by any entry point, route, script, or config file.",

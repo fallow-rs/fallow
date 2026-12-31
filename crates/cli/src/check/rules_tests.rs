@@ -249,6 +249,7 @@ fn apply_rules_all_off_clears_everything() {
         absent_component_props: Severity::Off,
         constant_parameters: Severity::Off,
         unused_return_keys: Severity::Off,
+        unused_argument_keys: Severity::Off,
         unused_component_emits: Severity::Off,
         unused_component_inputs: Severity::Off,
         unused_component_outputs: Severity::Off,
@@ -313,8 +314,7 @@ fn apply_rules_all_off_clears_everything() {
         introduced_clone_group: Severity::Warn,
         added_dependency: Severity::Warn,
     };
-    let config = config_with_rules(rules);
-    apply_rules(&mut results, &config);
+    apply_rules(&mut results, &config_with_rules(rules));
     assert_eq!(results.total_findings(), 0);
 }
 

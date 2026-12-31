@@ -157,7 +157,7 @@ impl<'a> Gate<'a> {
     /// The functions whose result type another type can read. A type-only
     /// import or re-export can only serve types, so it counts for each function
     /// that it names. Thus the rule does not follow the names that it adds.
-    fn typed_results(&self) -> FxHashSet<FnId> {
+    pub(super) fn typed_results(&self) -> FxHashSet<FnId> {
         let mut typed = FxHashSet::default();
         // Many modules can import one type.
         let mut seen = FxHashSet::default();

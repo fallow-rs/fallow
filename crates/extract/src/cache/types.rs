@@ -73,14 +73,17 @@ use crate::MemberKind;
 /// 4107: record the keys that a function reads as static properties of a named parameter.
 /// 4108: extract static keys of exported `Object.freeze` literal maps and
 /// record opaque frozen-object member uses.
-pub const CACHE_VERSION: u32 = 4108;
+/// 4109: record the complete property reads of an object parameter, and the
+/// position of each key of an object literal argument.
+pub const CACHE_VERSION: u32 = 4109;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
 /// reason in the commit message and the CHANGELOG.
 /// 4019: store the hashes that keep the names of module-level references.
 /// 4020: adding `unused-frozen-object-member` shifts cached rule indexes.
-pub const DUPLICATION_CACHE_VERSION: u32 = 4020;
+/// 4021: the `unused-argument-key` rule changes the indexes of stored suppressions.
+pub const DUPLICATION_CACHE_VERSION: u32 = 4021;
 
 /// Default maximum cache size (256 MB). Overridable per-project via
 /// `cache.maxSizeMb` in the config file or `FALLOW_CACHE_MAX_SIZE` env var.
@@ -146,13 +149,13 @@ assert_cached_type_size!(fallow_types::extract::ReturnKey, 48);
 assert_cached_type_size!(fallow_types::extract::ReturnKeyRead, 32);
 assert_cached_type_size!(fallow_types::extract::ReturnKeyReads, 56);
 assert_cached_type_size!(fallow_types::extract::ReturnKeyForward, 40);
-assert_cached_type_size!(fallow_types::extract::ParamFact, 56);
+assert_cached_type_size!(fallow_types::extract::ParamFact, 88);
 assert_cached_type_size!(fallow_types::extract::OptionKeyFact, 48);
 assert_cached_type_size!(fallow_types::extract::FunctionCalls, 216);
 assert_cached_type_size!(fallow_types::extract::CallSite, 48);
 assert_cached_type_size!(fallow_types::extract::ArgFact, 32);
 assert_cached_type_size!(fallow_types::extract::BindingArg, 24);
-assert_cached_type_size!(fallow_types::extract::KeyArg, 48);
+assert_cached_type_size!(fallow_types::extract::KeyArg, 56);
 assert_cached_type_size!(fallow_types::extract::KeyValue, 32);
 assert_cached_type_size!(fallow_types::extract::LiteralValue, 24);
 assert_cached_type_size!(fallow_types::extract::LocalFunctionEscape, 8);

@@ -114,3 +114,41 @@ pub(super) fn push_unused_return_key_findings(
         ));
     }
 }
+
+pub(super) fn push_unused_argument_key_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
+    findings: &[fallow_types::results::UnusedArgumentKeyFinding],
+    root: &Path,
+    severity: Severity,
+) {
+    for finding in findings {
+        let key = &finding.key;
+        let path = cc_path(&key.path, root);
+        let parameter = key
+            .parameter_name
+            .clone()
+            .unwrap_or_else(|| key.parameter_index.to_string());
+        let fingerprint = codeclimate_fingerprint_hash(&[
+            "fallow/unused-argument-key",
+            &path,
+            &key.function_name,
+            &parameter,
+            &key.key_name,
+        ]);
+        let description = key.message();
+        cc_rows.push(dead_code_finding(
+            finding.finding_id.as_deref(),
+            finding.introduced,
+            &[],
+            CodeClimateFindingInput {
+                check_name: "fallow/unused-argument-key",
+                description: &description,
+                severity: finding_codeclimate(finding, severity),
+                category: "Clarity",
+                path: &path,
+                begin_line: Some(key.line),
+                fingerprint: &fingerprint,
+            },
+        ));
+    }
+}

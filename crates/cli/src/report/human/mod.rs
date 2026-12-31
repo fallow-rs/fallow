@@ -351,6 +351,10 @@ fn section_component_footer_text(title: &str) -> Option<(&'static str, &'static 
             "Check each value for side effects before you remove its key",
             "https://fallow.tools/docs/rules/unused-return-key/",
         )),
+        "Unused argument keys" => Some((
+            "The called function never reads these keys; check each value for side effects before you remove a key",
+            "https://fallow.tools/docs/rules/unused-argument-key/",
+        )),
         "Constant parameters" => Some((
             "Each visible call passes this parameter in one way; review the parameter and its callers manually",
             "https://fallow.tools/docs/rules/constant-parameter/",

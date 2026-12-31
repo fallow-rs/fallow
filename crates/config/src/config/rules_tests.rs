@@ -47,6 +47,7 @@ fn rules_default_severities() {
     assert_eq!(rules.test_only_exports, Severity::Off);
     assert_eq!(rules.constant_parameters, Severity::Off);
     assert_eq!(rules.unused_return_keys, Severity::Off);
+    assert_eq!(rules.unused_argument_keys, Severity::Off);
     assert_eq!(rules.low_signal_tests, Severity::Warn);
     assert_eq!(rules.missing_unique_constraints, Severity::Warn);
     assert_eq!(rules.unused_dependencies, Severity::Error);
@@ -377,6 +378,7 @@ fn apply_partial_all_fields_set() {
         absent_component_props: Some(Severity::Off),
         constant_parameters: Some(Severity::Off),
         unused_return_keys: Some(Severity::Off),
+        unused_argument_keys: Some(Severity::Off),
         unused_component_emits: Some(Severity::Off),
         unused_component_inputs: Some(Severity::Off),
         unused_component_outputs: Some(Severity::Off),

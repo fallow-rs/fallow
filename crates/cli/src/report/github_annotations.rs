@@ -33,7 +33,10 @@ pub(crate) use rules::validate_saved_rules;
 
 #[path = "github_annotations_members.rs"]
 mod members;
-use members::{collect_check_members, collect_component_shapes, collect_prop_drilling};
+use members::{
+    collect_check_members, collect_component_shapes, collect_prop_drilling,
+    collect_unused_argument_keys,
+};
 
 /// Which JSON envelope family is being rendered. Mirrors the `kind` field on
 /// the `--format json` root plus the two aggregate shapes.
@@ -980,6 +983,7 @@ fn collect_check_components(env: &Value, out: &mut Vec<Annotation>) {
     );
     collect_constant_parameters(env, out);
     collect_unused_return_keys(env, out);
+    collect_unused_argument_keys(env, out);
     push_each(
         out,
         env,

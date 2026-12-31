@@ -178,6 +178,7 @@ fn line_suppression_actions(
     if results.absent_component_props.is_empty()
         && results.constant_parameters.is_empty()
         && results.unused_return_keys.is_empty()
+        && results.unused_argument_keys.is_empty()
         && results.namespace_escapes.is_empty()
         && results.test_only_exports.is_empty()
         && results.low_signal_tests.is_empty()
@@ -211,6 +212,30 @@ fn line_suppression_actions(
                         &mut crate::position::PositionMapper::default(),
                     ),
                 })
+        },
+    ));
+    actions.extend(document.suppress_lines(
+        fallow_types::rules::Rule::UnusedArgumentKey,
+        &results.unused_argument_keys,
+        |finding| (&finding.key.path, finding.key.line),
+        |finding, anchor| {
+            let key = &finding.key;
+            let source = anchor.content.get(key.col as usize..)?;
+            // The position is the declared property, or the parameter.
+            let declared = source.trim_start_matches(['\'', '"']);
+            let parameter = key.parameter_name.as_deref().unwrap_or("{");
+            (declared.starts_with(&key.key_name) || source.starts_with(parameter)).then(|| {
+                line_suppression::Suppression {
+                    title: format!(
+                        "Keep the argument key '{}' of '{}' (suppress on this line)",
+                        key.key_name, key.function_name
+                    ),
+                    diagnostic: crate::diagnostics::unused_argument_keys::diagnostic(
+                        finding,
+                        &mut crate::position::PositionMapper::default(),
+                    ),
+                }
+            })
         },
     ));
     if let Some(root) = root {

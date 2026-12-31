@@ -275,6 +275,8 @@ pub enum FixActionType {
     /// Check the initializer of an unread frozen object key for side effects
     /// before removing it (manual; used by unused-frozen-object-member findings).
     ReviewUnusedFrozenObjectMember,
+    /// Check the values of an unread argument key for side effects.
+    ReviewUnusedArgumentKey,
     /// Emit a declared component event or remove it from the component API
     /// (manual; used by unused-component-emit findings).
     EmitComponentEvent,

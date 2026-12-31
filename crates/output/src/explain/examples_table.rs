@@ -1236,6 +1236,18 @@ pub(super) const RULE_EXAMPLES: &[RuleExample] = &[
         ],
     },
     RuleExample {
+        rule: "unused-argument-key",
+        args: &[],
+        anchor: ExampleAnchor::Line,
+        base: &[],
+        files: &[
+            file!("unused-argument-key", "files", ".fallowrc.json", false),
+            file!("unused-argument-key", "files", "package.json", true),
+            file!("unused-argument-key", "files", "src/describe.ts", false),
+            file!("unused-argument-key", "files", "src/index.ts", false),
+        ],
+    },
+    RuleExample {
         rule: "unused-catalog-entry",
         args: &[],
         anchor: ExampleAnchor::Line,
