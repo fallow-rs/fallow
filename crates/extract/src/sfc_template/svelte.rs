@@ -38,7 +38,9 @@ static SVELTE_CATCH_RE: LazyLock<regex::Regex> =
 const SVELTE_DECLARATION_KEYWORDS: [&str; 2] = ["const", "let"];
 
 static SVELTE_SNIPPET_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    crate::static_regex(r"(?is)^#snippet\s+[A-Za-z_$][\w$]*\s*\((?P<params>.*)\)\s*$")
+    crate::static_regex(
+        r"(?is)^#snippet\s+[A-Za-z_$][\w$]*\s*(?:(?P<generic><.*>\s*\(.*\))|\((?P<params>.*)\))\s*$",
+    )
 });
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -353,7 +355,11 @@ fn apply_svelte_snippet_tag(input: &mut SvelteTagInput<'_>) -> bool {
     let Some(captures) = SVELTE_SNIPPET_RE.captures(input.tag) else {
         return false;
     };
-    let params = captures.name("params").map_or("", |m| m.as_str());
+    // A generic snippet keeps its type parameters, `<T extends Row>(item: T)`.
+    let params = captures
+        .name("generic")
+        .or_else(|| captures.name("params"))
+        .map_or("", |m| m.as_str());
     let locals = merge_svelte_pattern_usage(
         input.usage,
         params,
