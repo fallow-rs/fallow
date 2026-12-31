@@ -4844,7 +4844,9 @@ gets no hint.
   dead-code rule, also when the project sets the rule to `off`. A function
   that the gate blocks gets no hint. For example, a value reference to the
   function, an export of an entry point, a public API export, or fewer calls
-  than the rule needs blocks it. A module that only tests reach gets no hint,
+  than the rule needs blocks it. When `dynamicallyLoaded` matches at least one
+  analyzed JS, TS, or component module, the gate scopes computed `import()` and
+  `require()` loads to those matched files. A module that only tests reach gets no hint,
   because the rule reads runtime code only. A test call counts as a call.
 - An inline or file suppression of `constant-parameter` removes the hint for
   that function too. A severity in `rules` or in `overrides` does not change

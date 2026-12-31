@@ -49,6 +49,35 @@ pub(crate) use entry_points::{
     discover_root_entry_points, discover_workspace_package_entry_points, is_below_fixture_dir,
     resolve_entry_path_with_tracking, warn_skipped_entry_summary, workspace_runtime_script_seeds,
 };
+
+/// Compile validated `dynamicallyLoaded` glob patterns into a `GlobSet`.
+///
+/// Returns `None` when `patterns` is empty or fails to build.
+///
+/// # Panics
+///
+/// Panics if a `dynamicallyLoaded` glob pattern is invalid. Config loading
+/// validates these patterns first.
+#[expect(
+    clippy::expect_used,
+    reason = "dynamicallyLoaded glob patterns are validated before entry point discovery"
+)]
+#[must_use]
+pub(crate) fn compile_dynamically_loaded_glob_set(patterns: &[String]) -> Option<globset::GlobSet> {
+    if patterns.is_empty() {
+        return None;
+    }
+
+    let mut builder = globset::GlobSetBuilder::new();
+    for pattern in patterns {
+        builder.add(
+            fallow_config::compile_path_glob(pattern)
+                .expect("dynamicallyLoaded pattern was validated at config load time"),
+        );
+    }
+    let glob_set = builder.build().ok()?;
+    (!glob_set.is_empty()).then_some(glob_set)
+}
 pub(crate) use entry_report::{record_entry_pattern_effect, summarize_entry_points};
 pub use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource, FileId};
 pub use hidden_dir_scope::{HiddenDirMatch, HiddenDirScope};
