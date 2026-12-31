@@ -275,6 +275,16 @@ impl<H: AuditHost> AuditBackend for PreparedAudit<'_, H> {
         })
     }
 
+    fn has_changed_code_config_glob(&self, changed: &FxHashSet<PathBuf>) -> bool {
+        self.head.config().code.as_ref().is_some_and(|code| {
+            crate::diff_risk::any_glob_touched(
+                &code.inputs.globs,
+                self.head.root().value(),
+                changed,
+            )
+        })
+    }
+
     fn early_diff_risk_rules(&self) -> Option<crate::diff_risk::DiffRiskRules<'_>> {
         self.config().map(crate::diff_risk::DiffRiskRules::Config)
     }

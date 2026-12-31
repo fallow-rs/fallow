@@ -511,7 +511,10 @@ fn canonical_set(paths: &FxHashSet<PathBuf>) -> FxHashSet<PathBuf> {
         .collect()
 }
 
-fn any_glob_touched(
+/// Whether any path in `changed` matches a glob pattern recorded in `globs`.
+#[must_use]
+#[expect(clippy::implicit_hasher, reason = "internal engine API uses FxHashSet")]
+pub fn any_glob_touched(
     globs: &[fallow_config::CodeGlobInput],
     root: &Path,
     changed: &FxHashSet<PathBuf>,

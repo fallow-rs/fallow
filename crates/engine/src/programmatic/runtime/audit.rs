@@ -467,6 +467,11 @@ impl<'a> AuditHost for ReportHost<'a> {
                 base_root,
                 focus,
                 base_results: &dead_code.output.results,
+                base_type_aware: dead_code
+                    .output
+                    .meta
+                    .as_ref()
+                    .and_then(|meta| meta.type_aware.as_ref()),
             })
         });
         let base_projects = pass

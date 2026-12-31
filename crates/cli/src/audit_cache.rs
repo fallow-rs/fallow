@@ -143,7 +143,10 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// in untouched files keep their base identity (#7979).
 /// Version 4017 includes inline-suppressed unused files and exports in
 /// `own_config_unused_code` and `own_config_hidden_unused_code` (#7980).
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4017;
+/// Version 4018 compares code-config glob and workspace inputs in
+/// `change_touches_config` and stores `own_config_type_aware` for type-aware
+/// own-config base passes (#7982).
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4018;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a
@@ -220,6 +223,9 @@ pub(super) struct CachedAuditKeySnapshot {
     pub(super) own_config_unused_code: Option<Vec<String>>,
     /// Keys of the unused files and exports that a report option hides, sorted.
     pub(super) own_config_hidden_unused_code: Vec<String>,
+    /// Whether `own_config_unused_code` came from a type-aware pass compatible
+    /// with the primary base pass.
+    pub(super) own_config_type_aware: bool,
     /// The match of each `--critical-entry` selector, in selector order.
     /// `None` when the base pass had no selector.
     pub(super) critical_entries: Option<Vec<CachedCriticalEntry>>,
@@ -473,6 +479,7 @@ pub(super) fn snapshot_from_cached(cached: CachedAuditKeySnapshot) -> Option<Aud
             fallow_engine::audit::audit_run::OwnConfigKeys {
                 findings: findings.into_iter().collect(),
                 hidden_unused_code: cached.own_config_hidden_unused_code.into_iter().collect(),
+                type_aware: cached.own_config_type_aware,
             }
         }),
         critical_entries: cached.critical_entries.map(critical_entries_from_cached),
@@ -554,17 +561,7 @@ pub(super) fn cached_from_snapshot(
         dupe_groups: snapshot
             .dupe_groups
             .iter()
-            .map(|group| {
-                group
-                    .instances
-                    .iter()
-                    .map(|span| CachedCloneSpan {
-                        path: span.path.clone(),
-                        start_line: span.start_line,
-                        end_line: span.end_line,
-                    })
-                    .collect()
-            })
+            .map(|group| group.instances.iter().map(cached_span).collect())
             .collect(),
         accepted_dupe_groups: snapshot
             .accepted_dupe_groups
@@ -582,6 +579,10 @@ pub(super) fn cached_from_snapshot(
             .own_config_unused_code
             .as_ref()
             .map_or_default(|own| sorted_keys(&own.hidden_unused_code)),
+        own_config_type_aware: snapshot
+            .own_config_unused_code
+            .as_ref()
+            .is_some_and(|own| own.type_aware),
         critical_entries: snapshot
             .critical_entries
             .as_ref()

@@ -2551,6 +2551,7 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
             .collect(),
             hidden_unused_code: std::iter::once("unused-export:scripts/c.ts:Kept".to_string())
                 .collect(),
+            type_aware: true,
         }),
         ..AuditKeySnapshot::default()
     };

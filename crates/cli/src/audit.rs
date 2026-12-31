@@ -589,6 +589,7 @@ fn run_audit_base_analyses(
     let own_config_unused_code =
         dead_code::base_own_config_unused_code(&dead_code::BaseOwnConfigInput {
             opts,
+            type_aware,
             head,
             base_root,
             base_cache_dir: &base_cache_dir,

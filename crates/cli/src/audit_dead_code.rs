@@ -9,7 +9,7 @@ use std::process::ExitCode;
 
 use fallow_config::PlannedAnalysis;
 use fallow_engine::audit::audit_run::{
-    OwnConfigKeys, OwnConfigPasses, own_config_unused_code_keys,
+    OwnConfigKeys, OwnConfigPasses, own_config_type_aware_compatible, own_config_unused_code_keys,
 };
 use fallow_engine::resolved_run::ResolvedRun;
 use rustc_hash::FxHashSet;
@@ -322,6 +322,8 @@ fn scope_audit_dead_code(
 
 pub(super) struct BaseOwnConfigInput<'a> {
     pub(super) opts: &'a AuditOptions<'a>,
+    /// Type-aware options of the base pass.
+    pub(super) type_aware: AuditTypeAwareOptions<'a>,
     /// The head run, for the base copy of its config file.
     pub(super) head: &'a ResolvedRun,
     pub(super) base_root: &'a Path,
@@ -346,6 +348,7 @@ pub(super) struct BaseOwnConfigInput<'a> {
 pub(super) fn base_own_config_unused_code(input: &BaseOwnConfigInput<'_>) -> Option<OwnConfigKeys> {
     let BaseOwnConfigInput {
         opts,
+        type_aware,
         head,
         base_root,
         base_cache_dir,
@@ -362,13 +365,24 @@ pub(super) fn base_own_config_unused_code(input: &BaseOwnConfigInput<'_>) -> Opt
     }
     let base_config_path = own.run.config_file().value().clone();
     let own_opts = base_run.options(opts, base_root, &base_config_path, base_cache_dir);
-    // The comparison skips the findings that only type-aware analysis gives,
-    // so a syntactic pass is enough.
     let syntactic = AuditTypeAwareOptions {
         enabled: Some(false),
         ..AuditTypeAwareOptions::default()
     };
-    let run_pass = |run| {
+    let own_type_aware = if base_check
+        .type_aware_meta
+        .as_ref()
+        .and_then(|meta| meta.identity.as_ref())
+        .is_some()
+    {
+        AuditTypeAwareOptions {
+            require: Some(fallow_config::TypeAwareRequire::BestEffort),
+            ..type_aware
+        }
+    } else {
+        syntactic
+    };
+    let run_pass = |run, pass_type_aware| {
         let pass = CheckPass {
             run,
             changed_since: None,
@@ -379,23 +393,33 @@ pub(super) fn base_own_config_unused_code(input: &BaseOwnConfigInput<'_>) -> Opt
             handover: RunHandover::default(),
             delta_duplication: None,
         };
-        run_audit_check(&own_opts, syntactic, pass).ok().flatten()
+        run_audit_check(&own_opts, pass_type_aware, pass)
+            .ok()
+            .flatten()
     };
-    let check = run_pass(&own.run)?;
-    let unused_code = run_pass(&own.unused_code_run)?;
+    let check = run_pass(&own.run, own_type_aware)?;
+    let unused_code = run_pass(&own.unused_code_run, syntactic)?;
+    let own_is_type_aware = own_config_type_aware_compatible(
+        base_check.type_aware_meta.as_ref(),
+        check.type_aware_meta.as_ref(),
+    );
     let mut keys = own_config_unused_code_keys(
         &OwnConfigPasses {
             findings: &check.results,
+            syntactic_findings: check.syntactic_dead_code_keys.as_ref(),
             unused_code: &unused_code.results,
             config: &check.config,
             used_class_members: &own.base_used_class_members,
+            type_aware: own_is_type_aware,
         },
         &base_check.results,
         &base_check.config.used_class_members,
         &check.config.root,
     );
-    keys.findings
-        .extend(check.other_workspace_moves.into_iter().flatten());
+    if !own_is_type_aware {
+        keys.findings
+            .extend(check.other_workspace_moves.into_iter().flatten());
+    }
     Some(keys)
 }
 

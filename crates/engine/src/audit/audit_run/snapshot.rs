@@ -408,27 +408,37 @@ impl AuditKeySnapshot {
         let mut results = head.with_hidden().into_owned();
         results.policy_violations.clear();
         let in_head = dead_code_keys(&results, head.root);
-        // The pass with the base config is syntactic, so it proves nothing
-        // about a class member that only type-aware analysis reports.
-        results
-            .unused_class_members
-            .retain(|finding| !finding.semantic_only_candidate);
+        let compare_type_aware = own.type_aware && self.type_aware_identity.is_some();
+        if !compare_type_aware {
+            // A syntactic pass with the base config proves nothing about a
+            // class member that only type-aware analysis reports.
+            results
+                .unused_class_members
+                .retain(|finding| !finding.semantic_only_candidate);
+        }
         let mut keys = dead_code_keys(&results, head.root);
         // A finding that is gone from the head can be the source of moved code,
         // so its base key has to agree with the base config too.
+        let reported_set = if compare_type_aware {
+            &self.unscoped_dead_code
+        } else {
+            self.reported_dead_code()
+        };
         keys.extend(
             own.findings
                 .iter()
-                .chain(self.reported_dead_code())
+                .chain(reported_set)
                 .filter(|key| is_movable(key) && !in_head.contains(*key))
                 .cloned(),
         );
         // A change of the entry points can remove a file from a duplicate.
         let sets = ReportedSets::of(&own.findings);
         for key in keys {
-            // The pass with the base config is syntactic, so it proves nothing
-            // about a finding that only type-aware analysis decides.
-            let reported = self.reported_dead_code().contains(&key);
+            let reported = if compare_type_aware {
+                self.unscoped_dead_code.contains(&key)
+            } else {
+                self.reported_dead_code().contains(&key)
+            };
             let in_own_set = sets.contain(&key);
             let in_own =
                 own.findings.contains(&key) || (in_own_set && key.starts_with("duplicate-export:"));
@@ -907,7 +917,9 @@ audit.typeAware: false or pass --no-type-aware to keep the gate syntactic"
 
 /// Sorted reasons and omissions of the semantic queries that did not complete.
 #[must_use]
-fn type_aware_gap_signature(meta: &fallow_types::envelope::TypeAwareMeta) -> Vec<String> {
+pub(super) fn type_aware_gap_signature(
+    meta: &fallow_types::envelope::TypeAwareMeta,
+) -> Vec<String> {
     let mut signature = meta
         .queries
         .iter()

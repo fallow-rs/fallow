@@ -6,7 +6,9 @@ use fallow_config::PlannedAnalysis;
 use fallow_types::results::AnalysisResults;
 use rustc_hash::FxHashSet;
 
-use crate::audit::audit_run::{OwnConfigKeys, OwnConfigPasses, own_config_unused_code_keys};
+use crate::audit::audit_run::{
+    OwnConfigKeys, OwnConfigPasses, own_config_type_aware_compatible, own_config_unused_code_keys,
+};
 use crate::programmatic::AuditOptions;
 use crate::programmatic::{AnalysisOptions, TypeAwareOptions, run};
 use crate::resolved_run::{
@@ -25,6 +27,8 @@ pub(super) struct BaseOwnConfigInput<'a> {
     pub(super) focus: Option<&'a FxHashSet<PathBuf>>,
     /// The dead-code results of the base pass with the head config.
     pub(super) base_results: &'a AnalysisResults,
+    /// Type-aware metadata of the base pass with the head config.
+    pub(super) base_type_aware: Option<&'a fallow_types::envelope::TypeAwareMeta>,
 }
 
 /// The keys of the unused code of the base under the config of the base
@@ -46,49 +50,76 @@ pub(super) fn base_own_config_unused_code(input: &BaseOwnConfigInput<'_>) -> Opt
     let own_config = run::runnable(&own.run, PlannedAnalysis::DeadCode)
         .ok()?
         .config();
-    let analysis = AnalysisOptions {
-        config_path: own.run.config_file().value().clone(),
-        // The comparison skips the findings that only type-aware analysis
-        // gives, so a syntactic pass is enough.
-        type_aware: TypeAwareOptions {
-            enabled: Some(false),
-            ..TypeAwareOptions::default()
-        },
-        ..input.base_analysis.clone()
+    let syntactic = TypeAwareOptions {
+        enabled: Some(false),
+        ..TypeAwareOptions::default()
     };
-    let options = AuditOptions {
-        analysis: analysis.clone(),
-        dead_code: Some(true),
-        health: Some(false),
-        duplication: Some(false),
-        coverage: None,
-        coverage_root: None,
-        ..input.options.clone()
+    let own_type_aware = if input
+        .base_type_aware
+        .and_then(|meta| meta.identity.as_ref())
+        .is_some()
+    {
+        TypeAwareOptions {
+            require: fallow_config::TypeAwareRequire::BestEffort,
+            ..input.base_analysis.type_aware.clone()
+        }
+    } else {
+        syntactic.clone()
     };
-    let run_pass = |run: &ResolvedRun| {
+    let run_pass = |run: &ResolvedRun, type_aware: TypeAwareOptions| {
+        let analysis = AnalysisOptions {
+            config_path: own.run.config_file().value().clone(),
+            type_aware,
+            ..input.base_analysis.clone()
+        };
+        let options = AuditOptions {
+            analysis: analysis.clone(),
+            dead_code: Some(true),
+            health: Some(false),
+            duplication: Some(false),
+            coverage: None,
+            coverage_root: None,
+            ..input.options.clone()
+        };
         let resolved = super::audit_section_context(&analysis).ok()?;
         let files = super::AuditFiles::Base(input.focus);
         let pass = super::AuditPass::new(&options, run, files, false);
         let subanalyses =
             super::run_audit_subanalyses_in_context(&options, &analysis, &resolved, pass).ok()?;
         let compared = resolved.compared_dead_code.into_inner().unwrap_or_default();
-        Some((subanalyses.dead_code?, compared.other_workspace_moves))
+        Some((
+            subanalyses.dead_code?,
+            compared.syntactic_keys,
+            compared.other_workspace_moves,
+        ))
     };
-    let (dead_code, other_workspace_moves) = run_pass(&own.run)?;
-    let (unused_code, _) = run_pass(&own.unused_code_run)?;
+    let (dead_code, syntactic_keys, other_workspace_moves) = run_pass(&own.run, own_type_aware)?;
+    let (unused_code, _, _) = run_pass(&own.unused_code_run, syntactic)?;
+    let own_is_type_aware = own_config_type_aware_compatible(
+        input.base_type_aware,
+        dead_code
+            .output
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.type_aware.as_ref()),
+    );
     let mut keys = own_config_unused_code_keys(
         &OwnConfigPasses {
             findings: &dead_code.output.results,
+            syntactic_findings: syntactic_keys.as_ref(),
             unused_code: &unused_code.output.results,
             config: own_config,
             used_class_members: &own.base_used_class_members,
+            type_aware: own_is_type_aware,
         },
         input.base_results,
         &input.head_run.config().used_class_members,
         &dead_code.root,
     );
-    keys.findings
-        .extend(other_workspace_moves.into_iter().flatten());
+    if !own_is_type_aware {
+        keys.findings
+            .extend(other_workspace_moves.into_iter().flatten());
+    }
     Some(keys)
 }
 

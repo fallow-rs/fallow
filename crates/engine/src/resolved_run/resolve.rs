@@ -197,7 +197,7 @@ pub enum BaseConfig {
     /// The config file of [`Self::BaseCopy`]. An explicit config file above the
     /// head root but in the same repository has a base copy too. The
     /// own-config pass of an audit uses it (see
-    /// [`resolve_base_own_config_run`]), without type-aware analysis.
+    /// [`resolve_base_own_config_run`]).
     BaseUsage,
 }
 
@@ -303,14 +303,16 @@ pub fn resolve_base_own_config_run(
         }
     };
     let mut base_used_class_members = Vec::new();
-    let run = resolve_base_side_with_overlay(head, base.clone(), head_decisions, |config| {
-        base_used_class_members.clone_from(&config.used_class_members);
-        keep_usage(config);
-    })?;
-    let unused_code_run = resolve_base_side_with_overlay(head, base, head_decisions, |config| {
-        keep_usage(config);
-        super::base_usage::report_all_unused_code(config);
-    })?;
+    let run =
+        resolve_base_side_with_overlay(head, base.clone(), head_decisions, false, |config| {
+            base_used_class_members.clone_from(&config.used_class_members);
+            keep_usage(config);
+        })?;
+    let unused_code_run =
+        resolve_base_side_with_overlay(head, base, head_decisions, true, |config| {
+            keep_usage(config);
+            super::base_usage::report_all_unused_code(config);
+        })?;
     Ok(OwnConfigBaseRun {
         run,
         unused_code_run,
@@ -323,7 +325,7 @@ fn resolve_base_side(
     base: BaseSide,
     head_decisions: bool,
 ) -> Result<ResolvedRun, ResolveError> {
-    resolve_base_side_with_overlay(head, base, head_decisions, |_| {})
+    resolve_base_side_with_overlay(head, base, head_decisions, false, |_| {})
 }
 
 struct SnapshotLoad<'a> {
@@ -338,6 +340,7 @@ fn resolve_base_side_with_overlay(
     head: &ResolvedRun,
     base: BaseSide,
     head_decisions: bool,
+    force_syntactic: bool,
     overlay: impl FnOnce(&mut FallowConfig),
 ) -> Result<ResolvedRun, ResolveError> {
     let BaseSide {
@@ -362,7 +365,7 @@ fn resolve_base_side_with_overlay(
     if head_decisions {
         keep_head_decisions(&mut inputs, head, root.origin);
     }
-    if matches!(config, BaseConfig::BaseUsage) {
+    if force_syntactic {
         inputs.type_aware = TypeAwareInputs {
             enabled: Some(Given {
                 value: false,

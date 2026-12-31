@@ -309,7 +309,7 @@ fn dedupe_walk_roots(patterns: &[&str]) -> Vec<String> {
     roots
 }
 
-fn evaluate_glob_hash(root: &Path, pattern_key: &str) -> Option<String> {
+pub fn evaluate_glob_matches(root: &Path, pattern_key: &str) -> Option<Vec<String>> {
     let (include_part, exclude_part) = match pattern_key.split_once('\x01') {
         Some((inc, exc)) => (inc, exc),
         None => (pattern_key, ""),
@@ -343,6 +343,11 @@ fn evaluate_glob_hash(root: &Path, pattern_key: &str) -> Option<String> {
     }
     matches.sort();
     matches.dedup();
+    Some(matches)
+}
+
+fn evaluate_glob_hash(root: &Path, pattern_key: &str) -> Option<String> {
+    let matches = evaluate_glob_matches(root, pattern_key)?;
     Some(sha256_hex(matches.join("\0").as_bytes()))
 }
 
