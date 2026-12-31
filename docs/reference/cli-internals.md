@@ -602,7 +602,11 @@ file is not empty.
   but it reports each unused file and each unused export, also the ones that a
   rule, `ignoreExports`, `ignoreExportsUsedInFile` or `keepExportTags` hides.
   The analysis skips the members of such an export, so only these two kinds
-  are evidence (`OwnConfigKeys::hidden_unused_code`). The key set
+  are evidence (`OwnConfigKeys::hidden_unused_code`). Inline suppressions still
+  apply in that pass, so `CascadeState` carries the unused files and exports
+  that a comment or an `@expected-unused` tag hides, and they count as unused
+  too. A stale suppression in a file that only a comment hides stays
+  introduced, because the comment was active on the base. The key set
   (`own_config_unused_code_keys` in
   `crates/engine/src/audit/audit_run/own_config.rs`) also has each finding of
   the base pass with the head config in a file that the base config ignores or

@@ -74,9 +74,10 @@ pub struct OwnConfigKeys {
     /// The keys of the findings that are old under that config, with the
     /// report options of the head run.
     pub findings: FxHashSet<String>,
-    /// The keys of the unused files and the unused exports that a report option
-    /// hides. The analysis skips the declarations in such code, so they show
-    /// that a type or a member is old.
+    /// The keys of the unused files and the unused exports that a report option,
+    /// a suppression comment or an `@expected-unused` tag hides. The analysis
+    /// skips the declarations in such code, so they show that a type or a member
+    /// is old.
     pub hidden_unused_code: FxHashSet<String>,
 }
 
@@ -132,8 +133,10 @@ pub struct OwnConfigPasses<'a> {
 ///
 /// - a finding in a file that the base config ignores (`ignorePatterns`,
 ///   `ignoreWorkspaces`, and `production.ignore` in production mode), or that
-///   it leaves unused;
-/// - a member of an export that the base config leaves unused;
+///   it leaves unused, also when a suppression comment hides the unused file.
+///   A stale suppression in a file that only such a comment hides is not old;
+/// - a member of an export that the base config leaves unused, also when a
+///   suppression comment or an `@expected-unused` tag hides the export;
 /// - a class member with a name that a removed `usedClassMembers` rule without
 ///   `extends` and `implements` covers.
 ///
