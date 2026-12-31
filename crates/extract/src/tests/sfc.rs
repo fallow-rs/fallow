@@ -1649,6 +1649,36 @@ type Props = { href?: string; content?: string };
     );
 }
 
+/// Issue #8079: the type annotation of a snippet parameter reads an import, and
+/// the names that the parameter declares stay local.
+#[test]
+fn svelte_snippet_parameter_types_credit_imports() {
+    for params in [
+        "item: Row",
+        "item: Array<Row>",
+        "{ item }: Row",
+        "{ id: item }: { id: Row }",
+        "first: string, item?: Row",
+    ] {
+        let info = parse_sfc(
+            &format!(
+                r#"
+<script lang="ts">
+import type {{ Row, Unused }} from './types';
+import {{ item }} from './data';
+</script>
+
+{{#snippet row({params})}}<p>{{item}}</p>{{/snippet}}
+"#
+            ),
+            "TypedSnippetParameter.svelte",
+        );
+
+        assert_eq!(info.unused_import_bindings, ["Unused", "item"], "{params}");
+        assert_eq!(info.type_referenced_import_bindings, ["Row"], "{params}");
+    }
+}
+
 /// Issue #475: a `.vue` file with a leading UTF-8 BOM must produce the same
 /// `<script>` body line numbers as the same file without the BOM. The BOM is
 /// stripped by `parse_source_to_module` before the SFC dispatcher sees the
