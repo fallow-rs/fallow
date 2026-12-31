@@ -1068,6 +1068,7 @@ test("the caveat array count in the docs matches the findings that carry one", (
     ["nine", 9],
     ["ten", 10],
     ["eleven", 11],
+    ["twelve", 12],
   ]);
   const counted = (source, pattern, label) => {
     const match = source.match(pattern);
