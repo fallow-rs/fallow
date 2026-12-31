@@ -7,11 +7,15 @@
 use std::path::{Path, PathBuf};
 
 use super::application_root::{application_roots, is_in_nested_app};
-use super::fallbacks::{lookup_internal_file_id, matches_plugin_path_alias};
+use super::fallbacks::{
+    lookup_internal_file_id, matches_plugin_path_alias, try_path_alias_fallback,
+};
 use super::literal_question_mark::with_appended_extension;
 use super::package_aliases::is_package_alias_replacement;
 use super::project_root::is_inside_project_root;
-use super::specifier::{resolve_filesystem_path, resolve_with_extension_policy};
+use super::specifier::{
+    matches_nearest_tsconfig_path_alias, resolve_filesystem_path, resolve_with_extension_policy,
+};
 use super::static_dirs::is_safe_static_dir_relative_path;
 use super::style_context::{StyleLookup, is_style_file};
 use super::types::{ResolveContext, ResolveResult};
@@ -119,6 +123,17 @@ pub(super) fn try_root_relative_specifier(
             .find_map(|dir| resolve_root_relative_external(ctx, dir, &relative, lookup))
     {
         return Some(result);
+    }
+    // Only now do the aliases apply, as tsconfig `paths` and then plugin
+    // aliases in the later steps. An alias can come from a test config or from
+    // another package, so it does not replace a file of a root directory.
+    // TypeScript applies `paths` to `/...` too, and the alias table holds only
+    // one target of a pattern.
+    if try_path_alias_fallback(ctx, from_file, specifier, lookup).is_some()
+        || importer == RootImporter::Script
+            && matches_nearest_tsconfig_path_alias(ctx, from_file, specifier)
+    {
+        return None;
     }
     Some(ResolveResult::Unresolvable(specifier.to_string()))
 }
@@ -795,6 +810,87 @@ mod tests {
                     _ => None,
                 };
                 assert_eq!(file, expected, "{specifier} in {from}");
+            }
+        });
+    }
+
+    /// An HTML page also reads `public` before an alias, and it does not read
+    /// the `paths` of a tsconfig.
+    #[test]
+    #[cfg_attr(miri, ignore = "the filesystem is blocked by Miri isolation")]
+    fn aliases_that_start_with_a_slash_resolve_after_the_root_directories() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let files = [
+            "src/lib/util.ts",
+            "src/both.ts",
+            "lib/both.ts",
+            "types/shim.ts",
+            "src/lib/mocked.ts",
+            "src/only.ts",
+            "web/src/lib/util.ts",
+            "public/boot.js",
+            "src/boot.js",
+        ]
+        .map(|file| root.join(file));
+        for file in &files {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "").unwrap();
+        }
+        fs::write(root.join("web/package.json"), r#"{"name":"web"}"#).unwrap();
+        fs::write(
+            root.join("tsconfig.json"),
+            r#"{"compilerOptions":{"paths":{"/#/*":["./types/*"],"/lib/*":["./src/lib/*"]}},"include":["src"]}"#,
+        )
+        .unwrap();
+        let indexed: Vec<_> = files
+            .iter()
+            .map(|file| file.as_path())
+            .zip((1..).map(FileId))
+            .collect();
+        let aliases = [
+            ("/@", "src"),
+            ("/src/lib", "types"),
+            ("/", "src"),
+            ("/lib/mocked", "types/shim"),
+        ]
+        .map(|(prefix, target)| (prefix.to_owned(), target.to_owned()));
+
+        with_indexed_ctx(root, &indexed, &[], |ctx| {
+            let ctx = &ResolveContext {
+                path_aliases: &aliases,
+                ..*ctx
+            };
+            for (importer, specifier, expected) in [
+                ("src/main.ts", "/@/lib/util", Some(1)),
+                ("src/main.tsx", "/@/lib/util", Some(1)),
+                ("vite.config.js", "/@/lib/util", Some(1)),
+                ("index.html", "/@/lib/util.ts", Some(1)),
+                ("src/main.ts", "/@/lib/missing", None),
+                ("src/main.ts", "/@x/lib/util", None),
+                // The alias `/` applies too.
+                ("vite.config.js", "/only", Some(6)),
+                // A file of a root directory stays, also below a nested package.
+                ("src/main.ts", "/lib/both", Some(3)),
+                ("web/src/main.ts", "/src/lib/util", Some(7)),
+                // A `public` file stays for a page.
+                ("index.html", "/boot.js", Some(8)),
+                // TypeScript `paths`, also from a script outside `include`.
+                ("src/main.ts", "/#/shim", Some(4)),
+                ("scripts/build.js", "/#/shim", Some(4)),
+                ("src/main.ts", "/#/missing", None),
+                // `paths` applies before a plugin alias, as for other aliases.
+                ("src/main.ts", "/lib/mocked", Some(5)),
+                ("index.html", "/#/shim.ts", None),
+            ] {
+                let from = root.join(importer);
+                assert_resolves(
+                    ctx,
+                    &from,
+                    StyleImport::None,
+                    specifier,
+                    expected.map(FileId),
+                );
             }
         });
     }

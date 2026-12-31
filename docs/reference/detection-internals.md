@@ -2553,7 +2553,12 @@ Web-root-relative asset resolution must preserve the importer/workspace context
 before considering the analysis root. `RootImporter` in
 `crates/graph/src/resolve/root_relative.rs` gives each importer its root
 directories. An HTML page also accepts an existing file that is not in the file
-index, such as `/src/main.tsrx`. A stylesheet or a component file resolves
+index, such as `/src/main.tsrx`. A script or a page takes the file of a root
+directory, and an HTML page also of `public`, before an alias. A plugin alias such
+as `/@`, and for a script also a tsconfig `paths` pattern such as `/@/*`,
+applies only when none gives a file, because an alias can come from a test
+config or from another package. A
+stylesheet or a component file resolves
 `/src/theme.css` as Vite does: a plain CSS import reads the `public` directory first, a bundler alias
 goes next, and the application root goes last. An import of a `.css` file in
 Sass or Less is a plain CSS import too. `application_roots` in
