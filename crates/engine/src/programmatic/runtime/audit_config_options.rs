@@ -24,8 +24,9 @@ pub(super) fn options_with_audit_config(
         // The health pass reads the margins from the resolved head config.
         worsened_tolerance: _,
         fail_on_findings,
-        // The CLI applies the guardrail comparison to the retained brief.
+        // The CLI applies both guardrail comparisons to the audit result.
         fail_on_weakening: _,
+        fail_on_baseline_growth: _,
         gate_test_files,
         // The run plan reads these keys.
         dead_code: _,

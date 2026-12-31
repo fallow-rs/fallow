@@ -123,6 +123,10 @@ const NON_CONTRACT_SUBCOMMAND_FLAGS: &[(&str, &[(&str, &str)])] = &[
                 "CLI-only negation of --fail-on-findings on audit.",
             ),
             (
+                "no-fail-on-baseline-growth",
+                "CLI-only negation of --fail-on-baseline-growth on audit.",
+            ),
+            (
                 "no-fail-on-weakening",
                 "CLI-only negation of --fail-on-weakening.",
             ),

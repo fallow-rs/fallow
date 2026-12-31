@@ -68,8 +68,8 @@ use baselines_dispatch::dispatch_baselines_command;
 mod audit_inputs;
 use audit_inputs::{
     ResolvedAuditInputs, audit_css_deep_enabled, audit_css_enabled, audit_fail_on_findings,
-    audit_fail_on_weakening, audit_gate_test_files, audit_renders_brief, note_inert_health_flags,
-    resolve_audit_inputs,
+    audit_fail_on_weakening, audit_gate_test_files, audit_growth_switch, audit_renders_brief,
+    is_agent_gate, note_inert_health_flags, resolve_audit_inputs,
 };
 #[path = "dispatch_audit_command.rs"]
 mod audit_command;
@@ -1295,6 +1295,7 @@ fallow_types::flag_set! {
         NO_CSS,
         /// `--no-fail-on-weakening`.
         NO_FAIL_ON_WEAKENING,
+        NO_FAIL_ON_BASELINE_GROWTH,
         BRIEF,
         /// Emit the agent-contract walkthrough guide instead of the brief body.
         WALKTHROUGH_GUIDE,
@@ -1364,6 +1365,15 @@ fn dispatch_audit(dispatch: &DispatchContext<'_>, args: &AuditDispatchArgs) -> E
         );
         return run_resolved_audit(dispatch, args, &inputs);
     }
+    let mut growth_ctx = dispatch.growth_ctx(baseline_growth::GrowthOwner::Audit);
+    growth_ctx.flags.switch =
+        audit_growth_switch(&inputs.audit_cfg, args, cli.fail_on_baseline_growth);
+    // The flag has its own base rule, which refuses HEAD.
+    if args.staged_host.is_some() && growth_ctx.flags.switch != baseline_growth::GrowthSwitch::Flag
+    {
+        growth_ctx.flags.changed_since = Some("HEAD");
+        growth_ctx.staged_host = args.staged_host.as_deref();
+    }
     let growth_targets = baseline_growth::targets(&[
         (
             inputs.dead_code_baseline.as_deref(),
@@ -1378,11 +1388,9 @@ fn dispatch_audit(dispatch: &DispatchContext<'_>, args: &AuditDispatchArgs) -> E
             fallow_engine::baseline::BaselineKind::Duplication,
         ),
     ]);
-    baseline_growth::run_gated(
-        &dispatch.growth_ctx(baseline_growth::GrowthOwner::Audit),
-        &growth_targets,
-        || run_resolved_audit(dispatch, args, &inputs),
-    )
+    baseline_growth::run_gated(&growth_ctx, &growth_targets, || {
+        run_resolved_audit(dispatch, args, &inputs)
+    })
 }
 
 fn run_resolved_audit(
@@ -1448,6 +1456,7 @@ fn run_resolved_audit(
                 SHOW_DEPRIORITIZED: args
                     .flags
                     .contains(AuditDispatchArgsFlags::SHOW_DEPRIORITIZED),
+                AGENT_GATE: is_agent_gate(args),
             }),
             threads: dispatch.threads,
             changed_since: if args.staged_host.is_some() {

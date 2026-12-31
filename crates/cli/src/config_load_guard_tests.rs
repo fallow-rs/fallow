@@ -41,6 +41,12 @@ const OPEN_SITES: &[OpenSite] = &[
         why: "the load check of the `--config` file of a saved report",
     },
     OpenSite {
+        path: "crates/cli/src/agent_install/guardrails.rs",
+        calls: 1,
+        why: "`setup agent` reads the gate keys of the config file that it edits, \
+              and runs no analysis",
+    },
+    OpenSite {
         path: "crates/cli/src/config.rs",
         calls: 1,
         why: "`fallow config show` prints the config file as the loader gives it",

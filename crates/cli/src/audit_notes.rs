@@ -44,6 +44,9 @@ pub(super) fn print_run_notes(
         super::output::audit_gate_outcomes(result).as_ref(),
         quiet,
     );
+    if let Some(gate) = &result.weakening_gate {
+        super::weakening_gate::note_unenforced(gate);
+    }
     note_stale_baseline_gate_inert(opts);
     note_empty_audit_scope(result);
 }

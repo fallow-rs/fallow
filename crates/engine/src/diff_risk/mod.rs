@@ -278,6 +278,7 @@ pub(crate) fn detect_with_policy(
     let report = DiffRiskReport {
         findings,
         policy_changes: config.policy_changes,
+        policy_sources: config.policy_sources,
         lost_proof_rule: config.lost_proof_rule,
         removed_uniques: removed_uniques::removed_uniques(input, &mut base, &files),
     };
@@ -490,6 +491,7 @@ fn is_tool_config(rel: &str) -> bool {
 #[derive(Default)]
 struct ConfigChanges {
     policy_changes: Vec<fallow_output::PolicyChange>,
+    policy_sources: fallow_output::PolicySources,
     policy_plan: Option<policy_witness::PolicyPlan>,
     lost_proof_rule: Option<fallow_output::WeakeningSignal>,
 }
@@ -601,6 +603,7 @@ fn detect_config_changes(
     );
     let changes = ConfigChanges {
         policy_changes,
+        policy_sources: policy_sources(&base, &head, policy_plan.as_ref(), &root),
         policy_plan,
         lost_proof_rule,
     };
@@ -626,6 +629,43 @@ fn detect_config_changes(
         });
     }
     changes
+}
+
+/// The files that decide the config of the two sides, relative to `root`.
+fn policy_sources(
+    base: &config_chain::ConfigChain,
+    head: &config_chain::ConfigChain,
+    plan: Option<&policy_witness::PolicyPlan>,
+    root: &Path,
+) -> fallow_output::PolicySources {
+    let configs: Vec<&Path> = base.files().chain(head.files()).collect();
+    let is_complete = !configs
+        .iter()
+        .any(|file| config_chain::is_code_config_path(file));
+    let packs = plan
+        .into_iter()
+        .flat_map(policy_witness::PolicyPlan::changed_packs);
+    let mut files: Vec<String> = configs
+        .into_iter()
+        .chain(packs)
+        .map(|file| rel_path(file, root))
+        .collect();
+    files.sort_unstable();
+    files.dedup();
+    fallow_output::PolicySources { files, is_complete }
+}
+
+/// The `extends` entries in the chain of `config` that a comparison cannot
+/// read, such as an `npm:` package. Empty when the chain does not resolve.
+#[must_use]
+pub fn unreadable_config_sources(config: &Path) -> Vec<String> {
+    let mut read = |path: &Path| match std::fs::read_to_string(path) {
+        Ok(text) => ConfigRead::Content(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => ConfigRead::Missing,
+        Err(_) => ConfigRead::Unreadable,
+    };
+    config_chain::ConfigChain::resolve_file(config, &mut read)
+        .map_or_default(|chain| chain.opaque_entries().to_vec())
 }
 
 /// Whether a changed file can install other content for one of `packages`

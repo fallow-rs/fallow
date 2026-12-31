@@ -7,6 +7,14 @@
 //! the changed CI and source files. The scan runs only when the gate arms
 //! `security-check-removed`. The gate is independent of the audit verdict.
 //!
+//! An agent gate (`--gate-marker agent`) computes every kind, also when the
+//! gate is off, and reports the signals that no gate enforces. It also treats a
+//! new comment that names `added-suppression` as a signal, because an agent
+//! cannot review its own suppression.
+//!
+//! A config that turns the gate off does not hide that change: when the config
+//! at the base arms `policy-relaxed`, the gate keeps that kind for the change.
+//!
 //! A check that cannot compare everything fails the gate: the security scan
 //! that stops early, and an `unknown` policy change when the gate arms
 //! `policy-relaxed`.
@@ -14,13 +22,20 @@
 use std::path::{Path, PathBuf};
 
 use fallow_config::WeakeningKind;
-use fallow_output::{GateOutcome, GateStatus, PolicyChangeClassification, WeakeningSignal};
+use fallow_engine::programmatic::brief::guardrail_scope;
+use fallow_output::{
+    GateOutcome, GateStatus, GuardrailSignal, PolicyChange, PolicyChangeClassification,
+    WeakeningGuardrail, WeakeningSignal,
+};
 use rustc_hash::FxHashSet;
 
 /// The weakening kinds that fail the run. Empty when the gate is off.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct WeakeningGate {
     armed: [bool; WeakeningKind::ALL.len()],
+    /// The kinds come from the config of the change, so the change can edit
+    /// them. The command line gives fixed kinds.
+    from_config: bool,
 }
 
 impl WeakeningGate {
@@ -31,7 +46,40 @@ impl WeakeningGate {
         for kind in kinds {
             armed[kind as usize] = true;
         }
-        Self { armed }
+        Self {
+            armed,
+            from_config: false,
+        }
+    }
+
+    /// The gate of the config key. `None` is a config without the key.
+    #[must_use]
+    pub fn from_config(value: Option<&fallow_config::FailOnWeakening>) -> Self {
+        Self {
+            from_config: true,
+            ..Self::new(value.map_or_default(fallow_config::FailOnWeakening::kinds))
+        }
+    }
+
+    /// Keep `policy-relaxed` armed when the change removes it from the config
+    /// key, or when the change sets the key over a base value that Fallow
+    /// cannot read. Without this, a change could turn the gate off and pass it.
+    fn with_base_policy(mut self, policy_changes: &[PolicyChange]) -> Self {
+        let kind = WeakeningKind::PolicyRelaxed;
+        let removed = |change: &PolicyChange| {
+            let overrides_unknown = !change.base_known
+                && change.head_path.is_some()
+                && change.classification == PolicyChangeClassification::Unknown;
+            let base_arms = || {
+                serde_json::from_value::<fallow_config::FailOnWeakening>(change.before.clone())
+                    .is_ok_and(|value| value.kinds().contains(&kind))
+            };
+            change.key == "audit.failOnWeakening" && (overrides_unknown || base_arms())
+        };
+        if self.from_config && policy_changes.iter().any(removed) {
+            self.armed[kind as usize] = true;
+        }
+        self
     }
 
     /// Whether the gate arms any kind.
@@ -64,10 +112,13 @@ impl WeakeningGate {
 /// What the gate found in one audit.
 #[derive(Debug, Clone)]
 pub struct WeakeningGateResult {
-    /// The armed kinds.
+    /// The armed kinds. Off when only an agent gate asked for the signals.
     pub gate: WeakeningGate,
     /// The weakening signals of the armed kinds, ordered by file.
     pub signals: Vec<WeakeningSignal>,
+    /// The signals of the kinds that the gate does not arm, ordered by file.
+    /// Only an agent gate collects them.
+    pub unenforced: Vec<WeakeningSignal>,
     /// The checks that could not compare everything. Each one fails the
     /// gate: an unread file or value can hide a weakening.
     pub incomplete: Vec<Incomplete>,
@@ -84,10 +135,46 @@ pub enum Incomplete {
 }
 
 impl WeakeningGateResult {
-    /// The `gate_outcomes` entry. `skipped` stands the gate down, for a
-    /// shallow clone that compared no file.
+    /// The result for a change without a file.
     #[must_use]
-    pub fn outcome(&self, skipped: bool) -> GateOutcome {
+    pub const fn empty(gate: WeakeningGate) -> Self {
+        Self {
+            gate,
+            signals: Vec::new(),
+            unenforced: Vec::new(),
+            incomplete: Vec::new(),
+        }
+    }
+
+    /// The `guardrails.weakening` member of the report.
+    #[must_use]
+    pub fn guardrail(&self) -> WeakeningGuardrail {
+        let entry = |enforced: bool| {
+            move |signal: &WeakeningSignal| GuardrailSignal {
+                signal: signal.clone(),
+                enforced,
+            }
+        };
+        let mut signals: Vec<GuardrailSignal> = self.signals.iter().map(entry(true)).collect();
+        signals.extend(self.unenforced.iter().map(entry(false)));
+        signals.sort_by(|a, b| a.signal.file.cmp(&b.signal.file));
+        WeakeningGuardrail {
+            enforced_kinds: WeakeningKind::ALL
+                .into_iter()
+                .filter(|kind| self.gate.arms(*kind))
+                .collect(),
+            signals,
+            incomplete: self.incomplete.iter().map(Incomplete::describe).collect(),
+        }
+    }
+
+    /// The `gate_outcomes` entry, or `None` when the gate is off. `skipped`
+    /// stands the gate down, for a shallow clone that compared no file.
+    #[must_use]
+    pub fn outcome(&self, skipped: bool) -> Option<GateOutcome> {
+        if !self.gate.is_on() {
+            return None;
+        }
         let status = if skipped {
             GateStatus::Skipped
         } else {
@@ -98,7 +185,7 @@ impl WeakeningGateResult {
             reason = "a signal count stays far below 2^52"
         )]
         let observed = self.signals.len() as f64;
-        GateOutcome {
+        Some(GateOutcome {
             status,
             enforced: true,
             observed: Some(observed),
@@ -106,7 +193,7 @@ impl WeakeningGateResult {
             observed_adjustment: None,
             threshold_label: Some(self.gate.label()),
             files: Vec::new(),
-        }
+        })
     }
 
     /// Whether the gate fails the run.
@@ -116,45 +203,50 @@ impl WeakeningGateResult {
     }
 }
 
-/// Evaluate the gate. `None` when the gate is off.
+/// Evaluate the gate. `None` when the gate is off and no agent gate runs the
+/// audit.
 pub(super) fn evaluate(
     gate: WeakeningGate,
     diff_risk: &fallow_output::DiffRiskReport,
     scan: SecurityScanInput<'_>,
 ) -> Option<WeakeningGateResult> {
-    if !gate.is_on() {
+    let gate = gate.with_base_policy(&diff_risk.policy_changes);
+    if !gate.is_on() && !scan.agent_gate {
         return None;
     }
+    // A staged audit names HEAD as its base, so detection found no merged
+    // commit. The merge that the commit concludes is in the checkout.
+    let staged_refs = scan
+        .staged_host
+        .map(|host| fallow_engine::repo_refs::merged_default_branch_refs(host, "HEAD"));
+    let scan = SecurityScanInput {
+        inherited_refs: staged_refs.as_deref().unwrap_or(scan.inherited_refs),
+        ..scan
+    };
+    let reads = |kind| scan.agent_gate || gate.arms(kind);
     let mut signals = super::weakening::signals_from_diff_risk(diff_risk);
     let mut incomplete = Vec::new();
-    if gate.arms(WeakeningKind::SecurityCheckRemoved) {
+    // Each file of the config chain can select the value, so one local edit
+    // makes every change of the merged config a part of the change.
+    let sources = &diff_risk.policy_sources;
+    let config_inherited = !scan.inherited_refs.is_empty()
+        && sources.is_complete
+        && sources.files.iter().all(|file| scan.inherits(file));
+    if reads(WeakeningKind::SecurityCheckRemoved) {
         let result = super::security_scan::compute_security_step_signals(
             scan.root,
             scan.base_ref,
             scan.changed_files,
         );
         signals.extend(result.signals);
-        if !result.complete {
+        if !result.complete && gate.arms(WeakeningKind::SecurityCheckRemoved) {
             incomplete.push(Incomplete::SecurityScan);
         }
     }
     if gate.arms(WeakeningKind::PolicyRelaxed) {
-        incomplete.extend(
-            diff_risk
-                .policy_changes
-                .iter()
-                .filter(|change| change.classification == PolicyChangeClassification::Unknown)
-                .map(|change| Incomplete::Policy {
-                    file: change
-                        .head_path
-                        .clone()
-                        .or_else(|| change.base_path.clone())
-                        .unwrap_or_default(),
-                    evidence: change.evidence.clone(),
-                }),
-        );
+        incomplete.extend(unread_policies(diff_risk, config_inherited));
     }
-    if gate.arms(WeakeningKind::TrustedFileEdited) {
+    if reads(WeakeningKind::TrustedFileEdited) {
         signals.extend(super::weakening::trusted_file_signals(
             super::weakening::TrustedScan {
                 config: scan.config,
@@ -165,13 +257,85 @@ pub(super) fn evaluate(
             },
         ));
     }
-    signals.retain(|signal| gate.arms(signal.kind));
+    // An agent gate also names a config change that can turn the gate off
+    // when a package sets it. It does not block: most packages set no gate.
+    if scan.agent_gate && !gate.arms(WeakeningKind::PolicyRelaxed) {
+        signals.extend(unread_gate_signals(diff_risk));
+    }
+    signals.retain(|signal| {
+        let from_config =
+            signal.kind == WeakeningKind::PolicyRelaxed || sources.files.contains(&signal.file);
+        let inherited = if from_config {
+            config_inherited
+        } else {
+            scan.inherits(&signal.file)
+        };
+        reads(signal.kind) && !inherited
+    });
+    if scan.agent_gate {
+        let mut accepted = vec!["HEAD".to_owned()];
+        accepted.extend_from_slice(scan.inherited_refs);
+        signals.extend(guardrail_scope::unaccepted_approvals(
+            scan.root,
+            scan.changed_files,
+            &accepted,
+        ));
+    }
     signals.sort_by(|a, b| a.file.cmp(&b.file));
+    let (signals, unenforced) = signals
+        .into_iter()
+        .partition(|signal| gate.arms(signal.kind));
     Some(WeakeningGateResult {
         gate,
         signals,
+        unenforced,
         incomplete,
     })
+}
+
+/// The policy changes that Fallow cannot compare. Only a head value that a
+/// local file sets can come from the default branch: a package decides the
+/// other values.
+fn unread_policies(
+    diff_risk: &fallow_output::DiffRiskReport,
+    config_inherited: bool,
+) -> impl Iterator<Item = Incomplete> {
+    diff_risk
+        .policy_changes
+        .iter()
+        .filter(|change| change.classification == PolicyChangeClassification::Unknown)
+        .filter(move |change| change.head_path.is_none() || !config_inherited)
+        .map(|change| Incomplete::Policy {
+            file: change
+                .head_path
+                .clone()
+                .or_else(|| change.base_path.clone())
+                .unwrap_or_default(),
+            evidence: change.evidence.clone(),
+        })
+}
+
+/// One signal for a change of `audit.failOnWeakening` that Fallow cannot
+/// compare, for an agent gate.
+fn unread_gate_signals(
+    diff_risk: &fallow_output::DiffRiskReport,
+) -> impl Iterator<Item = WeakeningSignal> {
+    diff_risk
+        .policy_changes
+        .iter()
+        .filter(|change| {
+            change.key == "audit.failOnWeakening"
+                && change.classification == PolicyChangeClassification::Unknown
+        })
+        .map(|change| WeakeningSignal {
+            kind: WeakeningKind::PolicyRelaxed,
+            file: change
+                .head_path
+                .clone()
+                .or_else(|| diff_risk.policy_sources.files.first().cloned())
+                .unwrap_or_default(),
+            evidence: change.evidence.clone(),
+        })
 }
 
 /// The inputs of the security scan.
@@ -182,6 +346,61 @@ pub(super) struct SecurityScanInput<'a> {
     pub root: &'a Path,
     pub base_ref: &'a str,
     pub changed_files: &'a FxHashSet<PathBuf>,
+    /// Commits of the default branch that the change merged. A signal of a
+    /// file that one of them has in the same state is no part of the change.
+    pub inherited_refs: &'a [String],
+    /// The checkout of a staged audit, whose `root` is a temporary worktree.
+    pub staged_host: Option<&'a Path>,
+    /// The gate of a coding agent runs the audit (`--gate-marker agent`).
+    pub agent_gate: bool,
+}
+
+impl SecurityScanInput<'_> {
+    fn inherits(&self, file: &str) -> bool {
+        guardrail_scope::matches_inherited_file(self.root, file, self.inherited_refs)
+    }
+}
+
+impl Incomplete {
+    fn describe(&self) -> String {
+        match self {
+            Self::SecurityScan => "The security scan stopped before it compared every changed CI \
+                                   and source file, so the gate fails."
+                .to_owned(),
+            Self::Policy { file, evidence } => format!(
+                "{}: policy-relaxed: {} (Fallow cannot compare the value, so the gate fails)",
+                fallow_output::display_text(file),
+                fallow_output::display_text(evidence)
+            ),
+        }
+    }
+}
+
+/// Print one stderr note when the change gives a signal that no gate enforces.
+pub(super) fn note_unenforced(result: &WeakeningGateResult) {
+    if result.unenforced.is_empty() {
+        return;
+    }
+    errln!(
+        "Note: this change weakens {} that no gate enforces. Tell the user:",
+        if result.unenforced.len() == 1 {
+            "1 check".to_owned()
+        } else {
+            format!("{} checks", result.unenforced.len())
+        }
+    );
+    print_signals(&result.unenforced);
+}
+
+fn print_signals(signals: &[WeakeningSignal]) {
+    for signal in signals {
+        errln!(
+            "  {}: {}: {}",
+            fallow_output::display_text(&signal.file),
+            signal.kind.as_str(),
+            fallow_output::display_text(&signal.evidence)
+        );
+    }
 }
 
 /// Print the stderr line of a failed gate, with one line for each signal.
@@ -198,26 +417,9 @@ pub fn print_failure(result: &WeakeningGateResult) {
             )
         )
     );
-    for signal in &result.signals {
-        errln!(
-            "  {}: {}: {}",
-            fallow_output::display_text(&signal.file),
-            signal.kind.as_str(),
-            fallow_output::display_text(&signal.evidence)
-        );
-    }
+    print_signals(&result.signals);
     for incomplete in &result.incomplete {
-        match incomplete {
-            Incomplete::SecurityScan => errln!(
-                "  The security scan stopped before it compared every changed CI and source file, \
-                 so the gate fails."
-            ),
-            Incomplete::Policy { file, evidence } => errln!(
-                "  {}: policy-relaxed: {} (Fallow cannot compare the value, so the gate fails)",
-                fallow_output::display_text(file),
-                fallow_output::display_text(evidence)
-            ),
-        }
+        errln!("  {}", incomplete.describe());
     }
 }
 
@@ -252,12 +454,16 @@ mod tests {
         let result = WeakeningGateResult {
             gate: WeakeningGate::new([WeakeningKind::TestWeakened]),
             signals: vec![signal(WeakeningKind::TestWeakened, "a.test.ts")],
+            unenforced: Vec::new(),
             incomplete: Vec::new(),
         };
         assert!(result.fails(false));
-        assert_eq!(result.outcome(false).status, GateStatus::Fail);
+        assert_eq!(result.outcome(false).expect("on").status, GateStatus::Fail);
         assert!(!result.fails(true));
-        assert_eq!(result.outcome(true).status, GateStatus::Skipped);
+        assert_eq!(
+            result.outcome(true).expect("on").status,
+            GateStatus::Skipped
+        );
     }
 
     #[test]
@@ -265,10 +471,11 @@ mod tests {
         let result = WeakeningGateResult {
             gate: WeakeningGate::new([WeakeningKind::SecurityCheckRemoved]),
             signals: Vec::new(),
+            unenforced: Vec::new(),
             incomplete: vec![Incomplete::SecurityScan],
         };
         assert!(result.fails(false));
-        let outcome = result.outcome(false);
+        let outcome = result.outcome(false).expect("on");
         assert_eq!(outcome.status, GateStatus::Fail);
         assert_eq!(outcome.observed, Some(0.0));
     }

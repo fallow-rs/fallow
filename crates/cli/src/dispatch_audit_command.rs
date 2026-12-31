@@ -25,6 +25,7 @@ pub(super) fn dispatch_audit_command(
         no_fail_on_findings,
         fail_on_weakening,
         no_fail_on_weakening,
+        no_fail_on_baseline_growth,
         gate_test_files,
         no_gate_test_files,
         runtime_coverage,
@@ -74,6 +75,7 @@ pub(super) fn dispatch_audit_command(
         flags: fallow_types::flag_set!(AuditDispatchArgsFlags {
             NO_CSS: no_css,
             NO_FAIL_ON_WEAKENING: no_fail_on_weakening,
+            NO_FAIL_ON_BASELINE_GROWTH: no_fail_on_baseline_growth,
             BRIEF: brief,
             WALKTHROUGH_GUIDE: walkthrough_guide,
             WALKTHROUGH: walkthrough,

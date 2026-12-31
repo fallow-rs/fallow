@@ -245,8 +245,7 @@ impl ConfigChain {
     ///
     /// # Errors
     ///
-    /// The path of the file, as for [`Self::resolve`].
-    #[cfg(test)]
+    /// Returns the path of the file when it cannot be read or parsed.
     pub fn resolve_file(
         abs: &Path,
         read: &mut dyn FnMut(&Path) -> ConfigRead,
@@ -833,7 +832,7 @@ fn find_base_code_config(
     None
 }
 
-fn is_code_config_path(path: &Path) -> bool {
+pub fn is_code_config_path(path: &Path) -> bool {
     matches!(
         path.extension().and_then(std::ffi::OsStr::to_str),
         Some("ts" | "mts" | "js" | "mjs")

@@ -8,6 +8,7 @@
 //! `fallow:agent-install` marker so `status` can report it and `uninstall`
 //! can remove exactly that content and nothing else.
 
+pub mod guardrails;
 mod guide;
 mod hooks;
 pub mod hosts;
@@ -202,6 +203,8 @@ pub struct AgentInstallOptions<'a> {
     pub strict: Option<bool>,
     /// See [`crate::setup_hooks::SetupHooksOptions::local_only`].
     pub local_only: Option<bool>,
+    /// Whether the run turns the guardrail gates on.
+    pub guardrails: guardrails::Request,
 }
 
 fallow_types::flag_set! {
@@ -344,6 +347,28 @@ fn skills_ready_for_harness(skill_steps: &[StepReport], harness: Harness) -> boo
     matched
 }
 
+/// Install the commit gate, and the audit gates of the config that it reads.
+fn install_gates(
+    ctx: &Ctx,
+    opts: &AgentInstallOptions<'_>,
+    harnesses: &[Harness],
+    existing_setup: bool,
+) -> Vec<StepReport> {
+    let mut steps = hooks::install(ctx, harnesses);
+    if !ctx.flags.contains(CtxFlags::USER)
+        && harnesses.contains(&Harness::Codex)
+        && mcp::is_nested_repository(&ctx.root, ctx.home.as_deref())
+    {
+        errln!("{}", mcp::NESTED_CODEX_GATE_WARNING);
+    }
+    // Without a harness no agent commits through a gate, so only an explicit
+    // request changes the config.
+    if !harnesses.is_empty() || opts.guardrails == guardrails::Request::Always {
+        steps.extend(guardrails::install(ctx, opts.guardrails, existing_setup));
+    }
+    steps
+}
+
 /// Entry point for `fallow setup agent install`.
 pub fn run_agent_install(
     opts: &AgentInstallOptions<'_>,
@@ -380,6 +405,10 @@ pub fn run_agent_install(
         }
     }
 
+    // Later steps write the files that show an existing setup or a config.
+    let existing_setup = guardrails::is_existing_setup(&root);
+    let had_config = has_config_file(&root);
+
     let mut steps: Vec<StepReport> = Vec::new();
     if !skip(Step::Guide) {
         steps.extend(guide::install(&ctx, &harnesses));
@@ -404,13 +433,7 @@ pub fn run_agent_install(
         command
     };
     if !skip(Step::Hooks) {
-        steps.extend(hooks::install(&ctx, &harnesses));
-        if !ctx.flags.contains(CtxFlags::USER)
-            && harnesses.contains(&Harness::Codex)
-            && mcp::is_nested_repository(&root, ctx.home.as_deref())
-        {
-            errln!("{}", mcp::NESTED_CODEX_GATE_WARNING);
-        }
+        steps.extend(install_gates(&ctx, opts, &harnesses, existing_setup));
     }
 
     // `codex mcp add` writes a user-level entry, so the printed command uses
@@ -423,7 +446,11 @@ pub fn run_agent_install(
     };
     let mut next_actions = next_actions(
         &ctx,
-        FollowUp { opts, root: &root },
+        FollowUp {
+            opts,
+            root: &root,
+            had_config,
+        },
         &harnesses,
         detected,
         McpCommands {
@@ -532,6 +559,7 @@ pub fn run_agent_uninstall(
         &harnesses,
         &remaining_in_scope,
     ));
+    steps.extend(guardrails::uninstall(&ctx));
 
     let report = AgentSetupOutput {
         schema_version: SCHEMA_VERSION,
@@ -619,6 +647,11 @@ fn apply_command(opts: &AgentInstallOptions<'_>, root: &Path, harnesses: &[Harne
         Some(false) => words.push("--no-local-only".into()),
         None => {}
     }
+    match opts.guardrails {
+        guardrails::Request::Always => words.push("--guardrails".into()),
+        guardrails::Request::Never => words.push("--no-guardrails".into()),
+        guardrails::Request::NewSetup => {}
+    }
     let mut command = words.join(" ");
     if opts.flags.contains(AgentInstallFlags::ROOT_EXPLICIT) {
         command.push_str(&root_arg(root));
@@ -641,6 +674,8 @@ pub fn root_arg(root: &Path) -> String {
 struct FollowUp<'a> {
     opts: &'a AgentInstallOptions<'a>,
     root: &'a Path,
+    /// The project had a fallow config before the install.
+    had_config: bool,
 }
 
 impl FollowUp<'_> {
@@ -761,7 +796,7 @@ fn next_actions(
             mutating: false,
         });
     }
-    if !has_config_file(&ctx.root) {
+    if !follow_up.had_config {
         next.push(NextAction {
             id: "recommend-config",
             command: format!("fallow setup recommend --format json{}", follow_up.root_arg()),

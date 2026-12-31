@@ -199,6 +199,7 @@ mod group_by_footer_tests;
 mod group_by_rules_tests;
 mod grouping_fallback_tests;
 mod guard_tests;
+mod guardrail_gates_tests;
 mod harness_tests;
 mod health_baseline_tests;
 mod health_coverage_gaps_override_tests;

@@ -348,6 +348,7 @@ fn multi_harness_agent_install_and_uninstall_refuse_atomically_on_edited_gate() 
         without: &[],
         strict: None,
         local_only: None,
+        guardrails: crate::agent_install::guardrails::Request::NewSetup,
     };
     assert_eq!(
         run_agent_install(
@@ -408,6 +409,7 @@ fn multi_harness_agent_install_and_uninstall_refuse_atomically_on_edited_gate() 
         without: &[],
         strict: None,
         local_only: None,
+        guardrails: crate::agent_install::guardrails::Request::NewSetup,
     };
     assert_eq!(
         run_agent_install(
@@ -616,6 +618,7 @@ fn untouched_historical_gate_templates_upgrade_and_uninstall() {
         ("2bd9b12ed19", true),
         ("v4.0.1", true),
         ("v4.1.0", true),
+        ("v4.2.0", true),
     ] {
         let Ok(out) = std::process::Command::new("git")
             .args([

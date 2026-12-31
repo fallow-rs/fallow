@@ -26,9 +26,10 @@ pub use account_envelopes::{
     TelemetryTransportHeader,
 };
 pub use agent_setup::{
-    AgentDetection, AgentHarness, AgentNextAction, AgentSetupOutput, AgentStatusOutput, AgentStep,
-    AgentStepReason, AgentStepReport, AgentStepScope, AgentStepStatus, AgentSurfaceState,
-    AgentSurfaceStatus, SetupMode,
+    AgentDetection, AgentGateState, AgentGateStatus, AgentGuardrailGate, AgentHarness,
+    AgentNextAction, AgentSetupOutput, AgentStatusOutput, AgentStep, AgentStepReason,
+    AgentStepReport, AgentStepScope, AgentStepStatus, AgentSurfaceState, AgentSurfaceStatus,
+    SetupMode,
 };
 pub use extension_envelopes::{
     PluginCheckManifest, PluginCheckOutput, PluginCheckPlugin, PluginCheckRule,
@@ -97,6 +98,7 @@ mod fix;
 mod gate_outcomes;
 mod generated_files;
 pub mod grouped_output;
+mod guardrails;
 mod health;
 mod health_actions;
 mod health_change_coupling;
@@ -270,7 +272,7 @@ pub use audit_decision_surface::{
 pub use audit_diff_risk::{
     DiffRiskAction, DiffRiskActionType, DiffRiskFinding, DiffRiskLocation, DiffRiskReport,
     DiffRiskRule, DiffRiskSeverity, DiffRiskSuppression, PolicyChange, PolicyChangeClassification,
-    PolicyWitness, WeakenedTestKind,
+    PolicySources, PolicyWitness, WeakenedTestKind,
 };
 pub use audit_focus::{ConfidenceFlag, FocusLabel, FocusMap, FocusScore, FocusUnit};
 pub use audit_output::{AuditAttribution, AuditSummary, AuditVerdict};
@@ -398,6 +400,10 @@ pub use gate_outcomes::{
 };
 pub use generated_files::ReportFindings;
 pub use grouped_output::{ResultGroup, health_signal_header_part};
+pub use guardrails::{
+    BaselineGrowthFile, BaselineGrowthGuardrail, GuardrailSignal, GuardrailsReport,
+    MAX_LISTED_BASELINE_KEYS, WeakeningGuardrail,
+};
 pub use health::{
     HEALTH_SCHEMA_VERSION, HealthJsonOutputInput, HealthOutput, HealthOutputInput,
     HealthReportSection, serialize_health_json_output,

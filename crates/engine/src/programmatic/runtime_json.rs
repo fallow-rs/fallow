@@ -218,6 +218,7 @@ pub fn serialize_audit_programmatic_json(
     fallow_output::audit_output::audit_render_model(
         fallow_output::audit_output::AuditJsonOutputInput {
             gate_outcomes: gates,
+            guardrails: None,
             header: fallow_output::audit_output::AuditJsonHeaderInput {
                 schema_version: SchemaVersion(AUDIT_SCHEMA_VERSION),
                 version: ToolVersion(env!("CARGO_PKG_VERSION").to_string()),

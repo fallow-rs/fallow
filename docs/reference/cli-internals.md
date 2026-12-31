@@ -270,7 +270,10 @@ file is not empty.
   checks, writes and finding recheck for `fallow fix`.
 - `crates/cli/src/agent_install/`: one-pass agent onboarding (`fallow setup agent`),
   composed over `setup_hooks.rs` and `init.rs`; `build.rs` embeds the shipped
-  skill for installs without `node_modules/fallow`.
+  skill for installs without `node_modules/fallow`. `guardrails.rs` turns on the
+  two audit gates in the config of a new setup and reports their state. A setup
+  counts as existing when the project has a generated gate script or fallow
+  markers in `AGENTS.md`.
 - `crates/cli/src/doctor/mod.rs`: human and JSON rendering plus exit semantics for
   the read-only readiness report assembled by `crates/cli/src/doctor/checks.rs`.
 - `crates/coverage-runner/src/coverage/` and `crates/connect/src/license/`: runtime coverage and license
@@ -997,7 +1000,8 @@ file is not empty.
   `threshold-lowered` signal. The same pass compares the gate settings and
   seals of the config chain (`crates/engine/src/diff_risk/policy_change.rs`):
   `audit.failOnWeakening` as a set of armed kinds, `audit.gate`,
-  `audit.failOnFindings`, and the `sealed` flag of each source. The loader
+  `audit.failOnFindings`, `audit.failOnBaselineGrowth`, the three `baselines`
+  paths, and the `sealed` flag of each source. The loader
   reads `sealed` per source and does not merge it, so the detector pairs
   sources by path. The head root pairs with the base root only when the
   base root left the head chain. The records go to the top-level

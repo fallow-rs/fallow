@@ -13,6 +13,8 @@ Steps per harness:
 | `mcp` | `mcpServers.fallow` in `.mcp.json` (`--approve` also lists it in `.claude/settings.local.json`) | `[mcp_servers.fallow]` in `.codex/config.toml` (applies once the project is trusted; the `codex mcp add` next step works immediately) | `mcpServers.fallow` in `.cursor/mcp.json` | `mcp.servers.fallow` (`type: "local"`, array `command`) in `opencode.json` (or `manual_command` when only `opencode.jsonc` exists so comments stay intact) | `mcpServers.fallow` in `.gemini/settings.json` | `mcpServers.fallow` in `.mcp.json` (shared with Claude Code; `~/.copilot/mcp-config.json` under `--user`) |
 | `hooks` | `.claude/settings.json` PreToolUse gate plus `.claude/hooks/fallow-gate.sh` | `.codex/hooks.json` PreToolUse gate plus `.codex/hooks/fallow-gate.sh` (Codex runs it after you trust it in `/hooks`), and a marked routing block in `AGENTS.md` | `.cursor/hooks.json` beforeShellExecution gate plus `.cursor/hooks/fallow-gate.sh` | skipped (`unsupported_harness`) | skipped (`unsupported_harness`) | skipped (`unsupported_harness`) |
 
+A new setup with the `hooks` step also gets one `guardrails` row for the project config. The step sets `audit.failOnBaselineGrowth: true` and `audit.failOnWeakening` to `threshold-lowered`, `suppression-added`, `security-check-removed`, `policy-relaxed` and `unique-constraint-removed`. The step also sets `minimumVersion`, because an older fallow rejects the new key. It creates `.fallowrc.json` when the project has no config. The commit gate and `fallow audit` in CI read these keys, so tell the user that both can fail. An existing setup keeps its config: the row is `skipped` with `existing_setup`, and `--guardrails` turns the gates on. `uninstall` keeps the keys, because CI can use them.
+
 With `--user`, both Grok Build interfaces use only `~/.agents/skills/`. Uninstall keeps a shared skill while another harness uses it. Status reports local edits to a managed `SKILL.md` as `edited`. Review the edits before you use `--force` to replace or remove the skill.
 
 The guide is a starter `AGENTS.md` with the task map when the file is absent. An existing `AGENTS.md` gets a marked block with the commit and push gate and a pointer to the `fallow` skill, which has the task map.
@@ -42,6 +44,8 @@ Every file or block carries a `<!-- fallow:agent-install v1 ... -->` marker. Re-
 | `--no-strict` | `install` | Turn off the strict mode that `--strict` wrote into the gate script |
 | `--local-only` | `install` | Write local-only mode into a project-scope gate script: run only the project's own fallow (`node_modules/.bin/fallow` or Yarn PnP) and block with exit 2 when it is missing instead of falling back to `PATH` or `npx`. Works with `--strict`. A reinstall without `--local-only` or `--no-local-only` keeps the value of the script. Refused with `--without hooks` or `--user` |
 | `--no-local-only` | `install` | Turn off local-only mode in the gate script and allow falling back to `fallow` on `PATH` |
+| `--guardrails` | `install` | Turn on `audit.failOnBaselineGrowth` and `audit.failOnWeakening` in the project config, also in an existing setup. Keeps a kinds list that the config already has. Refused with `--without hooks` or `--user` |
+| `--no-guardrails` | `install` | Do not turn on the two gates in a new setup. Does not turn off a gate that the config already has. Refused with `--without hooks` or `--user` |
 
 Root: the git toplevel of the current directory unless `--root` is passed explicitly, so a run from a monorepo package still writes where the harnesses read. The chosen root is the first line of output and `root` in JSON.
 
@@ -71,7 +75,7 @@ Human output groups paths under "Shared with your team (commit these)" and "Loca
 }
 ```
 
-`status` values: `written`, `removed`, `unchanged`, `skipped`, `refused`, `failed`. Under `--dry-run`, `dry_run` is `true` and `written` or `removed` report the projected outcome for each step without modifying files on disk. Exit code 2 when any step is `refused` or `failed`; every other step still runs. `kind` is `agent-install`, `agent-uninstall`, or `agent-status`; `protocol_version` is `1` and `schema_version` is `1`. `fallow setup agent status` reports `surfaces[]` with `installed`, `stale`, `edited`, `absent`, or `foreign`. `next_actions` is deliberately not `next_steps`: entries flagged `mutating: true` write harness config when run, unlike the read-only `next_steps[]` of the analysis commands.
+`status` values: `written`, `removed`, `unchanged`, `skipped`, `refused`, `failed`. Under `--dry-run`, `dry_run` is `true` and `written` or `removed` report the projected outcome for each step without modifying files on disk. Exit code 2 when any step is `refused` or `failed`; every other step still runs. `kind` is `agent-install`, `agent-uninstall`, or `agent-status`; `protocol_version` is `1` and `schema_version` is `1`. `fallow setup agent status` reports `surfaces[]` with `installed`, `stale`, `edited`, `absent`, or `foreign`. It also reports `gates[]`: `gate` (`baseline_growth` or `guardrail_weakening`), `state` (`on`, `off` or `unknown`), `config_key` and an optional `detail`. When a gate is off, the `next_actions` entry `enable-guardrails` has the command that turns it on. `next_actions` is deliberately not `next_steps`: entries flagged `mutating: true` write harness config when run, unlike the read-only `next_steps[]` of the analysis commands.
 
 ## Examples
 
@@ -81,6 +85,7 @@ fallow setup agent install                                 # wire everything det
 fallow setup agent install --harness claude --approve
 fallow setup agent install --harness opencode,gemini,copilot
 fallow setup agent install --without hooks --format json --quiet
+fallow setup agent install --guardrails --dry-run          # preview the two gates in an existing setup
 fallow setup agent status --format json
 fallow setup agent uninstall --dry-run
 ```

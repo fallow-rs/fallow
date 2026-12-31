@@ -3515,7 +3515,7 @@
       "type": "bool",
       "required": false,
       "description": "Exit with code 1 if a loaded baseline adds any key that was absent from the same baseline file at the base ref",
-      "long_description": "Exit with code 1 if a loaded baseline adds any key that was absent from the same baseline file at the base ref.\n\nKeeps committed baselines shrink-only: adding a finding and re-saving the baseline in the same commit fails this gate and lists each new key on stderr. A line shift keeps the same finding key. Compares against `--baseline-base`, or the `fallow audit` base (`--changed-since` or `--base`, then `FALLOW_AUDIT_BASE`, then the merge-base with the upstream or remote default branch). A baseline file that does not exist at the base ref passes with a note; an unresolvable base ref (such as in a shallow clone) exits with code 2. Applies to `dead-code`, `architecture`, `duplication`, `health`, `audit`, and bare `fallow`, and sets `gate_outcomes[\"baseline-growth\"]` in JSON output.",
+      "long_description": "Exit with code 1 if a loaded baseline adds any key that was absent from the same baseline file at the base ref.\n\nKeeps committed baselines shrink-only: adding a finding and re-saving the baseline in the same commit fails this gate and lists each new key on stderr. A line shift keeps the same finding key. Compares against `--baseline-base`, or the `fallow audit` base (`--changed-since` or `--base`, then `FALLOW_AUDIT_BASE`, then the merge-base with the upstream or remote default branch). A baseline file that does not exist at the base ref passes with a note; an unresolvable base ref (such as in a shallow clone) exits with code 2. Applies to `dead-code`, `architecture`, `duplication`, `health`, `audit`, and bare `fallow`, and sets `gate_outcomes[\"baseline-growth\"]` in JSON output. For `fallow audit`, `audit.failOnBaselineGrowth` in the config also turns the gate on.",
       "possible_values": [
         "true",
         "false"
@@ -6361,6 +6361,16 @@
           ]
         },
         {
+          "name": "--no-fail-on-baseline-growth",
+          "type": "bool",
+          "required": false,
+          "description": "Turn the baseline growth gate off for this run, also when the config sets `audit.failOnBaselineGrowth`. The review brief and the walkthrough views have no baseline growth gate and reject this option",
+          "possible_values": [
+            "true",
+            "false"
+          ]
+        },
+        {
           "name": "--gate-test-files",
           "type": "bool",
           "required": false,
@@ -6404,7 +6414,7 @@
           "name": "--gate-marker",
           "type": "string",
           "required": false,
-          "description": "Internal marker identifying a gate run (such as `pre-commit`), set by the generated Git hook so Fallow Impact can record a containment event when the gate blocks then clears. Hidden; never changes the verdict, exit code, or output"
+          "description": "Internal marker identifying a gate run (such as `pre-commit`), set by the generated Git hook so Fallow Impact can record a containment event when the gate blocks then clears. Hidden. Only `agent` changes the audit: the report has a `guardrails` object, and a new `added-suppression` approval does not count until a commit has it"
         },
         {
           "name": "--staged",

@@ -241,13 +241,39 @@ pub(super) fn audit_fail_on_weakening(
                 .flat_map(|value| value.kinds().iter().copied()),
         )
     } else {
-        config
-            .fail_on_weakening
-            .as_ref()
-            .map_or_else(audit::WeakeningGate::default, |value| {
-                audit::WeakeningGate::new(value.kinds())
-            })
+        audit::WeakeningGate::from_config(config.fail_on_weakening.as_ref())
     }
+}
+
+/// Who asks for the baseline growth gate of an audit.
+/// `--fail-on-baseline-growth` and `--no-fail-on-baseline-growth` override
+/// `audit.failOnBaselineGrowth`. An agent gate reads the growth also when the
+/// gate is off.
+pub(super) fn audit_growth_switch(
+    config: &fallow_config::AuditConfig,
+    args: &AuditDispatchArgs,
+    flag: bool,
+) -> crate::baseline_growth::GrowthSwitch {
+    use crate::baseline_growth::GrowthSwitch;
+    let turned_off = args
+        .flags
+        .contains(AuditDispatchArgsFlags::NO_FAIL_ON_BASELINE_GROWTH);
+    if flag {
+        GrowthSwitch::Flag
+    } else if audit_renders_brief(args) {
+        GrowthSwitch::Off
+    } else if config.fail_on_baseline_growth == Some(true) && !turned_off {
+        GrowthSwitch::Config
+    } else if is_agent_gate(args) {
+        GrowthSwitch::Report
+    } else {
+        GrowthSwitch::Off
+    }
+}
+
+/// The gate of a coding agent runs the audit.
+pub(super) fn is_agent_gate(args: &AuditDispatchArgs) -> bool {
+    args.gate_marker.as_deref() == Some("agent") && !audit_renders_brief(args)
 }
 
 /// `--gate-test-files` and `--no-gate-test-files` override

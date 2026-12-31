@@ -233,7 +233,11 @@ struct DispatchContext<'a> {
 impl DispatchContext<'_> {
     fn growth_flags(&self) -> baseline_growth::GrowthFlags<'_> {
         baseline_growth::GrowthFlags {
-            enabled: self.cli.fail_on_baseline_growth,
+            switch: if self.cli.fail_on_baseline_growth {
+                baseline_growth::GrowthSwitch::Flag
+            } else {
+                baseline_growth::GrowthSwitch::Off
+            },
             base: self.cli.baseline_base.as_deref(),
             changed_since: self.cli.changed_since.as_deref(),
         }
@@ -247,6 +251,7 @@ impl DispatchContext<'_> {
             root: self.root,
             flags: self.growth_flags(),
             owner,
+            staged_host: None,
             output: self.output,
             json_style: self.json_style,
         }

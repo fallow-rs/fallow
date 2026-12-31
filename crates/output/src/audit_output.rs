@@ -147,6 +147,9 @@ pub struct AuditJsonOutputInput<DeadCode, Duplication, Complexity> {
     /// Every gate this run evaluated, absent when it evaluated none. The
     /// programmatic route runs no CLI-layer gate and leaves this `None`.
     pub gate_outcomes: Option<crate::GateOutcomes>,
+    /// The guardrail facts; `None` omits the member. The programmatic route
+    /// runs no guardrail gate and leaves this `None`.
+    pub guardrails: Option<crate::GuardrailsReport>,
 
     /// Envelope header fields.
     pub header: AuditJsonHeaderInput,
@@ -463,6 +466,7 @@ where
         summary: header.summary,
         attribution: header.attribution,
         gate_outcomes: input.gate_outcomes,
+        guardrails: input.guardrails,
         meta: input.meta,
         dead_code: input.dead_code,
         duplication,
@@ -855,6 +859,7 @@ mod tests {
         let value = audit_render_model(
             AuditJsonOutputInput {
                 gate_outcomes: None,
+                guardrails: None,
                 header: header_input(),
                 meta: None,
                 dead_code: Some(serde_json::json!({"total_findings": 0})),
@@ -881,6 +886,7 @@ mod tests {
         let value = audit_render_model(
             AuditJsonOutputInput {
                 gate_outcomes: None,
+                guardrails: None,
                 header: header_input(),
                 meta: None,
                 dead_code: None::<serde_json::Value>,
@@ -1141,6 +1147,7 @@ mod tests {
                 suppression: None,
             }],
             policy_changes: Vec::new(),
+            policy_sources: crate::PolicySources::default(),
             lost_proof_rule: None,
             removed_uniques: Vec::new(),
         };

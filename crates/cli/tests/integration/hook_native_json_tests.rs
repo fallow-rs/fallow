@@ -82,7 +82,7 @@ fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf, PathBuf) {
 if [ "$1" = hooks ]; then exec "$FALLOW_TEST_NATIVE" "$@"; fi
 if [ "$1" = --version ]; then echo 'fallow {}'; exit 0; fi
 cat "$FALLOW_TEST_REPORT"
-if grep -q pass "$FALLOW_TEST_REPORT"; then exit 0; fi
+if grep -Eq "pass|warn" "$FALLOW_TEST_REPORT"; then exit 0; fi
 exit 1
 "#,
             env!("CARGO_PKG_VERSION")

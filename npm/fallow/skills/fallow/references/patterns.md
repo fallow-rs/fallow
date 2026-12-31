@@ -830,7 +830,7 @@ Codex loads project hooks only when the project `.codex/` layer is trusted, and 
 Excerpt of the `AGENTS.md` routing block (written for Codex, also read by other agents; the template is `crates/cli/src/setup_hooks/agents_block.md`). The block follows the installed gate. With `--strict`, or a strict gate script from an earlier install, it says that a runtime error blocks the commit or push. Otherwise it says that a runtime error does not block. The `audit.gate` hint uses the syntax of the fallow config file of the project:
 
 ```md
-Fallow checks the changed code before each `git commit` and `git push`. `fallow setup agent install` adds a `PreToolUse` hook for Claude Code and Codex and a `beforeShellExecution` hook for Grok Build (formerly Cursor). Each hook blocks the command when the verdict is `fail`. When no hook runs the gate, run `fallow audit --format json --quiet --explain --gate-marker agent` before each commit and push.
+Fallow checks the changed code before each `git commit` and `git push`. `fallow setup agent install` adds a `PreToolUse` hook for Claude Code and Codex and a `beforeShellExecution` hook for Grok Build (formerly Cursor). Each hook blocks the command when the audit exits 1: the verdict is `fail`, or an enforced gate in `gate_outcomes` failed. When no hook runs the gate, run `fallow audit --format json --quiet --explain --gate-marker agent` before each commit and push.
 ```
 
 Keep `fallow audit` in CI alongside this local gate. The hooks cover Claude Code, Codex, and Grok Build. Human pushes can still bypass them.
@@ -839,7 +839,7 @@ Keep `fallow audit` in CI alongside this local gate. The hooks cover Claude Code
 
 Run `fallow setup hooks install --target agent --agent grok` for Grok Build. The project hook runs `.cursor/hooks/fallow-gate.sh` from the workspace. With `--user`, the hook runs `./hooks/fallow-gate.sh` from `~/.cursor`. Both read `command` and `cwd` from the event. The hook returns `allow` for commands other than Git commits and pushes.
 
-The three agent hooks use the same audit rules. A valid `fail` verdict blocks the command even if the audit exits with code 2. Grok Build receives `deny` with the verdict, findings and report path in `agent_message`. Grok Build always receives this short message, even with `FALLOW_GATE_OUTPUT=json`. Other verdicts allow the command. If the audit cannot give a verdict, the hook prints a diagnostic and allows the command by default. This includes a missing binary, an error report, a timeout or unreadable output. Install with `--strict` or set `FALLOW_GATE_STRICT=1` to block the command in these cases.
+The three agent hooks use the same audit rules. A valid `fail` verdict blocks the command even if the audit exits with code 2. A failed gate also blocks the command when the verdict is `pass` or `warn`: the audit then exits with code 1, or with code 2 when Fallow cannot compare a gate setting. The message names each weakened check and each new baseline entry. Grok Build receives `deny` with the verdict, findings and report path in `agent_message`. Grok Build always receives this short message, even with `FALLOW_GATE_OUTPUT=json`. Each other result with a verdict allows the command. If the audit cannot give a verdict, the hook prints a diagnostic and allows the command by default. This includes a missing binary, an error report, a timeout or unreadable output. Install with `--strict` or set `FALLOW_GATE_STRICT=1` to block the command in these cases.
 
 ### Remove the hook
 

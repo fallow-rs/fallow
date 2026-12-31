@@ -150,8 +150,9 @@ pub struct AuditCachePruneLimitArgs {
 pub struct AuditGateRunArgs {
     /// Internal marker identifying a gate run (such as `pre-commit`), set by
     /// the generated Git hook so Fallow Impact can record a containment event
-    /// when the gate blocks then clears. Hidden; never changes the verdict,
-    /// exit code, or output.
+    /// when the gate blocks then clears. Hidden. Only `agent` changes the
+    /// audit: the report has a `guardrails` object, and a new
+    /// `added-suppression` approval does not count until a commit has it.
     #[arg(long, value_name = "MARKER", hide = true)]
     pub gate_marker: Option<String>,
 

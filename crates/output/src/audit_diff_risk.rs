@@ -242,6 +242,9 @@ pub struct DiffRiskReport {
     /// `policy_changes` array, not in this section.
     #[serde(skip)]
     pub policy_changes: Vec<PolicyChange>,
+    /// The files that decide the Fallow config of the two sides.
+    #[serde(skip)]
+    pub policy_sources: PolicySources,
     /// The signal of a config change that ends a proof producer rule. It is
     /// not a finding: the weakening gate and the review brief report it.
     #[serde(skip)]
@@ -251,6 +254,18 @@ pub struct DiffRiskReport {
     /// review brief report them.
     #[serde(skip)]
     pub removed_uniques: Vec<crate::WeakeningSignal>,
+}
+
+/// The sources of the base and the head config chain. The default value names
+/// no source and is not complete.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PolicySources {
+    /// Each readable config file and each changed rule pack, relative to the
+    /// analysis root.
+    pub files: Vec<String>,
+    /// Whether `files` holds every local file that decides a value. A code
+    /// config can import other files, so it makes the list incomplete.
+    pub is_complete: bool,
 }
 
 /// A JSON value of any type.
@@ -361,6 +376,7 @@ impl From<Vec<DiffRiskFinding>> for DiffRiskReport {
         Self {
             findings,
             policy_changes: Vec::new(),
+            policy_sources: PolicySources::default(),
             lost_proof_rule: None,
             removed_uniques: Vec::new(),
         }

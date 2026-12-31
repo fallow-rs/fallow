@@ -611,6 +611,17 @@
           ],
           "description": "The verdict of every gate this run evaluated, keyed by name. The CLI\nalways emits it, with the command's default exit rule in it also when\nno flag armed a gate, so a CI integration reads the verdict instead of\nguessing from a process status it usually cannot see. A gate fails the\nbuild when `status` is `fail` and `enforced` is true. The typed\nprogrammatic API runs no CLI gate and leaves it absent. See\n[`crate::GateOutcomes`]."
         },
+        "guardrails": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GuardrailsReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The guardrails that the change weakens and the baseline entries that it\nadds. Present when the weakening gate or the baseline growth gate is\non. An agent gate also gets it for a gate that is off, with `enforced:\nfalse`. The verdict of a gate stays in `gate_outcomes`."
+        },
         "_meta": {
           "anyOf": [
             {
@@ -663,7 +674,7 @@
           "items": {
             "$ref": "#/definitions/PolicyChange"
           },
-          "description": "Changes of the gate settings (`audit.failOnWeakening`, `audit.gate`,\n`audit.failOnFindings`) and of the `sealed` flag of each config source\nbetween the base and the head config chain. A `relaxed` record gives a\n`policy-relaxed` weakening signal. Absent when the change touches no\nconfig file, or changes none of these values."
+          "description": "Changes of the gate settings (`audit.failOnWeakening`, `audit.gate`,\n`audit.failOnFindings`, `audit.failOnBaselineGrowth`, and the paths of\nthe `baselines` section) and of the `sealed` flag of each config source\nbetween the base and the head config chain. A `relaxed` record gives a\n`policy-relaxed` weakening signal. Absent when the change touches no\nconfig file, or changes none of these values."
         },
         "cleared_complexity": {
           "anyOf": [
@@ -23870,7 +23881,7 @@
         {
           "type": "string",
           "const": "policy-relaxed",
-          "description": "A change of the config relaxed a gate setting: it removed a kind from\n`audit.failOnWeakening`, moved `audit.gate` from `all` to `new-only`,\nturned off `audit.failOnFindings`, or removed the `sealed` flag of a\nconfig source."
+          "description": "A change of the config relaxed a gate setting: it removed a kind from\n`audit.failOnWeakening`, moved `audit.gate` from `all` to `new-only`,\nturned off `audit.failOnFindings` or `audit.failOnBaselineGrowth`,\npointed a `baselines` key at another file, or removed the `sealed` flag\nof a config source."
         },
         {
           "type": "string",
@@ -51619,6 +51630,11 @@
           "type": "string",
           "const": "hooks",
           "description": "The commit and push gate."
+        },
+        {
+          "type": "string",
+          "const": "guardrails",
+          "description": "The baseline growth gate and the guardrail weakening gate in the\nproject config."
         }
       ],
       "description": "One piece of the agent setup that `--without` can skip."
@@ -51754,6 +51770,21 @@
           "type": "string",
           "const": "symlinked_path",
           "description": "In project scope, the path or a directory on the way to it is a\nsymlink that resolves outside the project root, or a dangling link."
+        },
+        {
+          "type": "string",
+          "const": "existing_setup",
+          "description": "Fallow already set up an agent in this project, so the guardrail gates\nstay as the project has them. `--guardrails` turns them on."
+        },
+        {
+          "type": "string",
+          "const": "fallow_too_old",
+          "description": "The fallow in `node_modules` rejects the config keys of the step."
+        },
+        {
+          "type": "string",
+          "const": "config_not_editable",
+          "description": "Fallow cannot edit the project config: it is code, it is above the\nroot, or it does not load."
         }
       ],
       "description": "Why a step was skipped or refused. `docs/backwards-compatibility.md` lists\neach value."
@@ -51985,6 +52016,13 @@
           },
           "description": "The state of each surface."
         },
+        "gates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AgentGateStatus"
+          },
+          "description": "The guardrail gates that the project config sets."
+        },
         "next_actions": {
           "type": "array",
           "items": {
@@ -52031,6 +52069,7 @@
         "root",
         "evidence",
         "surfaces",
+        "gates",
         "next_actions",
         "protocol_version",
         "type_aware",
@@ -56969,6 +57008,223 @@
         "line"
       ],
       "description": "A location defining a CSS custom property."
+    },
+    "GuardrailsReport": {
+      "type": "object",
+      "properties": {
+        "weakening": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/WeakeningGuardrail"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The weakening signals of the change. Absent when no weakening gate is\non and no agent gate runs the audit."
+        },
+        "baseline_growth": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/BaselineGrowthGuardrail"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The baseline entries that the change adds. Absent when the baseline\ngrowth gate is off and no agent gate runs the audit, or when the run\ncould not compare the baselines."
+        }
+      },
+      "description": "The guardrail facts of one `fallow audit` run."
+    },
+    "WeakeningGuardrail": {
+      "type": "object",
+      "properties": {
+        "enforced_kinds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/WeakeningKind"
+          },
+          "description": "The weakening kinds that fail the run. Empty when the gate is off."
+        },
+        "signals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/GuardrailSignal"
+          },
+          "description": "Each signal of the change, ordered by file."
+        },
+        "incomplete": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The checks that could not compare everything. Each one fails the run."
+        }
+      },
+      "required": [
+        "enforced_kinds",
+        "signals"
+      ],
+      "description": "The weakening signals of the change."
+    },
+    "GuardrailSignal": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "What kind of guardrail was weakened.",
+          "$ref": "#/definitions/WeakeningKind"
+        },
+        "file": {
+          "type": "string",
+          "description": "Root-relative path of the changed file the signal was detected in."
+        },
+        "evidence": {
+          "type": "string",
+          "description": "Short evidence string (e.g. the offending token or the threshold delta)."
+        },
+        "enforced": {
+          "type": "boolean",
+          "description": "Whether the gate enforces the kind of this signal."
+        }
+      },
+      "required": [
+        "kind",
+        "file",
+        "evidence",
+        "enforced"
+      ],
+      "description": "One weakening signal and whether it fails the run."
+    },
+    "BaselineGrowthGuardrail": {
+      "type": "object",
+      "properties": {
+        "enforced": {
+          "type": "boolean",
+          "description": "Whether a new entry fails the run."
+        },
+        "base": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The git ref that the run compares the baselines with. Absent when the\nrun loads no baseline."
+        },
+        "added_entries": {
+          "type": "integer",
+          "description": "The number of new entries in all baselines."
+        },
+        "baselines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/BaselineGrowthFile"
+          },
+          "description": "Each baseline that the run loads."
+        }
+      },
+      "required": [
+        "enforced",
+        "added_entries",
+        "baselines"
+      ],
+      "description": "The baseline entries that the change adds."
+    },
+    "BaselineGrowthFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The path of the baseline, relative to the project root."
+        },
+        "analysis": {
+          "type": "string",
+          "description": "The analysis that the baseline belongs to: `dead-code`, `health` or\n`duplication`."
+        },
+        "new_file": {
+          "type": "boolean",
+          "description": "The base ref has no file at this path, so the change adds the baseline.\nSuch a baseline has no new entry."
+        },
+        "added_entries": {
+          "type": "integer",
+          "description": "The number of entries that the base file does not have."
+        },
+        "keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The new entries as `<category>: <key>`, at most 50."
+        }
+      },
+      "required": [
+        "path",
+        "analysis",
+        "new_file",
+        "added_entries"
+      ],
+      "description": "The new entries of one baseline file."
+    },
+    "AgentGateStatus": {
+      "type": "object",
+      "properties": {
+        "gate": {
+          "description": "The gate.",
+          "$ref": "#/definitions/AgentGuardrailGate"
+        },
+        "state": {
+          "description": "Whether the project config turns the gate on.",
+          "$ref": "#/definitions/AgentGateState"
+        },
+        "config_key": {
+          "type": "string",
+          "description": "The config key of the gate."
+        },
+        "detail": {
+          "type": "string",
+          "description": "The weakening kinds that fail the run, or why the state is unknown."
+        }
+      },
+      "required": [
+        "gate",
+        "state",
+        "config_key"
+      ],
+      "description": "One guardrail gate of the status report."
+    },
+    "AgentGuardrailGate": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "baseline_growth",
+          "description": "A change that adds a finding to a baseline fails."
+        },
+        {
+          "type": "string",
+          "const": "guardrail_weakening",
+          "description": "A change that weakens a check fails."
+        }
+      ],
+      "description": "A gate of `fallow audit` that protects the checks of the project."
+    },
+    "AgentGateState": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "on",
+          "description": "The gate is on."
+        },
+        {
+          "type": "string",
+          "const": "off",
+          "description": "The gate is off."
+        },
+        {
+          "type": "string",
+          "const": "unknown",
+          "description": "The config does not load, or it is code that status does not run."
+        }
+      ],
+      "description": "Whether the project config turns a gate on."
     },
     "FindingLocation": {
       "type": "object",

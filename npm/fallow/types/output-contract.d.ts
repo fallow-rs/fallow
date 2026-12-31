@@ -838,6 +838,10 @@ export type GateAdjustmentReason = "unproven-kill"
  */
 export type GateFileReason = "nesting-too-deep"
 /**
+ * The kind of guardrail that a change weakened.
+ */
+export type WeakeningKind = ("test-weakened" | "threshold-lowered" | "suppression-added" | "security-check-removed" | "trusted-file-edited" | "policy-relaxed" | "unique-constraint-removed")
+/**
  * Analysis mode stored with baselines, snapshots, audit sides, and impact data.
  */
 export type SemanticAnalysisMode = ("syntactic" | "type-aware")
@@ -4000,10 +4004,6 @@ export type ConfidenceFlag = ("dynamic-dispatch" | "re-export-indirection")
  */
 export type ContractIncompleteReason = ("inferred_return_type" | "inferred_type" | "referenced_type_changed" | "unsupported_syntax" | "parse_error")
 /**
- * The kind of guardrail that a change weakened.
- */
-export type WeakeningKind = ("test-weakened" | "threshold-lowered" | "suppression-added" | "security-check-removed" | "trusted-file-edited" | "policy-relaxed" | "unique-constraint-removed")
-/**
  * Where a cognitive-complexity improvement came from.
  */
 export type CognitiveAttribution = ("nesting-reset" | "fewer-branch-points" | "mixed")
@@ -4342,7 +4342,7 @@ export type AgentHarness = ("claude" | "codex" | "grok" | "opencode" | "gemini" 
 /**
  * One piece of the agent setup that `--without` can skip.
  */
-export type AgentStep = ("guide" | "skill" | "mcp" | "hooks")
+export type AgentStep = ("guide" | "skill" | "mcp" | "hooks" | "guardrails")
 /**
  * What happened to one path during install or uninstall.
  */
@@ -4356,11 +4356,19 @@ export type AgentStepScope = ("shared" | "local")
  * Why a step was skipped or refused. `docs/backwards-compatibility.md` lists
  * each value.
  */
-export type AgentStepReason = ("skill_name_taken" | "skill_not_embedded" | "mcp_entry_unavailable" | "mcp_entry_foreign" | "machine_local_launcher" | "approval_not_requested" | "settings_local_tracked" | "manual_command" | "unsupported_harness" | "user_scope_unsupported" | "user_edited" | "invalid_json" | "invalid_toml" | "not_an_object" | "managed_block_malformed" | "symlinked_path")
+export type AgentStepReason = ("skill_name_taken" | "skill_not_embedded" | "mcp_entry_unavailable" | "mcp_entry_foreign" | "machine_local_launcher" | "approval_not_requested" | "settings_local_tracked" | "manual_command" | "unsupported_harness" | "user_scope_unsupported" | "user_edited" | "invalid_json" | "invalid_toml" | "not_an_object" | "managed_block_malformed" | "symlinked_path" | "existing_setup" | "fallow_too_old" | "config_not_editable")
 /**
  * The state of one surface that fallow manages.
  */
 export type AgentSurfaceState = ("installed" | "stale" | "edited" | "absent" | "foreign")
+/**
+ * A gate of `fallow audit` that protects the checks of the project.
+ */
+export type AgentGuardrailGate = ("baseline_growth" | "guardrail_weakening")
+/**
+ * Whether the project config turns a gate on.
+ */
+export type AgentGateState = ("on" | "off" | "unknown")
 /**
  * The hooks that a command changes.
  */
@@ -4901,6 +4909,13 @@ attribution: AuditAttribution
  */
 gate_outcomes?: (GateOutcomes | null)
 /**
+ * The guardrails that the change weakens and the baseline entries that it
+ * adds. Present when the weakening gate or the baseline growth gate is
+ * on. An agent gate also gets it for a gate that is off, with `enforced:
+ * false`. The verdict of a gate stays in `gate_outcomes`.
+ */
+guardrails?: (GuardrailsReport | null)
+/**
  * `_meta` block. A `--format json` run of the CLI always sets
  * `telemetry.analysis_run_id`. With `--explain`, it also holds the metric
  * and rule definitions.
@@ -4926,7 +4941,8 @@ duplication?: (CombinedDuplicationSection | null)
 diff_risk?: (DiffRiskReport | null)
 /**
  * Changes of the gate settings (`audit.failOnWeakening`, `audit.gate`,
- * `audit.failOnFindings`) and of the `sealed` flag of each config source
+ * `audit.failOnFindings`, `audit.failOnBaselineGrowth`, and the paths of
+ * the `baselines` section) and of the `sealed` flag of each config source
  * between the base and the head config chain. A `relaxed` record gives a
  * `policy-relaxed` weakening signal. Absent when the change touches no
  * config file, or changes none of these values.
@@ -5315,6 +5331,106 @@ panicked: boolean
  * error, the only reason before this field existed.
  */
 reason?: (GateFileReason | null)
+}
+/**
+ * The guardrail facts of one `fallow audit` run.
+ */
+export interface GuardrailsReport {
+/**
+ * The weakening signals of the change. Absent when no weakening gate is
+ * on and no agent gate runs the audit.
+ */
+weakening?: (WeakeningGuardrail | null)
+/**
+ * The baseline entries that the change adds. Absent when the baseline
+ * growth gate is off and no agent gate runs the audit, or when the run
+ * could not compare the baselines.
+ */
+baseline_growth?: (BaselineGrowthGuardrail | null)
+}
+/**
+ * The weakening signals of the change.
+ */
+export interface WeakeningGuardrail {
+/**
+ * The weakening kinds that fail the run. Empty when the gate is off.
+ */
+enforced_kinds: WeakeningKind[]
+/**
+ * Each signal of the change, ordered by file.
+ */
+signals: GuardrailSignal[]
+/**
+ * The checks that could not compare everything. Each one fails the run.
+ */
+incomplete?: string[]
+}
+/**
+ * One weakening signal and whether it fails the run.
+ */
+export interface GuardrailSignal {
+kind: WeakeningKind
+/**
+ * Root-relative path of the changed file the signal was detected in.
+ */
+file: string
+/**
+ * Short evidence string (e.g. the offending token or the threshold delta).
+ */
+evidence: string
+/**
+ * Whether the gate enforces the kind of this signal.
+ */
+enforced: boolean
+}
+/**
+ * The baseline entries that the change adds.
+ */
+export interface BaselineGrowthGuardrail {
+/**
+ * Whether a new entry fails the run.
+ */
+enforced: boolean
+/**
+ * The git ref that the run compares the baselines with. Absent when the
+ * run loads no baseline.
+ */
+base?: (string | null)
+/**
+ * The number of new entries in all baselines.
+ */
+added_entries: number
+/**
+ * Each baseline that the run loads.
+ */
+baselines: BaselineGrowthFile[]
+}
+/**
+ * The new entries of one baseline file.
+ */
+export interface BaselineGrowthFile {
+/**
+ * The path of the baseline, relative to the project root.
+ */
+path: string
+/**
+ * The analysis that the baseline belongs to: `dead-code`, `health` or
+ * `duplication`.
+ */
+analysis: string
+/**
+ * The base ref has no file at this path, so the change adds the baseline.
+ * Such a baseline has no new entry.
+ */
+new_file: boolean
+/**
+ * The number of entries that the base file does not have.
+ */
+added_entries: number
+/**
+ * The new entries as `<category>: <key>`, at most 50.
+ */
+keys?: string[]
 }
 /**
  * The `_meta` block of an envelope. A `--format json` run of the CLI always
@@ -31418,6 +31534,10 @@ evidence: AgentDetection[]
  */
 surfaces: AgentSurfaceStatus[]
 /**
+ * The guardrail gates that the project config sets.
+ */
+gates: AgentGateStatus[]
+/**
  * The commands to run next.
  */
 next_actions: AgentNextAction[]
@@ -31445,6 +31565,21 @@ state: AgentSurfaceState
 path: string
 /**
  * More information for a person.
+ */
+detail?: string
+}
+/**
+ * One guardrail gate of the status report.
+ */
+export interface AgentGateStatus {
+gate: AgentGuardrailGate
+state: AgentGateState
+/**
+ * The config key of the gate.
+ */
+config_key: string
+/**
+ * The weakening kinds that fail the run, or why the state is unknown.
  */
 detail?: string
 }

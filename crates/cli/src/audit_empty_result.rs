@@ -38,11 +38,9 @@ pub(super) fn empty_audit_result(
         verdict: AuditVerdict::Pass,
         failed_on_warnings: None,
         // No changed file gives no weakening signal.
-        weakening_gate: opts.fail_on_weakening.is_on().then(|| WeakeningGateResult {
-            gate: opts.fail_on_weakening,
-            signals: Vec::new(),
-            incomplete: Vec::new(),
-        }),
+        weakening_gate: (opts.fail_on_weakening.is_on()
+            || opts.flags.contains(AuditFlags::AGENT_GATE))
+        .then(|| WeakeningGateResult::empty(opts.fail_on_weakening)),
         summary: AuditSummary {
             dead_code_findings: 0,
             dead_code_has_errors: false,

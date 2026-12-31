@@ -26,12 +26,13 @@ Audits changed files for dead code, complexity, duplication, and styling. Return
 | `--no-fail-on-findings` | `bool` | `false` | Keep `warn` findings advisory for this run, also when the config sets `audit.failOnFindings` |
 | `--fail-on-weakening` | `all\|test-weakened\|threshold-lowered\|suppression-added\|security-check-removed\|trusted-file-edited\|policy-relaxed\|unique-constraint-removed` | - | Fail the audit with exit code 1 when the change weakens a guardrail. Overrides `audit.failOnWeakening` in the config file. Without a value or with `all`, every kind fails the run. With a list, only the listed kinds fail it, for example `--fail-on-weakening=test-weakened,threshold-lowered`. The `guardrail-weakening` entry of `gate_outcomes` reports the result. The gate is independent of the audit verdict. The review brief and the walkthrough views have no weakening gate and reject this option. |
 | `--no-fail-on-weakening` | `bool` | `false` | Turn the guardrail-weakening gate off for this run, also when the config sets `audit.failOnWeakening`. The review brief and the walkthrough views have no weakening gate and reject this option |
+| `--no-fail-on-baseline-growth` | `bool` | `false` | Turn the baseline growth gate off for this run, also when the config sets `audit.failOnBaselineGrowth`. The review brief and the walkthrough views have no baseline growth gate and reject this option |
 | `--gate-test-files` | `bool` | `false` | Gate complexity findings in test files like findings in other files. Overrides `audit.gateTestFiles` in the config file. A complexity finding in a test file then has no `gate_exemption`, and the gate rules for findings in other files apply to it. |
 | `--no-gate-test-files` | `bool` | `false` | Keep complexity findings in test files out of the gate for this run, also when the config sets `audit.gateTestFiles` |
 | `--runtime-coverage` | `string` | - | Path to runtime coverage input (a V8 directory, a single V8 JSON file, or an Istanbul `coverage-final.json`). Adds an informational `hot-path-touched` signal alongside audit findings without changing the exit code. A single local capture is free; continuous or multi-capture monitoring requires a license (see `fallow license`) |
 | `--min-invocations-hot` | `string` | `100` | Minimum invocation count to classify a function as a hot path when `--runtime-coverage` is set |
 | `--mutation-report` | `string` | - | Path to a saved `fallow mutation --format json` report (such as `.fallow/mutation/last-report.json`). The review brief counts surviving mutants on added lines in the `mutation` focus score. Skips files modified since the mutation run and runs no tests. Needs `--brief` or a walkthrough view |
-| `--gate-marker` | `string` | - | Internal marker identifying a gate run (such as `pre-commit`), set by the generated Git hook so Fallow Impact can record a containment event when the gate blocks then clears. Hidden; never changes the verdict, exit code, or output |
+| `--gate-marker` | `string` | - | Internal marker identifying a gate run (such as `pre-commit`), set by the generated Git hook so Fallow Impact can record a containment event when the gate blocks then clears. Hidden. Only `agent` changes the audit: the report has a `guardrails` object, and a new `added-suppression` approval does not count until a commit has it |
 | `--staged` | `bool` | `false` | Audit staged changes in the git index instead of the working tree. Compares staged files against `HEAD` (`git diff --cached`) and reads file contents from the index, so unstaged edits and untracked files do not affect the verdict. A file that was staged and then deleted from the working tree is still audited. Because the base is always `HEAD`, `--base` and `--changed-since` are rejected. Used by the generated Git pre-commit hook |
 | `--brief` | `bool` | `false` | Render the deterministic review brief instead of the gating audit report. The brief reports the verdict informationally and exits 0, unless a `--type-aware-require complete` gate fails. Compatible with any `--format` |
 | `--decisions` | `bool` | `false` | Report only the structural decisions in the change |
@@ -76,6 +77,20 @@ Without an anchor, including after a v3 baseline upgrade, any increase in cyclom
 - `off`: growth only in metrics that the finding does not exceed stays inherited. Growth of an exceeded metric stays `worsened` and makes the verdict at least `warn`.
 
 A complexity finding in a test file does not gate the audit verdict, under either gate. A test file is a spec (`*.test.*`, `*.spec.*`, `*.e2e.*`), a file below a test directory (`__tests__/`, `test/`, `tests/`, `e2e/`), a mock or a fixture. Such a finding has `effective_severity: warn` and `gate_exemption: "test-file"`, and it stays in the report with its attribution. It makes the verdict at least `warn`. `--ci` and `--fail-on-findings` do not count it. `fallow health` still reports it at the severity of its rule. To gate these findings like findings in other files, set `audit.gateTestFiles: true` in the config file, or pass `--gate-test-files` for one run. `--no-gate-test-files` keeps the exemption for one run. A test-file finding then has no `gate_exemption`, and the gate rules for findings in other files apply to it: under `--gate new-only`, an inherited finding still does not gate.
+
+## Guardrail gates
+
+Two config keys make `fallow audit` fail when a change makes a check weaker. The commit gate of `setup agent` and CI read the same keys. `fallow setup agent install` turns both on in a new setup.
+
+- `audit.failOnBaselineGrowth: true`: the audit exits 1 when the change adds a key to a baseline that the config names in `baselines`. The base is the audit base, and HEAD is a valid base for uncommitted work. The first version of a baseline passes. `--no-fail-on-baseline-growth` turns the key off for one run.
+- `audit.failOnWeakening`: `true` or a list of kinds. The audit exits 1 when the change gives a signal of an armed kind.
+
+When a gate is on or the run is an agent gate, the JSON has a `guardrails` object:
+
+- `guardrails.weakening.signals[]`: `kind`, `file`, `evidence` and `enforced`. A signal with `enforced: false` does not fail the audit. Tell the user about it.
+- `guardrails.baseline_growth.baselines[]`: the `path` of each baseline that the audit loads, with `added_entries` and the new `keys`. `guardrails.baseline_growth.enforced` tells whether the gate is on.
+
+Neither gate changes `verdict`. When a gate fails, fix the finding and remove the suppression or the baseline entry. If the change is necessary, stop and tell the user. Do not turn the gate off: a change that relaxes `audit.failOnBaselineGrowth`, `audit.failOnWeakening` or a `baselines.*` path is a `policy-relaxed` signal.
 
 ## Cleared complexity findings
 
