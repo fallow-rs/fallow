@@ -103,3 +103,52 @@ fn a_name_that_no_route_file_forwards_stays_a_duplicate() {
         ["GET", "parse"]
     );
 }
+
+/// A module that calls the forwarded handler of another module, and a manual
+/// mock of a forwarded module, are not duplicates of each other.
+#[test]
+fn a_wrapper_or_a_mock_of_a_forwarded_module_is_not_a_new_duplicate() {
+    let route = (
+        "app/api/a/route.ts",
+        "export { GET } from '../../../modules/a/route';\n",
+    );
+    let wrapper = "export const GET = async () => (await import('../a/route')).GET();\n";
+    assert_eq!(
+        duplicates(&[
+            route,
+            ("modules/b/route.ts", wrapper),
+            ("modules/c/route.ts", wrapper),
+            (
+                "src/index.ts",
+                "import * as a from '../modules/a/route';\nimport * as b from '../modules/b/route';\n\
+                 import * as c from '../modules/c/route';\nconsole.log(a.GET, a.parse, b.GET, c.GET);\n",
+            ),
+        ]),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        duplicates(&[
+            route,
+            (
+                "app/api/b/route.ts",
+                "export { GET } from '../../../modules/b/route';\n",
+            ),
+            (
+                "modules/a/__mocks__/route.ts",
+                "export const GET = () => 'a';\n",
+            ),
+            (
+                "modules/b/__mocks__/route.ts",
+                "export const GET = () => 'b';\n",
+            ),
+            (
+                "src/index.ts",
+                "import * as a from '../modules/a/route';\nimport * as b from '../modules/b/route';\n\
+                 import * as c from '../modules/a/__mocks__/route';\n\
+                 import * as d from '../modules/b/__mocks__/route';\n\
+                 console.log(a.GET, a.parse, b.GET, b.parse, c.GET, d.GET);\n",
+            ),
+        ]),
+        ["parse"]
+    );
+}

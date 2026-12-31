@@ -47,7 +47,7 @@ mod entry_star;
 use entry_star::{EntryStarCredit, EntryStarCreditInput};
 #[path = "unused_exports_framework_forwards.rs"]
 mod framework_forwards;
-use framework_forwards::drop_framework_forwards;
+use framework_forwards::FrameworkForwards;
 #[path = "unused_exports_namespace_escapes.rs"]
 mod namespace_escapes;
 pub(super) use namespace_escapes::find_namespace_escape_candidates;
@@ -1425,14 +1425,15 @@ pub(super) fn find_duplicate_exports_with_plugins(
     resolved_modules: &[crate::resolve::ResolvedModule],
 ) -> Vec<DuplicateExport> {
     let dynamic_re_export_sources = build_dynamic_re_export_source_map(graph, resolved_modules);
-    let mut export_locations = collect_duplicate_export_locations(
+    let export_locations = collect_duplicate_export_locations(
         graph,
         config,
         suppressions,
         plugin_result,
         resolved_modules,
     );
-    drop_framework_forwards(&mut export_locations, graph, config, plugin_result);
+    let framework_forwards =
+        FrameworkForwards::collect(&export_locations, graph, config, plugin_result);
     let condition_families = ConditionTargetFamilies::build(resolved_modules);
     let collapse = AlternativeFiles {
         platform_families: is_react_native_active(plugin_result),
@@ -1458,6 +1459,7 @@ pub(super) fn find_duplicate_exports_with_plugins(
                 &dynamic_re_export_sources,
                 &report,
                 &collapse,
+                &framework_forwards,
             )
         })
         .collect()
@@ -1633,8 +1635,9 @@ struct AlternativeFiles<'a> {
 /// Evaluate one same-name export group into an optional duplicate finding:
 /// strip re-export chain members, collapse Metro platform-extension families
 /// and the targets of each package `imports` entry (see [`AlternativeFiles`]),
-/// drop each manual mock whose own module is in the group, and collect the
-/// locations that the remaining origins report (see
+/// drop each manual mock whose own module is in the group, drop each export
+/// that a file forwards to a framework (see [`FrameworkForwards`]), and collect
+/// the locations that the remaining origins report (see
 /// [`reported_duplicate_locations`]).
 fn evaluate_duplicate_export_group(
     name: String,
@@ -1642,6 +1645,7 @@ fn evaluate_duplicate_export_group(
     dynamic_re_export_sources: &DynamicReExportSources,
     report: &DuplicateReport<'_>,
     collapse: &AlternativeFiles<'_>,
+    framework_forwards: &FrameworkForwards,
 ) -> Option<DuplicateExport> {
     let graph = report.graph;
     // One module that exports a name twice holds a TypeScript declaration
@@ -1683,6 +1687,7 @@ fn evaluate_duplicate_export_group(
     };
     let independent_entries = collapse.condition_families.collapse(independent_entries);
     let independent_entries = drop_manual_mocks_of_group_modules(independent_entries);
+    let independent_entries = framework_forwards.drop_from(&name, independent_entries, graph);
 
     if independent_entries.len() <= 1 {
         return None;
