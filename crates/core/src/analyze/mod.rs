@@ -11,6 +11,7 @@ mod boundary_coverage;
 mod build_output_entries;
 mod bundle_externalization;
 mod class_member_rules;
+mod component_callers;
 mod component_health;
 mod dependency_detectors;
 mod deprecated_exports;
