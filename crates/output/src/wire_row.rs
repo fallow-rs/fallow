@@ -29,6 +29,9 @@ pub struct RowScratch {
     /// The `actions` array of the previous row. Most rows of one rule repeat
     /// it, and then the scan skips it with one comparison.
     last_actions: Vec<u8>,
+    /// Contiguous byte ranges of `details` members (the row without `actions`
+    /// and `finding_id`).
+    details: Vec<Range<usize>>,
     finding_id: String,
     cached_unused_file_actions: Option<(String, Vec<u8>)>,
     cached_caveats: Option<(
@@ -42,6 +45,7 @@ impl RowScratch {
         Self {
             row: JsonOut::memory(1024),
             last_actions: Vec::new(),
+            details: Vec::with_capacity(4),
             finding_id: String::with_capacity(64),
             cached_unused_file_actions: None,
             cached_caveats: None,
@@ -133,29 +137,42 @@ const SHORT_STRING_BYTES: usize = 16;
 /// The index after the string that starts at `start`.
 fn string_end(json: &[u8], start: usize) -> usize {
     let mut at = start + 1;
-    let short_end = json.len().min(at + SHORT_STRING_BYTES);
-    while at < short_end {
-        match json[at] {
-            b'"' => return at + 1,
-            b'\\' => break,
-            _ => at += 1,
+    loop {
+        let short_end = json.len().min(at + SHORT_STRING_BYTES);
+        while at < short_end {
+            match json[at] {
+                b'"' => return at + 1,
+                b'\\' => {
+                    at += 2;
+                    break;
+                }
+                _ => at += 1,
+            }
+        }
+        if at >= json.len() {
+            return json.len();
+        }
+        if at < short_end {
+            continue;
+        }
+        match memchr2(b'"', b'\\', &json[at..]) {
+            Some(next) => {
+                at += next + 1;
+                if json[at - 1] == b'"' {
+                    return at;
+                }
+                at += 1;
+            }
+            None => return json.len(),
         }
     }
-    while let Some(next) = memchr2(b'"', b'\\', &json[at..]) {
-        at += next + 1;
-        if json[at - 1] == b'"' {
-            return at;
-        }
-        at += 1;
-    }
-    json.len()
 }
 
 /// The index after the value that starts at `start`.
 fn value_end(json: &[u8], start: usize) -> usize {
     match json.get(start) {
         Some(b'"') => string_end(json, start),
-        Some(b'{' | b'[') => container_end(json, start),
+        Some(b'{' | b'[') => container_end_from(json, start + 1, 1),
         _ => {
             let mut at = start;
             while at < json.len() {
@@ -169,10 +186,9 @@ fn value_end(json: &[u8], start: usize) -> usize {
     }
 }
 
-/// The index after the object or the array that starts at `start`.
-fn container_end(json: &[u8], start: usize) -> usize {
-    let mut depth = 0_usize;
-    let mut at = start;
+/// The index after the enclosing object or array, starting inside it at `at`
+/// with nesting `depth` (>= 1).
+fn container_end_from(json: &[u8], mut at: usize, mut depth: usize) -> usize {
     while let Some(&byte) = json.get(at) {
         match byte {
             b'"' => {
@@ -189,30 +205,15 @@ fn container_end(json: &[u8], start: usize) -> usize {
     at
 }
 
-/// One member of an object: the range of the whole member, its key without
-/// quotes, the range of its value, and whether its value matched the cached
-/// `known` array slice.
+/// One member of an object: its key without quotes and the range of its value.
 struct Member<'a> {
-    range: Range<usize>,
     key: &'a [u8],
     value: Range<usize>,
-    matched_known: bool,
 }
 
 /// The members of the object that starts at `start`. No members for another
 /// kind of value.
 fn members(json: &[u8], start: usize) -> impl Iterator<Item = Member<'_>> {
-    members_with_known_array(json, start, &[])
-}
-
-/// The members of the object that starts at `start`. The scan does not read
-/// the content of a value that equals `known`, which is empty or a complete
-/// JSON array.
-fn members_with_known_array<'a>(
-    json: &'a [u8],
-    start: usize,
-    known: &[u8],
-) -> impl Iterator<Item = Member<'a>> {
     let mut at = if json.get(start) == Some(&b'{') {
         start + 1
     } else {
@@ -224,18 +225,10 @@ fn members_with_known_array<'a>(
         }
         let key_end = string_end(json, at);
         let value = key_end + 1;
-        let matched_known =
-            !known.is_empty() && json.get(value) == Some(&b'[') && json[value..].starts_with(known);
-        let end = if matched_known {
-            value + known.len()
-        } else {
-            value_end(json, value)
-        };
+        let end = value_end(json, value);
         let member = Member {
-            range: at..end,
             key: &json[at + 1..key_end - 1],
             value: value..end,
-            matched_known,
         };
         at = if json.get(end) == Some(&b',') {
             end + 1
@@ -244,12 +237,6 @@ fn members_with_known_array<'a>(
         };
         Some(member)
     })
-}
-
-/// The range of the first element of the array at `array`.
-fn first_element(json: &[u8], array: &Range<usize>) -> Option<Range<usize>> {
-    let start = array.start + 1;
-    (json[array.start] == b'[' && json[start] != b']').then(|| start..value_end(json, start))
 }
 
 /// A JSON string in the row, with its quotes.
@@ -261,7 +248,7 @@ struct Text {
 
 impl Text {
     fn at(json: &[u8], value: &Range<usize>) -> Option<Self> {
-        (json[value.start] == b'"').then_some(Self {
+        (json.get(value.start) == Some(&b'"')).then_some(Self {
             start: value.start,
             end: value.end,
         })
@@ -318,20 +305,48 @@ struct Site {
 }
 
 impl Site {
-    fn read(json: &[u8], value: &Range<usize>) -> Self {
-        let mut site = Self {
-            text: Text::at(json, value),
-            ..Self::default()
-        };
-        for member in members(json, value.start) {
-            site.record(json, &member);
+    /// Read one site element starting at `start` in a single pass, returning
+    /// the parsed site and the byte index immediately after the element.
+    fn read_from(json: &[u8], start: usize) -> (Self, usize) {
+        match json.get(start) {
+            Some(b'"') => {
+                let end = string_end(json, start);
+                let site = Self {
+                    text: Some(Text { start, end }),
+                    ..Self::default()
+                };
+                (site, end)
+            }
+            Some(b'{') => Self::read_object(json, start),
+            _ => (Self::default(), value_end(json, start)),
         }
-        site
     }
 
-    fn record(&mut self, json: &[u8], member: &Member<'_>) {
-        let value = &member.value;
-        match member.key {
+    fn read_object(json: &[u8], start: usize) -> (Self, usize) {
+        let mut site = Self::default();
+        let mut at = start + 1;
+        while json.get(at) == Some(&b'"') {
+            let key_end = string_end(json, at);
+            let value = key_end + 1;
+            let end = value_end(json, value);
+            site.record(json, &json[at + 1..key_end - 1], &(value..end));
+            if json.get(end) == Some(&b',') {
+                at = end + 1;
+            } else {
+                at = end;
+                break;
+            }
+        }
+        let obj_end = if json.get(at) == Some(&b'}') {
+            at + 1
+        } else {
+            at
+        };
+        (site, obj_end)
+    }
+
+    fn record(&mut self, json: &[u8], key: &[u8], value: &Range<usize>) {
+        match key {
             b"line" => self.line = unsigned(json, value),
             b"start_line" => self.start_line = unsigned(json, value),
             b"col" => self.col = unsigned(json, value),
@@ -346,6 +361,20 @@ impl Site {
             b"from_path" => self.paths[7] = Text::at(json, value),
             _ => {}
         }
+    }
+}
+
+const fn site_array_rank(key: &[u8]) -> Option<usize> {
+    match key {
+        b"instances" => Some(0),
+        b"locations" => Some(1),
+        b"edges" => Some(2),
+        b"import_sites" => Some(3),
+        b"declarations" => Some(4),
+        b"imported_from" => Some(5),
+        b"used_in" => Some(6),
+        b"hops" => Some(7),
+        _ => None,
     }
 }
 
@@ -377,59 +406,98 @@ struct RowFields {
     finding_id: OwnId,
     actions: Option<Range<usize>>,
     actions_matched_last: bool,
-    /// The members of `details`: the row without `actions` and `finding_id`,
-    /// which leaves at most three runs.
-    details: [Range<usize>; 3],
 }
 
 /// The `hops` of a `chain` object rank after every site array of the row.
 const CHAIN_RANK: usize = SITE_ARRAY_KEYS.len();
 
 impl RowFields {
-    fn read(json: &[u8], last_actions: &[u8]) -> Self {
+    fn read(json: &[u8], last_actions: &[u8], details: &mut Vec<Range<usize>>) -> Self {
         let mut fields = Self::default();
-        let mut run = 0;
-        for member in members_with_known_array(json, 0, last_actions) {
-            match member.key {
-                b"actions" => {
-                    fields.actions_matched_last = member.matched_known;
-                    fields.actions = (json[member.value.start] == b'[').then_some(member.value);
-                }
-                b"finding_id" => {
-                    fields.finding_id =
-                        Text::at(json, &member.value).map_or(OwnId::NotText, OwnId::Text);
-                }
-                _ => {
-                    let details = &mut fields.details[run];
-                    if details.end == 0 {
-                        details.start = member.range.start;
-                    }
-                    details.end = member.range.end;
-                    fields.record(json, &member);
-                    continue;
-                }
+        details.clear();
+        let mut open_run = false;
+        let mut at = 1;
+        while json.get(at) == Some(&b'"') {
+            let key_end = string_end(json, at);
+            let key = &json[at + 1..key_end - 1];
+            let value = key_end + 1;
+            let end = fields.scan_member(json, key, value, last_actions);
+            if matches!(key, b"actions" | b"finding_id") {
+                open_run = false;
+            } else if open_run && let Some(last) = details.last_mut() {
+                last.end = end;
+            } else {
+                details.push(at..end);
+                open_run = true;
             }
-            if fields.details[run].end != 0 {
-                run += 1;
+            if json.get(end) == Some(&b',') {
+                at = end + 1;
+            } else {
+                break;
             }
         }
         fields
     }
 
+    fn scan_member(&mut self, json: &[u8], key: &[u8], value: usize, last_actions: &[u8]) -> usize {
+        if key == b"actions" {
+            let matched = !last_actions.is_empty()
+                && json.get(value) == Some(&b'[')
+                && json[value..].starts_with(last_actions);
+            let end = if matched {
+                value + last_actions.len()
+            } else {
+                value_end(json, value)
+            };
+            self.actions_matched_last = matched;
+            self.actions = (json.get(value) == Some(&b'[')).then_some(value..end);
+            return end;
+        }
+        if key == b"finding_id" {
+            let end = value_end(json, value);
+            self.finding_id = Text::at(json, &(value..end)).map_or(OwnId::NotText, OwnId::Text);
+            return end;
+        }
+        if let Some(rank) = site_array_rank(key)
+            && self.site.as_ref().is_none_or(|(known, _)| rank < *known)
+            && json.get(value) == Some(&b'[')
+            && json.get(value + 1).is_some_and(|&byte| byte != b']')
+        {
+            let (site, elem_end) = Site::read_from(json, value + 1);
+            self.site = Some((rank, site));
+            return container_end_from(json, elem_end, 1);
+        }
+        let end = value_end(json, value);
+        self.record(json, key, &(value..end));
+        end
+    }
+
     fn record_chain(&mut self, json: &[u8], value: &Range<usize>) {
-        if let Some(hops) = members(json, value.start).find(|hops| hops.key == b"hops") {
-            self.record_site(json, CHAIN_RANK, &hops.value);
+        if let Some(hops) = members(json, value.start).find(|hops| hops.key == b"hops")
+            && self
+                .site
+                .as_ref()
+                .is_none_or(|(known, _)| CHAIN_RANK < *known)
+            && json.get(hops.value.start) == Some(&b'[')
+            && json.get(hops.value.start + 1).is_some_and(|&b| b != b']')
+        {
+            let (site, _) = Site::read_from(json, hops.value.start + 1);
+            self.site = Some((CHAIN_RANK, site));
         }
     }
 
-    fn record(&mut self, json: &[u8], member: &Member<'_>) {
-        let value = &member.value;
-        match member.key {
+    fn record_first_file(&mut self, json: &[u8], value: &Range<usize>) {
+        if json.get(value.start) == Some(&b'[') && json.get(value.start + 1) == Some(&b'"') {
+            let start = value.start + 1;
+            let end = string_end(json, start);
+            self.first_file = Some(Text { start, end });
+        }
+    }
+
+    fn record(&mut self, json: &[u8], key: &[u8], value: &Range<usize>) {
+        match key {
             b"chain" => self.record_chain(json, value),
-            b"files" => {
-                self.first_file =
-                    first_element(json, value).and_then(|first| Text::at(json, &first));
-            }
+            b"files" => self.record_first_file(json, value),
             b"effective_severity" => self.effective_severity = Text::at(json, value),
             b"severity" => self.severity = Text::at(json, value),
             b"fingerprint" => self.fingerprint = Text::at(json, value),
@@ -437,16 +505,7 @@ impl RowFields {
             b"token" => self.token = Text::at(json, value),
             b"exceeded" => self.exceeded = Text::at(json, value),
             b"code" => self.code = Text::at(json, value),
-            b"missing_reason" => self.missing_reason = json[value.start] == b't',
-            // SITE_ARRAY_KEYS
-            b"instances" => self.record_site(json, 0, value),
-            b"locations" => self.record_site(json, 1, value),
-            b"edges" => self.record_site(json, 2, value),
-            b"import_sites" => self.record_site(json, 3, value),
-            b"declarations" => self.record_site(json, 4, value),
-            b"imported_from" => self.record_site(json, 5, value),
-            b"used_in" => self.record_site(json, 6, value),
-            b"hops" => self.record_site(json, 7, value),
+            b"missing_reason" => self.missing_reason = json.get(value.start) == Some(&b't'),
             // NAME_KEYS
             b"name" => self.names[0] = Text::at(json, value),
             b"symbol" => self.names[1] = Text::at(json, value),
@@ -469,14 +528,6 @@ impl RowFields {
             b"manifest" => self.root.paths[6] = Text::at(json, value),
             b"from_path" => self.root.paths[7] = Text::at(json, value),
             _ => {}
-        }
-    }
-
-    fn record_site(&mut self, json: &[u8], rank: usize, array: &Range<usize>) {
-        if self.site.as_ref().is_none_or(|(known, _)| rank < *known)
-            && let Some(first) = first_element(json, array)
-        {
-            self.site = Some((rank, Site::read(json, &first)));
         }
     }
 
@@ -554,7 +605,10 @@ fn write_projected_row(
     patch_actions: ActionPatchFn,
 ) -> Result<(), serde_json::Error> {
     let json = scratch.row.bytes();
-    let fields = RowFields::read(json, &scratch.last_actions);
+    if !json.starts_with(b"{") {
+        return Err(serde::ser::Error::custom("expected finding object"));
+    }
+    let fields = RowFields::read(json, &scratch.last_actions, &mut scratch.details);
     let rule = row_rule(json, &fields, kind, key, default_rule);
     write_row_head(out, &mut scratch.finding_id, json, &fields, kind, &rule)?;
 
@@ -578,10 +632,7 @@ fn write_projected_row(
         Some(actions) => put(out, &json[actions.clone()])?,
     }
     put(out, b",\"details\":{")?;
-    for (index, run) in fields.details.iter().enumerate() {
-        if run.end == 0 {
-            break;
-        }
+    for (index, run) in scratch.details.iter().enumerate() {
         if index > 0 {
             put(out, b",")?;
         }
@@ -958,5 +1009,60 @@ mod tests {
         );
         let actual = written(&mut RowScratch::new(), "dead-code", "unused_exports", &row);
         assert_eq!(actual.to_string(), expected.to_string());
+    }
+
+    #[test]
+    fn non_object_row_returns_error() {
+        let mut out = JsonOut::memory(0);
+        let mut scratch = RowScratch::new();
+        let err = write_compact_wire_row(
+            &mut out,
+            &mut scratch,
+            "dead-code",
+            "unused_exports",
+            "some-rule",
+            &json!([1, 2, 3]),
+            None,
+            false,
+            None,
+            |_, _, _, _| {},
+        )
+        .expect_err("non-object row must return an error");
+        assert!(err.to_string().contains("expected finding object"));
+    }
+
+    #[test]
+    fn duplicate_actions_and_finding_id_do_not_panic() {
+        struct DupRow;
+        impl Serialize for DupRow {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                use serde::ser::SerializeMap;
+                let mut map = serializer.serialize_map(Some(7))?;
+                map.serialize_entry("a", &1)?;
+                map.serialize_entry("actions", &json!([]))?;
+                map.serialize_entry("b", &2)?;
+                map.serialize_entry("finding_id", "f1:dup")?;
+                map.serialize_entry("c", &3)?;
+                map.serialize_entry("actions", &json!([]))?;
+                map.serialize_entry("d", &4)?;
+                map.end()
+            }
+        }
+        let mut out = JsonOut::memory(0);
+        write_compact_wire_row(
+            &mut out,
+            &mut RowScratch::new(),
+            "dead-code",
+            "unused_exports",
+            "some-rule",
+            &DupRow,
+            None,
+            false,
+            None,
+            |_, _, _, _| {},
+        )
+        .expect("four detail runs must not panic");
+        let parsed: Value = serde_json::from_slice(out.bytes()).expect("valid JSON");
+        assert_eq!(parsed["details"], json!({"a": 1, "b": 2, "c": 3, "d": 4}));
     }
 }

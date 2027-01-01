@@ -80,9 +80,18 @@ impl<'w> JsonOut<'w> {
     #[cold]
     fn spill(&mut self, data: &[u8]) -> io::Result<()> {
         self.drain()?;
+        if data.len() >= STREAM_BUFFER_BYTES
+            && self.indenter.is_none()
+            && let Some(sink) = &mut self.sink
+        {
+            return sink.write_all(data);
+        }
         self.bytes.extend_from_slice(data);
         if self.bytes.len() >= STREAM_BUFFER_BYTES {
             self.drain()?;
+            if self.sink.is_some() && self.bytes.capacity() > STREAM_BUFFER_BYTES {
+                self.bytes = Vec::with_capacity(STREAM_BUFFER_BYTES);
+            }
         }
         Ok(())
     }
