@@ -32,6 +32,13 @@ pub(super) fn apply_component_contracts(
             .map_or(&[], |facts| facts.aliases.as_slice()),
     );
     crate::component_contracts::merge(&mut combined.component_contracts, callers, 0, None);
+    if let Some(facts) = &mut combined.component_contracts
+        && facts.vue_inherit_attrs_false
+    {
+        for invocation in &mut facts.invocations {
+            invocation.fallthrough_root = false;
+        }
+    }
     if let Some(slots) = combined
         .component_contracts
         .as_mut()

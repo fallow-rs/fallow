@@ -1232,11 +1232,12 @@ fn vue_native_only_component_is_preserves_absent_props() {
             "native-only <component is> must not hide Notice.detail: {aside}"
         );
     }
-    // Quiet controls: dynamic component, custom tag, or v-bind spread on <component> abstains.
+    // Quiet controls: a named dynamic tag targeting Notice, or a dynamic tag in
+    // a file that imports Notice, abstains.
     for dynamic_aside in [
-        "<script setup lang='ts'>const tag = getTag();</script><template><component :is='tag' /></template>",
+        "<script setup lang='ts'>import Notice from './Notice.vue'; const tag = getTag();</script><template><component :is='tag' /></template>",
         "<template><component is='vue:Notice' /></template>",
-        "<template><component :is=\"'label'\" v-bind='attrs' /></template>",
+        "<script setup lang='ts'>import Notice from './Notice.vue';</script><template><component :is=\"'label'\" v-bind='attrs' /></template>",
     ] {
         assert!(
             analyze_project(
@@ -1956,4 +1957,195 @@ fn a_vue_caller_that_the_template_scan_cannot_read_keeps_the_prop() {
     ] {
         assert_eq!(report(second), 0, "{second}");
     }
+}
+
+#[test]
+fn vue_dynamic_tag_narrows_block_to_reachable_targets() {
+    let notice = "<script setup lang='ts'>const { detail = false } = defineProps<{ detail?: boolean }>();</script><template><span v-if='detail'>Details</span></template>";
+    let app = "<script setup lang='ts'>import Notice from './Notice.vue'; import Second from './Second.vue';</script><template><Notice /><Second :view='view' /></template>";
+    let second = "<script setup lang='ts'>import { views } from './views'; defineProps<{ view: string }>();</script><template><component :is='views[view]' detail /></template>";
+    let report = |deps: serde_json::Value, extra: &[(&str, &str)]| {
+        let mut files = vec![
+            ("src/App.vue", app),
+            ("src/Notice.vue", notice),
+            ("src/Second.vue", second),
+        ];
+        files.extend_from_slice(extra);
+        analyze_project(deps, "src/App.vue", &files)
+            .absent_component_props
+            .into_iter()
+            .map(|f| f.prop.prop_name)
+            .collect::<Vec<_>>()
+    };
+    let vue = || serde_json::json!({"vue": "*"});
+    let plain = ("src/views.ts", "export const views = { a: 'section' };");
+    assert_eq!(report(vue(), &[plain]), vec!["detail"]);
+    for views in [
+        "import Notice from './Notice.vue';\nexport const views = { a: Notice };",
+        "export const views = { a: () => import('./Notice.vue') };",
+        "export const views = import.meta.glob('./*.vue', { eager: true });",
+        "import Notice from './Notice.vue';\nimport { app } from './app';\napp.component('Notice', Notice);\nexport const views = { a: 'Notice' };",
+        "import { resolveComponent } from 'vue';\nexport const views = { a: resolveComponent('Notice') };",
+    ] {
+        let reported = report(vue(), &[("src/views.ts", views)]);
+        assert!(reported.is_empty(), "{views}: {reported:?}");
+    }
+    let nuxt = || serde_json::json!({"nuxt": "4", "vue": "3"});
+    let global_cfg =
+        "export default defineNuxtConfig({ components: [{ path: '~/src', global: true }] });";
+    assert_eq!(report(nuxt(), &[plain]), vec!["detail"]);
+    assert!(
+        report(nuxt(), &[plain, ("nuxt.config.ts", global_cfg)]).is_empty(),
+        "nuxt global: true must abstain"
+    );
+    // Nuxt global component paths and Vue custom elements (*.ce.vue) must abstain.
+    for (path, caller) in [
+        (
+            "components/global/Notice.vue",
+            "<script setup lang='ts'>import Notice from '../components/global/Notice.vue';</script><template><Notice /></template>",
+        ),
+        (
+            "components/Notice.global.vue",
+            "<script setup lang='ts'>import Notice from '../components/Notice.global.vue';</script><template><Notice /></template>",
+        ),
+        (
+            "src/Notice.ce.vue",
+            "<script setup lang='ts'>import Notice from './Notice.ce.vue';</script><template><Notice /></template>",
+        ),
+    ] {
+        let reported = analyze_project(
+            nuxt(),
+            "src/App.vue",
+            &[("src/App.vue", caller), (path, notice)],
+        )
+        .absent_component_props;
+        assert!(reported.is_empty(), "{path}: {reported:?}");
+    }
+    // Markdown compiler dependency abstains for Vue components without hiding React components.
+    let mixed_deps = serde_json::json!({"vue": "3", "vitepress": "1", "react": "19"});
+    let react_card = "import React from 'react';\nexport function Card({ flag = false }: { flag?: boolean }) { return <div>{flag}</div>; }";
+    let mixed_entry = "import React from 'react';\nimport { Card } from './Card';\nimport './App.vue';\nexport const Main = () => <Card />;";
+    let mixed_reported: Vec<_> = analyze_project(
+        mixed_deps,
+        "src/main.tsx",
+        &[
+            ("src/main.tsx", mixed_entry),
+            ("src/Card.tsx", react_card),
+            ("src/App.vue", app),
+            ("src/Notice.vue", notice),
+            ("src/Second.vue", second),
+            plain,
+        ],
+    )
+    .absent_component_props
+    .into_iter()
+    .map(|f| f.prop.prop_name)
+    .collect();
+    assert_eq!(mixed_reported, vec!["flag"]);
+}
+
+#[test]
+fn vue_dynamic_tag_escape_paths_abstain() {
+    let notice = "<script setup lang='ts'>const { detail = false } = defineProps<{ detail?: boolean }>();</script><template><span v-if='detail'>Details</span></template>";
+    let vue = || serde_json::json!({"vue": "*"});
+    let nuxt = || serde_json::json!({"nuxt": "4", "vue": "3"});
+
+    // 1. Attribute fallthrough through a sole-root wrapper component abstains,
+    //    unless the wrapper disables fallthrough with `inheritAttrs: false`.
+    let wrap_app = "<script setup lang='ts'>import Notice from './Notice.vue'; import Wrap from './Wrap.vue';</script><template><Notice /><Wrap detail /></template>";
+    let wrap_fallthrough = "<script setup lang='ts'>import Notice from './Notice.vue';</script><template><Notice /></template>";
+    let wrap_no_fallthrough = "<script setup lang='ts'>import Notice from './Notice.vue'; defineOptions({ inheritAttrs: false });</script><template><Notice /></template>";
+    assert!(
+        analyze_project(
+            vue(),
+            "src/App.vue",
+            &[
+                ("src/App.vue", wrap_app),
+                ("src/Notice.vue", notice),
+                ("src/Wrap.vue", wrap_fallthrough),
+            ],
+        )
+        .absent_component_props
+        .is_empty(),
+        "sole-root wrapper fallthrough must abstain"
+    );
+    let reported: Vec<_> = analyze_project(
+        vue(),
+        "src/App.vue",
+        &[
+            ("src/App.vue", wrap_app),
+            ("src/Notice.vue", notice),
+            ("src/Wrap.vue", wrap_no_fallthrough),
+        ],
+    )
+    .absent_component_props
+    .into_iter()
+    .map(|f| f.prop.prop_name)
+    .collect();
+    assert_eq!(reported, vec!["detail"]);
+
+    // 2. Opaque dynamic import/require and recursive/non-relative require.context abstain.
+    let dyn_app = "<script setup lang='ts'>import Notice from './Notice.vue'; import { load } from './loader';</script><template><Notice /><component :is='load()' detail /></template>";
+    for loader in [
+        "export const load = (n: string) => import(`@/comps/${n}.vue`);",
+        "export const load = (n: string) => import('@/comps/' + n + '.vue');",
+        "export const load = (n: string) => import(n);",
+        "export const load = (n: string) => require(`@/comps/${n}.vue`);",
+        "export const load = () => require.context('.', true, /\\.vue$/);",
+        "export const load = () => require.context('@/comps', true, /\\.vue$/);",
+    ] {
+        assert!(
+            analyze_project(
+                vue(),
+                "src/App.vue",
+                &[
+                    ("src/App.vue", dyn_app),
+                    ("src/Notice.vue", notice),
+                    ("src/loader.ts", loader),
+                ],
+            )
+            .absent_component_props
+            .is_empty(),
+            "opaque/context load must abstain: {loader}"
+        );
+    }
+
+    // 3. Nuxt `#components` aliased imports, namespace imports, re-exports, and import() abstain.
+    let nuxt_app = "<script setup lang='ts'>import { views } from './views';</script><template><Notice /><component :is='views.a' detail /></template>";
+    for views in [
+        "import { Notice as N } from '#components';\nexport const views = { a: N };",
+        "import * as C from '#components';\nexport const views = { a: C.Notice };",
+        "export { Notice as a } from '#components';\nexport const views = {};",
+        "export * from '#components';\nexport const views = {};",
+        "export const views = { a: () => import('#components') };",
+    ] {
+        assert!(
+            analyze_project(
+                nuxt(),
+                "src/App.vue",
+                &[
+                    ("src/App.vue", nuxt_app),
+                    ("components/Notice.vue", notice),
+                    ("src/views.ts", views),
+                ],
+            )
+            .absent_component_props
+            .is_empty(),
+            "Nuxt #components escape must abstain: {views}"
+        );
+    }
+
+    // 4. Self-render via component's own `name` option through `<component :is>` abstains.
+    let self_notice = "<script setup lang='ts'>defineOptions({ name: 'Notice' }); const { detail = false } = defineProps<{ detail?: boolean }>(); const tag = 'Notice';</script><template><span v-if='detail'>Details</span><component :is='tag' detail /></template>";
+    let self_app = "<script setup lang='ts'>import Notice from './Notice.vue';</script><template><Notice /></template>";
+    assert!(
+        analyze_project(
+            vue(),
+            "src/App.vue",
+            &[("src/App.vue", self_app), ("src/Notice.vue", self_notice)],
+        )
+        .absent_component_props
+        .is_empty(),
+        "self-render via <component :is> must abstain"
+    );
 }

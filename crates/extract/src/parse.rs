@@ -463,6 +463,7 @@ fn assemble_module_info(input: ModuleAssemblyInput) -> ModuleInfo {
         || !contracts.spread_bindings.is_empty()
         || contracts.has_unreadable_vue_markup
         || contracts.registers_global_components
+        || contracts.vue_inherit_attrs_false
     {
         info.component_contracts = Some(Box::new(contracts));
     }

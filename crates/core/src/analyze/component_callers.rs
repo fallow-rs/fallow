@@ -29,6 +29,7 @@ pub(super) struct Consumer<'a> {
     pub(super) supplied: &'a [String],
     pub(super) properties: &'a [String],
     pub(super) unknown: bool,
+    fallthrough_root: bool,
     /// The slots that the caller fills, when all of them are known.
     pub(super) filled_slots: Option<&'a [String]>,
 }
@@ -36,11 +37,7 @@ pub(super) struct Consumer<'a> {
 /// The part of the component contract that a rule reviews.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReviewedContract {
-    /// A dynamic tag makes each component of its framework ineligible.
     Props,
-    /// A dynamic `<component :is>` tag renders a component that script code
-    /// uses as a value, that the same file imports, or that Vue registers by
-    /// name. The review makes only those components ineligible.
     VueSlots,
 }
 
@@ -74,8 +71,56 @@ pub(super) struct ContractIndex<'a> {
     resolved: FxHashMap<FileId, &'a ResolvedModule>,
     pub(super) declarations: FxHashMap<ComponentId, DeclaredInputs<'a>>,
     selectors: FxHashMap<String, Vec<ComponentId>>,
-    contract: ReviewedContract,
     vue_names: FxHashMap<String, Vec<ComponentId>>,
+}
+
+/// Packages that compile Markdown files to Vue components. Fallow does not
+/// read those files, so each of them can supply props or fill a slot without
+/// a known caller.
+const MARKDOWN_COMPILERS: &[&str] = &[
+    "vitepress",
+    "vuepress",
+    "@slidev/cli",
+    "@nuxt/content",
+    "@nuxtjs/mdc",
+    "docus",
+    "unplugin-vue-markdown",
+    "vite-plugin-vue-markdown",
+    "vite-plugin-md",
+];
+
+/// Whether every Vue component in the project is ineligible because an
+/// unread Markdown compiler or Nuxt global component registration can reach
+/// any of them without a static import.
+pub(super) fn vue_globally_blocked(input: &CallerInput<'_>) -> bool {
+    if MARKDOWN_COMPILERS
+        .iter()
+        .any(|package| input.declared_deps.contains(*package))
+    {
+        return true;
+    }
+    input.declared_deps.contains("nuxt") && registers_global_components(input)
+}
+
+/// Whether a Nuxt configuration or module can register each component by name,
+/// so that a dynamic `<component :is>` finds it without an import.
+fn registers_global_components(input: &CallerInput<'_>) -> bool {
+    input.modules.iter().any(|module| {
+        module
+            .component_contracts
+            .as_ref()
+            .is_some_and(|facts| facts.registers_global_components)
+    })
+}
+
+/// Whether Nuxt registers the component by name because of its path.
+fn is_global_component_path(path: &Path) -> bool {
+    let in_global_directory = path.parent().is_some_and(|directory| {
+        directory
+            .components()
+            .any(|component| component.as_os_str() == "global")
+    });
+    in_global_directory || path.to_string_lossy().ends_with(".global.vue")
 }
 
 const REACT_PACKAGES: &[&str] = &[
@@ -260,7 +305,6 @@ impl<'a> ContractIndex<'a> {
             resolved,
             declarations,
             selectors,
-            contract,
             vue_names,
         }
     }
@@ -601,6 +645,15 @@ impl<'a> ContractIndex<'a> {
         blocked: &mut FxHashSet<ComponentId>,
     ) {
         let Some(target) = import.target.internal_file_id() else {
+            if import.info.source == "#components" {
+                match import.info.imported_name() {
+                    ImportedName::Named(name) => self.block_nuxt_component_name(name, blocked),
+                    ImportedName::Namespace | ImportedName::Default => {
+                        self.block_framework(ComponentFramework::Vue, blocked);
+                    }
+                    ImportedName::SideEffect => {}
+                }
+            }
             return;
         };
         let name = match reference {
@@ -621,6 +674,14 @@ impl<'a> ContractIndex<'a> {
             self.block_framework(framework, blocked);
         }
         self.surface(target, blocked);
+    }
+
+    /// Block a Nuxt `#components` named export (including its `Lazy` prefix).
+    fn block_nuxt_component_name(&self, name: &str, blocked: &mut FxHashSet<ComponentId>) {
+        self.block_vue_unresolved_tag(name, blocked);
+        if let Some(stripped) = name.strip_prefix("Lazy") {
+            self.block_vue_unresolved_tag(stripped, blocked);
+        }
     }
 
     /// Constrain an unresolved Vue template tag (such as `<router-view />` or
@@ -762,7 +823,8 @@ pub(super) fn inspect_callers<'a>(index: &ContractIndex<'a>) -> CallerReview<'a>
     let input = index.input;
     let mut blocked = FxHashSet::default();
     let mut consumers: FxHashMap<ComponentId, Vec<Consumer<'a>>> = FxHashMap::default();
-    block_public_and_entries(index, &mut blocked);
+    block_public_and_angular(index, &mut blocked);
+    block_vue_external_and_global(index, &mut blocked);
     for module in input.modules {
         let Some(node) = input.graph.module(module.file_id) else {
             continue;
@@ -773,6 +835,10 @@ pub(super) fn inspect_callers<'a>(index: &ContractIndex<'a>) -> CallerReview<'a>
         if module.parse_error_count > 0 || module.parse_panicked() {
             blocked.extend(index.declarations.keys().cloned());
         }
+        if module.has_opaque_module_load() {
+            index.block_framework(ComponentFramework::Vue, &mut blocked);
+        }
+        block_nuxt_components_virtual_imports(index, module, &mut blocked);
         let Some(facts) = &module.component_contracts else {
             continue;
         };
@@ -797,7 +863,113 @@ pub(super) fn inspect_callers<'a>(index: &ContractIndex<'a>) -> CallerReview<'a>
         collect_invocations(index, module.file_id, facts, &mut consumers, &mut blocked);
     }
     block_lazy_imports(index, &mut blocked);
+    apply_vue_fallthrough_roots(index, &mut consumers, &blocked);
+    block_entry_defaults(index, &mut blocked);
     CallerReview { consumers, blocked }
+}
+
+/// Block Vue components exposed through Nuxt `#components` namespace imports,
+/// re-exports, or dynamic `import('#components')`.
+fn block_nuxt_components_virtual_imports(
+    index: &ContractIndex<'_>,
+    module: &ModuleInfo,
+    blocked: &mut FxHashSet<ComponentId>,
+) {
+    if let Some(resolved) = index.resolved.get(&module.file_id) {
+        for import in &resolved.resolved_imports {
+            if import.info.source == "#components"
+                && matches!(
+                    import.info.imported_name(),
+                    ImportedName::Namespace | ImportedName::Default
+                )
+            {
+                index.block_framework(ComponentFramework::Vue, blocked);
+            }
+        }
+        for import in &resolved.resolved_dynamic_imports {
+            if import.info.source == "#components" {
+                index.block_framework(ComponentFramework::Vue, blocked);
+            }
+        }
+    }
+    for re_export in &module.re_exports {
+        if re_export.source != "#components" {
+            continue;
+        }
+        if re_export.imported_name == "*" {
+            index.block_framework(ComponentFramework::Vue, blocked);
+        } else {
+            index.block_nuxt_component_name(&re_export.imported_name, blocked);
+        }
+    }
+}
+
+/// Mark Vue sole-root component invocations as unknown when their enclosing
+/// component can receive fallthrough attributes (any non-entry component, or
+/// an entry component that is also called, escaped, or imported).
+fn apply_vue_fallthrough_roots(
+    index: &ContractIndex<'_>,
+    consumers: &mut FxHashMap<ComponentId, Vec<Consumer<'_>>>,
+    non_entry_blocked: &FxHashSet<ComponentId>,
+) {
+    let mut external_files: FxHashSet<FileId> =
+        non_entry_blocked.iter().map(|id| id.file).collect();
+    external_files.extend(consumers.keys().map(|id| id.file));
+    for resolved in index.input.resolved_modules {
+        if !index
+            .input
+            .graph
+            .module(resolved.file_id)
+            .is_some_and(ModuleNode::is_runtime_reachable)
+        {
+            continue;
+        }
+        for import in &resolved.resolved_imports {
+            if let Some(target) = import.target.internal_file_id() {
+                external_files.insert(target);
+            }
+        }
+    }
+    for callers in consumers.values_mut() {
+        for caller in callers {
+            if caller.fallthrough_root {
+                let is_entry = index
+                    .input
+                    .graph
+                    .module(caller.file)
+                    .is_some_and(ModuleNode::is_entry_point);
+                if !is_entry || external_files.contains(&caller.file) {
+                    caller.unknown = true;
+                }
+            }
+        }
+    }
+}
+
+/// Block Vue components that external markup or global registration can render
+/// without an explicit import in the caller.
+fn block_vue_external_and_global(index: &ContractIndex<'_>, blocked: &mut FxHashSet<ComponentId>) {
+    if vue_globally_blocked(index.input) {
+        index.block_framework(ComponentFramework::Vue, blocked);
+        return;
+    }
+    let nuxt = index.input.declared_deps.contains("nuxt");
+    for (id, inputs) in &index.declarations {
+        if !inputs.has_framework(|declared| declared == ComponentFramework::Vue) {
+            continue;
+        }
+        let Some(node) = index.input.graph.module(id.file) else {
+            continue;
+        };
+        // Nuxt registers components in `global/` and `*.global.vue` by name.
+        // `defineCustomElement` (`*.ce.vue`) renders custom elements that HTML
+        // outside the project can supply attributes and slots to.
+        if (nuxt && is_global_component_path(&node.path))
+            || node.path.to_string_lossy().ends_with(".ce.vue")
+        {
+            blocked.insert(id.clone());
+        }
+    }
 }
 
 /// Block the components that a module can render in a way that Fallow does
@@ -809,10 +981,7 @@ fn block_incomplete_frameworks(
     blocked: &mut FxHashSet<ComponentId>,
 ) {
     for framework in &facts.incomplete_frameworks {
-        if index.contract == ReviewedContract::Props
-            || *framework != ComponentFramework::Vue
-            || facts.has_unreadable_vue_markup
-        {
+        if *framework != ComponentFramework::Vue || facts.has_unreadable_vue_markup {
             index.block_framework(*framework, blocked);
         }
     }
@@ -827,6 +996,20 @@ fn block_incomplete_frameworks(
         .any(|framework| *framework != ComponentFramework::Lit)
     {
         index.block_imported_surfaces(file, blocked);
+        // A Vue component can render itself by its own `name` option through
+        // `<component :is>`.
+        if facts
+            .incomplete_frameworks
+            .contains(&ComponentFramework::Vue)
+        {
+            blocked.extend(
+                index
+                    .declarations
+                    .keys()
+                    .filter(|id| id.file == file)
+                    .cloned(),
+            );
+        }
     } else if !facts.incomplete_frameworks.is_empty() {
         index.block_imported_svelte_surfaces(file, blocked);
     }
@@ -852,6 +1035,7 @@ fn collect_invocations<'a>(
                 supplied: &invocation.supplied,
                 properties: &invocation.supplied_properties,
                 filled_slots: invocation.filled_slots.as_deref(),
+                fallthrough_root: invocation.fallthrough_root,
                 unknown: invocation.unknown_props
                     || (invocation.framework != ComponentFramework::Lit
                         && index.declarations.get(&id).is_some_and(|inputs| {
@@ -890,10 +1074,27 @@ fn block_lazy_imports(index: &ContractIndex<'_>, blocked: &mut FxHashSet<Compone
     }
 }
 
-fn block_public_and_entries(index: &ContractIndex<'_>, blocked: &mut FxHashSet<ComponentId>) {
+fn block_public_and_angular(index: &ContractIndex<'_>, blocked: &mut FxHashSet<ComponentId>) {
     for file in index.input.public_api_entry_points {
         index.surface(*file, blocked);
     }
+    for module in index.input.modules {
+        for name in module.angular_entry_component_refs() {
+            blocked.extend(
+                index
+                    .declarations
+                    .keys()
+                    .filter(|id| id.name == *name)
+                    .cloned(),
+            );
+        }
+        if module.has_dynamic_component_render() {
+            index.block_framework(ComponentFramework::Angular, blocked);
+        }
+    }
+}
+
+fn block_entry_defaults(index: &ContractIndex<'_>, blocked: &mut FxHashSet<ComponentId>) {
     for module in index.input.modules {
         if let Some(facts) = &module.component_contracts
             && index
@@ -911,18 +1112,6 @@ fn block_public_and_entries(index: &ContractIndex<'_>, blocked: &mut FxHashSet<C
                     blocked.insert(id);
                 }
             }
-        }
-        for name in module.angular_entry_component_refs() {
-            blocked.extend(
-                index
-                    .declarations
-                    .keys()
-                    .filter(|id| id.name == *name)
-                    .cloned(),
-            );
-        }
-        if module.has_dynamic_component_render() {
-            index.block_framework(ComponentFramework::Angular, blocked);
         }
     }
 }

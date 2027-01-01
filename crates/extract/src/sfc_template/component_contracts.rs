@@ -183,6 +183,7 @@ fn read_invocation(
         supplied,
         supplied_properties,
         unknown_props,
+        fallthrough_root: false,
         framework,
         filled_slots: (framework == ComponentFramework::Vue && !dynamic && !shadowed)
             .then(Vec::new),
@@ -307,6 +308,7 @@ fn named_dynamic_component(tag: &ParsedTag, span_start: u32) -> Option<Component
         supplied: Vec::new(),
         supplied_properties: Vec::new(),
         unknown_props: true,
+        fallthrough_root: false,
         framework: ComponentFramework::Vue,
         filled_slots: None,
     })

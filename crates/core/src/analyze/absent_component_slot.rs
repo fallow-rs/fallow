@@ -1,35 +1,16 @@
 //! Review of named Vue slots that no reachable caller fills.
 
 use super::byte_offset_to_line_col;
-use super::component_callers::{CallerInput, ContractIndex, ReviewedContract, inspect_callers};
+use super::component_callers::{
+    CallerInput, ContractIndex, ReviewedContract, inspect_callers, vue_globally_blocked,
+};
 use crate::results::{AbsentComponentSlot, AbsentComponentSlotFinding, ComponentSlotOutletSite};
 use crate::suppress::Rule;
 use fallow_types::extract::{ComponentFramework, ComponentSlotFacts};
 use rustc_hash::FxHashSet;
-use std::path::Path;
-
-/// Packages that compile Markdown files to Vue components. Fallow does not
-/// read those files, so each of them can fill a slot without a known caller.
-const MARKDOWN_COMPILERS: &[&str] = &[
-    "vitepress",
-    "vuepress",
-    "@slidev/cli",
-    "@nuxt/content",
-    "@nuxtjs/mdc",
-    "unplugin-vue-markdown",
-    "vite-plugin-vue-markdown",
-    "vite-plugin-md",
-];
 
 fn find_absent_component_slots(input: &CallerInput<'_>) -> Vec<AbsentComponentSlot> {
-    if MARKDOWN_COMPILERS
-        .iter()
-        .any(|package| input.declared_deps.contains(*package))
-    {
-        return Vec::new();
-    }
-    let nuxt = input.declared_deps.contains("nuxt");
-    if nuxt && registers_global_components(input) {
+    if vue_globally_blocked(input) {
         return Vec::new();
     }
     let index = ContractIndex::new(input, ReviewedContract::VueSlots);
@@ -42,13 +23,7 @@ fn find_absent_component_slots(input: &CallerInput<'_>) -> Vec<AbsentComponentSl
         let Some((node, callers)) = review.closed_callers(&index, id) else {
             continue;
         };
-        if nuxt && is_global_component_path(&node.path) {
-            continue;
-        }
-        // The default build of `defineCustomElement` renders native slots,
-        // which HTML outside the project can fill.
-        let custom_element = node.path.to_string_lossy().ends_with(".ce.vue");
-        if custom_element || index.framework(id.file, ComponentFramework::Vue).is_none() {
+        if index.framework(id.file, ComponentFramework::Vue).is_none() {
             continue;
         }
         let Some(filled) = callers
@@ -90,27 +65,6 @@ fn find_absent_component_slots(input: &CallerInput<'_>) -> Vec<AbsentComponentSl
         }
     }
     findings
-}
-
-/// Whether a Nuxt configuration or module can register each component by name,
-/// so that a dynamic `<component :is>` finds it without an import.
-fn registers_global_components(input: &CallerInput<'_>) -> bool {
-    input.modules.iter().any(|module| {
-        module
-            .component_contracts
-            .as_ref()
-            .is_some_and(|facts| facts.registers_global_components)
-    })
-}
-
-/// Whether Nuxt registers the component by name because of its path.
-fn is_global_component_path(path: &Path) -> bool {
-    let in_global_directory = path.parent().is_some_and(|directory| {
-        directory
-            .components()
-            .any(|component| component.as_os_str() == "global")
-    });
-    in_global_directory || path.to_string_lossy().ends_with(".global.vue")
 }
 
 /// The unique slot names in source order.

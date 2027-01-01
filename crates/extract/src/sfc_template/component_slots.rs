@@ -40,6 +40,10 @@ pub(super) struct SlotScan {
     /// A tag has `v-pre` (its content is text) or `functional` (the slots of
     /// the parent pass through the render context).
     opaque: bool,
+    /// Unconditional direct child elements of the root `<template>` block.
+    root_elements: usize,
+    /// Component invocations directly under the root `<template>` block.
+    root_invocations: Vec<usize>,
 }
 
 impl SlotScan {
@@ -67,6 +71,18 @@ impl SlotScan {
         facts: &mut ComponentContractFacts,
     ) {
         let parent = self.open.iter().rev().find_map(|open| open.invocation);
+        if self.open.len() == 1 && self.open[0].name == "template" {
+            let is_else_branch = tag
+                .attrs
+                .iter()
+                .any(|attr| matches!(attr.name.as_str(), "v-else" | "v-else-if"));
+            if !is_else_branch {
+                self.root_elements += 1;
+            }
+            if let Some(idx) = invocation {
+                self.root_invocations.push(idx);
+            }
+        }
         for attr in &tag.attrs {
             // `v-slot` on a component tag fills a slot of that component. The
             // Vue 2 `slot` attribute always fills a slot of the parent.
@@ -156,6 +172,11 @@ impl SlotScan {
         invocations: &mut [ComponentInvocation],
     ) -> ComponentSlotFacts {
         hide_slots(&self.open, invocations);
+        if self.root_elements == 1 {
+            for idx in self.root_invocations {
+                invocations[idx].fallthrough_root = true;
+            }
+        }
         for outlet in &mut self.outlets {
             outlet.span_start += offset;
         }
