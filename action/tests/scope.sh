@@ -187,7 +187,8 @@ sc_env_value() {
 
 # --- artifacts-dir validation ---
 
-for bad_dir in "../outside" "/abs/path" "-flag" "..\\outside" "reports\\..\\outside" "\\abs\\path" $'bad\tdir'; do
+for bad_dir in "../outside" "/abs/path" "-flag" "..\\outside" "reports\\..\\outside" "\\abs\\path" $'bad\tdir' \
+  "C:/outside" "C:\\outside" "C:outside"; do
   SC_W="$SC_TMP/artifacts-bad"
   rm -rf "$SC_W" "$SC_W.env"
   mkdir -p "$SC_W"
@@ -202,6 +203,12 @@ for bad_dir in "../outside" "/abs/path" "-flag" "..\\outside" "reports\\..\\outs
     fail "scope: artifacts-dir '$bad_dir' writes no env" "env: $(cat "$SC_W.env")"
   fi
 done
+
+SC_W="$SC_TMP/artifacts-command"
+mkdir -p "$SC_W"
+OUT=$(sc_run_scope "$SC_W" INPUT_ARTIFACTS_DIR=$'bad\n::warning::injected')
+assert_contains "$OUT" "got: bad%0A::warning::injected" \
+  "scope: a line break in artifacts-dir cannot start a workflow command"
 
 SC_W="$SC_TMP/artifacts-good"
 mkdir -p "$SC_W"

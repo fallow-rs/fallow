@@ -66,7 +66,7 @@ fallow_scope_validate_artifacts_dir() {
   local slash="/"
   local normalized="${dir//\\/$slash}"
   if [[ "$normalized" = /* ]] || [[ "$normalized" = -* ]] || \
-     contains_ascii_control "$dir" || \
+     [[ "$normalized" =~ ^[A-Za-z]: ]] || contains_ascii_control "$dir" || \
      [[ "$normalized" =~ (^|/)\.\.(/|$) ]]; then
     echo "::error::artifacts-dir must be a relative path inside the workspace, got: $(escape_command_data "$dir")"
     return 1
