@@ -7,6 +7,7 @@ pub(super) fn collect_caller_review(env: &Value, out: &mut Vec<Annotation>) {
     collect_unused_return_keys(env, out);
     collect_unused_argument_keys(env, out);
     collect_absent_component_slots(env, out);
+    collect_absent_component_listeners(env, out);
     collect_absent_component_props(env, out);
 }
 
@@ -77,6 +78,24 @@ fn collect_absent_component_slots(env: &Value, out: &mut Vec<Annotation>) {
                 "No inspected caller of '{}' fills the slot '{}'. {}",
                 s(it, "component_name"),
                 s(it, "slot_name"),
+                s(it, "explanation")
+            )
+        },
+    );
+}
+
+fn collect_absent_component_listeners(env: &Value, out: &mut Vec<Annotation>) {
+    push_each(
+        out,
+        env,
+        "absent_component_listeners",
+        "Absent component listener",
+        Anchor::line_col,
+        |it| {
+            format!(
+                "'{}' emits '{}', but no inspected caller listens to it. {}",
+                s(it, "component_name"),
+                s(it, "emit_name"),
                 s(it, "explanation")
             )
         },

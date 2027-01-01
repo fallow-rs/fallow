@@ -1,0 +1,6 @@
+{
+  "entry": ["src/App.vue"],
+  "rules": {
+    "absent-component-listener": "warn"
+  }
+}

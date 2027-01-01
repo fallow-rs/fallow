@@ -180,6 +180,7 @@ fn line_suppression_actions(
         && results.unused_return_keys.is_empty()
         && results.unused_argument_keys.is_empty()
         && results.absent_component_slots.is_empty()
+        && results.absent_component_listeners.is_empty()
         && results.namespace_escapes.is_empty()
         && results.test_only_exports.is_empty()
         && results.low_signal_tests.is_empty()
@@ -239,7 +240,30 @@ fn line_suppression_actions(
             })
         },
     ));
-    actions.extend(document.suppress_markup_lines(
+    actions.extend(vue_component_actions(results, &document));
+    if let Some(root) = root {
+        actions.extend(namespace_escapes::namespace_escape_actions(
+            results, root, &document,
+        ));
+    }
+    actions.extend(test_only_exports::test_only_export_actions(
+        results, &document,
+    ));
+    actions.extend(low_signal_tests::low_signal_test_actions(
+        results, &document,
+    ));
+    actions
+        .extend(missing_unique_constraints::missing_unique_constraint_actions(results, &document));
+    actions
+}
+
+/// The suppressions of a slot and an event that no caller of a Vue component
+/// uses.
+fn vue_component_actions(
+    results: &AnalysisResults,
+    document: &SavedDocument<'_>,
+) -> Vec<CodeActionOrCommand> {
+    let mut actions = document.suppress_markup_lines(
         fallow_types::rules::Rule::AbsentComponentSlot,
         &results.absent_component_slots,
         |finding| (&finding.slot.path, finding.slot.line),
@@ -260,20 +284,30 @@ fn line_suppression_actions(
                     ),
                 })
         },
+    );
+    actions.extend(document.suppress_lines(
+        fallow_types::rules::Rule::AbsentComponentListener,
+        &results.absent_component_listeners,
+        |finding| (&finding.listener.path, finding.listener.line),
+        |finding, anchor| {
+            let listener = &finding.listener;
+            // The position is the event key, its call signature, or its string.
+            anchor
+                .content
+                .get(listener.col as usize..)?
+                .contains(listener.emit_name.as_str())
+                .then(|| line_suppression::Suppression {
+                    title: format!(
+                        "Keep the event '{}' of '{}' (suppress on this line)",
+                        listener.emit_name, listener.component_name
+                    ),
+                    diagnostic: crate::diagnostics::absent_component_listeners::diagnostic(
+                        finding,
+                        &mut crate::position::PositionMapper::default(),
+                    ),
+                })
+        },
     ));
-    if let Some(root) = root {
-        actions.extend(namespace_escapes::namespace_escape_actions(
-            results, root, &document,
-        ));
-    }
-    actions.extend(test_only_exports::test_only_export_actions(
-        results, &document,
-    ));
-    actions.extend(low_signal_tests::low_signal_test_actions(
-        results, &document,
-    ));
-    actions
-        .extend(missing_unique_constraints::missing_unique_constraint_actions(results, &document));
     actions
 }
 

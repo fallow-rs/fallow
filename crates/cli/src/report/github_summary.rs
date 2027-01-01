@@ -1257,6 +1257,11 @@ const AUDIT_COMPONENT_ROWS: &[AuditRowSpec] = &[
             s(it, "slot_name")
         ))
     }),
+    (
+        "Absent component listener",
+        "absent_component_listeners",
+        |it| component_member_item(it, "emit_name"),
+    ),
     ("Constant parameter", "constant_parameters", |it| {
         markdown_table_code_span(&format!(
             "{}({})",

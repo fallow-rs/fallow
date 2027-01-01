@@ -82,7 +82,9 @@ use crate::MemberKind;
 /// local type, or has a runtime object, and mark more unknown Vue emits.
 /// 4112: record Vue sole-root attribute fallthrough and `inheritAttrs: false`,
 /// and mark non-relative `require.context` calls as opaque module loads.
-pub const CACHE_VERSION: u32 = 4112;
+/// 4113: record the events that each Vue caller listens to, the component that
+/// receives a tag as a slot child, and the events of `$on` calls.
+pub const CACHE_VERSION: u32 = 4113;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
@@ -91,7 +93,8 @@ pub const CACHE_VERSION: u32 = 4112;
 /// 4020: adding `unused-frozen-object-member` shifts cached rule indexes.
 /// 4021: the `unused-argument-key` rule changes the indexes of stored suppressions.
 /// 4022: the `absent-component-slot` rule changes the indexes of stored suppressions.
-pub const DUPLICATION_CACHE_VERSION: u32 = 4022;
+/// 4023: the `absent-component-listener` rule changes the indexes of stored suppressions.
+pub const DUPLICATION_CACHE_VERSION: u32 = 4023;
 
 /// Default maximum cache size (256 MB). Overridable per-project via
 /// `cache.maxSizeMb` in the config file or `FALLOW_CACHE_MAX_SIZE` env var.

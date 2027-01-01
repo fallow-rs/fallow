@@ -583,6 +583,11 @@ pub(super) const DEAD_CODE_CATEGORIES: &[(&str, &str, &str)] = &[
         "absent-component-slot",
     ),
     (
+        "Absent component listeners",
+        "absent_component_listeners",
+        "absent-component-listener",
+    ),
+    (
         "Unused component emits",
         "unused_component_emits",
         "unused-component-emit",

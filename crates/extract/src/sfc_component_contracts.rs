@@ -43,9 +43,9 @@ pub(super) fn apply_component_contracts(
         .component_contracts
         .as_mut()
         .and_then(|facts| facts.slots.as_mut())
-        && !slots.outlets.is_empty()
     {
-        slots.forwarded |= crate::sfc_slots::forwards_slots(source);
+        slots.forwarded |= !slots.outlets.is_empty() && crate::sfc_slots::forwards_slots(source);
+        slots.renders_in_place &= !crate::sfc_slots::reads_slot_content(source);
     }
     if let Some(facts) = &mut combined.component_contracts {
         credit_template_prop_declarations(

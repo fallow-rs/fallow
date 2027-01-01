@@ -292,6 +292,7 @@
         "unused-return-key": "off",
         "unused-argument-key": "off",
         "absent-component-slot": "off",
+        "absent-component-listener": "off",
         "unused-component-emit": "warn",
         "unused-component-input": "warn",
         "unused-component-output": "warn",
@@ -472,7 +473,7 @@
       "default": []
     },
     "overrides": {
-      "description": "Ordered list of per-file rule severity overrides layered on top of top-level `rules`. Each entry specifies `files` (glob patterns) and `rules` (partial map of rules to `error`, `warn`, or `off`). Entries apply in order, and later entries win if multiple entries match the same file. A single `*` matches within one path segment; use `**` to match across directories.\n\nAn override can turn on a rule that is `off` at the top level only for the security rules and for `absent-component-prop`, `absent-component-slot`, `added-dependency`, `added-suppression`, `code-duplication`, `constant-parameter`, `diverged-clone-sibling`, `dropped-mapped-column`, `duplicate-prop-shape`, `high-cognitive-complexity`, `high-crap-score`, `high-cyclomatic-complexity`, `introduced-clone-group`, `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`, `low-signal-test`, `missing-unique-constraint`, `prop-drilling`, `stale-suppression` (only for `code-duplication` markers), `test-only-branch`, `test-only-export`, `test-only-file`, `thin-wrapper`, `unused-argument-key`, `unused-frozen-object-member`, `unused-return-key`, `weakened-test` and `write-outside-transaction`. The detector of each other rule does not run while the top-level rule is `off`, and fallow reports the entry as an `override-rule-ineffective` diagnostic. Turn such a rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependency`, `unused-dev-dependency`, `unused-optional-dependency`, `unlisted-dependency`, `unlisted-binary`, `type-only-dependency`, `test-only-dependency`, `dev-dependency-in-production`, `duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.",
+      "description": "Ordered list of per-file rule severity overrides layered on top of top-level `rules`. Each entry specifies `files` (glob patterns) and `rules` (partial map of rules to `error`, `warn`, or `off`). Entries apply in order, and later entries win if multiple entries match the same file. A single `*` matches within one path segment; use `**` to match across directories.\n\nAn override can turn on a rule that is `off` at the top level only for the security rules and for `absent-component-listener`, `absent-component-prop`, `absent-component-slot`, `added-dependency`, `added-suppression`, `code-duplication`, `constant-parameter`, `diverged-clone-sibling`, `dropped-mapped-column`, `duplicate-prop-shape`, `high-cognitive-complexity`, `high-crap-score`, `high-cyclomatic-complexity`, `introduced-clone-group`, `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`, `low-signal-test`, `missing-unique-constraint`, `prop-drilling`, `stale-suppression` (only for `code-duplication` markers), `test-only-branch`, `test-only-export`, `test-only-file`, `thin-wrapper`, `unused-argument-key`, `unused-frozen-object-member`, `unused-return-key`, `weakened-test` and `write-outside-transaction`. The detector of each other rule does not run while the top-level rule is `off`, and fallow reports the entry as an `override-rule-ineffective` diagnostic. Turn such a rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependency`, `unused-dev-dependency`, `unused-optional-dependency`, `unlisted-dependency`, `unlisted-binary`, `type-only-dependency`, `test-only-dependency`, `dev-dependency-in-production`, `duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/ConfigOverride"
@@ -2335,6 +2336,11 @@
         },
         "absent-component-slot": {
           "description": "Named slots of internal Vue components that no reachable caller fills. Defaults to `off`.",
+          "$ref": "#/$defs/Severity",
+          "default": "off"
+        },
+        "absent-component-listener": {
+          "description": "Events that internal Vue components emit and that no reachable caller listens to. Defaults to `off`.",
           "$ref": "#/$defs/Severity",
           "default": "off"
         },
@@ -4683,6 +4689,17 @@
         },
         "absent-component-slot": {
           "description": "Override severity for `absent-component-slot` on matching files. Omit to inherit from top-level `rules`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "absent-component-listener": {
+          "description": "Override severity for `absent-component-listener` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"

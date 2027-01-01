@@ -376,6 +376,12 @@
     },
     {
       "section": "flags:dead-code-filters",
+      "row": "absent-component-listener",
+      "column": "Description",
+      "seed": "Known reachable callers never listen to an event that a Vue component emits"
+    },
+    {
+      "section": "flags:dead-code-filters",
       "row": "absent-component-prop",
       "column": "Description",
       "seed": "Known reachable callers omit an optional prop consumed inside its component"
@@ -901,6 +907,12 @@
       "row": "trace",
       "column": "Description",
       "seed": "Trace a symbol, an import path, dependency use, a clone, a stack trace or the impact of a symbol change."
+    },
+    {
+      "section": "rules",
+      "row": "absent-component-listener",
+      "column": "Description",
+      "seed": "Known reachable callers never listen to an event that a Vue component emits; Off by default. Manual review: first check whether a caller must handle the event. No automatic fix."
     },
     {
       "section": "rules",

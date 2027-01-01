@@ -46,6 +46,7 @@ fn action_type(action: &FindingAction) -> &'static str {
             FixActionType::ReviewUnusedFrozenObjectMember => "review-unused-frozen-object-member",
             FixActionType::ReviewUnusedArgumentKey => "review-unused-argument-key",
             FixActionType::ReviewAbsentComponentSlot => "review-absent-component-slot",
+            FixActionType::ReviewAbsentComponentListener => "review-absent-component-listener",
             FixActionType::EmitComponentEvent => "emit-component-event",
             FixActionType::WireSvelteEvent => "wire-svelte-event",
             FixActionType::ComposeEffectLayer => "compose-effect-layer",

@@ -7101,6 +7101,10 @@
           "type": "integer",
           "description": "Named Vue slots that no inspected reachable caller fills."
         },
+        "absent_component_listeners": {
+          "type": "integer",
+          "description": "Emitted Vue events that no inspected reachable caller listens to."
+        },
         "unused_component_emits": {
           "type": "integer",
           "description": "Vue `<script setup>` emits emitted nowhere inside their own SFC."
@@ -8295,6 +8299,13 @@
           },
           "description": "Named Vue slots that no inspected reachable caller fills. Off by default."
         },
+        "absent_component_listeners": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AbsentComponentListenerFinding"
+          },
+          "description": "Emitted Vue events that no inspected reachable caller listens to. Off by default."
+        },
         "unused_component_emits": {
           "type": "array",
           "items": {
@@ -8966,6 +8977,11 @@
           "type": "string",
           "const": "review-absent-component-slot",
           "description": "Replace the outlet with its fallback content, or remove an empty outlet\n(manual; used by absent-component-slot findings)."
+        },
+        {
+          "type": "string",
+          "const": "review-absent-component-listener",
+          "description": "Add the missing listener to a caller, or remove the event (manual; used\nby absent-component-listener findings)."
         },
         {
           "type": "string",
@@ -57598,6 +57614,94 @@
       ],
       "description": "One `<slot>` tag of a finding."
     },
+    "AbsentComponentListenerFinding": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Source path of the component."
+        },
+        "component_name": {
+          "type": "string",
+          "description": "Filename stem of the component."
+        },
+        "framework": {
+          "type": "string",
+          "description": "Public framework token. Always `vue`."
+        },
+        "emit_name": {
+          "type": "string",
+          "description": "Event name as the component declares it."
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line of the event declaration."
+        },
+        "col": {
+          "type": "integer",
+          "description": "0-based byte column of the event declaration."
+        },
+        "inspected_call_sites": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ComponentPropCallSite"
+          },
+          "description": "Every inspected reachable caller, sorted by position."
+        },
+        "explanation": {
+          "type": "string",
+          "description": "What the finding means, and the limits of the static evidence."
+        },
+        "finding_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Stable identity of the file, component and event name."
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FindingAction"
+          },
+          "description": "Manual review and line suppression."
+        },
+        "introduced": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuditIntroduced"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Audit evidence for a new finding."
+        },
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Severity after file overrides."
+        }
+      },
+      "required": [
+        "path",
+        "component_name",
+        "framework",
+        "emit_name",
+        "line",
+        "col",
+        "inspected_call_sites",
+        "explanation",
+        "actions"
+      ],
+      "description": "Wire-shape envelope for an [`AbsentComponentListener`] finding. There is no\nautomatic fix: the finding can be a missing handler in a caller."
+    },
     "FindingLocation": {
       "type": "object",
       "properties": {
@@ -60904,6 +61008,79 @@
       ],
       "description": "Wire-shape envelope for an [`AbsentComponentSlot`] finding. There is no\nautomatic fix: a removed outlet also removes the fallback content that\neach caller renders."
     },
+    "AbsentComponentListenerFindingDetails": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Source path of the component."
+        },
+        "component_name": {
+          "type": "string",
+          "description": "Filename stem of the component."
+        },
+        "framework": {
+          "type": "string",
+          "description": "Public framework token. Always `vue`."
+        },
+        "emit_name": {
+          "type": "string",
+          "description": "Event name as the component declares it."
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line of the event declaration."
+        },
+        "col": {
+          "type": "integer",
+          "description": "0-based byte column of the event declaration."
+        },
+        "inspected_call_sites": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ComponentPropCallSite"
+          },
+          "description": "Every inspected reachable caller, sorted by position."
+        },
+        "explanation": {
+          "type": "string",
+          "description": "What the finding means, and the limits of the static evidence."
+        },
+        "introduced": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuditIntroduced"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Audit evidence for a new finding."
+        },
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Severity after file overrides."
+        }
+      },
+      "required": [
+        "path",
+        "component_name",
+        "framework",
+        "emit_name",
+        "line",
+        "col",
+        "inspected_call_sites",
+        "explanation"
+      ],
+      "description": "Wire-shape envelope for an [`AbsentComponentListener`] finding. There is no\nautomatic fix: the finding can be a missing handler in a caller."
+    },
     "UnusedComponentEmitFindingDetails": {
       "type": "object",
       "properties": {
@@ -63977,6 +64154,45 @@
             },
             "details": {
               "$ref": "#/definitions/AbsentComponentSlotFindingDetails"
+            }
+          },
+          "required": [
+            "rule",
+            "finding_id",
+            "severity",
+            "location",
+            "actions",
+            "details"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "rule": {
+              "const": "absent-component-listener"
+            },
+            "finding_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "location": {
+              "$ref": "#/definitions/FindingLocation"
+            },
+            "severity": {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            "actions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/FindingAction"
+              },
+              "description": "Manual review and line suppression."
+            },
+            "attribution": {
+              "type": "object"
+            },
+            "details": {
+              "$ref": "#/definitions/AbsentComponentListenerFindingDetails"
             }
           },
           "required": [

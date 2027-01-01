@@ -1175,6 +1175,12 @@ fn apply_caller_review_override_rules(results: &mut AnalysisResults, config: &Re
             .absent_component_slots
             != Severity::Off
     });
+    results.absent_component_listeners.retain(|p| {
+        config
+            .resolve_rules_for_path(&p.listener.path)
+            .absent_component_listeners
+            != Severity::Off
+    });
 }
 
 /// Retain component-shaped dead-code findings whose per-file rule is not Off.
@@ -1436,6 +1442,9 @@ fn clear_base_component_dead_code(results: &mut AnalysisResults, rules: &RulesCo
     }
     if rules.absent_component_slots == Severity::Off {
         results.absent_component_slots.clear();
+    }
+    if rules.absent_component_listeners == Severity::Off {
+        results.absent_component_listeners.clear();
     }
     if rules.unused_component_emits == Severity::Off {
         results.unused_component_emits.clear();

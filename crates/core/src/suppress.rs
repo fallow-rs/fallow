@@ -1144,6 +1144,7 @@ mod tests {
             Rule::UnusedReturnKey,
             Rule::UnusedArgumentKey,
             Rule::AbsentComponentSlot,
+            Rule::AbsentComponentListener,
             Rule::UnusedComponentEmit,
             Rule::UnusedComponentInput,
             Rule::UnusedComponentOutput,

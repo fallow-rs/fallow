@@ -1,9 +1,11 @@
 //! Slot outlets of a Vue template, and the slots that each component tag
 //! fills.
 
+use super::component_contracts::{is_native_html_or_svg_tag, is_vue_builtin_component};
 use super::shared::{ParsedAttr, ParsedTag};
 use fallow_types::extract::{
-    ComponentContractFacts, ComponentInvocation, ComponentSlotFacts, ComponentSlotOutlet,
+    ComponentContractFacts, ComponentInvocation, ComponentReference, ComponentSlotFacts,
+    ComponentSlotOutlet,
 };
 
 /// HTML elements without a closing tag.
@@ -23,6 +25,46 @@ struct OpenTag {
     outlet: Option<usize>,
     /// The tag has `v-pre`, so Vue does not compile its content.
     pre: bool,
+    role: TagRole,
+    /// The tag can give the fallthrough attributes of the component to its
+    /// only child.
+    forwards_root: bool,
+    /// Direct child elements, without the `v-else` branches.
+    children: usize,
+    /// The length of `SlotScan::root_invocations` at the opening tag.
+    roots_before: usize,
+}
+
+/// What a tag does with the tags in its content.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TagRole {
+    /// A native element renders its content as it is.
+    Element,
+    /// Vue gives the content to the enclosing tag: `<template>`, `<slot>` and
+    /// the built-in components.
+    Transparent,
+    /// A component receives the content as a slot.
+    Component,
+}
+
+impl TagRole {
+    fn of(tag: &ParsedTag) -> Self {
+        let name = tag.name.as_str();
+        if matches!(name, "template" | "slot" | "ClientOnly" | "client-only")
+            || is_vue_builtin_component(name)
+        {
+            Self::Transparent
+        } else if is_native_html_or_svg_tag(name)
+            && !tag
+                .attrs
+                .iter()
+                .any(|attr| binds(&attr.name, "is") || attr.name == "is")
+        {
+            Self::Element
+        } else {
+            Self::Component
+        }
+    }
 }
 
 /// The slot that an attribute fills.
@@ -42,8 +84,11 @@ pub(super) struct SlotScan {
     opaque: bool,
     /// Unconditional direct child elements of the root `<template>` block.
     root_elements: usize,
-    /// Component invocations directly under the root `<template>` block.
+    /// Component invocations directly under the root `<template>` block, or
+    /// the only child of a tag there that passes the attributes on.
     root_invocations: Vec<usize>,
+    /// A component receives a `<slot>` tag as slot content.
+    forwards_outlet: bool,
 }
 
 impl SlotScan {
@@ -71,18 +116,19 @@ impl SlotScan {
         facts: &mut ComponentContractFacts,
     ) {
         let parent = self.open.iter().rev().find_map(|open| open.invocation);
-        if self.open.len() == 1 && self.open[0].name == "template" {
-            let is_else_branch = tag
-                .attrs
-                .iter()
-                .any(|attr| matches!(attr.name.as_str(), "v-else" | "v-else-if"));
-            if !is_else_branch {
+        let is_else_branch = tag
+            .attrs
+            .iter()
+            .any(|attr| matches!(attr.name.as_str(), "v-else" | "v-else-if"));
+        if !is_else_branch {
+            if self.open.len() == 1 && self.open[0].name == "template" {
                 self.root_elements += 1;
             }
-            if let Some(idx) = invocation {
-                self.root_invocations.push(idx);
+            if let Some(open) = self.open.last_mut() {
+                open.children += 1;
             }
         }
+        self.record_position(tag, invocation, facts);
         for attr in &tag.attrs {
             // `v-slot` on a component tag fills a slot of that component. The
             // Vue 2 `slot` attribute always fills a slot of the parent.
@@ -110,7 +156,47 @@ impl SlotScan {
             invocation,
             outlet,
             pre: has_pre(tag),
+            role: TagRole::of(tag),
+            forwards_root: forwards_root(&tag.name),
+            children: 0,
+            roots_before: self.root_invocations.len(),
         });
+    }
+
+    /// Record the tag when it is at the root of the template, or a direct slot
+    /// child of a component.
+    fn record_position(
+        &mut self,
+        tag: &ParsedTag,
+        invocation: Option<usize>,
+        facts: &mut ComponentContractFacts,
+    ) {
+        let parent = self
+            .open
+            .iter()
+            .rev()
+            .find(|open| open.role != TagRole::Transparent);
+        match parent {
+            None => {
+                if let Some(index) = invocation
+                    && let Some((root, wrappers)) = self.open.split_first()
+                    && root.name == "template"
+                    && wrappers.iter().all(|open| open.forwards_root)
+                {
+                    self.root_invocations.push(index);
+                }
+            }
+            Some(host) if host.role == TagRole::Component => {
+                self.forwards_outlet |= tag.name == "slot";
+                if let Some(index) = invocation {
+                    let reference = host.invocation.map_or(ComponentReference::Unknown, |host| {
+                        facts.invocations[host].target.clone()
+                    });
+                    facts.invocations[index].slot_host = Some(reference);
+                }
+            }
+            Some(_) => {}
+        }
     }
 
     fn record_outlet(&mut self, tag: &ParsedTag, start: usize) -> Option<usize> {
@@ -161,6 +247,12 @@ impl SlotScan {
             let content = &source[self.open[index].content_start..start];
             self.outlets[outlet].has_fallback = !content.trim().is_empty();
         }
+        // Vue renders two or more children as a fragment, which gets no
+        // attributes. The root `<template>` block counts its own children.
+        if index > 0 && self.open[index].children > 1 {
+            self.root_invocations
+                .truncate(self.open[index].roots_before);
+        }
         self.open.truncate(index);
     }
 
@@ -183,8 +275,26 @@ impl SlotScan {
         ComponentSlotFacts {
             outlets: self.outlets,
             forwarded: self.opaque,
+            renders_in_place: !self.opaque && !self.forwards_outlet,
         }
     }
+}
+
+/// Whether the tag renders its only child as the root, so that the child gets
+/// the fallthrough attributes. `<ClientOnly>` of Nuxt clones its child with
+/// them. `<Teleport>`, `<Suspense>`, `<TransitionGroup>` and the fallback of a
+/// `<slot>` do not pass them on.
+fn forwards_root(name: &str) -> bool {
+    matches!(
+        name,
+        "template"
+            | "Transition"
+            | "transition"
+            | "KeepAlive"
+            | "keep-alive"
+            | "ClientOnly"
+            | "client-only"
+    )
 }
 
 fn has_pre(tag: &ParsedTag) -> bool {

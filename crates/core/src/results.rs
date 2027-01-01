@@ -20,6 +20,15 @@ pub use fallow_types::output_dead_code::{
     UnproducedCatchTagFinding, UnusedEffectLayerFinding, UnusedTaggedErrorFinding,
 };
 pub use fallow_types::results::{
+    AbsentComponentListener, AbsentComponentListenerFinding, AbsentComponentSlot,
+    AbsentComponentSlotFinding, ArgumentField, CandidateArgument, ComponentSlotOutletSite,
+    ConstantParameter, ConstantParameterCallSite, ConstantParameterCandidates,
+    ConstantParameterEvidence, ConstantParameterFinding, ConstantParameterReason,
+    ConstantParameterValue, ConstantParameterValueKind, MAX_INSPECTED_CALL_SITES,
+    MethodClassCandidate, UnusedArgumentKey, UnusedArgumentKeyFinding, UnusedDefaultCandidate,
+    UnusedReturnKey, UnusedReturnKeyFinding, constant_parameter_explanation,
+};
+pub use fallow_types::results::{
     AbsentComponentProp, ActiveSuppression, AnalysisResults, BoundaryCallViolation,
     BoundaryCoverageViolation, BoundaryViolation, CircularDependency, CircularDependencyEdge,
     ComponentPropCallSite, DependencyLocation, DependencyOverrideMisconfigReason,
@@ -44,15 +53,6 @@ pub use fallow_types::results::{
     UnusedComponentOutput, UnusedComponentProp, UnusedDependency, UnusedDependencyOverride,
     UnusedExport, UnusedFile, UnusedLoadDataKey, UnusedMember, UnusedServerAction,
     UnusedSvelteEvent, WriteOutsideTransaction,
-};
-pub use fallow_types::results::{
-    AbsentComponentSlot, AbsentComponentSlotFinding, ArgumentField, CandidateArgument,
-    ComponentSlotOutletSite, ConstantParameter, ConstantParameterCallSite,
-    ConstantParameterCandidates, ConstantParameterEvidence, ConstantParameterFinding,
-    ConstantParameterReason, ConstantParameterValue, ConstantParameterValueKind,
-    MAX_INSPECTED_CALL_SITES, MethodClassCandidate, UnusedArgumentKey, UnusedArgumentKeyFinding,
-    UnusedDefaultCandidate, UnusedReturnKey, UnusedReturnKeyFinding,
-    constant_parameter_explanation,
 };
 pub use fallow_types::results::{DuplicateExportAlias, DuplicateExportAliasLocation};
 pub use fallow_types::results::{

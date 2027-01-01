@@ -13,7 +13,7 @@ fn find_absent_component_slots(input: &CallerInput<'_>) -> Vec<AbsentComponentSl
     if vue_globally_blocked(input) {
         return Vec::new();
     }
-    let index = ContractIndex::new(input, ReviewedContract::VueSlots);
+    let index = ContractIndex::new(input, ReviewedContract::VueComponent);
     let review = inspect_callers(&index);
     let mut findings = Vec::new();
     for (id, inputs) in &index.declarations {

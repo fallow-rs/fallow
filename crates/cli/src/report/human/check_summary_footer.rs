@@ -240,6 +240,11 @@ fn push_summary_caller_review_parts(parts: &mut Vec<String>, results: &AnalysisR
         results.absent_component_slots.len(),
         "absent component slots",
     );
+    push_summary_part(
+        parts,
+        results.absent_component_listeners.len(),
+        "absent component listeners",
+    );
 }
 
 /// Appends the framework-specific summary parts.

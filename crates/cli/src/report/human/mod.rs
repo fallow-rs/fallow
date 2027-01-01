@@ -359,6 +359,10 @@ fn section_component_footer_text(title: &str) -> Option<(&'static str, &'static 
             "A named Vue slot that no inspected reachable caller fills (keep the fallback content when you remove the slot); opt-in, off by default",
             "https://fallow.tools/docs/rules/absent-component-slot/",
         )),
+        "Absent component listeners" => Some((
+            "A Vue component emits this event, but no inspected reachable caller listens to it (first check whether a caller misses a handler); opt-in, off by default",
+            "https://fallow.tools/docs/rules/absent-component-listener/",
+        )),
         "Constant parameters" => Some((
             "Each visible call passes this parameter in one way; review the parameter and its callers manually",
             "https://fallow.tools/docs/rules/constant-parameter/",

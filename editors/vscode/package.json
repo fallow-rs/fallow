@@ -377,6 +377,7 @@
             "unused-frozen-object-member": true,
             "unused-argument-key": true,
             "absent-component-slot": true,
+            "absent-component-listener": true,
             "unused-component-emit": true,
             "unused-component-input": true,
             "unused-component-output": true,
@@ -595,6 +596,9 @@
               "type": "boolean"
             },
             "absent-component-slot": {
+              "type": "boolean"
+            },
+            "absent-component-listener": {
               "type": "boolean"
             },
             "unused-component-emit": {

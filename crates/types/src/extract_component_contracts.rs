@@ -112,6 +112,27 @@ pub struct ComponentInvocation {
     /// Sorted names of the slots that this caller fills. `None` when the
     /// caller can fill a slot that the scan does not name.
     pub filled_slots: Option<Vec<String>>,
+    /// Normalized names of the events that this caller listens to (see
+    /// [`normalized_event_name`]). `None` when the caller can listen to an
+    /// event that the scan does not name.
+    pub listened_events: Option<Vec<String>>,
+    /// The component that receives this tag as a direct slot child. It can
+    /// clone the tag with more props and listeners.
+    pub slot_host: Option<ComponentReference>,
+}
+
+/// An event name in the form that compares across its spellings. Vue finds the
+/// listener `@my-event` for `emit("myEvent")`, and reads a dot in a template
+/// listener as the start of a modifier.
+#[must_use]
+pub fn normalized_event_name(name: &str) -> String {
+    name.split('.')
+        .next()
+        .unwrap_or(name)
+        .chars()
+        .filter(|character| *character != '-')
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// The named slots of a Vue single-file component.
@@ -122,6 +143,10 @@ pub struct ComponentSlotFacts {
     /// The component uses its slots object as a whole value, so another
     /// component can receive the slots.
     pub forwarded: bool,
+    /// The component renders its slots where the `<slot>` tags are. It does not
+    /// read the slot content or give it to another component, so it cannot
+    /// clone a slot child with more props and listeners.
+    pub renders_in_place: bool,
 }
 
 /// One `<slot name="...">` tag.
@@ -133,6 +158,19 @@ pub struct ComponentSlotOutlet {
     pub span_start: u32,
     /// Whether the tag has content for a caller that does not fill the slot.
     pub has_fallback: bool,
+}
+
+/// The Vue 2 code of a module that selects or listens to events outside a
+/// template.
+#[derive(Debug, Clone, Default, PartialEq, Eq, bitcode::Encode, bitcode::Decode)]
+pub struct Vue2EventFacts {
+    /// A component object has the `model` option, which selects the event that
+    /// a plain `v-model` listens to.
+    pub model_option: bool,
+    /// Normalized names of the events in `$on` and `$once` calls.
+    pub instance_listeners: Vec<String>,
+    /// A `$on` or `$once` call has an event name that the scan cannot read.
+    pub dynamic_instance_listener: bool,
 }
 
 /// Persisted syntactic evidence for conservative component-input analysis.
@@ -169,6 +207,8 @@ pub struct ComponentContractFacts {
     /// The component explicitly sets `inheritAttrs: false`, so fallthrough
     /// attributes do not forward to its sole root component.
     pub vue_inherit_attrs_false: bool,
+    /// The Vue 2 code that selects or listens to events.
+    pub vue_2_events: Vue2EventFacts,
     /// Named slots. `Some` for each Vue single-file component.
     pub slots: Option<ComponentSlotFacts>,
 }

@@ -475,6 +475,10 @@ fn prune_base_framework_rules_for_head(
         head.absent_component_slots.is_empty(),
     );
     off_if_empty(
+        &mut rules.absent_component_listeners,
+        head.absent_component_listeners.is_empty(),
+    );
+    off_if_empty(
         &mut rules.unused_component_emits,
         head.unused_component_emits.is_empty(),
     );

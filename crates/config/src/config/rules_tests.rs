@@ -49,6 +49,7 @@ fn rules_default_severities() {
     assert_eq!(rules.unused_return_keys, Severity::Off);
     assert_eq!(rules.unused_argument_keys, Severity::Off);
     assert_eq!(rules.absent_component_slots, Severity::Off);
+    assert_eq!(rules.absent_component_listeners, Severity::Off);
     assert_eq!(rules.low_signal_tests, Severity::Warn);
     assert_eq!(rules.missing_unique_constraints, Severity::Warn);
     assert_eq!(rules.unused_dependencies, Severity::Error);
@@ -343,13 +344,8 @@ fn rules_not_at(rules: &RulesConfig, severity: &str) -> Vec<String> {
         .collect()
 }
 
-#[test]
-fn apply_partial_all_fields_set() {
-    // Every rule starts at `error`, so a field that `apply_partial` misses
-    // stays `error` also for a rule that defaults to `off`.
-    let mut rules = rules_all_at("error");
-    assert!(rules_not_at(&rules, "error").is_empty());
-    let partial = PartialRulesConfig {
+fn every_rule_off() -> PartialRulesConfig {
+    PartialRulesConfig {
         sink_group: None,
         unused_files: Some(Severity::Off),
         unused_exports: Some(Severity::Off),
@@ -381,6 +377,7 @@ fn apply_partial_all_fields_set() {
         unused_return_keys: Some(Severity::Off),
         unused_argument_keys: Some(Severity::Off),
         absent_component_slots: Some(Severity::Off),
+        absent_component_listeners: Some(Severity::Off),
         unused_component_emits: Some(Severity::Off),
         unused_component_inputs: Some(Severity::Off),
         unused_component_outputs: Some(Severity::Off),
@@ -444,8 +441,16 @@ fn apply_partial_all_fields_set() {
         introduced_clone_group: Some(Severity::Off),
         added_dependency: Some(Severity::Off),
         dropped_mapped_column: Some(Severity::Off),
-    };
-    rules.apply_partial(&partial);
+    }
+}
+
+#[test]
+fn apply_partial_all_fields_set() {
+    // Every rule starts at `error`, so a field that `apply_partial` misses
+    // stays `error` also for a rule that defaults to `off`.
+    let mut rules = rules_all_at("error");
+    assert!(rules_not_at(&rules, "error").is_empty());
+    rules.apply_partial(&every_rule_off());
     assert_eq!(rules_not_at(&rules, "off"), Vec::<String>::new());
 }
 

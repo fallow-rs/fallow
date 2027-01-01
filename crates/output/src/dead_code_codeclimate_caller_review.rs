@@ -45,6 +45,12 @@ pub(super) fn push_caller_review_findings(
         root,
         rules.absent_component_slots,
     );
+    push_absent_component_listener_findings(
+        cc_rows,
+        &results.absent_component_listeners,
+        root,
+        rules.absent_component_listeners,
+    );
 }
 
 fn push_absent_component_prop_findings(
@@ -220,6 +226,39 @@ fn push_absent_component_slot_findings(
                 category: "Clarity",
                 path: &path,
                 begin_line: Some(slot.line),
+                fingerprint: &fingerprint,
+            },
+        ));
+    }
+}
+
+fn push_absent_component_listener_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
+    findings: &[fallow_types::results::AbsentComponentListenerFinding],
+    root: &Path,
+    severity: Severity,
+) {
+    for finding in findings {
+        let listener = &finding.listener;
+        let path = cc_path(&listener.path, root);
+        let fingerprint = codeclimate_fingerprint_hash(&[
+            "fallow/absent-component-listener",
+            &path,
+            &listener.component_name,
+            &listener.emit_name,
+        ]);
+        let description = listener.message();
+        cc_rows.push(dead_code_finding(
+            finding.finding_id.as_deref(),
+            finding.introduced,
+            &[],
+            CodeClimateFindingInput {
+                check_name: "fallow/absent-component-listener",
+                description: &description,
+                severity: finding_codeclimate(finding, severity),
+                category: "Clarity",
+                path: &path,
+                begin_line: Some(listener.line),
                 fingerprint: &fingerprint,
             },
         ));

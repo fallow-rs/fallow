@@ -200,6 +200,8 @@ selectors! {
             "Only report keys of object arguments that the called function never reads (enables this opt-in rule).",
         AbsentComponentSlots absent_component_slots "absent-component-slots" true
             "Only report named Vue slots that no reachable caller fills (enables this opt-in rule).",
+        AbsentComponentListeners absent_component_listeners "absent-component-listeners" true
+            "Only report emitted Vue events that no reachable caller listens to (enables this opt-in rule).",
         UnusedComponentEmits unused_component_emits "unused-component-emits" false
             "Only report unused component emits.",
         UnusedComponentInputs unused_component_inputs "unused-component-inputs" false
@@ -653,6 +655,10 @@ rules! {
     }
     AbsentComponentSlot = 162, "absent-component-slot", "Absent Component Slots", "framework" {
         selector: Some(Selector::AbsentComponentSlots), shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    AbsentComponentListener = 163, "absent-component-listener", "Absent Component Listeners", "framework" {
+        selector: Some(Selector::AbsentComponentListeners), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     UnusedComponentEmit = 132, "unused-component-emit", "Unused Component Emits", "framework" {

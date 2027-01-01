@@ -25,6 +25,18 @@ macro_rules! file {
 #[rustfmt::skip]
 pub(super) const RULE_EXAMPLES: &[RuleExample] = &[
     RuleExample {
+        rule: "absent-component-listener",
+        args: &[],
+        anchor: ExampleAnchor::Line,
+        base: &[],
+        files: &[
+            file!("absent-component-listener", "files", ".fallowrc.json", false),
+            file!("absent-component-listener", "files", "package.json", true),
+            file!("absent-component-listener", "files", "src/App.vue", false),
+            file!("absent-component-listener", "files", "src/Notice.vue", false),
+        ],
+    },
+    RuleExample {
         rule: "absent-component-prop",
         args: &[],
         anchor: ExampleAnchor::Line,

@@ -54,6 +54,7 @@
   "unused_return_keys": {"path": "/stats.ts", "function_name": "getStats", "key_name": "sorted", "line": 6, "col": 4, "actions": []},
   "unused_argument_keys": {"path": "/describe.ts", "function_name": "describe", "parameter_name": "input", "parameter_index": 0, "key_name": "source", "line": 3, "col": 2, "call_site_count": 2, "argument_field_count": 2, "argument_fields": [], "actions": []},
   "absent_component_slots": {"path": "/Notice.vue", "component_name": "Notice", "slot_name": "footer", "line": 6, "col": 4, "outlets": [{"line": 6, "col": 4, "has_fallback": true}], "inspected_call_sites": [], "explanation": "", "actions": []},
+  "absent_component_listeners": {"path": "/Notice.vue", "component_name": "Notice", "framework": "vue", "emit_name": "reset", "line": 6, "col": 4, "inspected_call_sites": [], "explanation": "", "actions": []},
   "absent_component_props": {"path": "/Widget.vue", "component_name": "Widget", "framework": "vue", "prop_name": "highlight", "line": 27, "col": 0, "has_default": true, "inspected_call_sites": [{"path": "/main.vue", "line": 1, "col": 0}], "explanation": "Review optional prop contract", "actions": []},
   "unused_component_emits": {"path": "/Widget.vue", "component_name": "Widget", "emit_name": "change", "line": 28, "col": 0, "actions": []},
   "unused_component_inputs": {"path": "/widget.component.ts", "component_name": "WidgetComponent", "input_name": "size", "line": 29, "col": 0, "actions": []},

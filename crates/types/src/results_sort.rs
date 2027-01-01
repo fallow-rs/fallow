@@ -102,6 +102,7 @@ impl AnalysisResults {
             &mut self.unused_return_keys,
             &mut self.unused_argument_keys,
             &mut self.absent_component_slots,
+            &mut self.absent_component_listeners,
             &mut self.absent_component_props,
             &mut self.unused_component_props,
             &mut self.unused_component_emits,
@@ -457,6 +458,7 @@ fn push_component_tasks<'a>(
     unused_return_keys: &'a mut [super::UnusedReturnKeyFinding],
     unused_argument_keys: &'a mut [super::UnusedArgumentKeyFinding],
     absent_component_slots: &'a mut [super::AbsentComponentSlotFinding],
+    absent_component_listeners: &'a mut [super::AbsentComponentListenerFinding],
     absent_component_props: &'a mut [super::AbsentComponentPropFinding],
     unused_component_props: &'a mut [super::UnusedComponentPropFinding],
     unused_component_emits: &'a mut [super::UnusedComponentEmitFinding],
@@ -483,6 +485,12 @@ fn push_component_tasks<'a>(
             .then(a.slot.line.cmp(&b.slot.line))
             .then(a.slot.col.cmp(&b.slot.col))
             .then_with(|| a.slot.slot_name.cmp(&b.slot.slot_name))
+    });
+    push_sort_if_needed(tasks, absent_component_listeners, |a, b| {
+        cmp_paths(&a.listener.path, &b.listener.path)
+            .then(a.listener.line.cmp(&b.listener.line))
+            .then(a.listener.col.cmp(&b.listener.col))
+            .then_with(|| a.listener.emit_name.cmp(&b.listener.emit_name))
     });
     push_sort_if_needed(tasks, absent_component_props, |a, b| {
         cmp_paths(&a.prop.path, &b.prop.path)

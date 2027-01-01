@@ -391,6 +391,8 @@ mod workspace_package_json_inline_config;
 #[path = "integration_test/workspaces.rs"]
 mod workspaces;
 
+#[path = "integration_test/absent_component_listeners.rs"]
+mod absent_component_listeners;
 #[path = "integration_test/absent_component_props.rs"]
 mod absent_component_props;
 #[path = "integration_test/absent_component_slots.rs"]

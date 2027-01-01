@@ -480,6 +480,7 @@ struct ComponentContractFindingSlices<'a> {
     unused_return_keys: &'a [fallow_types::results::UnusedReturnKeyFinding],
     unused_argument_keys: &'a [fallow_types::results::UnusedArgumentKeyFinding],
     absent_component_slots: &'a [fallow_types::results::AbsentComponentSlotFinding],
+    absent_component_listeners: &'a [fallow_types::results::AbsentComponentListenerFinding],
     unused_component_emits: &'a [fallow_types::output_dead_code::UnusedComponentEmitFinding],
     unused_component_inputs: &'a [fallow_types::output_dead_code::UnusedComponentInputFinding],
     unused_component_outputs: &'a [fallow_types::output_dead_code::UnusedComponentOutputFinding],
@@ -602,6 +603,7 @@ impl DeadCodeKeyCollector<'_> {
             unused_return_keys,
             unused_argument_keys,
             absent_component_slots,
+            absent_component_listeners,
             unused_component_emits,
             unused_component_inputs,
             unused_component_outputs,
@@ -719,6 +721,7 @@ impl DeadCodeKeyCollector<'_> {
             unused_return_keys,
             unused_argument_keys,
             absent_component_slots,
+            absent_component_listeners,
             unused_component_emits,
             unused_component_inputs,
             unused_component_outputs,
@@ -959,6 +962,7 @@ impl<'a> DeadCodeKeyCollector<'a> {
             unused_return_keys,
             unused_argument_keys,
             absent_component_slots,
+            absent_component_listeners,
             unused_component_emits,
             unused_component_inputs,
             unused_component_outputs,
@@ -978,6 +982,10 @@ impl<'a> DeadCodeKeyCollector<'a> {
         self.add_items(
             AuditCollection::AbsentComponentSlots,
             absent_component_slots,
+        );
+        self.add_items(
+            AuditCollection::AbsentComponentListeners,
+            absent_component_listeners,
         );
         self.add_unused_component_emits(unused_component_emits);
         self.add_unused_component_inputs(unused_component_inputs);
@@ -1505,6 +1513,7 @@ pub fn retain_introduced_dead_code(
         constant_parameters,
         unused_return_keys,
         absent_component_slots,
+        absent_component_listeners,
         unused_component_emits,
         unused_component_inputs,
         unused_component_outputs,
@@ -1639,6 +1648,7 @@ pub fn annotate_dead_code_json(
         constant_parameters,
         unused_return_keys,
         absent_component_slots,
+        absent_component_listeners,
         unused_component_emits,
         unused_component_inputs,
         unused_component_outputs,

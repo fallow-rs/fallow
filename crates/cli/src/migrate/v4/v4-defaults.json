@@ -1,4 +1,5 @@
 {
+  "absent-component-listener": "off",
   "absent-component-prop": "off",
   "absent-component-slot": "off",
   "added-dependency": "off",

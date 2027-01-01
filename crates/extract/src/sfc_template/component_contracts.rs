@@ -6,7 +6,8 @@ use super::scanners::is_html_tag_start;
 use super::shared::{ParsedAttr, ParsedTag, kebab_to_camel_case, parse_tag_attrs};
 use crate::js_text::JsText;
 use fallow_types::extract::{
-    ComponentContractFacts, ComponentFramework, ComponentInvocation, ComponentReference, ImportInfo,
+    ComponentContractFacts, ComponentFramework, ComponentInvocation, ComponentReference,
+    ImportInfo, normalized_event_name,
 };
 
 pub fn collect(
@@ -187,6 +188,10 @@ fn read_invocation(
         framework,
         filled_slots: (framework == ComponentFramework::Vue && !dynamic && !shadowed)
             .then(Vec::new),
+        listened_events: (framework == ComponentFramework::Vue && !dynamic && !shadowed)
+            .then(|| listened_events(&tag.attrs))
+            .flatten(),
+        slot_host: None,
     }
 }
 
@@ -311,6 +316,8 @@ fn named_dynamic_component(tag: &ParsedTag, span_start: u32) -> Option<Component
         fallthrough_root: false,
         framework: ComponentFramework::Vue,
         filled_slots: None,
+        listened_events: None,
+        slot_host: None,
     })
 }
 
@@ -439,7 +446,7 @@ fn is_dynamic_tag(name: &str, attrs: &[ParsedAttr], framework: ComponentFramewor
             .find(|attr| matches!(attr.name.as_str(), "is" | ":is" | "v-bind:is"));
         if name == "component" || is_attr.is_some() {
             // A bare `v-bind` spread on `<component>` can supply `is` dynamically.
-            if attrs.iter().any(|attr| attr.name == "v-bind") {
+            if attrs.iter().any(|attr| binds_object(&attr.name)) {
                 return true;
             }
             let Some(attr) = is_attr else {
@@ -644,11 +651,11 @@ const NATIVE_HTML_OR_SVG_TAGS: &[&str] = &[
     "foreignObject",
 ];
 
-fn is_native_html_or_svg_tag(tag: &str) -> bool {
+pub(super) fn is_native_html_or_svg_tag(tag: &str) -> bool {
     NATIVE_HTML_OR_SVG_TAGS.contains(&tag)
 }
 
-fn is_vue_builtin_component(name: &str) -> bool {
+pub(super) fn is_vue_builtin_component(name: &str) -> bool {
     matches!(
         name,
         "Transition"
@@ -766,7 +773,7 @@ fn attribute_supply(
         unknown_props = true;
         return unknown_props;
     }
-    if framework == ComponentFramework::Vue && name == "v-bind" {
+    if framework == ComponentFramework::Vue && binds_object(name) {
         if let Some(keys) = attr
             .value
             .as_deref()
@@ -778,6 +785,73 @@ fn attribute_supply(
         return true;
     }
     named_attribute_supply(attr, framework, supplied)
+}
+
+/// Whether the attribute binds all keys of an object: `v-bind="x"`, its short
+/// form `:="x"`, or Vue 2 `v-bind.sync="x"`.
+fn binds_object(name: &str) -> bool {
+    let name = name
+        .strip_prefix("v-bind")
+        .or_else(|| name.strip_prefix(':'));
+    name.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
+/// The argument and the modifiers of a directive: `save.once` for
+/// `v-on:save.once`, and `.trim` for `v-model.trim`. `None` for another
+/// directive, such as `v-once` or `v-on-click-outside`.
+fn directive_argument<'a>(name: &'a str, directive: &str) -> Option<&'a str> {
+    let rest = name.strip_prefix(directive)?;
+    rest.strip_prefix(':')
+        .or_else(|| (rest.is_empty() || rest.starts_with('.')).then_some(rest))
+}
+
+fn has_sync_modifier(name: &str) -> bool {
+    name.split('.').skip(1).any(|modifier| modifier == "sync")
+}
+
+/// The events that the directives of a Vue component tag listen to. `None`
+/// when an object or a dynamic argument can add an event. An `onEvent` prop is
+/// also a listener. It is a supplied input, or makes the inputs of the tag
+/// unknown.
+fn listened_events(attrs: &[ParsedAttr]) -> Option<Vec<String>> {
+    let mut events = Vec::new();
+    for attr in attrs {
+        let name = attr.name.as_str();
+        if binds_object(name) && has_sync_modifier(name) {
+            // Vue 2 listens to `update:key` for each key of the object.
+            return None;
+        }
+        if let Some(event) = directive_argument(name, "v-on").or_else(|| name.strip_prefix('@')) {
+            if event.is_empty() || event.starts_with(['.', '[']) {
+                return None;
+            }
+            events.push(normalized_event_name(event));
+        } else if let Some(argument) = directive_argument(name, "v-model") {
+            let argument = if argument.is_empty() || argument.starts_with('.') {
+                "modelValue"
+            } else {
+                argument
+            };
+            if argument.starts_with('[') {
+                return None;
+            }
+            events.push(normalized_event_name(&format!("update:{argument}")));
+            if argument == "modelValue" {
+                // The default event of a plain `v-model` in Vue 2.
+                events.push("input".to_string());
+            }
+        } else if let Some((prop, _)) = name
+            .strip_prefix("v-bind:")
+            .or_else(|| name.strip_prefix(':'))
+            .and_then(|bound| bound.split_once('.'))
+            && has_sync_modifier(name)
+        {
+            events.push(normalized_event_name(&format!("update:{prop}")));
+        }
+    }
+    events.sort_unstable();
+    events.dedup();
+    Some(events)
 }
 
 fn named_attribute_supply(

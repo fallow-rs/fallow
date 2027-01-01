@@ -149,6 +149,13 @@ pub mod editor_results {
         UnproducedCatchTagFinding, UnusedEffectLayerFinding, UnusedTaggedErrorFinding,
     };
     pub use fallow_types::results::{
+        AbsentComponentListener, AbsentComponentListenerFinding, AbsentComponentSlot,
+        AbsentComponentSlotFinding, ArgumentField, ConstantParameter, ConstantParameterCallSite,
+        ConstantParameterFinding, ConstantParameterReason, ConstantParameterValue,
+        ConstantParameterValueKind, UnusedArgumentKey, UnusedArgumentKeyFinding, UnusedReturnKey,
+        UnusedReturnKeyFinding,
+    };
+    pub use fallow_types::results::{
         AbsentComponentProp, ActiveSuppression, AnalysisResults, BoundaryCallViolation,
         BoundaryCoverageViolation, BoundaryViolation, CircularDependency, CircularDependencyEdge,
         ComponentPropCallSite, DependencyLocation, DependencyOverrideMisconfigReason,
@@ -176,12 +183,6 @@ pub mod editor_results {
         UnusedDependency, UnusedDependencyOverride, UnusedExport, UnusedFile, UnusedLoadDataKey,
         UnusedMember, UnusedPackageImport, UnusedServerAction, UnusedSvelteEvent,
         WriteOutsideTransaction,
-    };
-    pub use fallow_types::results::{
-        AbsentComponentSlot, AbsentComponentSlotFinding, ArgumentField, ConstantParameter,
-        ConstantParameterCallSite, ConstantParameterFinding, ConstantParameterReason,
-        ConstantParameterValue, ConstantParameterValueKind, UnusedArgumentKey,
-        UnusedArgumentKeyFinding, UnusedReturnKey, UnusedReturnKeyFinding,
     };
     pub use fallow_types::results::{DuplicateExportAlias, DuplicateExportAliasLocation};
     pub use fallow_types::results::{

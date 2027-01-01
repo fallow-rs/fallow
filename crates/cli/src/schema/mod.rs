@@ -552,6 +552,11 @@ fn apply_opt_in_review_finding_meta(bare_id: &str, m: &mut RuleMeta) -> bool {
                 "Off by default. Manual review: keep the fallback content when you remove a slot. No automatic fix.",
             );
         }
+        "absent-component-listener" => {
+            m.note = Some(
+                "Off by default. Manual review: first check whether a caller must handle the event. No automatic fix.",
+            );
+        }
         "prop-drilling" => {
             m.note = Some(
                 "Opt-in: error gates CI; warn remains advisory even with --fail-on-findings. Defaults to off. Source-hop overrides decide severity.",

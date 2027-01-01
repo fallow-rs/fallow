@@ -54,6 +54,7 @@ use fallow_types::output_dead_code::{
 use fallow_types::output_dead_code::{
     UnproducedCatchTagFinding, UnusedEffectLayerFinding, UnusedTaggedErrorFinding,
 };
+use fallow_types::results::AbsentComponentListenerFinding;
 use fallow_types::results::AbsentComponentSlotFinding;
 use fallow_types::results::ConstantParameterFinding;
 use fallow_types::results::UnusedArgumentKeyFinding;
@@ -292,6 +293,7 @@ file_scoped! {
     UnusedReturnKeyFinding => key.path, unused_return_keys;
     UnusedArgumentKeyFinding => key.path, unused_argument_keys;
     AbsentComponentSlotFinding => slot.path, absent_component_slots;
+    AbsentComponentListenerFinding => listener.path, absent_component_listeners;
     UnusedComponentEmitFinding => emit.path, unused_component_emits;
     UnusedComponentInputFinding => input.path, unused_component_inputs;
     UnusedComponentOutputFinding => output.path, unused_component_outputs;
@@ -776,6 +778,7 @@ fn for_each_gated_finding(
         unused_return_keys,
         unused_argument_keys,
         absent_component_slots,
+        absent_component_listeners,
         unused_component_emits,
         unused_component_inputs,
         unused_component_outputs,
@@ -878,6 +881,7 @@ fn for_each_gated_finding(
     visit(unused_return_keys, f);
     visit(unused_argument_keys, f);
     visit(absent_component_slots, f);
+    visit(absent_component_listeners, f);
     visit(unused_component_emits, f);
     visit(unused_component_inputs, f);
     visit(unused_component_outputs, f);
@@ -957,6 +961,7 @@ fn tally_gated_findings(results: &AnalysisResults, tally: &mut SeverityTally<'_,
         unused_return_keys,
         unused_argument_keys,
         absent_component_slots,
+        absent_component_listeners,
         unused_component_emits,
         unused_component_inputs,
         unused_component_outputs,
@@ -1055,6 +1060,7 @@ fn tally_gated_findings(results: &AnalysisResults, tally: &mut SeverityTally<'_,
         || tally.add(unused_return_keys)
         || tally.add(unused_argument_keys)
         || tally.add(absent_component_slots)
+        || tally.add(absent_component_listeners)
         || tally.add(unused_component_emits)
         || tally.add(unused_component_inputs)
         || tally.add(unused_component_outputs)
@@ -1112,6 +1118,7 @@ pub fn promote_warns_to_errors(rules: &mut RulesConfig) {
         &mut rules.unused_return_keys,
         &mut rules.unused_argument_keys,
         &mut rules.absent_component_slots,
+        &mut rules.absent_component_listeners,
         &mut rules.unused_component_emits,
         &mut rules.unused_component_inputs,
         &mut rules.unused_component_outputs,

@@ -260,6 +260,126 @@ impl GatedFinding for AbsentComponentSlotFinding {
     }
 }
 
+/// An event that a Vue component emits and that no inspected reachable caller
+/// listens to.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct AbsentComponentListener {
+    /// Source path of the component.
+    #[serde(serialize_with = "serde_path::serialize")]
+    pub path: PathBuf,
+    /// Filename stem of the component.
+    pub component_name: String,
+    /// Public framework token. Always `vue`.
+    pub framework: String,
+    /// Event name as the component declares it.
+    pub emit_name: String,
+    /// 1-based line of the event declaration.
+    pub line: u32,
+    /// 0-based byte column of the event declaration.
+    pub col: u32,
+    /// Every inspected reachable caller, sorted by position.
+    pub inspected_call_sites: Vec<ComponentPropCallSite>,
+    /// What the finding means, and the limits of the static evidence.
+    pub explanation: String,
+}
+
+const LISTENER_EXPLANATION: &str = "The component emits this event, but no inspected reachable caller listens to it. A caller can miss a handler, or the event is obsolete. Static analysis does not prove that no other listener exists.";
+
+impl AbsentComponentListener {
+    /// Build the raw finding. `position` is the line and the column of the
+    /// event declaration.
+    #[must_use]
+    pub fn new(
+        path: PathBuf,
+        component_name: String,
+        emit_name: String,
+        (line, col): (u32, u32),
+        inspected_call_sites: Vec<ComponentPropCallSite>,
+    ) -> Self {
+        Self {
+            path,
+            component_name,
+            framework: "vue".to_string(),
+            emit_name,
+            line,
+            col,
+            inspected_call_sites,
+            explanation: LISTENER_EXPLANATION.to_string(),
+        }
+    }
+
+    /// Explain the finding for a reader of the source file.
+    #[must_use]
+    pub fn message(&self) -> String {
+        format!(
+            "'{}' emits '{}', but no inspected caller listens to it.",
+            self.component_name, self.emit_name
+        )
+    }
+}
+
+/// Wire-shape envelope for an [`AbsentComponentListener`] finding. There is no
+/// automatic fix: the finding can be a missing handler in a caller.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct AbsentComponentListenerFinding {
+    /// The event and the callers.
+    #[serde(flatten)]
+    pub listener: AbsentComponentListener,
+    /// Stable identity of the file, component and event name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finding_id: Option<String>,
+    /// Manual review and line suppression.
+    pub actions: Vec<FindingAction>,
+    /// Audit evidence for a new finding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub introduced: Option<AuditIntroduced>,
+    /// Severity after file overrides.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_effective_severity"
+    )]
+    pub effective_severity: Option<EffectiveSeverity>,
+}
+
+impl AbsentComponentListenerFinding {
+    /// Offer manual review and a line suppression above the declaration.
+    #[must_use]
+    pub fn with_actions(listener: AbsentComponentListener) -> Self {
+        let note = if listener.emit_name.starts_with("update:") {
+            "First check whether a caller misses a `v-model`. To remove the event, remove its declaration and each place that emits it. Keep argument expressions that have side effects."
+        } else {
+            "First check whether a caller must handle the event. To remove the event, remove its declaration and each place that emits it. Keep argument expressions that have side effects."
+        };
+        Self {
+            actions: vec![
+                manual_framework_fix(
+                    FixActionType::ReviewAbsentComponentListener,
+                    "Add the missing listener, or remove the event",
+                    note,
+                ),
+                suppress_line("// fallow-ignore-next-line absent-component-listener"),
+            ],
+            listener,
+            finding_id: None,
+            introduced: None,
+            effective_severity: None,
+        }
+    }
+}
+
+impl GatedFinding for AbsentComponentListenerFinding {
+    fn effective_severity(&self) -> Option<EffectiveSeverity> {
+        self.effective_severity
+    }
+
+    fn set_effective_severity(&mut self, severity: Option<EffectiveSeverity>) {
+        self.effective_severity = severity;
+    }
+}
+
 /// The most call sites that one finding lists. `call_site_count` holds the
 /// full count.
 pub const MAX_INSPECTED_CALL_SITES: usize = 20;

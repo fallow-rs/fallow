@@ -507,6 +507,10 @@ fn merge_results_covers_all_fields() {
     assert_eq!(target.unused_argument_keys[0].key.key_name, "source");
     assert_eq!(target.absent_component_slots[0].slot.slot_name, "footer");
     assert_eq!(
+        target.absent_component_listeners[0].listener.emit_name,
+        "reset"
+    );
+    assert_eq!(
         target.constant_parameters[0].parameter.parameter_name,
         "compact"
     );
@@ -1190,6 +1194,17 @@ pub fn merge_test_source_with_all_fields() -> EditorAnalysisResults {
                     argument_field_count: 2,
                     argument_fields: vec![],
                 },
+            ),
+        ],
+        absent_component_listeners: vec![
+            fallow_types::results::AbsentComponentListenerFinding::with_actions(
+                fallow_types::results::AbsentComponentListener::new(
+                    "/Notice.vue".into(),
+                    "Notice".to_string(),
+                    "reset".to_string(),
+                    (4, 2),
+                    Vec::new(),
+                ),
             ),
         ],
         absent_component_slots: vec![

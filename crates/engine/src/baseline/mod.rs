@@ -73,6 +73,7 @@ macro_rules! with_baseline_fields {
             unused_return_keys,
             unused_argument_keys,
             absent_component_slots,
+            absent_component_listeners,
             unused_component_emits,
             unused_component_inputs,
             unused_component_outputs,
@@ -346,6 +347,8 @@ pub struct BaselineData {
     unused_argument_keys: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     absent_component_slots: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    absent_component_listeners: Vec<String>,
     #[serde(default)]
     unused_component_emits: Vec<String>,
     #[serde(default)]
