@@ -2,8 +2,8 @@
 //!
 //! The launcher is resolved before anything is written: the project's own
 //! `node_modules/.bin/fallow-mcp`, then `fallow-mcp` on `PATH`, then the
-//! running binary when `mcp-server --version` prints the MCP server version
-//! (the npm multicall build). Only the last one is executed as a probe; the
+//! running binary when its file name is `fallow` and `mcp-server --version`
+//! prints the MCP server version (the multicall build). Only the last one is executed as a probe; the
 //! first two are resolved on disk. A launcher that would only work on this machine is never
 //! written into a file the team commits.
 //!
@@ -73,7 +73,7 @@ pub enum McpSource {
     NodeModules,
     /// A `fallow-mcp` executable found on `PATH`.
     Path,
-    /// The running binary serves `mcp-server` (npm multicall build).
+    /// The running binary serves `mcp-server` (multicall build).
     SelfBinary,
     /// Read back from a config file; provenance unknown.
     Registered,
@@ -181,10 +181,7 @@ pub fn resolve_user_command(root: &Path) -> Option<McpCommand> {
     resolve_user_command_with(
         crate::setup_hooks::user_launcher::search_dirs(),
         &crate::setup_hooks::user_launcher::project_dirs(root),
-        || {
-            let exe = std::env::current_exe().ok()?;
-            serves_mcp(&exe).then_some(exe)
-        },
+        || self_launcher(std::env::current_exe().ok()?),
     )
 }
 
@@ -235,8 +232,19 @@ pub(super) fn find_on_path(name: &str) -> Option<PathBuf> {
 
 fn self_supports_mcp_server() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    let exe = dunce::canonicalize(&exe).unwrap_or(exe);
-    serves_mcp(&exe).then_some(exe)
+    self_launcher(dunce::canonicalize(&exe).unwrap_or(exe))
+}
+
+/// `exe` when it can be the launcher of an entry. A release asset keeps its
+/// download name, for example `fallow-darwin-arm64`, until the user renames
+/// it. [`McpCommand::is_fallow_shape`] does not recognize an entry with such a
+/// name, so a later install would refuse it and uninstall would leave it.
+fn self_launcher(exe: PathBuf) -> Option<PathBuf> {
+    // `cmd.exe` can start `fallow.exe` under the name `fallow.EXE`.
+    let named_fallow = exe.file_name().is_some_and(|name| {
+        name.eq_ignore_ascii_case(format!("fallow{}", std::env::consts::EXE_SUFFIX))
+    });
+    (named_fallow && serves_mcp(&exe)).then_some(exe)
 }
 
 /// True when `exe mcp-server --version` reaches the MCP server entry of the
