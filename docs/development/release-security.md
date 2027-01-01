@@ -348,6 +348,12 @@ and [federated app credentials](https://learn.microsoft.com/en-us/entra/workload
   release artifact names and npm multicall payload names. Every consumer of
   signed binaries must wait for `sign`, including npm preparation and
   similar-code conformance.
+- Ship one CLI binary. `build` copies `fallow-multicall` to `fallow` before it
+  checks, packs or uploads a binary. So `fallow-<platform>`,
+  `fallow-multicall-<platform>` and the `fallow` file of the release archive
+  have the same bytes when they enter `sign` or `authenticode`. `authenticode`
+  signs each Windows file separately, so the signed files can differ. The SBOM
+  lists the `fallow-multicall` crate and its bin for the `fallow` file.
 - Sign every release artifact twice. `sign-binary.mjs` writes the Ed25519
   signature `<file>.sig` with `ED25519_BINARY_SIGNING_PRIVATE_KEY`.
   `sign-binary-mldsa.mjs` writes the pure ML-DSA-65 (FIPS 204) signature

@@ -2,7 +2,7 @@
 // archive ships, and keep only the crates of those builds (#5131, #5190).
 //
 // The `fallow-<target>` archive ships the binaries of several packages:
-// `fallow-cli`, `fallow-lsp`, `fallow-mcp` and the similar-code sidecar, which
+// `fallow-multicall`, `fallow-lsp`, `fallow-mcp` and the similar-code sidecar, which
 // is a separate Cargo workspace. `cargo cyclonedx` writes one SBOM per package.
 // This script merges them into one SBOM with one root component for the
 // release. Each shipped package is a component of that SBOM.

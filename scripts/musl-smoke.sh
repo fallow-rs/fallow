@@ -22,8 +22,9 @@
 #   FALLOW_SMOKE_VERSION  When set, each --version line must show this version.
 #   FALLOW_SMOKE_SKIP_MULTICALL=1
 #                  Do not require fallow-multicall-<platform>. The build job
-#                  uploads it (npm ships it as `fallow`), but the GitHub
-#                  release does not, so a run against release assets sets this.
+#                  uploads it with the bytes of fallow-<platform>, but the
+#                  GitHub release has no asset with that name, so a run
+#                  against release assets sets this.
 #
 # The script uses only POSIX sh and BusyBox tools, because Alpine has no bash.
 

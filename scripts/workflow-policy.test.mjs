@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   copyFileSync,
+  linkSync,
   writeFileSync,
   rmSync,
 } from "node:fs";
@@ -1538,6 +1539,75 @@ const packageOfBinary = (name) => {
   assert.fail(`no Cargo package has the bin ${name}`);
 };
 
+test("the release CLI binary in the archive and the asset is the multicall binary", () => {
+  const build = indentedBlock(readWorkflow(".github/workflows/release.yml"), "build", 2);
+  const names = workflowSteps(build).map((step) => step.match(/^(?:name|uses): (.+)$/mu)[1]);
+  const copy = names.indexOf("Copy the multicall binary to the CLI binary");
+  assert.notEqual(copy, -1, "a step copies the multicall binary to the CLI binary");
+  for (const [index, step] of workflowSteps(build).entries()) {
+    if (/\bcargo (?:zig)?build\b/u.test(step)) {
+      assert.ok(index < copy, `${names[index]} must run before the copy`);
+    } else if (index !== copy && /\$\{?FALLOW_BINARY\b/u.test(step)) {
+      assert.ok(index > copy, `${names[index]} must read the copy`);
+    }
+  }
+  assert.doesNotMatch(
+    workflowSteps(build)[copy],
+    /^ {8}(?:if|continue-on-error):/mu,
+    "every leg copies the binary",
+  );
+
+  const cwd = mkdtempSync(join(tmpdir(), "release-cli-binary-"));
+  try {
+    const release = join(cwd, "target", "test-target", "release");
+    mkdirSync(release, { recursive: true });
+    for (const name of ["fallow-multicall", "fallow-lsp", "fallow-mcp", "fallow-similar-code"]) {
+      writeFileSync(join(release, name), `bytes of ${name}`);
+    }
+    // A hard link to a Cargo output, as an older build leaves it.
+    writeFileSync(join(release, "older-cli"), "bytes of an older CLI");
+    linkSync(join(release, "older-cli"), join(release, "fallow"));
+    for (const name of [
+      "Copy the multicall binary to the CLI binary",
+      "Package binaries \\(unix\\)",
+      "Rename CLI, LSP, MCP, and multicall binaries with target identifier \\(unix\\)",
+    ]) {
+      const run = runProcess("bash", ["-e", "-c", stepScript(build, name)], {
+        cwd,
+        encoding: "utf8",
+        env: {
+          PATH: process.env.PATH,
+          FALLOW_BINARY: "fallow",
+          FALLOW_LSP_BINARY: "fallow-lsp",
+          FALLOW_MCP_BINARY: "fallow-mcp",
+          FALLOW_MULTICALL_BINARY: "fallow-multicall",
+          FALLOW_NPM_DIR: "test-platform",
+          FALLOW_TARGET: "test-target",
+        },
+      });
+      assert.equal(run.status, 0, run.stderr);
+    }
+    const unpacked = join(cwd, "unpacked");
+    mkdirSync(unpacked);
+    const tar = runProcess("tar", ["xzf", "fallow-test-target.tar.gz", "-C", unpacked], { cwd });
+    assert.equal(tar.status, 0);
+    assert.deepEqual(readdirSync(unpacked).toSorted(), [
+      "fallow",
+      "fallow-lsp",
+      "fallow-mcp",
+      "fallow-similar-code",
+    ]);
+    const bytes = (...path) => readFileSync(join(cwd, ...path), "utf8");
+    assert.equal(bytes("unpacked", "fallow"), "bytes of fallow-multicall");
+    assert.equal(bytes("fallow-test-platform"), "bytes of fallow-multicall");
+    assert.equal(bytes("fallow-multicall-test-platform"), "bytes of fallow-multicall");
+    assert.equal(bytes("fallow-lsp-test-platform"), "bytes of fallow-lsp");
+    assert.equal(readFileSync(join(release, "older-cli"), "utf8"), "bytes of an older CLI");
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
 test("the crate publish loop retries a crates.io server error three times", () => {
   const job = indentedBlock(readWorkflow(".github/workflows/release.yml"), "publish-crates", 2);
   const script = stepScript(job, "Publish crates to crates.io");
@@ -1670,8 +1740,10 @@ test("release SBOMs cover every binary of the target archive and only its crates
     ["fallow", "fallow-lsp", "fallow-mcp", "fallow-similar-code"],
     "the archive ships these binaries",
   );
+  // The `fallow` file of the archive is a copy of the multicall binary.
+  const shippedBins = shipped.map((name) => (name === "fallow" ? "fallow-multicall" : name));
   const bins = Array.from(script.matchAll(/--bin (\S+)/gu), (match) => match[1]);
-  assert.deepEqual(bins.toSorted(), shipped.toSorted(), "the SBOM keeps the shipped bins only");
+  assert.deepEqual(bins.toSorted(), shippedBins.toSorted(), "the SBOM keeps the shipped bins only");
 
   const trees = script.match(/cargo tree [^>]+/gu) ?? [];
   for (const tree of trees) {
@@ -1679,7 +1751,7 @@ test("release SBOMs cover every binary of the target archive and only its crates
     assert.match(tree, /--locked/u);
   }
   const sidecar = script.match(/^sidecar=(\S+)$/mu)?.[1];
-  for (const binary of shipped) {
+  for (const binary of shippedBins) {
     const pkg = packageOfBinary(binary);
     assert.ok(
       script.includes(`"${pkg.dir}/fallow-\${FALLOW_TARGET}.cdx.json"`),
@@ -3140,6 +3212,8 @@ const PGO_GENERATE_RUSTFLAGS =
   "rustflags = ['-Cprofile-generate=/tmp/pgo-raw', '-Clto=off', '-Clinker-plugin-lto=no'%s]";
 const PROFILE_LTO_OVERRIDE = /profile\.release\.lto|CARGO_PROFILE_RELEASE_LTO/u;
 const PGO_RUST_BINARY_PACKAGES = ["fallow-cli", "fallow-lsp", "fallow-mcp", "fallow-multicall"];
+const SECOND_BUILD_CHECK =
+  /unexpected="\$\(grep -E '\^ \+Compiling ' target\/pgo-profile\/link\.log \| grep -vE '\^ \+Compiling fallow-\(lsp\|mcp\) v' \|\| true\)"\n\s+if \[ -n "\$unexpected" \]; then\n(?:\s+echo .*\n)+\s+exit 1\n\s+fi\n/u;
 const RELEASE_CONTAINER = /container: rust:1\.97\.1-bullseye@sha256:[0-9a-f]{64}/u;
 // A profile matches only a build for the same target on the same runner and
 // container, so each PGO target has a training leg that mirrors its build leg.
@@ -3236,21 +3310,33 @@ test("release builds every Rust binary with the PGO config and nothing else", ()
     assert.doesNotMatch(step, /CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER/u);
   }
   const packagesOf = (run) => Array.from(run.matchAll(/-p (fallow-[a-z]+)/gu), (match) => match[1]);
+  const binsOf = (run) => Array.from(run.matchAll(/--bin (\S+)/gu), (match) => match[1]);
   const [multicallRun, linkRun] = binaryRuns.filter((run) => /^cargo build\b/u.test(run));
   const [zigMulticallRun, zigLinkRun] = binaryRuns.filter((run) => /^cargo zigbuild\b/u.test(run));
 
   // Two builds per leg (including aarch64-musl): fallow-multicall builds first
   // so shared workspace crates compile once (and match the PGO training build
-  // on PGO legs), then the second build links the remaining three binaries.
+  // on PGO legs). The second build names the same packages for the same
+  // features, but it links only the two server binaries.
   assert.equal(binaryRuns.length, 4);
   assert.deepEqual(packagesOf(multicallRun), ["fallow-multicall"]);
   assert.match(multicallRun, /pgo-build-log\.mjs target\/pgo-profile\/build\.log$/u);
   assert.deepEqual(packagesOf(linkRun), PGO_RUST_BINARY_PACKAGES);
   assert.match(linkRun, /\$\{LINK_JOBS:\+-j "\$LINK_JOBS"\}/u);
   assert.match(linkRun, /pgo-build-log\.mjs target\/pgo-profile\/link\.log$/u);
+  for (const run of [linkRun, zigLinkRun]) {
+    assert.deepEqual(binsOf(run), ["fallow-lsp", "fallow-mcp"]);
+  }
+  const buildSteps = workflowSteps(build).filter((step) => /-p fallow-multicall\b/u.test(step));
+  assert.equal(buildSteps.length, 2);
+  for (const step of buildSteps) {
+    assert.match(step, /set -euo pipefail/u);
+    assert.match(step, /CARGO_TERM_COLOR: never/u, "the check reads uncolored Cargo output");
+    assert.match(step, SECOND_BUILD_CHECK, "the second build may compile only the servers");
+  }
   assert.deepEqual(packagesOf(zigMulticallRun), ["fallow-multicall"]);
   assert.deepEqual(packagesOf(zigLinkRun).toSorted(), PGO_RUST_BINARY_PACKAGES);
-  assert.match(zigLinkRun, /-j 1$/u);
+  assert.match(zigLinkRun, /-j 1 2>&1 \| tee target\/pgo-profile\/link\.log$/u);
   assert.deepEqual(
     [...new Set(binaryRuns.flatMap((run) => run.match(/fallow-[a-z]+/gu)))].toSorted(),
     PGO_RUST_BINARY_PACKAGES,
@@ -3462,18 +3548,15 @@ test("release trains one PGO profile per PGO target and can build without it", (
   );
   assert.match(resolve, /PGO is off for this release/u);
   assert.match(resolve, /No PGO profile for/u);
-  assert.ok(combined, "one step builds the four Rust binaries");
+  assert.ok(combined, "one step builds the Rust binaries");
   assert.match(combined, /shell: bash/u);
   assert.match(combined, /set -euo pipefail/u);
   assert.match(combined, /LINK_JOBS: \$\{\{ runner\.os == 'macOS' && '1' \|\| '' \}\}/u);
   // The grep below reads plain `Compiling` lines, so the step turns off color.
   assert.match(combined, /CARGO_TERM_COLOR: never/u);
-  // A crate other than the three binaries in the second build means another
-  // feature set, so the binaries would not get the profile.
-  assert.match(
-    combined,
-    /unexpected="\$\(grep -E '\^ \+Compiling ' target\/pgo-profile\/link\.log \| grep -vE '\^ \+Compiling fallow-\(cli\|lsp\|mcp\) v' \|\| true\)"\n\s+if \[ -n "\$unexpected" \]; then\n(?:\s+echo .*\n)+\s+exit 1\n\s+fi\n/u,
-  );
+  // A crate other than the two server binaries in the second build means
+  // another feature set, so the binaries would not get the profile.
+  assert.match(combined, SECOND_BUILD_CHECK);
   assert.ok(match, "the build job must check that the profile matches the build");
   assert.match(match, /if: needs\.pgo-profile\.outputs\.enabled == 'true' && matrix\.pgo_profile/u);
   assert.match(match, /pgo-profile-match\.mjs/u);

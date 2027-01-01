@@ -826,22 +826,23 @@ jobs:
           printf "[target.%s]\nrustflags = ['-Cprofile-use=%s', '-Cllvm-args=-pgo-warn-missing-function']\n" "$FALLOW_TARGET" "$profile" > "$dir/pgo.toml"
           cat "$dir/pgo.toml"
           echo "PGO_PROFILE=$profile" >> "$GITHUB_ENV"
-          echo "PGO profile ${digest} applied to fallow-cli, fallow-lsp, fallow-mcp and fallow-multicall for ${FALLOW_TARGET}." >> "$GITHUB_STEP_SUMMARY"
+          echo "PGO profile ${digest} applied to fallow-multicall, fallow-lsp and fallow-mcp for ${FALLOW_TARGET}." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Limit GNU ARM64 build concurrency
         if: matrix.target == 'aarch64-unknown-linux-gnu'
         shell: bash
         run: echo "CARGO_BUILD_JOBS=1" >> "$GITHUB_ENV"
 
-      # The multicall binary bundles the CLI plus the LSP and MCP server libs
-      # into the single `fallow` binary the npm platform packages ship.
+      # The multicall binary bundles the CLI plus the LSP and MCP server libs.
+      # The npm platform packages, the release archive and the
+      # `fallow-<npm_dir>` release asset all ship it as `fallow`.
       # The first build has the package set of the fallow-multicall training
       # build, so every shared crate gets the same hash and the profile
-      # matches. It also compiles every lib crate of the other three binaries.
-      # The second build adds those three binaries to the same package set,
-      # so Cargo resolves the same features and only links them. A crate that
-      # the second build compiles again has another hash and no profile, so
-      # the step fails. A separate build per package resolves other features
+      # matches. It also compiles every lib crate of the two server binaries.
+      # The second build names all four packages, so Cargo resolves the same
+      # features, and `--bin` links only fallow-lsp and fallow-mcp. A crate
+      # that the second build compiles again has another hash and no profile,
+      # so the step fails. A separate build per package resolves other features
       # and matches no function. On the 3-core macOS runner, the second build
       # links one binary at a time. In a probe of the v3.50.0 build, four
       # parallel fat-LTO links took 61 and 85 minutes, and this order took 40
@@ -852,8 +853,8 @@ jobs:
         run: |
           set -euo pipefail
           cargo build --release --target ${{ matrix.target }} -p fallow-multicall --config target/pgo-profile/pgo.toml 2>&1 | node .github/scripts/pgo-build-log.mjs target/pgo-profile/build.log
-          cargo build --release --target ${{ matrix.target }} -p fallow-cli -p fallow-lsp -p fallow-mcp -p fallow-multicall --config target/pgo-profile/pgo.toml ${LINK_JOBS:+-j "$LINK_JOBS"} 2>&1 | node .github/scripts/pgo-build-log.mjs target/pgo-profile/link.log
-          unexpected="$(grep -E '^ +Compiling ' target/pgo-profile/link.log | grep -vE '^ +Compiling fallow-(cli|lsp|mcp) v' || true)"
+          cargo build --release --target ${{ matrix.target }} -p fallow-cli -p fallow-lsp -p fallow-mcp -p fallow-multicall --bin fallow-lsp --bin fallow-mcp --config target/pgo-profile/pgo.toml ${LINK_JOBS:+-j "$LINK_JOBS"} 2>&1 | node .github/scripts/pgo-build-log.mjs target/pgo-profile/link.log
+          unexpected="$(grep -E '^ +Compiling ' target/pgo-profile/link.log | grep -vE '^ +Compiling fallow-(lsp|mcp) v' || true)"
           if [ -n "$unexpected" ]; then
             echo "::error::The second build compiled crates again, so their hashes differ from the training build:"
             echo "$unexpected"
@@ -884,19 +885,28 @@ jobs:
             --summary "$GITHUB_STEP_SUMMARY"
 
       # The aarch64-musl leg gets no PGO profile. Every binary on this leg
-      # compiles C: the mimalloc allocator (all four binaries) and rquickjs
+      # compiles C: the mimalloc allocator (every binary) and rquickjs
       # (QuickJS, in MCP and multicall). The glibc cross-gcc cannot link C into
-      # a musl binary, so all four binaries use cargo-zigbuild. Build
+      # a musl binary, so every binary uses cargo-zigbuild. Build
       # fallow-multicall first so shared workspace crates compile once, then
-      # link the remaining three binaries one at a time (-j 1) to stay within
-      # the runner memory limit during fat LTO.
+      # link fallow-lsp and fallow-mcp one at a time (-j 1) to stay within
+      # the runner memory limit during fat LTO. The step fails when the second
+      # build compiles any other crate again.
       - name: Build Rust release binaries (aarch64-musl via zig)
         if: matrix.target == 'aarch64-unknown-linux-musl'
         shell: bash
         run: |
           set -euo pipefail
           cargo zigbuild --release --target ${{ matrix.target }} -p fallow-multicall --config target/pgo-profile/pgo.toml
-          cargo zigbuild --release --target ${{ matrix.target }} -p fallow-cli -p fallow-lsp -p fallow-mcp -p fallow-multicall --config target/pgo-profile/pgo.toml -j 1
+          cargo zigbuild --release --target ${{ matrix.target }} -p fallow-cli -p fallow-lsp -p fallow-mcp -p fallow-multicall --bin fallow-lsp --bin fallow-mcp --config target/pgo-profile/pgo.toml -j 1 2>&1 | tee target/pgo-profile/link.log
+          unexpected="$(grep -E '^ +Compiling ' target/pgo-profile/link.log | grep -vE '^ +Compiling fallow-(lsp|mcp) v' || true)"
+          if [ -n "$unexpected" ]; then
+            echo "::error::The second build compiled crates again:"
+            echo "$unexpected"
+            exit 1
+          fi
+        env:
+          CARGO_TERM_COLOR: never
 
       # `${{ matrix.target }}` rather than a `$FALLOW_TARGET` env var: the
       # Windows matrix entries run under pwsh, where `$FALLOW_TARGET` expands
@@ -910,6 +920,21 @@ jobs:
       - name: Build local similar-code provider (aarch64-musl via zig)
         if: matrix.target == 'aarch64-unknown-linux-musl'
         run: cargo zigbuild --locked --manifest-path tools/similar-code-sidecar/Cargo.toml --target-dir target --release --target ${{ matrix.target }}
+
+      # The CLI binary that this job ships is a copy of the multicall binary.
+      # Each step below checks, packs or uploads that copy. The removal keeps
+      # `cp` from writing through a hard link of an older build.
+      - name: Copy the multicall binary to the CLI binary
+        shell: bash
+        env:
+          FALLOW_BINARY: ${{ matrix.binary }}
+          FALLOW_MULTICALL_BINARY: ${{ matrix.multicall_binary }}
+          FALLOW_TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          cd "target/${FALLOW_TARGET}/release"
+          rm -f "$FALLOW_BINARY"
+          cp "$FALLOW_MULTICALL_BINARY" "$FALLOW_BINARY"
 
       # An instrumented binary links the LLVM profiler runtime, which holds
       # the LLVM_PROFILE_FILE string. No release binary may contain it.
@@ -1010,11 +1035,12 @@ jobs:
           name: fallow-${{ matrix.target }}
           path: fallow-${{ matrix.target }}.*
 
-      # `fallow-<npm_dir>` (standalone CLI), `fallow-lsp-<npm_dir>`, and
-      # `fallow-mcp-<npm_dir>` are the per-platform signed GitHub release assets
-      # (unchanged). `fallow-multicall-<npm_dir>` is the bundled binary the npm
-      # platform packages ship (as `fallow`); it is signed alongside the others
-      # below and staged into the npm payload, but is NOT a GitHub release asset.
+      # `fallow-<npm_dir>`, `fallow-lsp-<npm_dir>`, and `fallow-mcp-<npm_dir>`
+      # are the per-platform signed GitHub release assets.
+      # `fallow-multicall-<npm_dir>` has the same bytes as `fallow-<npm_dir>`.
+      # The npm platform packages ship it (as `fallow`). It is signed alongside
+      # the others below and staged into the npm payload, but it is NOT a GitHub
+      # release asset.
       - name: Rename CLI, LSP, MCP, and multicall binaries with target identifier (unix)
         if: runner.os != 'Windows'
         env:
@@ -1893,7 +1919,8 @@ jobs:
 
   # One CycloneDX SBOM per target. It covers each binary of the
   # `fallow-<target>` archive: fallow, fallow-lsp, fallow-mcp and the
-  # similar-code sidecar, which is a separate Cargo workspace (#5190).
+  # similar-code sidecar, which is a separate Cargo workspace (#5190). The
+  # `fallow` file of the archive is the `fallow-multicall` bin.
   # `cargo cyclonedx` writes one SBOM per package and resolves features over
   # the whole workspace, so each SBOM also lists crates that only other members
   # enable. `filter-sbom.mjs` merges the package SBOMs and keeps only the crates
@@ -1956,11 +1983,9 @@ jobs:
               --format json --spec-version 1.5 --target "$FALLOW_TARGET" \
               --override-filename "fallow-${FALLOW_TARGET}.cdx"
           done
-          # The build job builds these packages with fallow-multicall in one
-          # cargo invocation on most targets. One tree of the shipped packages
-          # gives the same crates as that build. fallow-multicall is not in the
-          # archive, so the tree leaves it out.
-          cargo tree -p fallow-cli -p fallow-lsp -p fallow-mcp \
+          # One tree of the packages that the build job names gives the same
+          # crates as that build.
+          cargo tree -p fallow-cli -p fallow-lsp -p fallow-mcp -p fallow-multicall \
             --target "$FALLOW_TARGET" -e normal,build \
             --prefix none --format '{p}' --locked > "$RUNNER_TEMP/cargo-tree.txt"
           cargo tree --manifest-path "$sidecar" \
@@ -1971,8 +1996,8 @@ jobs:
             --out "sbom/fallow-${FALLOW_TARGET}.cdx.json" \
             --tree "$RUNNER_TEMP/cargo-tree.txt" \
             --tree "$RUNNER_TEMP/cargo-tree-similar-code.txt" \
-            --bin fallow --bin fallow-lsp --bin fallow-mcp --bin fallow-similar-code \
-            "crates/cli/fallow-${FALLOW_TARGET}.cdx.json" \
+            --bin fallow-multicall --bin fallow-lsp --bin fallow-mcp --bin fallow-similar-code \
+            "crates/multicall/fallow-${FALLOW_TARGET}.cdx.json" \
             "crates/lsp/fallow-${FALLOW_TARGET}.cdx.json" \
             "crates/mcp/fallow-${FALLOW_TARGET}.cdx.json" \
             "tools/similar-code-sidecar/fallow-${FALLOW_TARGET}.cdx.json"
