@@ -534,6 +534,7 @@ mod tests {
                 Some(changed),
                 None,
                 &ignore_set,
+                false,
             );
         }
         assert_eq!(

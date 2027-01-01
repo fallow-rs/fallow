@@ -9,7 +9,7 @@ use fallow_output::{
 use fallow_types::discover::DiscoveredFile;
 use rustc_hash::FxHashSet;
 
-use super::coverage_settings::coverage_gap_severity;
+use super::coverage_settings::{coverage_gap_gate_severity, coverage_gap_severity};
 use super::scoring;
 
 /// Drop complexity findings whose function body span does NOT overlap any
@@ -164,6 +164,10 @@ fn path_in_health_scope(
     true
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument narrows the gaps or sets their severity"
+)]
 pub(super) fn filter_coverage_gaps(
     coverage_gaps: &mut CoverageGaps,
     runtime_paths: &mut Vec<PathBuf>,
@@ -171,6 +175,7 @@ pub(super) fn filter_coverage_gaps(
     changed_files: Option<&FxHashSet<PathBuf>>,
     ws_roots: Option<&crate::workspace_scope::WorkspaceScope>,
     ignore_set: &globset::GlobSet,
+    fail_on_findings: bool,
 ) {
     // An `off` override exempts the file as the file suppression comment
     // does: the file also leaves the file coverage ratio.
@@ -184,7 +189,7 @@ pub(super) fn filter_coverage_gaps(
         if !path_in_health_scope(path, config, changed_files, ws_roots, ignore_set) {
             return None;
         }
-        match coverage_gap_severity(config, path, export) {
+        match coverage_gap_gate_severity(config, path, export, fail_on_findings) {
             Severity::Off => None,
             Severity::Warn => Some(EffectiveSeverity::Warn),
             Severity::Error => Some(EffectiveSeverity::Error),

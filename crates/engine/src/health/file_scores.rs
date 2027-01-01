@@ -102,6 +102,11 @@ pub fn compute_file_scores_and_churn<T>(
                     MOCKED_SEAMS: input
                         .flags
                         .contains(FileScoresAndChurnInputFlags::MOCKED_SEAMS),
+                    FAIL_ON_FINDINGS: input
+                        .opts
+                        .gates
+                        .flags
+                        .contains(super::HealthGateFlags::FAIL_ON_FINDINGS),
                 }),
                 test_reach: input.test_reach,
             })?
@@ -149,6 +154,8 @@ fallow_types::flag_set! {
         SHALLOW_DIRECTORIES,
         CHANGED_CRAP_ONLY,
         MOCKED_SEAMS,
+        /// Report a `warn` coverage gap as an error.
+        FAIL_ON_FINDINGS,
     }
 }
 
@@ -247,6 +254,7 @@ fn compute_filtered_file_scores(input: FileScoreInput<'_>) -> Result<FileScoreRe
                 input.changed_files,
                 input.ws_roots,
                 input.ignore_set,
+                input.flags.contains(FileScoreInputFlags::FAIL_ON_FINDINGS),
             );
             let total_scored = output.scores.len();
             let avg = if total_scored > 0 {
