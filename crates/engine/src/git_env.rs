@@ -694,6 +694,12 @@ const GIT_USAGE_EXIT_CODE: i32 = 129;
 /// Key that the probe passes with `-c` to see whether Git keeps its case.
 const CASE_PROBE_KEY: &str = "fallow.Case.probe";
 
+/// Form of [`CASE_PROBE_KEY`] in the listing of a Git that does not keep the
+/// case. The probe looks for this form, because the config of a repository can
+/// also hold [`CASE_PROBE_KEY`]. A repository that holds this form only makes
+/// the probe stricter.
+const LOWERED_CASE_PROBE_KEY: &[u8] = b"fallow.case.probe";
+
 /// Arguments of one `git config --list` process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ProbeForm {
@@ -741,7 +747,7 @@ fn probe_config_with(
             ConfigListing::Listed(raw) => {
                 keeps_case = raw
                     .split(|byte| *byte == 0)
-                    .any(|field| field == CASE_PROBE_KEY.as_bytes());
+                    .all(|field| field != LOWERED_CASE_PROBE_KEY);
                 ConfigListing::Listed(with_local_scope(&raw))
             }
             other => other,

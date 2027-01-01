@@ -517,9 +517,10 @@ fn config_probe_lists_keys_without_a_scope_only_after_a_usage_error() {
     assert_eq!(probe(Some(0), lower).1, [ProbeForm::Scoped]);
 
     // Git older than 2.13 changes the `-c` key to lowercase, so the override
-    // does not reach a driver with an uppercase letter.
+    // does not reach a driver with an uppercase letter. The repository cannot
+    // hide that with the same key in its own config.
     let kept = b"file:.git/config\0filter.Evil.clean\0command line:\0safe.barerepository\0command line:\0fallow.Case.probe\0";
-    let lowered = b"file:.git/config\0filter.Evil.clean\0command line:\0safe.barerepository\0command line:\0fallow.case.probe\0";
+    let lowered = b"file:.git/config\0fallow.Case.probe\0file:.git/config\0filter.Evil.clean\0command line:\0safe.barerepository\0command line:\0fallow.case.probe\0";
     assert_eq!(probe(Some(129), kept).0, refused_fetch("filter.Evil.clean"));
     assert_eq!(probe(Some(129), lowered).0, ProbeOutcome::Overflow);
 }
