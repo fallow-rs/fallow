@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import {
   appendFileSync,
+  existsSync,
   globSync,
   mkdtempSync,
   readFileSync,
@@ -10,7 +11,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const path = "benchmarks/ledger/binary-size.json";
 const mac = process.platform === "darwin";
@@ -198,6 +200,18 @@ function run(command, ...args) {
   });
 }
 
+const wrapper = fileURLToPath(new URL("size-rustc-wrapper.sh", import.meta.url));
+
+// The wrapper needs opt and llvm-ar of the same LLVM version as rustc.
+export function llvmTools(libdir = run("rustc", "--print", "target-libdir").trim()) {
+  const dir = join(dirname(libdir), "bin");
+  for (const tool of ["opt", "llvm-ar"]) {
+    if (!existsSync(join(dir, tool)))
+      throw new Error(`Missing ${tool}. Run "rustup component add llvm-tools"`);
+  }
+  return dir;
+}
+
 // Cargo 1.100 reads cargo-bloat 0.12.1's CARGO_PROFILE_RELEASE_DEBUG_STRIP
 // as release.debug. The release-debug profile already keeps symbols.
 function bloat(...args) {
@@ -215,7 +229,12 @@ exec cargo "$@"
     return execFileSync("cargo-bloat", ["bloat", ...args], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "inherit"],
-      env: { ...process.env, PATH: dir + ":" + process.env.PATH },
+      env: {
+        ...process.env,
+        PATH: dir + ":" + process.env.PATH,
+        RUSTC_WRAPPER: wrapper,
+        FALLOW_SIZE_LLVM_BIN: llvmTools(),
+      },
     });
   } finally {
     rmSync(dir, { recursive: true, force: true });

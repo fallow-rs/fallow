@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   combine,
   compare,
   groupReport,
+  llvmTools,
   machSections,
   machSymbols,
   parseCrates,
@@ -250,4 +253,34 @@ test("two parts must describe the same build and include every section", () => {
   parts.default.source.debug = "full";
   delete parts.default.measurement.sections[".text"];
   assert.throws(() => combine(parts, "abc"), /Invalid default/u);
+});
+
+test("the compiler wrapper strips debug information only from the LTO bitcode of libraries", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "fallow-size-wrapper-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  assert.throws(() => llvmTools(join(dir, "lib")), /rustup component add llvm-tools/u);
+  const script = (name, body) =>
+    writeFileSync(join(bin, name), "#!/bin/sh\n" + body, { mode: 0o755 });
+  // The fake archive is a text file that holds the content of its one object.
+  script("rustc", 'printf "code debug" > "$OUT/libdemo-1a.rlib"\nexit "${STATUS:-0}"\n');
+  script("llvm-ar", 'case "$1" in x) cp "$2" demo.rcgu.o ;; r) cp "$3" "$2" ;; esac\n');
+  script("opt", '[ "$1" = --strip-debug ] && sed "s/ debug//" "$2" > "$4"\n');
+  assert.equal(llvmTools(join(dir, "lib")), bin);
+  const wrapper = fileURLToPath(new URL("size-rustc-wrapper.sh", import.meta.url));
+  const compile = (type, flags, status = "0") => {
+    const args = ["--crate-name", "demo", "--crate-type", type, ...flags];
+    args.push("-C", "extra-filename=-1a", "--out-dir", dir);
+    const result = spawnSync(wrapper, [join(bin, "rustc"), ...args], {
+      env: { ...process.env, FALLOW_SIZE_LLVM_BIN: bin, OUT: dir, STATUS: status },
+      encoding: "utf8",
+    });
+    return [result.status, readFileSync(join(dir, "libdemo-1a.rlib"), "utf8")];
+  };
+  const lto = ["-C", "linker-plugin-lto"];
+  assert.deepEqual(compile("lib", lto), [0, "code"]);
+  assert.deepEqual(compile("lib", lto, "7"), [7, "code debug"]);
+  assert.deepEqual(compile("lib", []), [0, "code debug"]);
+  assert.deepEqual(compile("bin", lto), [0, "code debug"]);
 });
