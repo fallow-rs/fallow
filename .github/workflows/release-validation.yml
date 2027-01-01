@@ -66,7 +66,8 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           targets: x86_64-unknown-linux-musl
-          cache-key: binary-size-${{ matrix.build }}
+          components: llvm-tools
+          cache-key: binary-size-no-dwarf-${{ matrix.build }}
           save-if: ${{ github.event_name != 'schedule' && github.ref == 'refs/heads/main' }}
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -104,7 +105,7 @@ jobs:
             tail -1 "$RUNNER_TEMP/usage"
             free -m
             grep . "$group"/{io,memory}.pressure
-            grep . "$group"/memory.{current,peak,swap.current,events}
+            grep . "$group"/memory.{current,peak,swap.current,swap.peak,events}
           }
           finish() {
             kill "$monitor"
@@ -116,23 +117,19 @@ jobs:
           while sleep 30; do sample; done &
           monitor=$!
           trap finish EXIT
-          kills() {
-            awk '$1 == "oom_kill" {print $2}' "$group/memory.events"
-          }
-          before=$(kills)
-          for attempt in 1 2; do
-            status=0
-            (
-              pid=$BASHPID
-              echo "$pid" | sudo tee "$group/cgroup.procs" || exit 1
-              exec nice -n 10 ionice -c 2 -n 7 /usr/bin/time -v node scripts/binary-size-ledger.mjs --measure "$BUILD"
-            ) || status=$?
-            if (( status == 0 )); then break; fi
-            sample
+          status=0
+          (
+            pid=$BASHPID
+            echo "$pid" | sudo tee "$group/cgroup.procs" || exit 1
+            exec nice -n 10 ionice -c 2 -n 7 /usr/bin/time -v node scripts/binary-size-ledger.mjs --measure "$BUILD"
+          ) || status=$?
+          if (( status != 0 )); then
             # Cargo can report a killed compiler as an ordinary build error.
-            if (( attempt == 2 || $(kills) <= before )); then exit "$status"; fi
-            echo "::warning::The kernel killed a build process for lack of memory. Retry once."
-          done
+            if (( $(awk '$1 == "oom_kill" {print $2}' "$group/memory.events") > 0 )); then
+              echo "::error title=CLI size build out of memory::The kernel killed a build process. memory.max: $(cat "$group/memory.max") B, memory.peak: $(cat "$group/memory.peak") B, memory.swap.peak: $(cat "$group/memory.swap.peak") B."
+            fi
+            exit "$status"
+          fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
