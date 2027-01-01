@@ -13,16 +13,16 @@
   "linux-x86_64-musl": {
     "budget": {
       "minimal": {
-        "stripped": 63495104,
+        "stripped": 63089600,
         "groups": {
           "clapDerive": 239210,
           "clapRuntime": 231668,
-          "audit": 2571227,
+          "audit": 2570291,
           "results": 152421,
           "sort": 3281495,
-          "serde": 7065620,
+          "serde": 6953499,
           "plugins": 4505399,
-          "mutation": 232467,
+          "mutation": 231888,
           "css": 2983243,
           "typeAware": 328083,
           "similar": 202753,
@@ -34,16 +34,16 @@
         }
       },
       "default": {
-        "stripped": 79450112,
+        "stripped": 79032320,
         "groups": {
           "clapDerive": 774784,
           "clapRuntime": 307430,
-          "audit": 2593170,
+          "audit": 2589054,
           "results": 152421,
           "sort": 4351013,
-          "serde": 8862810,
+          "serde": 8736281,
           "plugins": 4530382,
-          "mutation": 5221657,
+          "mutation": 5220998,
           "css": 2983243,
           "typeAware": 347124,
           "similar": 201662,
@@ -57,24 +57,24 @@
     },
     "measurement": {
       "minimal": {
-        "stripped": 63495104,
-        "unstripped": 1206302648,
+        "stripped": 63089600,
+        "unstripped": 1197276184,
         "sections": {
-          ".text": 52752946,
-          ".rodata": 3693152,
-          ".data.rel.ro": 1042888,
-          ".eh_frame": 4065384,
+          ".text": 52370994,
+          ".rodata": 3692000,
+          ".data.rel.ro": 1042920,
+          ".eh_frame": 4048200,
           ".gcc_except_table": 7488
         },
         "groups": {
           "clapDerive": 239210,
           "clapRuntime": 231668,
-          "audit": 2571227,
+          "audit": 2570291,
           "results": 152421,
           "sort": 3281495,
-          "serde": 7065620,
+          "serde": 6953499,
           "plugins": 4505399,
-          "mutation": 232467,
+          "mutation": 231888,
           "css": 2983243,
           "typeAware": 328083,
           "similar": 202753,
@@ -87,351 +87,351 @@
         "largest": {
           "clapDerive": [
             {
-              "address": 3835570,
+              "address": 3838064,
               "size": 72298,
               "name": "<fallow_cli::cli_args::Command as clap_builder::derive::Subcommand>::augment_subcommands"
             },
             {
-              "address": 5280525,
+              "address": 5260719,
               "size": 60261,
               "name": "<fallow_cli::cli_args::Command as clap_builder::derive::FromArgMatches>::from_arg_matches_mut"
             },
             {
-              "address": 3907868,
+              "address": 3910362,
               "size": 21511,
               "name": "<fallow_cli::cli_args::root_args::GlobalArgs as clap_builder::derive::Args>::augment_args"
             },
             {
-              "address": 3967006,
+              "address": 3969500,
               "size": 17402,
               "name": "<fallow_cli::cli_args::SetupCli as clap_builder::derive::Subcommand>::augment_subcommands"
             },
             {
-              "address": 3984408,
+              "address": 3986902,
               "size": 14526,
               "name": "<fallow_cli::cli_args::ConfigCli as clap_builder::derive::Subcommand>::augment_subcommands"
             }
           ],
           "clapRuntime": [
             {
-              "address": 3330346,
+              "address": 3331498,
               "size": 18651,
               "name": "<clap_builder::parser::parser::Parser>::get_matches_with"
             },
             {
-              "address": 3314549,
+              "address": 3315701,
               "size": 5410,
               "name": "<clap_builder::builder::command::Command>::_build_self"
             },
             {
-              "address": 3373260,
+              "address": 3374412,
               "size": 4970,
               "name": "<clap_builder::output::help_template::HelpTemplate>::write_templated_help"
             },
             {
-              "address": 3383826,
+              "address": 3384978,
               "size": 4446,
               "name": "<clap_builder::output::help_template::HelpTemplate>::write_args"
             },
             {
-              "address": 3354200,
+              "address": 3355352,
               "size": 4412,
               "name": "<clap_builder::parser::parser::Parser>::react"
             }
           ],
           "audit": [
             {
-              "address": 32250896,
+              "address": 32231648,
               "size": 115666,
               "name": "fallow_engine::audit::audit_keys::compared::split_compared_findings::<fallow_engine::audit::audit_run::finding_scope::scope_head_findings::{closure#0}>"
             },
             {
-              "address": 32366576,
+              "address": 32347328,
               "size": 103074,
               "name": "fallow_engine::audit::audit_keys::compared::split_compared_findings::<fallow_engine::audit::audit_run::finding_scope::scope_head_findings::{closure#1}>"
             },
             {
-              "address": 30083200,
+              "address": 30063952,
               "size": 69930,
               "name": "fallow_engine::diff_risk::detect_config_changes"
             },
             {
-              "address": 4661001,
+              "address": 4663487,
               "size": 69765,
               "name": "fallow_cli::audit::in_memory_base::run_audit_head_analyses_with_delta"
             },
             {
-              "address": 30035152,
+              "address": 30015904,
               "size": 43862,
               "name": "fallow_engine::diff_risk::detect_with_policy"
             }
           ],
           "results": [
             {
-              "address": 47482544,
+              "address": 47100624,
               "size": 49715,
               "name": "fallow_types::identity::visit_families::<fallow_types::identity::RetainPass>"
             },
             {
-              "address": 43153120,
+              "address": 42866144,
               "size": 38503,
               "name": "<fallow_types::results::AnalysisResults as core::clone::Clone>::clone"
             },
             {
-              "address": 27890496,
+              "address": 27871248,
               "size": 33821,
               "name": "<fallow_types::results::AnalysisResults as core::clone::Clone>::clone"
             },
             {
-              "address": 47300976,
+              "address": 46919056,
               "size": 20018,
               "name": "fallow_types::identity::visit_families::<alloc::vec::Vec<alloc::string::String>>"
             },
             {
-              "address": 4171687,
+              "address": 4174181,
               "size": 5799,
               "name": "<fallow_types::results::AnalysisResults as core::clone::Clone>::clone"
             }
           ],
           "sort": [
             {
-              "address": 23856576,
+              "address": 23837328,
               "size": 14090,
               "name": "core::slice::sort::stable::quicksort::quicksort::<&fallow_types::results::security_finding::SecurityFinding, <[&fallow_types::results::security_finding::SecurityFinding]>::sort_by_key<(i32, alloc::string::String, u32), fallow_engine::viz::build_security::{closure#0}>::{closure#0}>"
             },
             {
-              "address": 40020400,
+              "address": 40001152,
               "size": 12083,
               "name": "core::slice::sort::shared::smallsort::small_sort_network::<usize, <[usize]>::sort_unstable_by<<fallow_graph::graph::namespace_indexes::ReachableNamespaceExports>::intern_routes::{closure#0}>::{closure#0}>"
             },
             {
-              "address": 14527744,
+              "address": 14508496,
               "size": 9633,
               "name": "core::slice::sort::shared::smallsort::small_sort_network::<&(fallow_config::workspace::WorkspaceInfo, fallow_config::workspace::package_json::PackageJson), <[&(fallow_config::workspace::WorkspaceInfo, fallow_config::workspace::package_json::PackageJson)]>::sort_unstable_by<fallow_core::plugin_cache::compute_manifests_digest::{closure#0}>::{closure#0}>"
             },
             {
-              "address": 39982336,
+              "address": 39963088,
               "size": 9085,
               "name": "core::slice::sort::unstable::quicksort::quicksort::<(fallow_graph::graph::symbols::SymId, fallow_types::discover::FileId, fallow_graph::graph::symbols::SymId, bool), <[(fallow_graph::graph::symbols::SymId, fallow_types::discover::FileId, fallow_graph::graph::symbols::SymId, bool)]>::sort_unstable_by_key<(&str, u32, &str, bool), <fallow_graph::graph::namespace_indexes::NamespacePropagationIndexes>::new::{closure#1}>::{closure#0}>"
             },
             {
-              "address": 39849808,
+              "address": 39830560,
               "size": 9061,
               "name": "core::slice::sort::stable::quicksort::quicksort::<(&str, &serde_json::value::Value, alloc::string::String), <[(&str, &serde_json::value::Value, alloc::string::String)]>::sort_by<fallow_graph::resolve::fallbacks::package_map::package_map_target_for_lookup::{closure#3}>::{closure#0}>"
             }
           ],
           "serde": [
             {
-              "address": 32803200,
+              "address": 32783952,
               "size": 98261,
               "name": "<<alloc::vec::Vec<_> as serde_core::de::Deserialize>::deserialize::VecVisitor<fallow_types::workspace::WorkspaceDiagnostic> as serde_core::de::Visitor>::visit_seq::<&mut serde_json::value::de::SeqRefDeserializer>"
             },
             {
-              "address": 10701361,
+              "address": 10682113,
               "size": 92854,
               "name": "<fallow_config::config::tracked_deserializer::TrackedDeserializer>::visit_object::<<fallow_config::config::FallowConfig as serde_core::de::Deserialize>::deserialize::__Visitor>"
             },
             {
-              "address": 5933038,
+              "address": 5913691,
               "size": 76160,
               "name": "<fallow_types::results::AnalysisResults as serde_core::ser::Serialize>::serialize::<serde_json::value::ser::Serializer>"
             },
             {
-              "address": 6321217,
+              "address": 6301870,
               "size": 53981,
               "name": "<fallow_types::workspace::WorkspaceDiagnosticKind as serde_core::de::Deserialize>::deserialize::<serde::private::de::FlatMapDeserializer<serde_json::error::Error>>"
             },
             {
-              "address": 40230048,
+              "address": 40210800,
               "size": 48541,
               "name": "<fallow_graph::cache::store::GraphCacheStore as serde_core::ser::Serialize>::serialize::<&mut postcard::ser::serializer::Serializer<postcard::ser::flavors::alloc_vec::AllocVec>>"
             }
           ],
           "plugins": [
             {
-              "address": 20075104,
+              "address": 20055856,
               "size": 40079,
               "name": "fallow_core::plugins::nuxt::resolve_nuxt_main_config"
             },
             {
-              "address": 20115184,
+              "address": 20095936,
               "size": 28045,
               "name": "fallow_core::plugins::nuxt::module_files::add_module_files"
             },
             {
-              "address": 13809232,
+              "address": 13789984,
               "size": 27463,
               "name": "fallow_core::plugins::jest::extract_jest_config::{closure#2}"
             },
             {
-              "address": 20196224,
+              "address": 20176976,
               "size": 21973,
               "name": "<fallow_core::plugins::nextjs::NextJsPlugin as fallow_core::plugins::Plugin>::resolve_config::{closure#0}"
             },
             {
-              "address": 28662288,
+              "address": 28643040,
               "size": 21769,
               "name": "<fallow_core::plugins::registry::AggregatedPluginResult as core::clone::Clone>::clone"
             }
           ],
           "mutation": [
             {
-              "address": 9303316,
-              "size": 20883,
+              "address": 9284032,
+              "size": 20920,
               "name": "fallow_cli::mutation_cli::execute"
             },
             {
-              "address": 43436432,
+              "address": 43149456,
               "size": 18614,
               "name": "fallow_output::mutation_ci::ran_body"
             },
             {
-              "address": 9324199,
+              "address": 9304952,
               "size": 17473,
               "name": "<fallow_cli::report::mutation_evidence::MutationEvidence>::from_document"
             },
             {
-              "address": 8204940,
+              "address": 8185593,
               "size": 17343,
               "name": "<&serde_json::value::Value as serde_core::de::Deserializer>::deserialize_seq::<<alloc::vec::Vec<_> as serde_core::de::Deserialize>::deserialize::VecVisitor<fallow_engine::programmatic::mutation_report::SavedMutant>>"
             },
             {
-              "address": 3930763,
+              "address": 3933257,
               "size": 12586,
               "name": "<fallow_cli::mutation_cli::options::MutationArgs as clap_builder::derive::Args>::augment_args"
             }
           ],
           "css": [
             {
-              "address": 48110944,
+              "address": 47729024,
               "size": 53566,
               "name": "<lightningcss::parser::NestedRuleParser<lightningcss::parser::DefaultAtRuleParser> as cssparser::rules_and_declarations::AtRuleParser>::parse_block"
             },
             {
-              "address": 48168176,
+              "address": 47786256,
               "size": 53160,
               "name": "<lightningcss::properties::Property>::parse"
             },
             {
-              "address": 50020976,
+              "address": 49639056,
               "size": 35406,
               "name": "parcel_selectors::parser::parse_selector::<lightningcss::selector::SelectorParser, lightningcss::selector::private::Selectors>"
             },
             {
-              "address": 49905744,
+              "address": 49523824,
               "size": 21018,
               "name": "<lightningcss::properties::PropertyId>::from_name_and_prefix"
             },
             {
-              "address": 48472336,
+              "address": 48090416,
               "size": 16729,
               "name": "<lightningcss::properties::custom::TokenList>::parse_into"
             }
           ],
           "typeAware": [
             {
-              "address": 46846774,
+              "address": 46464861,
               "size": 24318,
               "name": "fallow_type_aware::type_aware::client::reconcile::apply_dead_code_response"
             },
             {
-              "address": 46805840,
+              "address": 46423927,
               "size": 22948,
               "name": "fallow_type_aware::type_aware::refine_configured_dead_code_results_with_signatures"
             },
             {
-              "address": 8729338,
+              "address": 8710054,
               "size": 19682,
               "name": "fallow_cli::doctor::checks::run_doctor_with_cache_dir_and_discovery::<fallow_type_aware::type_aware::transport::discover_companion>"
             },
             {
-              "address": 46828788,
+              "address": 46446875,
               "size": 14096,
               "name": "fallow_type_aware::type_aware::client::refine_dead_code_results_with_transport"
             },
             {
-              "address": 46791738,
+              "address": 46409825,
               "size": 13640,
               "name": "fallow_type_aware::type_aware::refine_for_report"
             }
           ],
           "similar": [
             {
-              "address": 9260074,
+              "address": 9240790,
               "size": 42418,
               "name": "fallow_cli::similar_code_cli::run"
             },
             {
-              "address": 46197467,
+              "address": 45815483,
               "size": 26880,
               "name": "<rayon_core::thread_pool::ThreadPool>::install::<fallow_similar::similar_code::runtime::similar_code_with_preloaded_diff::{closure#1}, core::result::Result<fallow_output::similar_code::SimilarCodeOutput, fallow_output::programmatic_error::ProgrammaticError>>::{closure#0}"
             },
             {
-              "address": 46227994,
+              "address": 45846010,
               "size": 15582,
               "name": "<fallow_similar::similar_code::runtime::VerifiedProviderEmbedder as fallow_similar::similar_code::runtime::RuntimeEmbedder>::embed"
             },
             {
-              "address": 46428400,
+              "address": 46046416,
               "size": 12077,
               "name": "fallow_similar::similar_code::transport::run_command_json::<fallow_similar::similar_code::protocol::SimilarCodeProviderStatus>"
             },
             {
-              "address": 46276812,
+              "address": 45894828,
               "size": 10546,
               "name": "<fallow_similar::similar_code::LocalEmbeddingSession as fallow_similar::similar_code::EmbeddingSession>::embed"
             }
           ],
           "setup": [
             {
-              "address": 9659009,
+              "address": 9639762,
               "size": 29802,
               "name": "fallow_cli::agent_install::run_agent_install"
             },
             {
-              "address": 9689062,
+              "address": 9669815,
               "size": 10272,
               "name": "fallow_cli::agent_install::status::surfaces"
             },
             {
-              "address": 5156652,
+              "address": 5136846,
               "size": 9779,
               "name": "<fallow_cli::setup_hooks::files::GateTargets>::execute"
             },
             {
-              "address": 9705233,
+              "address": 9685986,
               "size": 6328,
               "name": "fallow_cli::agent_install::render"
             },
             {
-              "address": 5173758,
+              "address": 5153952,
               "size": 4614,
               "name": "fallow_cli::setup_hooks::files::merge_hook_settings"
             }
           ],
           "ruleDocs": [
             {
-              "address": 5223887,
+              "address": 5204081,
               "size": 9024,
               "name": "core::iter::adapters::map::map_fold::<&fallow_output::explain::RuleDef, serde_json::value::Value, (), fallow_cli::schema::rules_schema::{closure#0}, core::iter::traits::iterator::Iterator::for_each::call<serde_json::value::Value, <alloc::vec::Vec<serde_json::value::Value>>::extend_trusted<core::iter::adapters::map::Map<core::iter::adapters::chain::Chain<core::iter::adapters::chain::Chain<core::iter::adapters::chain::Chain<core::iter::adapters::chain::Chain<core::iter::adapters::chain::Chain<core::iter::adapters::chain::Chain<core::slice::iter::Iter<fallow_output::explain::RuleDef>, core::slice::iter::Iter<fallow_output::explain::RuleDef>>, core::slice::iter::Iter<fallow_output::explain::RuleDef>>, core::slice::iter::Iter<fallow_output::explain::RuleDef>>, core::slice::iter::Iter<fallow_output::explain::RuleDef>>, core::slice::iter::Iter<fallow_output::explain::RuleDef>>, core::slice::iter::Iter<fallow_output::explain::RuleDef>>, fallow_cli::schema::rules_schema::{closure#0}>>::{closure#0}>::{closure#0}>::{closure#0}"
             },
             {
-              "address": 45186736,
+              "address": 44806736,
               "size": 8090,
               "name": "fallow_output::explain::own_rule_guide"
             },
             {
-              "address": 45205568,
+              "address": 44825568,
               "size": 7178,
               "name": "fallow_output::explain::unknown_explain_error"
             },
             {
-              "address": 45830928,
+              "address": 45450928,
               "size": 5264,
               "name": "<fallow_output::explain::defaults::DEFAULT_RULE_SEVERITIES::{closure#0} as core::ops::function::FnOnce<()>>::call_once"
             },
             {
-              "address": 45196288,
+              "address": 44816288,
               "size": 3753,
               "name": "fallow_output::explain::explain_rule"
             }
@@ -460,39 +460,39 @@
           ],
           "impact": [
             {
-              "address": 9625974,
+              "address": 9606727,
               "size": 21496,
               "name": "fallow_cli::cli_impact::dispatch_impact"
             },
             {
-              "address": 4031042,
+              "address": 4033536,
               "size": 19462,
               "name": "fallow_cli::impact::store::read_store_file"
             },
             {
-              "address": 4050728,
+              "address": 4053222,
               "size": 13601,
               "name": "fallow_cli::impact::store::legacy_view"
             },
             {
-              "address": 9182642,
+              "address": 9163358,
               "size": 11049,
               "name": "fallow_cli::impact::apply_attribution"
             },
             {
-              "address": 29215744,
+              "address": 29196496,
               "size": 7468,
               "name": "fallow_engine::trace::trace_impl::impact_closure_trace"
             }
           ],
           "embeddedData": [
             {
-              "address": 57835328,
+              "address": 57449152,
               "size": 17152,
               "name": "zmij_ecma::STATIC_DATA"
             },
             {
-              "address": 57818176,
+              "address": 57432000,
               "size": 17152,
               "name": "zmij::STATIC_DATA"
             }
@@ -501,12 +501,12 @@
         "textBytes": {
           "clapDerive": 239050,
           "clapRuntime": 231596,
-          "audit": 2570315,
+          "audit": 2569379,
           "results": 152421,
           "sort": 3281495,
-          "serde": 7061780,
+          "serde": 6949659,
           "plugins": 4500005,
-          "mutation": 232467,
+          "mutation": 231888,
           "css": 2977835,
           "typeAware": 328010,
           "similar": 202745,
@@ -518,20 +518,20 @@
         },
         "estimates": {
           "optional": {
-            "text": 1212314,
-            "bytes": 1551619
+            "text": 1211735,
+            "bytes": 1551040
           },
           "sortAndSerde": {
-            "text": 10222702,
-            "bytes": 10226542
+            "text": 10110581,
+            "bytes": 10114421
           },
           "allCuts": {
-            "text": 16846641,
-            "bytes": 17196338
+            "text": 16734557,
+            "bytes": 17084254
           },
           "keepAnalyses": {
-            "text": 16228399,
-            "bytes": 16577391
+            "text": 16116278,
+            "bytes": 16465270
           }
         },
         "tables": {
@@ -571,11 +571,11 @@
           },
           {
             "name": "fallow_cli",
-            "size": 6919332
+            "size": 6859140
           },
           {
             "name": "std",
-            "size": 5895177
+            "size": 5891350
           },
           {
             "name": "fallow_extract",
@@ -586,20 +586,20 @@
             "size": 2321011
           },
           {
-            "name": "fallow_output",
-            "size": 2116020
+            "name": "fallow_config",
+            "size": 1910147
           },
           {
-            "name": "fallow_config",
-            "size": 1910846
+            "name": "fallow_output",
+            "size": 1798374
           },
           {
             "name": "fallow_types",
-            "size": 1319002
+            "size": 1307580
           },
           {
             "name": "serde_core",
-            "size": 1213322
+            "size": 1212306
           },
           {
             "name": "oxc_parser",
@@ -622,12 +622,12 @@
             "size": 539313
           },
           {
-            "name": "serde_json",
-            "size": 482317
-          },
-          {
             "name": "cssparser",
             "size": 481761
+          },
+          {
+            "name": "serde_json",
+            "size": 481118
           },
           {
             "name": "fallow_type_aware",
@@ -651,7 +651,7 @@
           },
           {
             "name": "fallow_similar",
-            "size": 252204
+            "size": 253220
           },
           {
             "name": "[Unknown]",
@@ -663,7 +663,7 @@
           },
           {
             "name": "serde",
-            "size": 152632
+            "size": 166357
           },
           {
             "name": "aho_corasick",
@@ -868,492 +868,492 @@
         ],
         "symbols": [
           {
-            "address": 8756718,
+            "address": 8737434,
             "size": 361868,
             "name": "fallow_cli::dispatch::dispatch_subcommand"
           },
           {
-            "address": 37857920,
+            "address": 37838672,
             "size": 127358,
             "name": "<fallow_extract::visitor::ModuleInfoExtractor>::finalize_resolution_phase"
           },
           {
-            "address": 32250896,
+            "address": 32231648,
             "size": 115666,
             "name": "fallow_engine::audit::audit_keys::compared::split_compared_findings::<fallow_engine::audit::audit_run::finding_scope::scope_head_findings::{closure#0}>"
           },
           {
-            "address": 15262496,
+            "address": 15243248,
             "size": 113123,
             "name": "fallow_core::analyze::setup_detect::run_setup_and_detect"
           },
           {
-            "address": 32366576,
+            "address": 32347328,
             "size": 103074,
             "name": "fallow_engine::audit::audit_keys::compared::split_compared_findings::<fallow_engine::audit::audit_run::finding_scope::scope_head_findings::{closure#1}>"
           },
           {
-            "address": 32803200,
+            "address": 32783952,
             "size": 98261,
             "name": "<<alloc::vec::Vec<_> as serde_core::de::Deserialize>::deserialize::VecVisitor<fallow_types::workspace::WorkspaceDiagnostic> as serde_core::de::Visitor>::visit_seq::<&mut serde_json::value::de::SeqRefDeserializer>"
           },
           {
-            "address": 10701361,
+            "address": 10682113,
             "size": 92854,
             "name": "<fallow_config::config::tracked_deserializer::TrackedDeserializer>::visit_object::<<fallow_config::config::FallowConfig as serde_core::de::Deserialize>::deserialize::__Visitor>"
           },
           {
-            "address": 33175552,
+            "address": 33156304,
             "size": 91751,
             "name": "<bitcode::derive::map::MapDecoder<alloc::string::String, fallow_extract::cache::types::CachedModule> as bitcode::coder::Decoder<std::collections::hash::map::HashMap<alloc::string::String, fallow_extract::cache::types::CachedModule, rustc_hash::FxBuildHasher>>>::decode::{closure#0}"
           },
           {
-            "address": 52686928,
+            "address": 52305008,
             "size": 81722,
             "name": "regex_automata::meta::strategy::new"
           },
           {
-            "address": 16526368,
+            "address": 16507120,
             "size": 77348,
             "name": "fallow_core::analyze::populate_component_contract_findings"
           },
           {
-            "address": 42814032,
+            "address": 42527152,
             "size": 76938,
             "name": "<fallow_output::check::check_json::Rows>::new"
           },
           {
-            "address": 5933038,
+            "address": 5913691,
             "size": 76160,
             "name": "<fallow_types::results::AnalysisResults as serde_core::ser::Serialize>::serialize::<serde_json::value::ser::Serializer>"
           },
           {
-            "address": 3835570,
+            "address": 3838064,
             "size": 72298,
             "name": "<fallow_cli::cli_args::Command as clap_builder::derive::Subcommand>::augment_subcommands"
           },
           {
-            "address": 40385904,
+            "address": 40366656,
             "size": 71137,
             "name": "<fallow_graph::graph::ModuleGraph>::build_with_declaration_seeding"
           },
           {
-            "address": 30083200,
+            "address": 30063952,
             "size": 69930,
             "name": "fallow_engine::diff_risk::detect_config_changes"
           },
           {
-            "address": 4661001,
+            "address": 4663487,
             "size": 69765,
             "name": "fallow_cli::audit::in_memory_base::run_audit_head_analyses_with_delta"
           },
           {
-            "address": 6819862,
+            "address": 6800515,
             "size": 63528,
             "name": "fallow_cli::report::human::health::build_health_human_lines_with_explain"
           },
           {
-            "address": 15759024,
+            "address": 15739776,
             "size": 63130,
             "name": "fallow_core::analyze::members::collect_typed_and_aux_member_accesses::{closure#1}"
           },
           {
-            "address": 22226016,
+            "address": 22206768,
             "size": 61674,
             "name": "<fallow_types::extract::ModuleInfo as core::clone::Clone>::clone"
           },
           {
-            "address": 25745632,
+            "address": 25726384,
             "size": 61436,
             "name": "fallow_engine::health::css_analytics::parse_css_file"
           },
           {
-            "address": 5280525,
+            "address": 5260719,
             "size": 60261,
             "name": "<fallow_cli::cli_args::Command as clap_builder::derive::FromArgMatches>::from_arg_matches_mut"
           },
           {
-            "address": 24516560,
+            "address": 24497312,
             "size": 59784,
             "name": "<fallow_engine::graph_queries::QueryIndex>::answer_op"
           },
           {
-            "address": 34130112,
+            "address": 34110864,
             "size": 59580,
             "name": "<fallow_extract::visitor::ModuleInfoExtractor as oxc_ast_visit::generated::visit::Visit>::visit_program"
           },
           {
-            "address": 29396352,
+            "address": 29377104,
             "size": 59389,
             "name": "fallow_engine::fix_plan::plan"
           },
           {
-            "address": 29333088,
+            "address": 29313840,
             "size": 58926,
             "name": "fallow_engine::baseline::filter_new_findings"
           },
           {
-            "address": 28991344,
+            "address": 28972096,
             "size": 58593,
             "name": "fallow_engine::viz::framework_findings::build_framework_findings"
           },
           {
-            "address": 36352720,
+            "address": 5724509,
+            "size": 55770,
+            "name": "fallow_output::wire_stream::write_combined_wire_json_with_fingerprints::<fallow_engine::clone_metadata::EngineCloneMetadata>"
+          },
+          {
+            "address": 36333472,
             "size": 54644,
             "name": "<fallow_extract::visitor::ModuleInfoExtractor>::record_variable_declarator"
           },
           {
-            "address": 15146288,
+            "address": 15127040,
             "size": 54448,
             "name": "fallow_core::analyze::find_dead_code_full"
           },
           {
-            "address": 6321217,
+            "address": 6301870,
             "size": 53981,
             "name": "<fallow_types::workspace::WorkspaceDiagnosticKind as serde_core::de::Deserialize>::deserialize::<serde::private::de::FlatMapDeserializer<serde_json::error::Error>>"
           },
           {
-            "address": 48110944,
+            "address": 47729024,
             "size": 53566,
             "name": "<lightningcss::parser::NestedRuleParser<lightningcss::parser::DefaultAtRuleParser> as cssparser::rules_and_declarations::AtRuleParser>::parse_block"
           },
           {
-            "address": 41977184,
+            "address": 41955664,
             "size": 53286,
             "name": "fallow_output::check::compute_harmonized_comments"
           },
           {
-            "address": 48168176,
+            "address": 47786256,
             "size": 53160,
             "name": "<lightningcss::properties::Property>::parse"
           },
           {
-            "address": 20833904,
+            "address": 20814656,
             "size": 52670,
             "name": "fallow_core::run_plugins"
           },
           {
-            "address": 44555600,
+            "address": 44175600,
             "size": 52377,
             "name": "<fallow_output::dead_code_codeclimate::CodeClimateBuilder>::build"
           },
           {
-            "address": 5747327,
-            "size": 52299,
-            "name": "fallow_output::wire_stream::write_combined_wire_json_with_fingerprints::<fallow_engine::clone_metadata::EngineCloneMetadata>"
-          },
-          {
-            "address": 36986736,
+            "address": 36967488,
             "size": 52193,
             "name": "<fallow_extract::visitor::ModuleInfoExtractor>::record_call_expression_facts"
           },
           {
-            "address": 25234112,
+            "address": 25214864,
             "size": 51712,
             "name": "fallow_engine::health::css_analytics::compute_css_analytics_report_with_delta"
           },
           {
-            "address": 8580799,
+            "address": 8561515,
             "size": 51591,
             "name": "fallow_cli::run_command"
           },
           {
-            "address": 29926240,
+            "address": 29906992,
             "size": 50419,
             "name": "fallow_engine::result_scope::retain_in_scope::<fallow_engine::changed_files::ChangedPaths<fallow_engine::package_baselines::PackageChangeScope>>"
           },
           {
-            "address": 30739360,
+            "address": 30720112,
             "size": 50417,
             "name": "fallow_engine::project_config::loader::load_snapshot_config"
           },
           {
-            "address": 34538032,
+            "address": 34518784,
             "size": 50164,
             "name": "fallow_extract::parse::compute_semantic_usage_with_candidates"
           },
           {
-            "address": 47482544,
+            "address": 47100624,
             "size": 49715,
             "name": "fallow_types::identity::visit_families::<fallow_types::identity::RetainPass>"
           },
           {
-            "address": 40755952,
+            "address": 40736704,
             "size": 49331,
             "name": "fallow_graph::resolve::resolve_all_imports_inner"
           },
           {
-            "address": 28928048,
+            "address": 28908800,
             "size": 49103,
             "name": "fallow_engine::viz::dependency_findings::build_dependencies"
           },
           {
-            "address": 40230048,
+            "address": 40210800,
             "size": 48541,
             "name": "<fallow_graph::cache::store::GraphCacheStore as serde_core::ser::Serialize>::serialize::<&mut postcard::ser::serializer::Serializer<postcard::ser::flavors::alloc_vec::AllocVec>>"
           },
           {
-            "address": 28358832,
+            "address": 28339584,
             "size": 47708,
             "name": "fallow_engine::flag_report::build_retirement_report"
           },
           {
-            "address": 16435488,
+            "address": 16416240,
             "size": 47437,
             "name": "fallow_core::analyze::populate_react_health_findings"
           },
           {
-            "address": 21827776,
+            "address": 21808528,
             "size": 47194,
             "name": "fallow_engine::test_side_imports::scan_on_this_thread"
           },
           {
-            "address": 39458608,
+            "address": 39439360,
             "size": 47173,
             "name": "<fallow_extract::cache::types::_::CachedModuleEncoder as core::default::Default>::default"
           },
           {
-            "address": 26244192,
+            "address": 26224944,
             "size": 46864,
             "name": "<<fallow_engine::baseline::BaselineData as serde_core::de::Deserialize>::deserialize::__Visitor as serde_core::de::Visitor>::visit_map::<serde_json::de::MapAccess<serde_json::read::StrRead>>"
           },
           {
-            "address": 43191632,
+            "address": 42904656,
             "size": 46616,
             "name": "fallow_output::check::rewrite_dead_code_suppress_line_actions"
           },
           {
-            "address": 10310752,
+            "address": 10291504,
             "size": 44622,
             "name": "<fallow_code_mode::protocol::WorkerPayload as serde_core::de::Deserialize>::deserialize::<serde::private::de::FlatMapDeserializer<serde_json::error::Error>>"
           },
           {
-            "address": 30035152,
+            "address": 30015904,
             "size": 43862,
             "name": "fallow_engine::diff_risk::detect_with_policy"
           },
           {
-            "address": 32469664,
+            "address": 42084576,
+            "size": 43695,
+            "name": "fallow_output::wire_stream::write_check_findings"
+          },
+          {
+            "address": 32450416,
             "size": 43649,
             "name": "fallow_engine::audit::audit_keys::compared::visit_compared_findings::<fallow_engine::audit::audit_run::finding_scope::scope_head_findings::{closure#2}>"
           },
           {
-            "address": 9260074,
+            "address": 9240790,
             "size": 42418,
             "name": "fallow_cli::similar_code_cli::run"
           },
           {
-            "address": 45781856,
+            "address": 45401856,
             "size": 41975,
             "name": "fallow_output::markdown_output::health::build_health_markdown"
           },
           {
-            "address": 42107264,
-            "size": 41151,
-            "name": "fallow_output::wire_stream::write_check_findings"
-          },
-          {
-            "address": 29256112,
+            "address": 29236864,
             "size": 41028,
             "name": "fallow_engine::trace::trace_usage_impl::dependency_usage"
           },
           {
-            "address": 38820960,
+            "address": 38801712,
             "size": 40350,
             "name": "fallow_extract::sfc::script_merge::merge_script_into_module"
           },
           {
-            "address": 42030480,
+            "address": 42008960,
             "size": 40102,
             "name": "fallow_output::wire_stream::collect_lean_shared_actions"
           },
           {
-            "address": 20075104,
+            "address": 20055856,
             "size": 40079,
             "name": "fallow_core::plugins::nuxt::resolve_nuxt_main_config"
           },
           {
-            "address": 41507616,
+            "address": 41486096,
             "size": 39852,
             "name": "<fallow_types::results::AnalysisResults>::file_summary::<<fallow_output::generated_files::ReportFindings>::new::{closure#1}>"
           },
           {
-            "address": 9370206,
+            "address": 9350959,
             "size": 39634,
             "name": "fallow_cli::flags::print_flags_result"
           },
           {
-            "address": 9751421,
+            "address": 9732174,
             "size": 39602,
             "name": "fallow_cli::audit::compute_audit_brief_data_with_lookups"
           },
           {
-            "address": 37742032,
+            "address": 37722784,
             "size": 39448,
             "name": "fallow_extract::parse::parse_non_js_source_to_module"
           },
           {
-            "address": 34230720,
+            "address": 34211472,
             "size": 38978,
             "name": "fallow_extract::parse::semantic_attachment::compute_semantic_usage_for_extractor_with_mode"
           },
           {
-            "address": 16048096,
+            "address": 16028848,
             "size": 38776,
             "name": "fallow_core::analyze::constant_parameter::populate"
           },
           {
-            "address": 6257243,
+            "address": 6237896,
             "size": 38755,
             "name": "fallow_cli::report::github_annotations::collect_check"
           },
           {
-            "address": 4889865,
+            "address": 4892337,
             "size": 38672,
             "name": "fallow_engine::audit::audit_run::attribute::<alloc::boxed::Box<fallow_cli::audit::AuditReports>>"
           },
           {
-            "address": 17133216,
+            "address": 17113968,
             "size": 38648,
             "name": "fallow_core::analyze::policy::producer_state"
           },
           {
-            "address": 43153120,
+            "address": 42866144,
             "size": 38503,
             "name": "<fallow_types::results::AnalysisResults as core::clone::Clone>::clone"
           },
           {
-            "address": 41557056,
+            "address": 41535536,
             "size": 38193,
             "name": "<fallow_types::results::AnalysisResults>::file_summary::<<fallow_output::generated_files::ReportFindings>::new::{closure#1}>::{closure#0}"
           },
           {
-            "address": 15626048,
+            "address": 15606800,
             "size": 38153,
             "name": "fallow_core::analyze::members::collect_propagated_member_accesses"
           },
           {
-            "address": 17082272,
+            "address": 17063024,
             "size": 38125,
             "name": "fallow_core::analyze::policy::find_policy_violations"
           },
           {
-            "address": 44392736,
+            "address": 44012736,
             "size": 37874,
             "name": "fallow_output::markdown_output::push_markdown_sections"
           },
           {
-            "address": 17377248,
+            "address": 17358000,
             "size": 37577,
             "name": "fallow_core::analyze::dependency_detectors::run_dependency_detectors"
           },
           {
-            "address": 35129120,
+            "address": 35109872,
             "size": 37117,
             "name": "fallow_extract::sfc_template::angular::collect_snippet_refs"
           },
           {
-            "address": 37814528,
+            "address": 37795280,
             "size": 37036,
             "name": "<fallow_extract::visitor::ModuleInfoExtractor>::into_module_info_with_facts"
           },
           {
-            "address": 27464304,
+            "address": 27445056,
             "size": 36863,
             "name": "fallow_engine::audit::audit_keys::compared::visit_compared_findings::<<fallow_engine::audit::audit_keys::compared::FindingCounts>::of::{closure#0}>"
           },
           {
-            "address": 28861216,
+            "address": 28841968,
             "size": 36486,
             "name": "fallow_engine::viz::build_viz_data"
           },
           {
-            "address": 15823504,
+            "address": 15804256,
             "size": 36101,
             "name": "fallow_core::analyze::members::playwright::build_playwright_fixture_targets"
           },
           {
-            "address": 17811840,
+            "address": 17792592,
             "size": 36065,
             "name": "fallow_core::analyze::run_export_detectors"
           },
           {
-            "address": 35846000,
+            "address": 35826752,
             "size": 35652,
             "name": "<fallow_extract::visitor::ModuleInfoExtractor as oxc_ast_visit::generated::visit::Visit>::visit_class"
           },
           {
-            "address": 25139696,
+            "address": 25120448,
             "size": 35438,
             "name": "fallow_engine::health::findings_pipeline::prepare_health_findings"
           },
           {
-            "address": 50020976,
+            "address": 49639056,
             "size": 35406,
             "name": "parcel_selectors::parser::parse_selector::<lightningcss::selector::SelectorParser, lightningcss::selector::private::Selectors>"
           },
           {
-            "address": 38518736,
+            "address": 38499488,
             "size": 35279,
             "name": "fallow_extract::astro::parse_astro_to_module_with_mode"
           },
           {
-            "address": 39420384,
+            "address": 39401136,
             "size": 35147,
             "name": "<fallow_extract::cache::conversion::_::PayloadDecoder as core::default::Default>::default"
           },
           {
-            "address": 44281872,
+            "address": 43901872,
             "size": 35038,
             "name": "fallow_output::dead_code_sarif::push_dead_code_sarif_results"
           },
           {
-            "address": 11421537,
+            "address": 11402289,
             "size": 34302,
             "name": "<fallow_config::config::FallowConfig as serde_core::ser::Serialize>::serialize::<serde_json::value::ser::Serializer>"
           },
           {
-            "address": 29558832,
+            "address": 29539584,
             "size": 34119,
             "name": "fallow_engine::fix_plan::deps::process_package_dependency_removals"
           },
           {
-            "address": 27890496,
+            "address": 27871248,
             "size": 33821,
             "name": "<fallow_types::results::AnalysisResults as core::clone::Clone>::clone"
           },
           {
-            "address": 31180576,
+            "address": 31161328,
             "size": 33791,
             "name": "fallow_engine::programmatic::brief::assemble"
           },
           {
-            "address": 32118720,
+            "address": 32099472,
             "size": 33762,
             "name": "fallow_engine::audit::audit_keys::compared::hiding_compared_findings::<core::result::Result<(), fallow_output::programmatic_error::ProgrammaticError>, <fallow_engine::programmatic::runtime::dead_code::ReportHost as fallow_engine::programmatic::runtime::dead_code::pipeline::DeadCodeHost>::baseline::{closure#0}>"
           },
           {
-            "address": 25404608,
+            "address": 25385360,
             "size": 33679,
             "name": "fallow_engine::health::css_analytics::finalize_css_token_metrics"
           },
           {
-            "address": 28582208,
+            "address": 28562960,
             "size": 33344,
             "name": "fallow_engine::result_scope::retain_in_scope::<fallow_engine::changed_files::ChangedPaths<fallow_engine::changed_files::NormalizedChangedFiles>>"
           },
           {
-            "address": 17415984,
+            "address": 17396736,
             "size": 33179,
             "name": "fallow_core::analyze::unused_deps::collect_dependency_usage_indices"
           },
           {
-            "address": 9499582,
+            "address": 9480335,
             "size": 33095,
             "name": "fallow_cli::cli_report::run_report"
           },
           {
-            "address": 25035824,
+            "address": 25016576,
             "size": 33088,
             "name": "<fallow_engine::audit::audit_keys::DeadCodeAuditLedger>::retain_introduced_results"
           },
@@ -1363,192 +1363,192 @@
             "name": "fallow_graph::graph::propagate_namespace_references"
           },
           {
-            "address": 16122992,
+            "address": 16103744,
             "size": 32763,
             "name": "fallow_core::analyze::constant_parameter::closed_callers"
           },
           {
-            "address": 21218848,
+            "address": 21199600,
             "size": 32729,
             "name": "fallow_core::nx_target_scripts::analyze_nx_target_scripts"
           },
           {
-            "address": 27663456,
+            "address": 27644208,
             "size": 32703,
             "name": "<fallow_engine::audit::audit_keys::DeadCodeKeyCollector>::add_all_findings"
           },
           {
-            "address": 27628352,
+            "address": 27609104,
             "size": 32685,
             "name": "fallow_engine::audit::audit_keys::compared::clone_compared_findings"
           },
           {
-            "address": 29596720,
+            "address": 29577472,
             "size": 32675,
             "name": "fallow_engine::fix_plan::enum_members::apply_enum_member_fixes"
           },
           {
-            "address": 30258080,
+            "address": 30238832,
             "size": 32673,
             "name": "fallow_engine::diff_risk::removed_uniques::removed_uniques"
           },
           {
-            "address": 38754352,
+            "address": 38735104,
             "size": 32336,
             "name": "<fallow_extract::visitor::ModuleInfoExtractor>::append_shared_state_imports"
           },
           {
-            "address": 6079630,
+            "address": 6060283,
             "size": 32114,
             "name": "<fallow_output::health_report::HealthReport as serde_core::ser::Serialize>::serialize::<serde_json::value::ser::Serializer>"
           },
           {
-            "address": 27977312,
+            "address": 27958064,
             "size": 32077,
             "name": "fallow_engine::dead_code::apply_rule_severities"
           },
           {
-            "address": 29506416,
+            "address": 29487168,
             "size": 31791,
             "name": "fallow_engine::fix_plan::exports::apply_export_fixes"
           },
           {
-            "address": 29673632,
+            "address": 29654384,
             "size": 31664,
             "name": "fallow_engine::fix_plan::config::apply_config_fixes"
           },
           {
-            "address": 39263616,
+            "address": 39244368,
             "size": 31664,
             "name": "fallow_extract::cache::conversion::module_to_cached"
           },
           {
-            "address": 34192480,
+            "address": 34173232,
             "size": 31561,
             "name": "core::ptr::drop_glue::<fallow_extract::visitor::ModuleInfoExtractor>"
           },
           {
-            "address": 26834208,
+            "address": 26814960,
             "size": 31478,
             "name": "fallow_engine::health::findings_pipeline::apply_optional_crap_findings"
           },
           {
-            "address": 28619136,
+            "address": 28599888,
             "size": 30688,
             "name": "fallow_engine::affected_tests::affected_tests_listing"
           },
           {
-            "address": 6761493,
+            "address": 6742146,
             "size": 30308,
             "name": "fallow_cli::report::human::check::members::build_unused_member_sections"
           },
           {
-            "address": 8488605,
+            "address": 8469321,
             "size": 29948,
             "name": "fallow_cli::list::collect_list_data"
           },
           {
-            "address": 16670272,
+            "address": 16651024,
             "size": 29864,
             "name": "fallow_core::analyze::effect::find_effect_findings::<fallow_core::analyze::effect_findings::populate_effect_findings::{closure#0}>"
           },
           {
-            "address": 45895136,
+            "address": 45513152,
             "size": 29862,
             "name": "<fallow_process::extension::wire::ControlFrame as serde_core::de::Deserialize>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::SliceRead>>"
           },
           {
-            "address": 30168288,
+            "address": 30149040,
             "size": 29836,
             "name": "fallow_engine::diff_risk::dropped_columns::report"
           },
           {
-            "address": 9659009,
+            "address": 9639762,
             "size": 29802,
             "name": "fallow_cli::agent_install::run_agent_install"
           },
           {
-            "address": 44339936,
+            "address": 43959936,
             "size": 29430,
             "name": "fallow_output::dead_code_sarif::push_component_contract_sarif_results"
           },
           {
-            "address": 14714928,
+            "address": 14695680,
             "size": 28968,
             "name": "fallow_core::build_analysis_graph"
           },
           {
-            "address": 28096320,
+            "address": 28077072,
             "size": 28737,
             "name": "fallow_engine::fix_plan::hidden_readers::hidden_readers"
           },
           {
-            "address": 35048784,
+            "address": 35029536,
             "size": 28573,
             "name": "fallow_extract::sfc_template::component_contracts::collect"
           },
           {
-            "address": 21155392,
+            "address": 21136144,
             "size": 28470,
             "name": "fallow_core::scripts::config_tasks::config_task_scripts"
           },
           {
-            "address": 25285824,
+            "address": 25266576,
             "size": 28468,
             "name": "fallow_engine::health::result::build_styling_findings"
           },
           {
-            "address": 16482928,
+            "address": 16463680,
             "size": 28247,
             "name": "fallow_core::analyze::prop_drilling::find_prop_drilling_chains"
           },
           {
-            "address": 29978608,
+            "address": 29959360,
             "size": 28182,
             "name": "fallow_engine::result_scope::retain_in_scope::<fallow_engine::dead_code::WorkspaceMembers>"
           },
           {
-            "address": 20115184,
+            "address": 20095936,
             "size": 28045,
             "name": "fallow_core::plugins::nuxt::module_files::add_module_files"
           },
           {
-            "address": 29090112,
+            "address": 29070864,
             "size": 27908,
             "name": "fallow_engine::viz::apply_health_report"
           },
           {
-            "address": 46120528,
+            "address": 45738544,
             "size": 27587,
             "name": "<toml::de::deserializer::value::ValueDeserializer as serde_core::de::Deserializer>::deserialize_any::<<fallow_security::RawMatcher as serde_core::de::Deserialize>::deserialize::__Visitor>"
           },
           {
-            "address": 31416528,
+            "address": 31397280,
             "size": 27585,
             "name": "fallow_engine::baseline::prune::prune_dead_code_baseline"
           },
           {
-            "address": 13809232,
+            "address": 13789984,
             "size": 27463,
             "name": "fallow_core::plugins::jest::extract_jest_config::{closure#2}"
           },
           {
-            "address": 27117472,
+            "address": 27098224,
             "size": 27231,
             "name": "fallow_engine::health::scoring::load_istanbul_coverage_for_sources"
           },
           {
-            "address": 17951184,
+            "address": 17931936,
             "size": 27157,
             "name": "fallow_core::discover_all_entry_points"
           },
           {
-            "address": 43554288,
+            "address": 43217216,
             "size": 27145,
             "name": "<core::slice::iter::Iter<fallow_output::health_grouped::HealthGroup> as core::iter::traits::iterator::Iterator>::try_for_each::<<fallow_output::json_paths_stream::StrippingSerializer<serde_json::value::ser::Serializer> as serde_core::ser::Serializer>::collect_seq<&alloc::vec::Vec<fallow_output::health_grouped::HealthGroup>>::{closure#0}, core::result::Result<(), serde_json::error::Error>>"
           },
           {
-            "address": 6170011,
+            "address": 6150664,
             "size": 27025,
             "name": "fallow_engine::audit::audit_run::run::<fallow_engine::programmatic::runtime::audit::backend::PreparedAudit<fallow_cli::audit::AuditArtifacts>>"
           },
@@ -1558,572 +1558,567 @@
             "name": "fallow_core::analyze::annotate_security_findings"
           },
           {
-            "address": 24908576,
+            "address": 24889328,
             "size": 26904,
             "name": "<fallow_engine::resolved_run::ResolvedRun>::view"
           },
           {
-            "address": 40840576,
+            "address": 40821328,
             "size": 26883,
             "name": "fallow_graph::resolve::synthesize_project_edges"
           },
           {
-            "address": 46197467,
+            "address": 45815483,
             "size": 26880,
             "name": "<rayon_core::thread_pool::ThreadPool>::install::<fallow_similar::similar_code::runtime::similar_code_with_preloaded_diff::{closure#1}, core::result::Result<fallow_output::similar_code::SimilarCodeOutput, fallow_output::programmatic_error::ProgrammaticError>>::{closure#0}"
           },
           {
-            "address": 33381728,
+            "address": 33362480,
             "size": 26865,
             "name": "<fallow_extract::cache::conversion::rows::_::RowViewEncoder as bitcode::coder::Encoder<fallow_extract::cache::conversion::rows::Rows>>::encode"
           },
           {
-            "address": 40640336,
+            "address": 40621088,
             "size": 26729,
             "name": "<fallow_graph::cache::GraphCacheFileHashes>::of_module"
           },
           {
-            "address": 15692864,
+            "address": 15673616,
             "size": 26649,
             "name": "fallow_core::analyze::members::collect_direct_member_accesses"
           },
           {
-            "address": 4425841,
+            "address": 4428335,
             "size": 26448,
             "name": "fallow_cli::check::execute_check"
           },
           {
-            "address": 38492288,
+            "address": 38473040,
             "size": 26438,
             "name": "fallow_extract::sfc::parse_sfc_to_module_with_mode"
           },
           {
-            "address": 40468496,
+            "address": 40449248,
             "size": 26434,
             "name": "<fallow_graph::graph::effective_exports::EffectiveExportIndex>::build"
           },
           {
-            "address": 38928288,
+            "address": 38909040,
             "size": 26434,
             "name": "fallow_extract::sfc_template::vue::collect_template_usage_seeded"
           },
           {
-            "address": 34633040,
+            "address": 34613792,
             "size": 26420,
             "name": "fallow_extract::component_contracts::collect"
           },
           {
-            "address": 22468208,
+            "address": 22448960,
             "size": 26329,
             "name": "fallow_engine::programmatic::contract_deltas::extract::extract_from_program"
           },
           {
-            "address": 26300336,
+            "address": 26281088,
             "size": 26148,
             "name": "fallow_engine::health::derived_sections::compute_targets"
           },
           {
-            "address": 21681008,
+            "address": 21661760,
             "size": 26037,
             "name": "fallow_core::discover::walk::discover_files_config_candidates_and_diagnostics"
           },
           {
-            "address": 25857600,
+            "address": 25838352,
             "size": 25801,
             "name": "fallow_engine::health::assembly::build_health_report"
           },
           {
-            "address": 20973888,
+            "address": 20954640,
             "size": 25625,
             "name": "<fallow_core::plugin_cache::dto::CachedAggregatedPluginResult>::from_runtime"
           },
           {
-            "address": 25333312,
+            "address": 25314064,
             "size": 25575,
             "name": "fallow_engine::health::css_analytics::walk_css_files_with_overrides"
           },
           {
-            "address": 33417696,
+            "address": 33398448,
             "size": 25483,
             "name": "bitcode::derive::encode_inline_never::<fallow_extract::cache::types::CachedModule>"
           },
           {
-            "address": 29462192,
+            "address": 29442944,
             "size": 25442,
             "name": "fallow_engine::fix_plan::excluded_importers::scan"
           },
           {
-            "address": 16250272,
+            "address": 16231024,
             "size": 25191,
             "name": "fallow_core::analyze::security::find_security_findings"
           },
           {
-            "address": 34839312,
+            "address": 34820064,
             "size": 25146,
             "name": "fallow_extract::function_contracts::build_contract"
           },
           {
-            "address": 9565298,
+            "address": 9546051,
             "size": 25122,
             "name": "fallow_cli::rule_pack::run"
           },
           {
-            "address": 26553696,
+            "address": 26534448,
             "size": 25116,
             "name": "<fallow_engine::duplication::detector::detect::CloneDetector>::run_clone_pipeline"
           },
           {
-            "address": 33327792,
+            "address": 33308544,
             "size": 24941,
             "name": "bitcode::derive::encode_inline_never::<fallow_extract::cache::store::CacheStore>"
           },
           {
-            "address": 29819456,
+            "address": 29800208,
             "size": 24924,
             "name": "fallow_engine::fix_plan::exports::settle_kept_exports"
           },
           {
-            "address": 10066335,
+            "address": 10047088,
             "size": 24896,
             "name": "<fallow_cli::migrate::v4::invocation_files::invocation_rewrite::Invocation>::rewrite"
           },
           {
-            "address": 15469632,
+            "address": 15450384,
             "size": 24858,
             "name": "fallow_core::analyze::members::prepare_member_scan"
           },
           {
-            "address": 33356112,
+            "address": 33336864,
             "size": 24779,
             "name": "<fallow_types::extract::semantic::_::SemanticFactEncoder as bitcode::coder::Encoder<fallow_types::extract::semantic::SemanticFact>>::encode_vectored::<core::slice::iter::Iter<fallow_types::extract::semantic::SemanticFact>>"
           },
           {
-            "address": 5837758,
+            "address": 5818411,
             "size": 24752,
             "name": "<fallow_output::health_report::HealthReport as core::clone::Clone>::clone"
           },
           {
-            "address": 25177696,
+            "address": 25158448,
             "size": 24724,
             "name": "fallow_engine::health::runtime_sections::prepare_health_runtime_sections"
           },
           {
-            "address": 42070592,
+            "address": 42049072,
             "size": 24608,
             "name": "fallow_output::wire_stream::count_check_rules"
           },
           {
-            "address": 5630874,
+            "address": 5611068,
             "size": 24559,
             "name": "<fallow_output::audit_brief::ReviewBriefOutput<fallow_output::audit_focus::FocusMap, fallow_output::audit_weakening::WeakeningSignal, fallow_output::audit_routing::RoutingFacts, fallow_output::audit_decision_surface::DecisionSurface> as serde_core::ser::Serialize>::serialize::<serde_json::value::ser::Serializer>"
           },
           {
-            "address": 30452848,
+            "address": 30433600,
             "size": 24524,
             "name": "<<fallow_config::config::rules::PartialRulesConfig as serde_core::de::Deserialize>::deserialize::__Visitor as serde_core::de::Visitor>::visit_map::<&mut serde_json::value::de::MapRefDeserializer>"
           },
           {
-            "address": 8386447,
+            "address": 8367100,
             "size": 24467,
             "name": "<<fallow_types::results::AnalysisResults as serde_core::de::Deserialize>::deserialize::__Visitor as serde_core::de::Visitor>::visit_map::<&mut serde_json::value::de::MapRefDeserializer>"
           },
           {
-            "address": 45269488,
+            "address": 44889488,
             "size": 24419,
             "name": "<similar::text::TextDiffConfig>::capture_text_ops::<similar::text::TextDiffSide<str>, similar::text::TextDiffSide<str>, str, <similar::text::TextDiffConfig>::diff<str>::{closure#0}>"
           },
           {
-            "address": 52054560,
+            "address": 51672640,
             "size": 24406,
             "name": "<oxc_resolver::ResolverImpl>::load_tsconfig"
           },
           {
-            "address": 35008096,
+            "address": 34988848,
             "size": 24387,
             "name": "<fallow_extract::component_contracts::ContractCollector>::collect_declarations"
           },
           {
-            "address": 26598080,
+            "address": 26578832,
             "size": 24386,
             "name": "<fallow_engine::duplication::detector::detect::CloneDetector>::run_suffix_pipeline::<u32>"
           },
           {
-            "address": 30206432,
+            "address": 30187184,
             "size": 24344,
             "name": "fallow_engine::diff_risk::detect_file"
           },
           {
-            "address": 46846774,
+            "address": 46464861,
             "size": 24318,
             "name": "fallow_type_aware::type_aware::client::reconcile::apply_dead_code_response"
           },
           {
-            "address": 16604944,
+            "address": 16585696,
             "size": 24268,
             "name": "fallow_core::analyze::populate_unrendered_component_findings"
           },
           {
-            "address": 26951312,
+            "address": 26932064,
             "size": 24235,
             "name": "fallow_engine::health::scoring::compute_file_scores"
           },
           {
-            "address": 16283264,
+            "address": 16264016,
             "size": 24184,
             "name": "fallow_core::analyze::security::tainted_sink::collect_module_tainted_sinks"
           },
           {
-            "address": 9928279,
+            "address": 9909032,
             "size": 24173,
             "name": "fallow_cli::migrate::v4::invocation_files::add"
           },
           {
-            "address": 28903904,
+            "address": 28884656,
             "size": 24142,
             "name": "fallow_engine::viz::build_architecture"
           },
           {
-            "address": 37683040,
+            "address": 37663792,
             "size": 24069,
             "name": "fallow_extract::parse::parse_source_to_module_inner"
           },
           {
-            "address": 31250720,
+            "address": 31231472,
             "size": 24011,
             "name": "fallow_engine::resolved_run::resolve::resolve_base_own_config_run"
           },
           {
-            "address": 25368128,
+            "address": 25348880,
             "size": 24007,
             "name": "fallow_engine::health::css_analytics::markup_scan::scan_markup_css_candidates"
           },
           {
-            "address": 9808939,
+            "address": 9789692,
             "size": 23857,
             "name": "fallow_cli::audit::print_audit_command_result"
           },
           {
-            "address": 27719584,
+            "address": 27700336,
             "size": 23786,
             "name": "fallow_engine::result_scope::retain_in_scope::<fallow_engine::diff_scope::DiffLines>"
           },
           {
-            "address": 32708304,
+            "address": 32689056,
             "size": 23777,
             "name": "fallow_engine::audit::audit_run::clone_regions::grade_clone_regions"
           },
           {
-            "address": 31290000,
+            "address": 31270752,
             "size": 23765,
             "name": "fallow_engine::audit::audit_moved::take_outside_moves"
           },
           {
-            "address": 37054368,
+            "address": 37035120,
             "size": 23743,
             "name": "<fallow_extract::visitor::ModuleInfoExtractor>::record_node_runtime_call"
           },
           {
-            "address": 39379184,
+            "address": 39359936,
             "size": 23524,
             "name": "core::ptr::drop_glue::<fallow_extract::cache::conversion::_::PayloadDecoder>"
           },
           {
-            "address": 9590420,
+            "address": 9571173,
             "size": 23494,
             "name": "fallow_cli::dispatch::baselines_dispatch::dispatch_baselines_command"
           },
           {
-            "address": 17172672,
+            "address": 17153424,
             "size": 23485,
             "name": "fallow_core::analyze::policy::tsconfig_soundness::collect_tsconfig_violations"
           },
           {
-            "address": 44848960,
+            "address": 44468960,
             "size": 23479,
             "name": "<&serde_json::value::Value as serde_core::de::Deserializer>::deserialize_struct::<<fallow_types::envelope::TypeAwareMeta as serde_core::de::Deserialize>::deserialize::__Visitor>"
           },
           {
-            "address": 43516864,
-            "size": 23444,
-            "name": "fallow_output::wire_stream::emit_projected_item::<fallow_output::health_findings::HealthFinding>"
-          },
-          {
-            "address": 14966048,
+            "address": 14946800,
             "size": 23429,
             "name": "fallow_core::graph_cache_manifest::build_graph_cache_manifest"
           },
           {
-            "address": 9539844,
+            "address": 9520597,
             "size": 23234,
             "name": "fallow_cli::cli_agent::run_agent_command"
           },
           {
-            "address": 43461344,
-            "size": 23174,
-            "name": "fallow_output::wire_stream::write_health_score_and_gap_fields"
-          },
-          {
-            "address": 29649648,
+            "address": 29630400,
             "size": 23136,
             "name": "<fallow_engine::fix_plan::snapshots::SourceSnapshots>::check_edits"
           },
           {
-            "address": 31545136,
+            "address": 31525888,
             "size": 23088,
             "name": "fallow_engine::programmatic::runtime::fix::run"
           },
           {
-            "address": 46805840,
+            "address": 46423927,
             "size": 22948,
             "name": "fallow_type_aware::type_aware::refine_configured_dead_code_results_with_signatures"
           },
           {
-            "address": 39547360,
+            "address": 39528112,
             "size": 22762,
             "name": "<fallow_extract::cache::conversion::_::PayloadEncoder as bitcode::coder::Buffer>::collect_into"
           },
           {
-            "address": 43865280,
+            "address": 43485280,
             "size": 22726,
             "name": "<<fallow_output::saved_health::SavedHealthFinding as serde_core::de::Deserialize>::deserialize::__Visitor as serde_core::de::Visitor>::visit_map::<&mut serde_json::value::de::MapRefDeserializer>"
           },
           {
-            "address": 28713216,
+            "address": 28693968,
             "size": 22712,
             "name": "fallow_engine::workflow_paths::workflow_paths_for_session"
           },
           {
-            "address": 34683312,
+            "address": 34664064,
             "size": 22691,
             "name": "fallow_extract::function_contracts::collect"
           },
           {
-            "address": 44433728,
+            "address": 44053728,
             "size": 22683,
             "name": "fallow_output::markdown_output::members::push_markdown_member_sections"
           },
           {
-            "address": 31370336,
+            "address": 31351088,
             "size": 22678,
             "name": "fallow_engine::health::grouping::partition_groups"
           },
           {
-            "address": 4825432,
+            "address": 4827918,
             "size": 22566,
             "name": "bitcode::derive::decode_inline_never::<fallow_cli::audit::cache::CachedAuditKeySnapshot>"
           },
           {
-            "address": 10989415,
+            "address": 10970167,
             "size": 22482,
             "name": "<&mut serde_json::de::Deserializer<serde_json::read::StrRead> as serde_core::de::Deserializer>::deserialize_map::<<fallow_config::workspace::package_json::PackageJson as serde_core::de::Deserialize>::deserialize::__Visitor>"
           },
           {
-            "address": 21417104,
+            "address": 21397856,
             "size": 22466,
             "name": "fallow_core::scripts::ci::makefile::makefile_commands"
           },
           {
-            "address": 32901472,
+            "address": 32882224,
             "size": 22457,
             "name": "<&serde_json::value::Value as serde_core::de::Deserializer>::deserialize_struct::<<fallow_types::results::security_finding::SecurityFinding as serde_core::de::Deserialize>::deserialize::__Visitor>"
           },
           {
-            "address": 8637582,
+            "address": 8618298,
             "size": 22330,
             "name": "fallow_cli::cli_startup::parse_host_args"
           },
           {
-            "address": 21874976,
+            "address": 21855728,
             "size": 22244,
             "name": "<fallow_config::config::resolution::ResolvedConfig as core::clone::Clone>::clone"
           },
           {
-            "address": 30956944,
+            "address": 30937696,
             "size": 22242,
             "name": "fallow_engine::audit::audit_keys::annotate_dead_code_json"
           },
           {
-            "address": 8681028,
+            "address": 8661744,
             "size": 22241,
             "name": "fallow_cli::schema::build_cli_schema"
           },
           {
-            "address": 32779536,
+            "address": 32760288,
             "size": 22207,
             "name": "fallow_engine::programmatic::runtime::security::survivors_join::build_survivors_output"
           },
           {
-            "address": 50684848,
+            "address": 50302928,
             "size": 22183,
             "name": "oxc_coverage_types::parse_coverage_map"
           },
           {
-            "address": 36900272,
+            "address": 36881024,
             "size": 22103,
             "name": "<fallow_extract::visitor::ModuleInfoExtractor as oxc_ast_visit::generated::visit::Visit>::visit_assignment_expression"
           },
           {
-            "address": 16764384,
+            "address": 16745136,
             "size": 22085,
             "name": "<fallow_core::analyze::ParallelDeadCodeDetectorResults>::into_analysis_results"
           },
           {
-            "address": 44630992,
+            "address": 44250992,
             "size": 22006,
             "name": "<fallow_output::dead_code_codeclimate::CodeClimateBuilder>::push_component_boundary_findings"
           },
           {
-            "address": 40902128,
+            "address": 40882880,
             "size": 21995,
             "name": "fallow_graph::resolve::worker_script_urls::synthesize_worker_script_url_edges"
           },
           {
-            "address": 20196224,
+            "address": 20176976,
             "size": 21973,
             "name": "<fallow_core::plugins::nextjs::NextJsPlugin as fallow_core::plugins::Plugin>::resolve_config::{closure#0}"
           },
           {
-            "address": 32206656,
+            "address": 32187408,
             "size": 21939,
             "name": "fallow_engine::audit::audit_run::own_config::own_config_unused_code_keys"
           },
           {
-            "address": 44720512,
+            "address": 44340512,
             "size": 21880,
             "name": "<<alloc::vec::Vec<_> as serde_core::de::Deserialize>::deserialize::VecVisitor<fallow_types::results::security_finding::SecurityFinding> as serde_core::de::Visitor>::visit_seq::<&mut serde_json::value::de::SeqRefDeserializer>"
           },
           {
-            "address": 38906400,
+            "address": 38887152,
             "size": 21876,
             "name": "<fallow_extract::sfc_template::svelte::SvelteTemplateUsageScanner>::scan_next"
           },
           {
-            "address": 44608368,
+            "address": 44228368,
             "size": 21872,
             "name": "<fallow_output::dead_code_codeclimate::CodeClimateBuilder>::push_member_findings"
           },
           {
-            "address": 31662576,
+            "address": 31643328,
             "size": 21866,
             "name": "<fallow_engine::programmatic::runtime::dead_code::SessionDeadCode as fallow_engine::programmatic::runtime::dead_code::DeadCodeRequest>::execute"
           },
           {
-            "address": 6199200,
+            "address": 6179853,
             "size": 21782,
             "name": "fallow_cli::report::print_duplication_report"
           },
           {
-            "address": 28662288,
+            "address": 28643040,
             "size": 21769,
             "name": "<fallow_core::plugins::registry::AggregatedPluginResult as core::clone::Clone>::clone"
           },
           {
-            "address": 35570128,
+            "address": 35550880,
             "size": 21758,
             "name": "oxc_ast_visit::generated::visit::walk::walk_expression::<fallow_extract::visitor::ModuleInfoExtractor>"
           },
           {
-            "address": 14899712,
+            "address": 14880464,
             "size": 21730,
             "name": "core::ptr::drop_glue::<fallow_types::extract::ModuleInfo>"
           },
           {
-            "address": 20491024,
+            "address": 20471776,
             "size": 21672,
             "name": "<fallow_core::scripts::shell_helpers::HelperWalk>::accumulate_lines"
           },
           {
-            "address": 26894288,
+            "address": 26875040,
             "size": 21559,
             "name": "fallow_engine::health::file_scores::compute_file_scores_and_churn::<core::option::Option<fallow_output::health_runtime_coverage::RuntimeCoverageReport>, fallow_engine::health::analysis_data::prepare_health_analysis_data::{closure#0}>::{closure#0}"
           },
           {
-            "address": 3907868,
+            "address": 3910362,
             "size": 21511,
             "name": "<fallow_cli::cli_args::root_args::GlobalArgs as clap_builder::derive::Args>::augment_args"
           },
           {
-            "address": 4276983,
+            "address": 4279477,
             "size": 21504,
             "name": "fallow_cli::check::handle_trace_side_effects::{closure#0}"
           },
           {
-            "address": 9625974,
+            "address": 9606727,
             "size": 21496,
             "name": "fallow_cli::cli_impact::dispatch_impact"
           },
           {
-            "address": 44882176,
+            "address": 44502176,
             "size": 21442,
             "name": "<core::marker::PhantomData<alloc::vec::Vec<fallow_types::semantic::SemanticCandidateDecision>> as serde_core::de::DeserializeSeed>::deserialize::<&serde_json::value::Value>"
           },
           {
-            "address": 41233840,
+            "address": 41214592,
             "size": 21425,
             "name": "fallow_graph::resolve::build_resolved_module"
           },
           {
-            "address": 21587040,
+            "address": 43174368,
+            "size": 21405,
+            "name": "fallow_output::wire_stream::write_health_score_and_gap_fields"
+          },
+          {
+            "address": 21567792,
             "size": 21371,
             "name": "<<fallow_core::plugin_cache::PluginScriptCacheStore as serde_core::de::Deserialize>::deserialize::__Visitor as serde_core::de::Visitor>::visit_seq::<postcard::de::deserializer::SeqAccess<postcard::de::flavors::Slice>>"
           },
           {
-            "address": 17465472,
+            "address": 17446224,
             "size": 21342,
             "name": "fallow_core::analyze::unused_deps::find_unlisted_dependencies"
           },
           {
-            "address": 15386560,
+            "address": 15367312,
             "size": 21287,
             "name": "fallow_core::analyze::post_detect::run_parallel_post_detection"
           },
           {
-            "address": 39008896,
+            "address": 38989648,
             "size": 21283,
             "name": "fallow_extract::sfc::script_merge::merge_vue_props_emits_into"
           },
           {
-            "address": 17318736,
+            "address": 17299488,
             "size": 21227,
             "name": "fallow_core::analyze::unused_exports::find_duplicate_exports_with_plugins"
           },
           {
-            "address": 34659472,
+            "address": 34640224,
             "size": 21136,
             "name": "fallow_extract::effect_facts::collect"
           },
           {
-            "address": 13402768,
+            "address": 13383520,
             "size": 21132,
             "name": "fallow_core::plugins::vitest::resolve_vitest_config"
           },
           {
-            "address": 15865568,
+            "address": 15846320,
             "size": 21113,
             "name": "fallow_core::analyze::members::factory::propagate_factory_return_object_accesses"
           },
           {
-            "address": 49905744,
+            "address": 49523824,
             "size": 21018,
             "name": "<lightningcss::properties::PropertyId>::from_name_and_prefix"
           },
           {
-            "address": 30230784,
+            "address": 30211536,
             "size": 20982,
             "name": "fallow_engine::diff_risk::detect_diverged_clones"
           },
           {
-            "address": 9303316,
-            "size": 20883,
+            "address": 9284032,
+            "size": 20920,
             "name": "fallow_cli::mutation_cli::execute"
           },
           {
-            "address": 17345440,
+            "address": 17326192,
             "size": 20847,
             "name": "fallow_core::analyze::unused_exports::evaluate_duplicate_export_group"
           },
           {
-            "address": 8414609,
+            "address": 8395262,
             "size": 20839,
             "name": "<fallow_types::envelope::TypeAwareMeta as serde_core::de::Deserialize>::deserialize::<&serde_json::value::Value>"
           },
@@ -2133,363 +2128,368 @@
             "name": "fallow_engine::dead_code::input_files_digest"
           },
           {
-            "address": 43583456,
+            "address": 43246384,
             "size": 20800,
             "name": "<core::slice::iter::Iter<fallow_output::health_findings::HealthFinding> as core::iter::traits::iterator::Iterator>::try_for_each::<<fallow_output::json_paths_stream::StrippingSerializer<serde_json::value::ser::Serializer> as serde_core::ser::Serializer>::collect_seq<&alloc::vec::Vec<fallow_output::health_findings::HealthFinding>>::{closure#0}, core::result::Result<(), serde_json::error::Error>>"
           },
           {
-            "address": 24595504,
+            "address": 24576256,
             "size": 20714,
             "name": "<fallow_engine::graph_queries::QueryIndex>::query_fact_imports"
           },
           {
-            "address": 38014896,
+            "address": 37995648,
             "size": 20676,
             "name": "<fallow_extract::visitor::ModuleInfoExtractor>::finalize_local_class_heritage"
           },
           {
-            "address": 39150896,
+            "address": 39131648,
             "size": 20640,
             "name": "fallow_extract::cache::conversion::restore"
           },
           {
-            "address": 39645248,
+            "address": 39626000,
             "size": 20622,
             "name": "fallow_extract::orm_schema::sql::read_statement"
           },
           {
-            "address": 17199440,
+            "address": 17180192,
             "size": 20608,
             "name": "fallow_core::analyze::policy::collect_node_policy_violations"
           },
           {
-            "address": 43484528,
-            "size": 20544,
-            "name": "fallow_output::wire_stream::write_health_runtime_and_style_fields"
-          },
-          {
-            "address": 31568224,
+            "address": 31548976,
             "size": 20472,
             "name": "fallow_engine::programmatic::runtime::fix::run_analyze"
           },
           {
-            "address": 9853465,
+            "address": 9834218,
             "size": 20441,
             "name": "fallow_cli::audit_brief::print_brief_human"
           },
           {
-            "address": 26739456,
+            "address": 26720208,
             "size": 20377,
             "name": "fallow_engine::duplication::detector::focused_stream::tokenize_with_cache"
           },
           {
-            "address": 20907792,
+            "address": 20888544,
             "size": 20302,
             "name": "fallow_core::plugin_cache::save"
           },
           {
-            "address": 25536336,
+            "address": 25517088,
             "size": 20229,
             "name": "fallow_engine::health::css_analytics::markup_scan::scan_fused_file"
           },
           {
-            "address": 44319744,
+            "address": 43939744,
             "size": 20188,
             "name": "fallow_output::dead_code_sarif::push_graph_sarif_results"
           },
           {
-            "address": 39348400,
+            "address": 39329152,
             "size": 20153,
             "name": "<fallow_extract::cache::types::_::CachedModuleDecoder as core::default::Default>::default"
           },
           {
-            "address": 44025472,
+            "address": 43645472,
             "size": 20134,
             "name": "fallow_output::compact_output::build_health_compact_lines"
           },
           {
-            "address": 19877408,
+            "address": 19858160,
             "size": 20124,
             "name": "<fallow_core::plugins::angular::AngularPlugin as fallow_core::plugins::Plugin>::resolve_config"
           },
           {
-            "address": 11987952,
+            "address": 11968704,
             "size": 20104,
             "name": "fallow_core::plugins::config_parser::const_inline::changed_values::resolve_changed_objects_in_scopes"
           },
           {
-            "address": 31047328,
+            "address": 31028080,
             "size": 20044,
             "name": "fallow_engine::programmatic::contract_deltas::classify_file_deltas"
           },
           {
-            "address": 30420496,
+            "address": 30401248,
             "size": 20024,
             "name": "fallow_engine::diff_risk::config_change::ignore_weakenings"
           },
           {
-            "address": 4575347,
+            "address": 4577833,
             "size": 20023,
             "name": "<&mut serde_json::de::Deserializer<serde_json::read::StrRead> as serde_core::de::Deserializer>::deserialize_struct::<<fallow_engine::programmatic::runtime::gates::counts::CheckCounts as serde_core::de::Deserialize>::deserialize::__Visitor>"
           },
           {
-            "address": 47300976,
+            "address": 46919056,
             "size": 20018,
             "name": "fallow_types::identity::visit_families::<alloc::vec::Vec<alloc::string::String>>"
           },
           {
-            "address": 4635833,
+            "address": 4638319,
             "size": 20017,
             "name": "fallow_cli::duplication::execute_duplication_inner"
           },
           {
-            "address": 11480870,
+            "address": 11461622,
             "size": 19973,
             "name": "<<fallow_config::config::FallowConfig as serde_core::de::Deserialize>::deserialize::__Visitor as serde_core::de::Visitor>::visit_map::<&mut serde_json::value::de::MapRefDeserializer>"
           },
           {
-            "address": 52503392,
+            "address": 52121472,
             "size": 19966,
             "name": "pnp::load_pnp_manifest"
           },
           {
-            "address": 32025040,
+            "address": 32005792,
             "size": 19963,
             "name": "fallow_engine::programmatic::runtime::dead_code::run_session_report"
           },
           {
-            "address": 5434963,
+            "address": 5415157,
             "size": 19946,
             "name": "<fallow_cli::audit::AuditArtifacts as fallow_engine::programmatic::runtime::audit::backend::AuditHost>::save_cached_base"
           },
           {
-            "address": 40541568,
+            "address": 40522320,
             "size": 19939,
             "name": "<fallow_graph::graph::ModuleGraph>::propagate_re_export_entry"
           },
           {
-            "address": 29629744,
+            "address": 29610496,
             "size": 19894,
             "name": "fallow_engine::fix_plan::catalog::apply_catalog_fixes"
           },
           {
-            "address": 45076960,
+            "address": 44696960,
             "size": 19887,
             "name": "fallow_output::wire::restore_rows"
           },
           {
-            "address": 20810656,
+            "address": 20791408,
             "size": 19842,
             "name": "fallow_core::plugin_cache::try_load"
           },
           {
-            "address": 15407856,
+            "address": 15388608,
             "size": 19839,
             "name": "fallow_core::analyze::populate_stale_suppression_findings"
           },
           {
-            "address": 13836704,
+            "address": 13817456,
             "size": 19804,
             "name": "fallow_core::plugins::jest::extract_jest_setup_files"
           },
           {
-            "address": 20777616,
+            "address": 20758368,
             "size": 19773,
             "name": "fallow_core::plugins::push_tooling_trace_credits"
           },
           {
-            "address": 8729338,
+            "address": 8710054,
             "size": 19682,
             "name": "fallow_cli::doctor::checks::run_doctor_with_cache_dir_and_discovery::<fallow_type_aware::type_aware::transport::discover_companion>"
           },
           {
-            "address": 15904848,
+            "address": 15885600,
             "size": 19678,
             "name": "fallow_core::analyze::members::instance::augment_with_inherited_bindings"
           },
           {
-            "address": 4179259,
+            "address": 4181753,
             "size": 19611,
             "name": "fallow_cli::check::handle_baseline"
           },
           {
-            "address": 52918784,
+            "address": 52536864,
             "size": 19605,
             "name": "<regex_automata::nfa::thompson::compiler::Compiler>::c"
           },
           {
-            "address": 52080320,
+            "address": 51698400,
             "size": 19562,
             "name": "<oxc_resolver::tsconfig::TsConfig>::parse"
           },
           {
-            "address": 46059680,
+            "address": 45677696,
             "size": 19546,
             "name": "fallow_security::parse_catalogue"
           },
           {
-            "address": 18034928,
+            "address": 18015680,
             "size": 19532,
             "name": "fallow_core::discover::entry_points::plugin_entries::discover_plugin_entry_point_sets_timed"
           },
           {
-            "address": 20757648,
+            "address": 20738400,
             "size": 19521,
             "name": "fallow_core::plugins::trace_provenance::build_trace_provenance"
           },
           {
-            "address": 17486816,
+            "address": 17467568,
             "size": 19505,
             "name": "fallow_core::analyze::unlisted_binaries::find_unlisted_binaries"
           },
           {
-            "address": 4031042,
+            "address": 4033536,
             "size": 19462,
             "name": "fallow_cli::impact::store::read_store_file"
           },
           {
-            "address": 38602240,
+            "address": 38582992,
             "size": 19450,
             "name": "<fallow_extract::visitor::ModuleInfoExtractor>::merge_into"
           },
           {
-            "address": 29159472,
+            "address": 29140224,
             "size": 19426,
             "name": "fallow_engine::guard::build_guard_report"
           },
           {
-            "address": 9464250,
+            "address": 9445003,
             "size": 19380,
             "name": "fallow_cli::audit::execute_audit_for_host"
           },
           {
-            "address": 4604391,
+            "address": 4606877,
             "size": 19375,
             "name": "fallow_engine::health::execute::execute_health_inner_impl::<fallow_engine::programmatic::runtime::gates::grouping::OwnershipResolver, alloc::sync::Arc<[fallow_types::extract::ModuleInfo]>>"
+          },
+          {
+            "address": 6571823,
+            "size": 19353,
+            "name": "fallow_cli::report::print_results"
+          },
+          {
+            "address": 16964224,
+            "size": 19299,
+            "name": "rayon_core::join::join_context::<rayon_core::join::join::call<alloc::vec::Vec<fallow_types::output_dead_code::BoundaryViolationFinding>, fallow_core::analyze::run_boundary_detectors::{closure#0}>::{closure#0}, rayon_core::join::join::call<(alloc::vec::Vec<fallow_types::output_dead_code::BoundaryCoverageViolationFinding>, (alloc::vec::Vec<fallow_types::output_dead_code::BoundaryCallViolationFinding>, alloc::vec::Vec<fallow_types::output_dead_code::output_policy::PolicyViolationFinding>)), fallow_core::analyze::run_boundary_detectors::{closure#1}>::{closure#0}, alloc::vec::Vec<fallow_types::output_dead_code::BoundaryViolationFinding>, (alloc::vec::Vec<fallow_types::output_dead_code::BoundaryCoverageViolationFinding>, (alloc::vec::Vec<fallow_types::output_dead_code::BoundaryCallViolationFinding>, alloc::vec::Vec<fallow_types::output_dead_code::output_policy::PolicyViolationFinding>))>::{closure#0}"
           }
         ],
         "rodata": [
           {
-            "address": 57835328,
+            "address": 57449152,
             "size": 17152,
             "name": "zmij_ecma::STATIC_DATA"
           },
           {
-            "address": 57818176,
+            "address": 57432000,
             "size": 17152,
             "name": "zmij::STATIC_DATA"
           },
           {
-            "address": 55333936,
+            "address": 54947696,
             "size": 10416,
             "name": "core::num::imp::dec2flt::table::POWER_OF_FIVE_128"
           },
           {
-            "address": 57809680,
+            "address": 57423504,
             "size": 8192,
             "name": "zlib_rs::crc32::braid::CRC32_WORD_TABLE"
           },
           {
-            "address": 57778624,
+            "address": 57392448,
             "size": 8064,
             "name": "unicode_id_start::tables::LEAF"
           },
           {
-            "address": 57787008,
+            "address": 57400832,
             "size": 6016,
             "name": "unicode_width::tables::WIDTH_LEAVES"
           },
           {
-            "address": 57909280,
+            "address": 57523104,
             "size": 4168,
             "name": "__pow_log_data"
           },
           {
-            "address": 57479744,
+            "address": 57093568,
             "size": 4096,
             "name": "oxc_parser::lexer::keyword::TABLE"
           },
           {
-            "address": 57917312,
+            "address": 57531136,
             "size": 2760,
             "name": "ipio2"
           },
           {
-            "address": 57740120,
+            "address": 57353944,
             "size": 2472,
             "name": "serde_json::de::POW10"
           },
           {
-            "address": 57906784,
+            "address": 57520608,
             "size": 2192,
             "name": "__log2_data"
           },
           {
-            "address": 57904608,
+            "address": 57518432,
             "size": 2160,
             "name": "__exp_data"
           },
           {
-            "address": 57914912,
+            "address": 57528736,
             "size": 1914,
             "name": "errmsgstr"
           },
           {
-            "address": 57776640,
+            "address": 57390464,
             "size": 1800,
             "name": "unicode_id_start::tables::TRIE_CONTINUE"
           },
           {
-            "address": 55319573,
+            "address": 54933333,
             "size": 1547,
             "name": "core::unicode::unicode_data::alphabetic::OFFSETS"
           },
           {
-            "address": 55321120,
+            "address": 54934880,
             "size": 1461,
             "name": "core::unicode::unicode_data::cn_planes_0_3::OFFSETS"
           },
           {
-            "address": 55344432,
+            "address": 54958192,
             "size": 1296,
             "name": "core::num::imp::flt2dec::strategy::grisu::CACHED_POW10"
           },
           {
-            "address": 57793024,
+            "address": 57406848,
             "size": 1280,
             "name": "unicode_width::tables::WIDTH_MIDDLE"
           },
           {
-            "address": 57808656,
+            "address": 57422480,
             "size": 1024,
             "name": "zlib_rs::crc32::braid::CRC32_BYTE_TABLE"
           },
           {
-            "address": 55322581,
+            "address": 54936341,
             "size": 927,
             "name": "core::unicode::unicode_data::case_ignorable::OFFSETS"
           }
         ]
       },
       "default": {
-        "stripped": 79450112,
-        "unstripped": 1455053848,
+        "stripped": 79032320,
+        "unstripped": 1445708336,
         "sections": {
-          ".text": 65626098,
+          ".text": 65232050,
           ".rodata": 5602956,
-          ".data.rel.ro": 1181280,
-          ".eh_frame": 4805936,
+          ".data.rel.ro": 1181312,
+          ".eh_frame": 4787120,
           ".gcc_except_table": 7952
         },
         "groups": {
           "clapDerive": 774784,
           "clapRuntime": 307430,
-          "audit": 2593170,
+          "audit": 2589054,
           "results": 152421,
           "sort": 4351013,
-          "serde": 8862810,
+          "serde": 8736281,
           "plugins": 4530382,
-          "mutation": 5221657,
+          "mutation": 5220998,
           "css": 2983243,
           "typeAware": 347124,
           "similar": 201662,
@@ -2502,27 +2502,27 @@
         "largest": {
           "clapDerive": [
             {
-              "address": 25661456,
+              "address": 25642480,
               "size": 196062,
               "name": "<fallow_coverage_runner::cli_args_coverage::CoverageCli as clap_builder::derive::Subcommand>::augment_subcommands"
             },
             {
-              "address": 13788480,
+              "address": 13769504,
               "size": 111785,
               "name": "<fallow_connect::cli_args_ci::CiCli as clap_builder::derive::Subcommand>::augment_subcommands"
             },
             {
-              "address": 4342857,
+              "address": 4344242,
               "size": 108416,
               "name": "<fallow_cli::cli_args::Command as clap_builder::derive::Subcommand>::augment_subcommands"
             },
             {
-              "address": 13695088,
+              "address": 13676112,
               "size": 93384,
               "name": "<fallow_connect::ConnectCommand as clap_builder::derive::Subcommand>::augment_subcommands"
             },
             {
-              "address": 5809124,
+              "address": 5787319,
               "size": 61868,
               "name": "<fallow_cli::cli_args::Command as clap_builder::derive::FromArgMatches>::from_arg_matches_mut"
             }
@@ -2539,7 +2539,7 @@
               "name": "<clap_builder::builder::command::Command>::_build_self"
             },
             {
-              "address": 25871680,
+              "address": 25852704,
               "size": 5409,
               "name": "<clap_builder::builder::value_parser::RangedI64ValueParser<u16> as clap_builder::builder::value_parser::TypedValueParser>::parse_ref"
             },
@@ -2549,304 +2549,304 @@
               "name": "<clap_builder::output::help_template::HelpTemplate>::write_templated_help"
             },
             {
-              "address": 25884848,
+              "address": 25865872,
               "size": 4954,
               "name": "<clap_builder::builder::value_parser::RangedI64ValueParser<u32> as clap_builder::builder::value_parser::TypedValueParser>::parse_ref"
             }
           ],
           "audit": [
             {
-              "address": 37316256,
+              "address": 37297280,
               "size": 115666,
               "name": "fallow_engine::audit::audit_keys::compared::split_compared_findings::<fallow_engine::audit::audit_run::finding_scope::scope_head_findings::{closure#0}>"
             },
             {
-              "address": 37431936,
+              "address": 37412960,
               "size": 103074,
               "name": "fallow_engine::audit::audit_keys::compared::split_compared_findings::<fallow_engine::audit::audit_run::finding_scope::scope_head_findings::{closure#1}>"
             },
             {
-              "address": 35126128,
+              "address": 35107152,
               "size": 69962,
               "name": "fallow_engine::diff_risk::detect_config_changes"
             },
             {
-              "address": 5227976,
+              "address": 5229357,
               "size": 65175,
               "name": "fallow_cli::audit::in_memory_base::run_audit_head_analyses_with_delta"
             },
             {
-              "address": 7530519,
+              "address": 7511539,
               "size": 64690,
               "name": "fallow_cli::audit_brief::build_brief_json"
             }
           ],
           "results": [
             {
-              "address": 57123632,
+              "address": 56729568,
               "size": 49715,
               "name": "fallow_types::identity::visit_families::<fallow_types::identity::RetainPass>"
             },
             {
-              "address": 52501840,
+              "address": 52207008,
               "size": 38503,
               "name": "<fallow_types::results::AnalysisResults as core::clone::Clone>::clone"
             },
             {
-              "address": 32511408,
+              "address": 32492432,
               "size": 33821,
               "name": "<fallow_types::results::AnalysisResults as core::clone::Clone>::clone"
             },
             {
-              "address": 56933648,
+              "address": 56539584,
               "size": 20018,
               "name": "fallow_types::identity::visit_families::<alloc::vec::Vec<alloc::string::String>>"
             },
             {
-              "address": 4732578,
+              "address": 4733963,
               "size": 5799,
               "name": "<fallow_types::results::AnalysisResults as core::clone::Clone>::clone"
             }
           ],
           "sort": [
             {
-              "address": 24161712,
+              "address": 24142736,
               "size": 25923,
               "name": "core::slice::sort::stable::quicksort::quicksort::<(usize, &fallow_connect::cloud::cloud_client::CloudRuntimeFunction), <[(usize, &fallow_connect::cloud::cloud_client::CloudRuntimeFunction)]>::sort_by<fallow_coverage_runner::coverage::cloud_join::backfill_secondary_extra::{closure#0}>::{closure#0}>"
             },
             {
-              "address": 64154528,
+              "address": 63760464,
               "size": 14932,
               "name": "core::slice::sort::shared::smallsort::small_sort_network::<u32, <[u32]>::sort_unstable_by<srcmap_sourcemap::build_reverse_index::{closure#1}>::{closure#0}>"
             },
             {
-              "address": 28258624,
+              "address": 28239648,
               "size": 14090,
               "name": "core::slice::sort::stable::quicksort::quicksort::<&fallow_types::results::security_finding::SecurityFinding, <[&fallow_types::results::security_finding::SecurityFinding]>::sort_by_key<(i32, alloc::string::String, u32), fallow_engine::viz::build_security::{closure#0}>::{closure#0}>"
             },
             {
-              "address": 45061264,
+              "address": 45042288,
               "size": 12083,
               "name": "core::slice::sort::shared::smallsort::small_sort_network::<usize, <[usize]>::sort_unstable_by<<fallow_graph::graph::namespace_indexes::ReachableNamespaceExports>::intern_routes::{closure#0}>::{closure#0}>"
             },
             {
-              "address": 46645136,
+              "address": 46626160,
               "size": 10743,
               "name": "core::slice::sort::unstable::quicksort::quicksort::<usize, <[usize]>::sort_unstable_by_key<(u32, core::cmp::Reverse<u32>), <fallow_mutation::revert::Side>::paired_inner::{closure#2}>::{closure#0}>"
             }
           ],
           "serde": [
             {
-              "address": 37868320,
+              "address": 37849344,
               "size": 98826,
               "name": "<<alloc::vec::Vec<_> as serde_core::de::Deserialize>::deserialize::VecVisitor<fallow_types::workspace::WorkspaceDiagnostic> as serde_core::de::Visitor>::visit_seq::<&mut serde_json::value::de::SeqRefDeserializer>"
             },
             {
-              "address": 11832901,
+              "address": 11813925,
               "size": 92854,
               "name": "<fallow_config::config::tracked_deserializer::TrackedDeserializer>::visit_object::<<fallow_config::config::FallowConfig as serde_core::de::Deserialize>::deserialize::__Visitor>"
             },
             {
-              "address": 6575725,
+              "address": 6556745,
               "size": 80541,
               "name": "<fallow_types::results::AnalysisResults as serde_core::ser::Serialize>::serialize::<serde_json::value::ser::Serializer>"
             },
             {
-              "address": 14019264,
+              "address": 14000288,
               "size": 55483,
               "name": "<<fallow_connect::cloud::cloud_client::CloudRuntimeContext as serde_core::de::Deserialize>::deserialize::__Visitor as serde_core::de::Visitor>::visit_map::<serde_json::de::MapAccess<serde_json::read::StrRead>>"
             },
             {
-              "address": 6925365,
+              "address": 6906385,
               "size": 53981,
               "name": "<fallow_types::workspace::WorkspaceDiagnosticKind as serde_core::de::Deserialize>::deserialize::<serde::private::de::FlatMapDeserializer<serde_json::error::Error>>"
             }
           ],
           "plugins": [
             {
-              "address": 22263552,
+              "address": 22244576,
               "size": 40079,
               "name": "fallow_core::plugins::nuxt::resolve_nuxt_main_config"
             },
             {
-              "address": 22303632,
+              "address": 22284656,
               "size": 28045,
               "name": "fallow_core::plugins::nuxt::module_files::add_module_files"
             },
             {
-              "address": 16002560,
+              "address": 15983584,
               "size": 27549,
               "name": "fallow_core::plugins::jest::extract_jest_config::{closure#2}"
             },
             {
-              "address": 22384672,
+              "address": 22365696,
               "size": 21973,
               "name": "<fallow_core::plugins::nextjs::NextJsPlugin as fallow_core::plugins::Plugin>::resolve_config::{closure#0}"
             },
             {
-              "address": 33321872,
+              "address": 33302896,
               "size": 21769,
               "name": "<fallow_core::plugins::registry::AggregatedPluginResult as core::clone::Clone>::clone"
             }
           ],
           "mutation": [
             {
-              "address": 11168394,
+              "address": 11149414,
               "size": 123508,
               "name": "fallow_cli::mutation_cli::run_inner"
             },
             {
-              "address": 34701440,
+              "address": 34682464,
               "size": 98561,
               "name": "fallow_engine::mutation::plan::build_staged"
             },
             {
-              "address": 10167113,
+              "address": 10148133,
               "size": 69394,
               "name": "fallow_cli::mutation_cli::run"
             },
             {
-              "address": 46659952,
+              "address": 46640976,
               "size": 63337,
               "name": "fallow_mutation::instrument_text"
             },
             {
-              "address": 49497280,
+              "address": 49478304,
               "size": 58970,
               "name": "fallow_mutation_runner::runtime::mutation::run_with_typechecker"
             }
           ],
           "css": [
             {
-              "address": 57809360,
+              "address": 57415296,
               "size": 53566,
               "name": "<lightningcss::parser::NestedRuleParser<lightningcss::parser::DefaultAtRuleParser> as cssparser::rules_and_declarations::AtRuleParser>::parse_block"
             },
             {
-              "address": 57866592,
+              "address": 57472528,
               "size": 53160,
               "name": "<lightningcss::properties::Property>::parse"
             },
             {
-              "address": 59716352,
+              "address": 59322288,
               "size": 35406,
               "name": "parcel_selectors::parser::parse_selector::<lightningcss::selector::SelectorParser, lightningcss::selector::private::Selectors>"
             },
             {
-              "address": 59601120,
+              "address": 59207056,
               "size": 21018,
               "name": "<lightningcss::properties::PropertyId>::from_name_and_prefix"
             },
             {
-              "address": 58170416,
+              "address": 57776352,
               "size": 16729,
               "name": "<lightningcss::properties::custom::TokenList>::parse_into"
             }
           ],
           "typeAware": [
             {
-              "address": 9541387,
+              "address": 9522407,
               "size": 27899,
               "name": "fallow_cli::doctor::checks::run_doctor_with_cache_dir_and_discovery::<fallow_type_aware::type_aware::transport::discover_companion>"
             },
             {
-              "address": 56467524,
+              "address": 56073466,
               "size": 24318,
               "name": "fallow_type_aware::type_aware::client::reconcile::apply_dead_code_response"
             },
             {
-              "address": 56426139,
+              "address": 56032081,
               "size": 23397,
               "name": "fallow_type_aware::type_aware::refine_configured_dead_code_results_with_signatures"
             },
             {
-              "address": 56449536,
+              "address": 56055478,
               "size": 14098,
               "name": "fallow_type_aware::type_aware::client::refine_dead_code_results_with_transport"
             },
             {
-              "address": 56411982,
+              "address": 56017924,
               "size": 13640,
               "name": "fallow_type_aware::type_aware::refine_for_report"
             }
           ],
           "similar": [
             {
-              "address": 10122177,
+              "address": 10103197,
               "size": 44400,
               "name": "fallow_cli::similar_code_cli::run"
             },
             {
-              "address": 55814955,
+              "address": 55420907,
               "size": 26880,
               "name": "<rayon_core::thread_pool::ThreadPool>::install::<fallow_similar::similar_code::runtime::similar_code_with_preloaded_diff::{closure#1}, core::result::Result<fallow_output::similar_code::SimilarCodeOutput, fallow_output::programmatic_error::ProgrammaticError>>::{closure#0}"
             },
             {
-              "address": 55845576,
+              "address": 55451528,
               "size": 15582,
               "name": "<fallow_similar::similar_code::runtime::VerifiedProviderEmbedder as fallow_similar::similar_code::runtime::RuntimeEmbedder>::embed"
             },
             {
-              "address": 56045770,
+              "address": 55651722,
               "size": 12087,
               "name": "fallow_similar::similar_code::transport::run_command_json::<fallow_similar::similar_code::protocol::SimilarCodeProviderStatus>"
             },
             {
-              "address": 55894375,
+              "address": 55500327,
               "size": 10601,
               "name": "<fallow_similar::similar_code::LocalEmbeddingSession as fallow_similar::similar_code::EmbeddingSession>::embed"
             }
           ],
           "setup": [
             {
-              "address": 10531541,
+              "address": 10512561,
               "size": 29802,
               "name": "fallow_cli::agent_install::run_agent_install"
             },
             {
-              "address": 10561594,
+              "address": 10542614,
               "size": 10272,
               "name": "fallow_cli::agent_install::status::surfaces"
             },
             {
-              "address": 5674424,
+              "address": 5652619,
               "size": 9779,
               "name": "<fallow_cli::setup_hooks::files::GateTargets>::execute"
             },
             {
-              "address": 10577765,
+              "address": 10558785,
               "size": 6535,
               "name": "fallow_cli::agent_install::render"
             },
             {
-              "address": 5691530,
+              "address": 5669725,
               "size": 4614,
               "name": "fallow_cli::setup_hooks::files::merge_hook_settings"
             }
           ],
           "ruleDocs": [
             {
-              "address": 5749726,
+              "address": 5727921,
               "size": 9024,
               "name": "core::iter::adapters::map::map_fold::<&fallow_output::explain::RuleDef, serde_json::value::Value, (), fallow_cli::schema::rules_schema::{closure#0}, core::iter::traits::iterator::Iterator::for_each::call<serde_json::value::Value, <alloc::vec::Vec<serde_json::value::Value>>::extend_trusted<core::iter::adapters::map::Map<core::iter::adapters::chain::Chain<core::iter::adapters::chain::Chain<core::iter::adapters::chain::Chain<core::iter::adapters::chain::Chain<core::iter::adapters::chain::Chain<core::iter::adapters::chain::Chain<core::slice::iter::Iter<fallow_output::explain::RuleDef>, core::slice::iter::Iter<fallow_output::explain::RuleDef>>, core::slice::iter::Iter<fallow_output::explain::RuleDef>>, core::slice::iter::Iter<fallow_output::explain::RuleDef>>, core::slice::iter::Iter<fallow_output::explain::RuleDef>>, core::slice::iter::Iter<fallow_output::explain::RuleDef>>, core::slice::iter::Iter<fallow_output::explain::RuleDef>>, fallow_cli::schema::rules_schema::{closure#0}>>::{closure#0}>::{closure#0}>::{closure#0}"
             },
             {
-              "address": 54694368,
+              "address": 54302304,
               "size": 8090,
               "name": "fallow_output::explain::own_rule_guide"
             },
             {
-              "address": 54713200,
+              "address": 54321136,
               "size": 7178,
               "name": "fallow_output::explain::unknown_explain_error"
             },
             {
-              "address": 55432560,
+              "address": 55040496,
               "size": 5303,
               "name": "<fallow_output::explain::defaults::DEFAULT_RULE_SEVERITIES::{closure#0} as core::ops::function::FnOnce<()>>::call_once"
             },
             {
-              "address": 54703920,
+              "address": 54311856,
               "size": 3753,
               "name": "fallow_output::explain::explain_rule"
             }
@@ -2875,54 +2875,54 @@
           ],
           "impact": [
             {
-              "address": 10499597,
+              "address": 10480617,
               "size": 22453,
               "name": "fallow_cli::cli_impact::dispatch_impact"
             },
             {
-              "address": 4589954,
+              "address": 4591339,
               "size": 19474,
               "name": "fallow_cli::impact::store::read_store_file"
             },
             {
-              "address": 4609652,
+              "address": 4611037,
               "size": 13628,
               "name": "fallow_cli::impact::store::legacy_view"
             },
             {
-              "address": 10045016,
+              "address": 10026036,
               "size": 11049,
               "name": "fallow_cli::impact::apply_attribution"
             },
             {
-              "address": 33912096,
+              "address": 33893120,
               "size": 7451,
               "name": "fallow_engine::trace::trace_impl::impact_closure_trace"
             }
           ],
           "embeddedData": [
             {
-              "address": 72507392,
+              "address": 72110080,
               "size": 151552,
               "name": "ecp_nistz256_precomputed"
             },
             {
-              "address": 72413920,
+              "address": 72015200,
               "size": 62208,
               "name": "p521_g_pre_comp"
             },
             {
-              "address": 72734844,
+              "address": 72337532,
               "size": 48576,
               "name": "curve25519_x25519base_alt_constant"
             },
             {
-              "address": 72686268,
+              "address": 72288956,
               "size": 48576,
               "name": "curve25519_x25519base_constant"
             },
             {
-              "address": 72831996,
+              "address": 72434684,
               "size": 48576,
               "name": "edwards25519_scalarmulbase_alt_constant"
             }
@@ -2931,12 +2931,12 @@
         "textBytes": {
           "clapDerive": 774464,
           "clapRuntime": 307358,
-          "audit": 2592258,
+          "audit": 2588142,
           "results": 152421,
           "sort": 4351013,
-          "serde": 8861442,
+          "serde": 8734913,
           "plugins": 4524988,
-          "mutation": 5221189,
+          "mutation": 5220530,
           "css": 2977835,
           "typeAware": 347051,
           "similar": 201654,
@@ -2948,20 +2948,20 @@
         },
         "estimates": {
           "optional": {
-            "text": 6210990,
-            "bytes": 6550763
+            "text": 6210331,
+            "bytes": 6550104
           },
           "sortAndSerde": {
-            "text": 13086628,
-            "bytes": 13087996
+            "text": 12960099,
+            "bytes": 12961467
           },
           "allCuts": {
-            "text": 24190083,
-            "bytes": 24537936
+            "text": 24063574,
+            "bytes": 24411427
           },
           "keepAnalyses": {
-            "text": 19762906,
-            "bytes": 20109586
+            "text": 19636397,
+            "bytes": 19983077
           }
         },
         "tables": {
@@ -2997,7 +2997,7 @@
           },
           {
             "name": "fallow_cli",
-            "size": 7617084
+            "size": 7556304
           },
           {
             "name": "fallow_core",
@@ -3005,7 +3005,7 @@
           },
           {
             "name": "std",
-            "size": 7511890
+            "size": 7507348
           },
           {
             "name": "fallow_extract",
@@ -3017,23 +3017,19 @@
           },
           {
             "name": "fallow_config",
-            "size": 2268013
-          },
-          {
-            "name": "fallow_output",
-            "size": 2227427
+            "size": 2267214
           },
           {
             "name": "fallow_mutation_runner",
             "size": 2034399
           },
           {
-            "name": "serde_core",
-            "size": 1841831
+            "name": "fallow_output",
+            "size": 1899647
           },
           {
-            "name": "fallow_types",
-            "size": 1340126
+            "name": "serde_core",
+            "size": 1840744
           },
           {
             "name": "oxc_ast_visit",
@@ -3042,6 +3038,10 @@
           {
             "name": "aws_lc_sys",
             "size": 1333555
+          },
+          {
+            "name": "fallow_types",
+            "size": 1327600
           },
           {
             "name": "fallow_graph",
@@ -3061,7 +3061,7 @@
           },
           {
             "name": "serde_json",
-            "size": 870531
+            "size": 869698
           },
           {
             "name": "fallow_connect",
@@ -3077,7 +3077,7 @@
           },
           {
             "name": "fallow_type_aware",
-            "size": 575912
+            "size": 575909
           },
           {
             "name": "similar",
@@ -3121,7 +3121,7 @@
           },
           {
             "name": "serde",
-            "size": 161019
+            "size": 176307
           },
           {
             "name": "clap_builder",
@@ -3326,942 +3326,942 @@
         ],
         "symbols": [
           {
-            "address": 9576954,
+            "address": 9557974,
             "size": 404032,
             "name": "fallow_cli::dispatch::dispatch_subcommand"
           },
           {
-            "address": 65741536,
+            "address": 65347488,
             "size": 339925,
             "name": "aws_lc_0_47_0_aes_gcm_encrypt_avx512"
           },
           {
-            "address": 66081472,
+            "address": 65687424,
             "size": 339921,
             "name": "aws_lc_0_47_0_aes_gcm_decrypt_avx512"
           },
           {
-            "address": 25661456,
+            "address": 25642480,
             "size": 196062,
             "name": "<fallow_coverage_runner::cli_args_coverage::CoverageCli as clap_builder::derive::Subcommand>::augment_subcommands"
           },
           {
-            "address": 72507392,
+            "address": 72110080,
             "size": 151552,
             "name": "ecp_nistz256_precomputed"
           },
           {
-            "address": 42903248,
+            "address": 42884272,
             "size": 127358,
             "name": "<fallow_extract::visitor::ModuleInfoExtractor>::finalize_resolution_phase"
           },
           {
-            "address": 11168394,
+            "address": 11149414,
             "size": 123508,
             "name": "fallow_cli::mutation_cli::run_inner"
           },
           {
-            "address": 37316256,
+            "address": 37297280,
             "size": 115666,
             "name": "fallow_engine::audit::audit_keys::compared::split_compared_findings::<fallow_engine::audit::audit_run::finding_scope::scope_head_findings::{closure#0}>"
           },
           {
-            "address": 17450736,
+            "address": 17431760,
             "size": 113123,
             "name": "fallow_core::analyze::setup_detect::run_setup_and_detect"
           },
           {
-            "address": 13788480,
+            "address": 13769504,
             "size": 111785,
             "name": "<fallow_connect::cli_args_ci::CiCli as clap_builder::derive::Subcommand>::augment_subcommands"
           },
           {
-            "address": 4342857,
+            "address": 4344242,
             "size": 108416,
             "name": "<fallow_cli::cli_args::Command as clap_builder::derive::Subcommand>::augment_subcommands"
           },
           {
-            "address": 37431936,
+            "address": 37412960,
             "size": 103074,
             "name": "fallow_engine::audit::audit_keys::compared::split_compared_findings::<fallow_engine::audit::audit_run::finding_scope::scope_head_findings::{closure#1}>"
           },
           {
-            "address": 37868320,
+            "address": 37849344,
             "size": 98826,
             "name": "<<alloc::vec::Vec<_> as serde_core::de::Deserialize>::deserialize::VecVisitor<fallow_types::workspace::WorkspaceDiagnostic> as serde_core::de::Visitor>::visit_seq::<&mut serde_json::value::de::SeqRefDeserializer>"
           },
           {
-            "address": 34701440,
+            "address": 34682464,
             "size": 98561,
             "name": "fallow_engine::mutation::plan::build_staged"
           },
           {
-            "address": 13695088,
+            "address": 13676112,
             "size": 93384,
             "name": "<fallow_connect::ConnectCommand as clap_builder::derive::Subcommand>::augment_subcommands"
           },
           {
-            "address": 11832901,
+            "address": 11813925,
             "size": 92854,
             "name": "<fallow_config::config::tracked_deserializer::TrackedDeserializer>::visit_object::<<fallow_config::config::FallowConfig as serde_core::de::Deserialize>::deserialize::__Visitor>"
           },
           {
-            "address": 38238368,
+            "address": 38219392,
             "size": 91751,
             "name": "<bitcode::derive::map::MapDecoder<alloc::string::String, fallow_extract::cache::types::CachedModule> as bitcode::coder::Decoder<std::collections::hash::map::HashMap<alloc::string::String, fallow_extract::cache::types::CachedModule, rustc_hash::FxBuildHasher>>>::decode::{closure#0}"
           },
           {
-            "address": 62925936,
+            "address": 62531872,
             "size": 81722,
             "name": "regex_automata::meta::strategy::new"
           },
           {
-            "address": 6575725,
+            "address": 6556745,
             "size": 80541,
             "name": "<fallow_types::results::AnalysisResults as serde_core::ser::Serialize>::serialize::<serde_json::value::ser::Serializer>"
           },
           {
-            "address": 18712672,
+            "address": 18693696,
             "size": 77348,
             "name": "fallow_core::analyze::populate_component_contract_findings"
           },
           {
-            "address": 52138832,
+            "address": 51844096,
             "size": 76938,
             "name": "<fallow_output::check::check_json::Rows>::new"
           },
           {
-            "address": 45420128,
+            "address": 45401152,
             "size": 71137,
             "name": "<fallow_graph::graph::ModuleGraph>::build_with_declaration_seeding"
           },
           {
-            "address": 35126128,
+            "address": 35107152,
             "size": 69962,
             "name": "fallow_engine::diff_risk::detect_config_changes"
           },
           {
-            "address": 10167113,
+            "address": 10148133,
             "size": 69394,
             "name": "fallow_cli::mutation_cli::run"
           },
           {
-            "address": 5227976,
+            "address": 5229357,
             "size": 65175,
             "name": "fallow_cli::audit::in_memory_base::run_audit_head_analyses_with_delta"
           },
           {
-            "address": 7530519,
+            "address": 7511539,
             "size": 64690,
             "name": "fallow_cli::audit_brief::build_brief_json"
           },
           {
-            "address": 46659952,
+            "address": 46640976,
             "size": 63337,
             "name": "fallow_mutation::instrument_text"
           },
           {
-            "address": 17947296,
+            "address": 17928320,
             "size": 63130,
             "name": "fallow_core::analyze::members::collect_typed_and_aux_member_accesses::{closure#1}"
           },
           {
-            "address": 7426761,
+            "address": 7407781,
             "size": 63123,
             "name": "fallow_cli::report::human::health::build_health_human_lines_with_explain"
           },
           {
-            "address": 72413920,
+            "address": 72015200,
             "size": 62208,
             "name": "p521_g_pre_comp"
           },
           {
-            "address": 5809124,
+            "address": 5787319,
             "size": 61868,
             "name": "<fallow_cli::cli_args::Command as clap_builder::derive::FromArgMatches>::from_arg_matches_mut"
           },
           {
-            "address": 26360720,
+            "address": 26341744,
             "size": 61674,
             "name": "<fallow_types::extract::ModuleInfo as core::clone::Clone>::clone"
           },
           {
-            "address": 30220480,
+            "address": 30201504,
             "size": 61212,
             "name": "fallow_engine::health::css_analytics::parse_css_file"
           },
           {
-            "address": 28976832,
+            "address": 28957856,
             "size": 59784,
             "name": "<fallow_engine::graph_queries::QueryIndex>::answer_op"
           },
           {
-            "address": 39192928,
+            "address": 39173952,
             "size": 59580,
             "name": "<fallow_extract::visitor::ModuleInfoExtractor as oxc_ast_visit::generated::visit::Visit>::visit_program"
           },
           {
-            "address": 34092480,
+            "address": 34073504,
             "size": 59186,
             "name": "fallow_engine::fix_plan::plan"
           },
           {
-            "address": 49497280,
+            "address": 49478304,
             "size": 58970,
             "name": "fallow_mutation_runner::runtime::mutation::run_with_typechecker"
           },
           {
-            "address": 34029280,
+            "address": 34010304,
             "size": 58926,
             "name": "fallow_engine::baseline::filter_new_findings"
           },
           {
-            "address": 24437984,
+            "address": 6324881,
+            "size": 57921,
+            "name": "fallow_output::wire_stream::write_combined_wire_json_with_fingerprints::<fallow_engine::clone_metadata::EngineCloneMetadata>"
+          },
+          {
+            "address": 24419008,
             "size": 57898,
             "name": "<fallow_config::config::resolution::ResolvedConfig as core::clone::Clone>::clone"
           },
           {
-            "address": 47778464,
+            "address": 47759488,
             "size": 57779,
             "name": "<fallow_mutation_runner::mutation::scheduler::Worker>::attempt_tests"
           },
           {
-            "address": 24296080,
+            "address": 24277104,
             "size": 57720,
             "name": "fallow_coverage_runner::coverage::run"
           },
           {
-            "address": 46776864,
+            "address": 46757888,
             "size": 57495,
             "name": "fallow_mutation::outline::outline"
           },
           {
-            "address": 33683680,
+            "address": 33664704,
             "size": 57194,
             "name": "fallow_engine::viz::framework_findings::build_framework_findings"
           },
           {
-            "address": 14019264,
+            "address": 14000288,
             "size": 55483,
             "name": "<<fallow_connect::cloud::cloud_client::CloudRuntimeContext as serde_core::de::Deserialize>::deserialize::__Visitor as serde_core::de::Visitor>::visit_map::<serde_json::de::MapAccess<serde_json::read::StrRead>>"
           },
           {
-            "address": 41400784,
+            "address": 41381808,
             "size": 54644,
             "name": "<fallow_extract::visitor::ModuleInfoExtractor>::record_variable_declarator"
           },
           {
-            "address": 17334992,
+            "address": 17316016,
             "size": 54448,
             "name": "fallow_core::analyze::find_dead_code_full"
           },
           {
-            "address": 6925365,
+            "address": 6906385,
             "size": 53981,
             "name": "<fallow_types::workspace::WorkspaceDiagnosticKind as serde_core::de::Deserialize>::deserialize::<serde::private::de::FlatMapDeserializer<serde_json::error::Error>>"
           },
           {
-            "address": 57809360,
+            "address": 57415296,
             "size": 53566,
             "name": "<lightningcss::parser::NestedRuleParser<lightningcss::parser::DefaultAtRuleParser> as cssparser::rules_and_declarations::AtRuleParser>::parse_block"
           },
           {
-            "address": 51239312,
+            "address": 51218064,
             "size": 53286,
             "name": "fallow_output::check::compute_harmonized_comments"
           },
           {
-            "address": 9395015,
+            "address": 9376035,
             "size": 53248,
             "name": "fallow_cli::run_command"
           },
           {
-            "address": 57866592,
+            "address": 57472528,
             "size": 53160,
             "name": "<lightningcss::properties::Property>::parse"
           },
           {
-            "address": 6349368,
-            "size": 52548,
-            "name": "fallow_output::wire_stream::write_combined_wire_json_with_fingerprints::<fallow_engine::clone_metadata::EngineCloneMetadata>"
-          },
-          {
-            "address": 64842250,
+            "address": 64448186,
             "size": 52488,
             "name": "<ureq::middleware::MiddlewareNext>::handle"
           },
           {
-            "address": 54055488,
+            "address": 53663424,
             "size": 52377,
             "name": "<fallow_output::dead_code_codeclimate::CodeClimateBuilder>::build"
           },
           {
-            "address": 42032432,
+            "address": 42013456,
             "size": 52193,
             "name": "<fallow_extract::visitor::ModuleInfoExtractor>::record_call_expression_facts"
           },
           {
-            "address": 29709520,
+            "address": 29690544,
             "size": 51669,
             "name": "fallow_engine::health::css_analytics::compute_css_analytics_report_with_delta"
           },
           {
-            "address": 51371392,
-            "size": 50744,
-            "name": "fallow_output::wire_stream::write_check_findings"
-          },
-          {
-            "address": 23033824,
+            "address": 23014848,
             "size": 50734,
             "name": "fallow_core::run_plugins"
           },
           {
-            "address": 34620672,
+            "address": 34601696,
             "size": 50419,
             "name": "fallow_engine::result_scope::retain_in_scope::<fallow_engine::changed_files::ChangedPaths<fallow_engine::package_baselines::PackageChangeScope>>"
           },
           {
-            "address": 35733344,
+            "address": 35714368,
             "size": 50417,
             "name": "fallow_engine::project_config::loader::load_snapshot_config"
           },
           {
-            "address": 39598928,
+            "address": 39579952,
             "size": 50164,
             "name": "fallow_extract::parse::compute_semantic_usage_with_candidates"
           },
           {
-            "address": 57123632,
+            "address": 56729568,
             "size": 49715,
             "name": "fallow_types::identity::visit_families::<fallow_types::identity::RetainPass>"
           },
           {
-            "address": 45805216,
+            "address": 45786240,
             "size": 49331,
             "name": "fallow_graph::resolve::resolve_all_imports_inner"
           },
           {
-            "address": 49795280,
+            "address": 49776304,
             "size": 48959,
             "name": "fallow_mutation_runner::runtime::mutation_after_run::after_run_passes"
           },
           {
-            "address": 72734844,
+            "address": 72337532,
             "size": 48576,
             "name": "curve25519_x25519base_alt_constant"
           },
           {
-            "address": 72686268,
+            "address": 72288956,
             "size": 48576,
             "name": "curve25519_x25519base_constant"
           },
           {
-            "address": 72831996,
+            "address": 72434684,
             "size": 48576,
             "name": "edwards25519_scalarmulbase_alt_constant"
           },
           {
-            "address": 72783420,
+            "address": 72386108,
             "size": 48576,
             "name": "edwards25519_scalarmulbase_constant"
           },
           {
-            "address": 45264656,
+            "address": 45245680,
             "size": 48541,
             "name": "<fallow_graph::cache::store::GraphCacheStore as serde_core::ser::Serialize>::serialize::<&mut postcard::ser::serializer::Serializer<postcard::ser::flavors::alloc_vec::AllocVec>>"
           },
           {
-            "address": 33022512,
+            "address": 33003536,
             "size": 47949,
             "name": "fallow_engine::flag_report::build_retirement_report"
           },
           {
-            "address": 18621792,
+            "address": 18602816,
             "size": 47437,
             "name": "fallow_core::analyze::populate_react_health_findings"
           },
           {
-            "address": 44503728,
+            "address": 44484752,
             "size": 47173,
             "name": "<fallow_extract::cache::types::_::CachedModuleEncoder as core::default::Default>::default"
           },
           {
-            "address": 25963136,
+            "address": 25944160,
             "size": 47130,
             "name": "fallow_engine::test_side_imports::scan_on_this_thread"
           },
           {
-            "address": 30707536,
+            "address": 30688560,
             "size": 46864,
             "name": "<<fallow_engine::baseline::BaselineData as serde_core::de::Deserialize>::deserialize::__Visitor as serde_core::de::Visitor>::visit_map::<serde_json::de::MapAccess<serde_json::read::StrRead>>"
           },
           {
-            "address": 33621712,
+            "address": 33602736,
             "size": 46791,
             "name": "fallow_engine::viz::dependency_findings::build_dependencies"
           },
           {
-            "address": 52540352,
+            "address": 52245520,
             "size": 46616,
             "name": "fallow_output::check::rewrite_dead_code_suppress_line_actions"
           },
           {
-            "address": 49587040,
+            "address": 49568064,
             "size": 45648,
             "name": "fallow_mutation_runner::mutation::scheduler::run_schedule_with_progress"
           },
           {
-            "address": 25049984,
+            "address": 25031008,
             "size": 44678,
             "name": "fallow_coverage_runner::coverage::cloud_join::collect_cloud_merge_entries"
           },
           {
-            "address": 11415840,
+            "address": 11396864,
             "size": 44622,
             "name": "<fallow_code_mode::protocol::WorkerPayload as serde_core::de::Deserialize>::deserialize::<serde::private::de::FlatMapDeserializer<serde_json::error::Error>>"
           },
           {
-            "address": 10122177,
+            "address": 10103197,
             "size": 44400,
             "name": "fallow_cli::similar_code_cli::run"
           },
           {
-            "address": 37535024,
+            "address": 51348816,
+            "size": 43695,
+            "name": "fallow_output::wire_stream::write_check_findings"
+          },
+          {
+            "address": 37516048,
             "size": 43649,
             "name": "fallow_engine::audit::audit_keys::compared::visit_compared_findings::<fallow_engine::audit::audit_run::finding_scope::scope_head_findings::{closure#2}>"
           },
           {
-            "address": 35078368,
+            "address": 35059392,
             "size": 43582,
             "name": "fallow_engine::diff_risk::detect_with_policy"
           },
           {
-            "address": 55383376,
+            "address": 54991312,
             "size": 41986,
             "name": "fallow_output::markdown_output::health::build_health_markdown"
           },
           {
-            "address": 10264746,
+            "address": 10245766,
             "size": 41127,
             "name": "fallow_cli::flags::print_flags_result"
           },
           {
-            "address": 50053856,
+            "address": 50034880,
             "size": 40647,
             "name": "fallow_mutation_runner::mutation::scheduler::dry_phase::checked_jobs"
           },
           {
-            "address": 33952208,
+            "address": 33933232,
             "size": 40519,
             "name": "fallow_engine::trace::trace_usage_impl::dependency_usage"
           },
           {
-            "address": 43866080,
+            "address": 43847104,
             "size": 40350,
             "name": "fallow_extract::sfc::script_merge::merge_script_into_module"
           },
           {
-            "address": 51292608,
+            "address": 51271360,
             "size": 40102,
             "name": "fallow_output::wire_stream::collect_lean_shared_actions"
           },
           {
-            "address": 22263552,
+            "address": 22244576,
             "size": 40079,
             "name": "fallow_core::plugins::nuxt::resolve_nuxt_main_config"
           },
           {
-            "address": 78233728,
+            "address": 77815936,
             "size": 40000,
             "name": "kObjects"
           },
           {
-            "address": 50764128,
+            "address": 50742880,
             "size": 39852,
             "name": "<fallow_types::results::AnalysisResults>::file_summary::<<fallow_output::generated_files::ReportFindings>::new::{closure#1}>"
           },
           {
-            "address": 10646607,
+            "address": 10627627,
             "size": 39558,
             "name": "fallow_cli::audit::compute_audit_brief_data_with_lookups"
           },
           {
-            "address": 42787680,
+            "address": 42768704,
             "size": 39448,
             "name": "fallow_extract::parse::parse_non_js_source_to_module"
           },
           {
-            "address": 39293072,
+            "address": 39274096,
             "size": 38978,
             "name": "fallow_extract::parse::semantic_attachment::compute_semantic_usage_for_extractor_with_mode"
           },
           {
-            "address": 18236368,
+            "address": 18217392,
             "size": 38776,
             "name": "fallow_core::analyze::constant_parameter::populate"
           },
           {
-            "address": 6861083,
+            "address": 6842103,
             "size": 38755,
             "name": "fallow_cli::report::github_annotations::collect_check"
           },
           {
-            "address": 19318976,
+            "address": 19300000,
             "size": 38648,
             "name": "fallow_core::analyze::policy::producer_state"
           },
           {
-            "address": 52501840,
+            "address": 52207008,
             "size": 38503,
             "name": "<fallow_types::results::AnalysisResults as core::clone::Clone>::clone"
           },
           {
-            "address": 5452768,
+            "address": 5454175,
             "size": 38429,
             "name": "fallow_engine::audit::audit_run::attribute::<alloc::boxed::Box<fallow_cli::audit::AuditReports>>"
           },
           {
-            "address": 19267936,
+            "address": 19248960,
             "size": 38232,
             "name": "fallow_core::analyze::policy::find_policy_violations"
           },
           {
-            "address": 50813568,
+            "address": 50792320,
             "size": 38193,
             "name": "<fallow_types::results::AnalysisResults>::file_summary::<<fallow_output::generated_files::ReportFindings>::new::{closure#1}>::{closure#0}"
           },
           {
-            "address": 17813728,
+            "address": 17794752,
             "size": 38153,
             "name": "fallow_core::analyze::members::collect_propagated_member_accesses"
           },
           {
-            "address": 53842560,
+            "address": 53450496,
             "size": 37874,
             "name": "fallow_output::markdown_output::push_markdown_sections"
           },
           {
-            "address": 19563008,
+            "address": 19544032,
             "size": 37577,
             "name": "fallow_core::analyze::dependency_detectors::run_dependency_detectors"
           },
           {
-            "address": 64797473,
+            "address": 64403409,
             "size": 37426,
             "name": "<rustls::conn::ConnectionCore<rustls::client::client_conn::ClientConnectionData>>::process_msg"
           },
           {
-            "address": 40187264,
+            "address": 40168288,
             "size": 37117,
             "name": "fallow_extract::sfc_template::angular::collect_snippet_refs"
           },
           {
-            "address": 42860176,
+            "address": 42841200,
             "size": 37036,
             "name": "<fallow_extract::visitor::ModuleInfoExtractor>::into_module_info_with_facts"
           },
           {
-            "address": 32091424,
+            "address": 32072448,
             "size": 36863,
             "name": "fallow_engine::audit::audit_keys::compared::visit_compared_findings::<<fallow_engine::audit::audit_keys::compared::FindingCounts>::of::{closure#0}>"
           },
           {
-            "address": 60565104,
+            "address": 60171040,
             "size": 36271,
             "name": "oxc_coverage_instrument::v8_to_istanbul::v8_to_istanbul_with_options"
           },
           {
-            "address": 12550697,
+            "address": 12531721,
             "size": 36224,
             "name": "<fallow_config::config::FallowConfig as serde_core::ser::Serialize>::serialize::<serde_json::value::ser::Serializer>"
           },
           {
-            "address": 33556496,
+            "address": 33537520,
             "size": 36113,
             "name": "fallow_engine::viz::build_viz_data"
           },
           {
-            "address": 18011776,
+            "address": 17992800,
             "size": 36101,
             "name": "fallow_core::analyze::members::playwright::build_playwright_fixture_targets"
           },
           {
-            "address": 19996848,
+            "address": 19977872,
             "size": 36081,
             "name": "fallow_core::analyze::run_export_detectors"
           },
           {
-            "address": 24397392,
+            "address": 24378416,
             "size": 36063,
             "name": "fallow_coverage_runner::coverage::analyze::run_cloud"
           },
           {
-            "address": 40893152,
+            "address": 40874176,
             "size": 35652,
             "name": "<fallow_extract::visitor::ModuleInfoExtractor as oxc_ast_visit::generated::visit::Visit>::visit_class"
           },
           {
-            "address": 29616000,
+            "address": 29597024,
             "size": 35454,
             "name": "fallow_engine::health::findings_pipeline::prepare_health_findings"
           },
           {
-            "address": 59716352,
+            "address": 59322288,
             "size": 35406,
             "name": "parcel_selectors::parser::parse_selector::<lightningcss::selector::SelectorParser, lightningcss::selector::private::Selectors>"
           },
           {
-            "address": 43563488,
+            "address": 43544512,
             "size": 35279,
             "name": "fallow_extract::astro::parse_astro_to_module_with_mode"
           },
           {
-            "address": 44465504,
+            "address": 44446528,
             "size": 35147,
             "name": "<fallow_extract::cache::conversion::_::PayloadDecoder as core::default::Default>::default"
           },
           {
-            "address": 53731696,
+            "address": 53339632,
             "size": 35038,
             "name": "fallow_output::dead_code_sarif::push_dead_code_sarif_results"
           },
           {
-            "address": 50397648,
+            "address": 50378672,
             "size": 34905,
             "name": "<fallow_mutation_runner::mutation::dry_run_cache::reach::ReachStore>::select::<<fallow_mutation_runner::mutation::dry_run_cache::DryRunCache as fallow_mutation_runner::mutation::scheduler::reach_select::ReachLookup>::select::{closure#0}>"
           },
           {
-            "address": 34254656,
+            "address": 34235680,
             "size": 34493,
             "name": "fallow_engine::fix_plan::deps::process_package_dependency_removals"
           },
           {
-            "address": 6705284,
+            "address": 6686304,
             "size": 34380,
             "name": "<fallow_output::health_report::HealthReport as serde_core::ser::Serialize>::serialize::<serde_json::value::ser::Serializer>"
           },
           {
-            "address": 49638864,
+            "address": 49619888,
             "size": 34288,
             "name": "fallow_mutation_runner::runtime::mutation_cache::store_results"
           },
           {
-            "address": 32511408,
+            "address": 32492432,
             "size": 33821,
             "name": "<fallow_types::results::AnalysisResults as core::clone::Clone>::clone"
           },
           {
-            "address": 37187216,
+            "address": 37168240,
             "size": 33762,
             "name": "fallow_engine::audit::audit_keys::compared::hiding_compared_findings::<core::result::Result<(), fallow_output::programmatic_error::ProgrammaticError>, <fallow_engine::programmatic::runtime::dead_code::ReportHost as fallow_engine::programmatic::runtime::dead_code::pipeline::DeadCodeHost>::baseline::{closure#0}>"
           },
           {
-            "address": 36246896,
+            "address": 36227920,
             "size": 33711,
             "name": "fallow_engine::programmatic::brief::assemble"
           },
           {
-            "address": 29879616,
+            "address": 29860640,
             "size": 33559,
             "name": "fallow_engine::health::css_analytics::finalize_css_token_metrics"
           },
           {
-            "address": 33241792,
+            "address": 33222816,
             "size": 33344,
             "name": "fallow_engine::result_scope::retain_in_scope::<fallow_engine::changed_files::ChangedPaths<fallow_engine::changed_files::NormalizedChangedFiles>>"
           },
           {
-            "address": 19601744,
+            "address": 19582768,
             "size": 33179,
             "name": "fallow_core::analyze::unused_deps::collect_dependency_usage_indices"
           },
           {
-            "address": 29511584,
+            "address": 29492608,
             "size": 33088,
             "name": "<fallow_engine::audit::audit_keys::DeadCodeAuditLedger>::retain_introduced_results"
           },
           {
-            "address": 2968592,
+            "address": 2968480,
             "size": 33027,
             "name": "fallow_graph::graph::propagate_namespace_references"
           },
           {
-            "address": 10394031,
+            "address": 10375051,
             "size": 32998,
             "name": "fallow_cli::cli_report::run_report"
           },
           {
-            "address": 18311264,
+            "address": 18292288,
             "size": 32763,
             "name": "fallow_core::analyze::constant_parameter::closed_callers"
           },
           {
-            "address": 32290576,
+            "address": 32271600,
             "size": 32703,
             "name": "<fallow_engine::audit::audit_keys::DeadCodeKeyCollector>::add_all_findings"
           },
           {
-            "address": 32255472,
+            "address": 32236496,
             "size": 32685,
             "name": "fallow_engine::audit::audit_keys::compared::clone_compared_findings"
           },
           {
-            "address": 35300192,
+            "address": 35281216,
             "size": 32673,
             "name": "fallow_engine::diff_risk::removed_uniques::removed_uniques"
           },
           {
-            "address": 43799472,
+            "address": 43780496,
             "size": 32336,
             "name": "<fallow_extract::visitor::ModuleInfoExtractor>::append_shared_state_imports"
           },
           {
-            "address": 34292912,
+            "address": 34273936,
             "size": 32334,
             "name": "fallow_engine::fix_plan::enum_members::apply_enum_member_fixes"
           },
           {
-            "address": 23416368,
+            "address": 23397392,
             "size": 32260,
             "name": "fallow_core::nx_target_scripts::analyze_nx_target_scripts"
           },
           {
-            "address": 31355504,
+            "address": 31336528,
             "size": 32088,
             "name": "fallow_engine::health::file_scores::compute_file_scores_and_churn::<core::option::Option<fallow_output::health_runtime_coverage::RuntimeCoverageReport>, fallow_engine::health::analysis_data::prepare_health_analysis_data::{closure#0}>::{closure#0}"
           },
           {
-            "address": 32594144,
+            "address": 32575168,
             "size": 32077,
             "name": "fallow_engine::dead_code::apply_rule_severities"
           },
           {
-            "address": 52913040,
+            "address": 52567728,
             "size": 31830,
             "name": "<core::slice::iter::Iter<fallow_output::health_grouped::HealthGroup> as core::iter::traits::iterator::Iterator>::try_for_each::<<fallow_output::json_paths_stream::StrippingSerializer<serde_json::value::ser::Serializer> as serde_core::ser::Serializer>::collect_seq<&alloc::vec::Vec<fallow_output::health_grouped::HealthGroup>>::{closure#0}, core::result::Result<(), serde_json::error::Error>>"
           },
           {
-            "address": 34202272,
+            "address": 34183296,
             "size": 31695,
             "name": "fallow_engine::fix_plan::exports::apply_export_fixes"
           },
           {
-            "address": 4510411,
+            "address": 4511796,
             "size": 31686,
             "name": "<fallow_cli::cli_args::SetupCli as clap_builder::derive::Subcommand>::augment_subcommands"
           },
           {
-            "address": 44308736,
+            "address": 44289760,
             "size": 31664,
             "name": "fallow_extract::cache::conversion::module_to_cached"
           },
           {
-            "address": 34369472,
+            "address": 34350496,
             "size": 31616,
             "name": "fallow_engine::fix_plan::config::apply_config_fixes"
           },
           {
-            "address": 39255296,
+            "address": 39236320,
             "size": 31561,
             "name": "core::ptr::drop_glue::<fallow_extract::visitor::ModuleInfoExtractor>"
           },
           {
-            "address": 31297424,
+            "address": 31278448,
             "size": 31446,
             "name": "fallow_engine::health::findings_pipeline::apply_optional_crap_findings"
           },
           {
-            "address": 33277552,
+            "address": 33258576,
             "size": 30766,
             "name": "fallow_engine::affected_tests::affected_tests_listing"
           },
           {
-            "address": 72476224,
+            "address": 72077504,
             "size": 30720,
             "name": "p384_g_pre_comp"
           },
           {
-            "address": 50514208,
+            "address": 50495232,
             "size": 30425,
             "name": "fallow_mutation_runner::runtime::mutation_test_run_read::join"
           },
           {
-            "address": 7368342,
+            "address": 7349362,
             "size": 30308,
             "name": "fallow_cli::report::human::check::members::build_unused_member_sections"
           },
           {
-            "address": 33779984,
+            "address": 33761008,
             "size": 30227,
             "name": "fallow_engine::viz::apply_health_report"
           },
           {
-            "address": 18856576,
+            "address": 18837600,
             "size": 29864,
             "name": "fallow_core::analyze::effect::find_effect_findings::<fallow_core::analyze::effect_findings::populate_effect_findings::{closure#0}>"
           },
           {
-            "address": 55497504,
+            "address": 55103456,
             "size": 29862,
             "name": "<fallow_process::extension::wire::ControlFrame as serde_core::de::Deserialize>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::SliceRead>>"
           },
           {
-            "address": 10531541,
+            "address": 10512561,
             "size": 29802,
             "name": "fallow_cli::agent_install::run_agent_install"
           },
           {
-            "address": 13224992,
+            "address": 13206016,
             "size": 29788,
             "name": "fallow_connect::ci::run"
           },
           {
-            "address": 35210800,
+            "address": 35191824,
             "size": 29567,
             "name": "fallow_engine::diff_risk::dropped_columns::report"
           },
           {
-            "address": 53789760,
+            "address": 53397696,
             "size": 29430,
             "name": "fallow_output::dead_code_sarif::push_component_contract_sarif_results"
           },
           {
-            "address": 11137872,
+            "address": 11118892,
             "size": 29199,
             "name": "fallow_cli::mutation_cli::run_export"
           },
           {
-            "address": 48639072,
+            "address": 48620096,
             "size": 29087,
             "name": "fallow_mutation_runner::runtime::mutation_laws::validate_mutation_laws"
           },
           {
-            "address": 9301553,
+            "address": 9282573,
             "size": 29014,
             "name": "fallow_cli::list::collect_list_data"
           },
           {
-            "address": 16904256,
+            "address": 16885280,
             "size": 28968,
             "name": "fallow_core::build_analysis_graph"
           },
           {
-            "address": 24952352,
+            "address": 24933376,
             "size": 28854,
             "name": "fallow_coverage_runner::coverage::upload_inventory::collect_route_candidates"
           },
           {
-            "address": 66673856,
+            "address": 66279808,
             "size": 28621,
             "name": "aws_lc_0_47_0_edwards25519_scalarmuldouble_alt"
           },
           {
-            "address": 40107616,
+            "address": 40088640,
             "size": 28573,
             "name": "fallow_extract::sfc_template::component_contracts::collect"
           },
           {
-            "address": 23352896,
+            "address": 23333920,
             "size": 28486,
             "name": "fallow_core::scripts::config_tasks::config_task_scripts"
           },
           {
-            "address": 49028608,
+            "address": 49009632,
             "size": 28467,
             "name": "core::ptr::drop_glue::<fallow_types::results::AnalysisResults>"
           },
           {
-            "address": 32713824,
+            "address": 32694848,
             "size": 28419,
             "name": "fallow_engine::fix_plan::hidden_readers::hidden_readers"
           },
           {
-            "address": 29761200,
+            "address": 29742224,
             "size": 28380,
             "name": "fallow_engine::health::result::build_styling_findings"
           },
           {
-            "address": 47639536,
+            "address": 47620560,
             "size": 28345,
             "name": "<fallow_mutation_runner::mutation::scheduler::Phase>::work"
           },
           {
-            "address": 18669232,
+            "address": 18650256,
             "size": 28247,
             "name": "fallow_core::analyze::prop_drilling::find_prop_drilling_chains"
           },
           {
-            "address": 34673040,
+            "address": 34654064,
             "size": 28182,
             "name": "fallow_engine::result_scope::retain_in_scope::<fallow_engine::dead_code::WorkspaceMembers>"
           },
           {
-            "address": 66645696,
+            "address": 66251648,
             "size": 28133,
             "name": "aws_lc_0_47_0_edwards25519_scalarmuldouble"
           },
           {
-            "address": 24599104,
+            "address": 24580128,
             "size": 28131,
             "name": "core::ptr::drop_glue::<fallow_types::results::AnalysisResults>"
           },
           {
-            "address": 24509376,
+            "address": 24490400,
             "size": 28081,
             "name": "fallow_coverage_runner::coverage::upload_inventory::collect_graph_context"
           },
           {
-            "address": 22303632,
+            "address": 22284656,
             "size": 28045,
             "name": "fallow_core::plugins::nuxt::module_files::add_module_files"
           },
           {
-            "address": 9541387,
+            "address": 9522407,
             "size": 27899,
             "name": "fallow_cli::doctor::checks::run_doctor_with_cache_dir_and_discovery::<fallow_type_aware::type_aware::transport::discover_companion>"
           },
           {
-            "address": 50575184,
+            "address": 50556208,
             "size": 27609,
             "name": "fallow_mutation_runner::mutation::journal::read_journal"
           },
           {
-            "address": 49752784,
+            "address": 49733808,
             "size": 27602,
             "name": "fallow_mutation_runner::mutation::kill_matrix::targets::build"
           },
           {
-            "address": 36478464,
+            "address": 36459488,
             "size": 27600,
             "name": "fallow_engine::baseline::prune::prune_dead_code_baseline"
           },
           {
-            "address": 55737584,
+            "address": 55343536,
             "size": 27587,
             "name": "<toml::de::deserializer::value::ValueDeserializer as serde_core::de::Deserializer>::deserialize_any::<<fallow_security::RawMatcher as serde_core::de::Deserialize>::deserialize::__Visitor>"
           },
           {
-            "address": 16002560,
+            "address": 15983584,
             "size": 27549,
             "name": "fallow_core::plugins::jest::extract_jest_config::{closure#2}"
           },
           {
-            "address": 20136192,
+            "address": 20117216,
             "size": 27157,
             "name": "fallow_core::discover_all_entry_points"
           },
           {
-            "address": 7696726,
+            "address": 7677746,
             "size": 27056,
             "name": "fallow_engine::audit::audit_run::run::<fallow_engine::programmatic::runtime::audit::backend::PreparedAudit<fallow_cli::audit::AuditArtifacts>>"
           },
           {
-            "address": 9337535,
+            "address": 9318555,
             "size": 27017,
             "name": "fallow_cli::fix::run_fix_with_count"
           },
           {
-            "address": 50313968,
+            "address": 50294992,
             "size": 26957,
             "name": "fallow_mutation_runner::mutation::scheduler::overlay::prepare_jobs"
           },
@@ -4271,512 +4271,512 @@
             "name": "fallow_core::analyze::annotate_security_findings"
           },
           {
-            "address": 29371072,
+            "address": 29352096,
             "size": 26904,
             "name": "<fallow_engine::resolved_run::ResolvedRun>::view"
           },
           {
-            "address": 45889840,
+            "address": 45870864,
             "size": 26883,
             "name": "fallow_graph::resolve::synthesize_project_edges"
           },
           {
-            "address": 55814955,
+            "address": 55420907,
             "size": 26880,
             "name": "<rayon_core::thread_pool::ThreadPool>::install::<fallow_similar::similar_code::runtime::similar_code_with_preloaded_diff::{closure#1}, core::result::Result<fallow_output::similar_code::SimilarCodeOutput, fallow_output::programmatic_error::ProgrammaticError>>::{closure#0}"
           },
           {
-            "address": 38444544,
+            "address": 38425568,
             "size": 26865,
             "name": "<fallow_extract::cache::conversion::rows::_::RowViewEncoder as bitcode::coder::Encoder<fallow_extract::cache::conversion::rows::Rows>>::encode"
           },
           {
-            "address": 49950112,
+            "address": 49931136,
             "size": 26819,
             "name": "fallow_mutation_runner::mutation::scheduler::dry_phase::dry_phase"
           },
           {
-            "address": 45673984,
+            "address": 45655008,
             "size": 26729,
             "name": "<fallow_graph::cache::GraphCacheFileHashes>::of_module"
           },
           {
-            "address": 17881136,
+            "address": 17862160,
             "size": 26649,
             "name": "fallow_core::analyze::members::collect_direct_member_accesses"
           },
           {
-            "address": 11303714,
+            "address": 11284734,
             "size": 26489,
             "name": "fallow_cli::mutation_human::render_run"
           },
           {
-            "address": 4989232,
+            "address": 4990617,
             "size": 26448,
             "name": "fallow_cli::check::execute_check"
           },
           {
-            "address": 43537040,
+            "address": 43518064,
             "size": 26438,
             "name": "fallow_extract::sfc::parse_sfc_to_module_with_mode"
           },
           {
-            "address": 45502720,
+            "address": 45483744,
             "size": 26434,
             "name": "<fallow_graph::graph::effective_exports::EffectiveExportIndex>::build"
           },
           {
-            "address": 43973408,
+            "address": 43954432,
             "size": 26434,
             "name": "fallow_extract::sfc_template::vue::collect_template_usage_seeded"
           },
           {
-            "address": 39694224,
+            "address": 39675248,
             "size": 26420,
             "name": "fallow_extract::component_contracts::collect"
           },
           {
-            "address": 6226017,
+            "address": 6204212,
             "size": 26232,
             "name": "<fallow_output::audit_brief::ReviewBriefOutput<fallow_output::audit_focus::FocusMap, fallow_output::audit_weakening::WeakeningSignal, fallow_output::audit_routing::RoutingFacts, fallow_output::audit_decision_surface::DecisionSurface> as serde_core::ser::Serialize>::serialize::<serde_json::value::ser::Serializer>"
           },
           {
-            "address": 26595536,
+            "address": 26576560,
             "size": 26185,
             "name": "fallow_engine::programmatic::contract_deltas::extract::extract_from_program"
           },
           {
-            "address": 30763680,
+            "address": 30744704,
             "size": 26132,
             "name": "fallow_engine::health::derived_sections::compute_targets"
           },
           {
-            "address": 23880944,
+            "address": 23861968,
             "size": 26037,
             "name": "fallow_core::discover::walk::discover_files_config_candidates_and_diagnostics"
           },
           {
-            "address": 24161712,
+            "address": 24142736,
             "size": 25923,
             "name": "core::slice::sort::stable::quicksort::quicksort::<(usize, &fallow_connect::cloud::cloud_client::CloudRuntimeFunction), <[(usize, &fallow_connect::cloud::cloud_client::CloudRuntimeFunction)]>::sort_by<fallow_coverage_runner::coverage::cloud_join::backfill_secondary_extra::{closure#0}>::{closure#0}>"
           },
           {
-            "address": 31584032,
+            "address": 31565056,
             "size": 25734,
             "name": "fallow_engine::health::coverage_v8::load_v8_coverage_map"
           },
           {
-            "address": 30331936,
+            "address": 30312960,
             "size": 25680,
             "name": "fallow_engine::health::assembly::build_health_report"
           },
           {
-            "address": 23171872,
+            "address": 23152896,
             "size": 25625,
             "name": "<fallow_core::plugin_cache::dto::CachedAggregatedPluginResult>::from_runtime"
           },
           {
-            "address": 38480512,
+            "address": 38461536,
             "size": 25483,
             "name": "bitcode::derive::encode_inline_never::<fallow_extract::cache::types::CachedModule>"
           },
           {
-            "address": 29808512,
+            "address": 29789536,
             "size": 25479,
             "name": "fallow_engine::health::css_analytics::walk_css_files_with_overrides"
           },
           {
-            "address": 34158128,
+            "address": 34139152,
             "size": 25378,
             "name": "fallow_engine::fix_plan::excluded_importers::scan"
           },
           {
-            "address": 63896000,
+            "address": 63501936,
             "size": 25287,
             "name": "<rustls::client::tls13::ExpectFinished as rustls::common_state::State<rustls::client::client_conn::ClientConnectionData>>::handle"
           },
           {
-            "address": 10459978,
+            "address": 10440998,
             "size": 25224,
             "name": "fallow_cli::rule_pack::run"
           },
           {
-            "address": 18437232,
+            "address": 18418256,
             "size": 25191,
             "name": "fallow_core::analyze::security::find_security_findings"
           },
           {
-            "address": 39898144,
+            "address": 39879168,
             "size": 25146,
             "name": "fallow_extract::function_contracts::build_contract"
           },
           {
-            "address": 64929795,
+            "address": 64535731,
             "size": 25130,
             "name": "<ureq::unversioned::transport::chain::ChainedConnector<(), ureq::unversioned::transport::chain::ChainedConnector<(), ureq::unversioned::transport::chain::ChainedConnector<(), ureq::unversioned::transport::chain::ChainedConnector<(), (), ureq::unversioned::transport::no_proxy::WarnOnNoSocksConnector>, ureq::unversioned::transport::connect::ConnectProxyConnector>, ureq::unversioned::transport::tcp::TcpConnector>, ureq::tls::rustls::RustlsConnector> as ureq::unversioned::transport::Connector>::connect"
           },
           {
-            "address": 31018096,
+            "address": 30999120,
             "size": 25116,
             "name": "<fallow_engine::duplication::detector::detect::CloneDetector>::run_clone_pipeline"
           },
           {
-            "address": 48454848,
+            "address": 48435872,
             "size": 24980,
             "name": "<fallow_mutation_runner::mutation::result_cache::ResultCache>::keys_only"
           },
           {
-            "address": 38390608,
+            "address": 38371632,
             "size": 24941,
             "name": "bitcode::derive::encode_inline_never::<fallow_extract::cache::store::CacheStore>"
           },
           {
-            "address": 10960955,
+            "address": 10941975,
             "size": 24896,
             "name": "<fallow_cli::migrate::v4::invocation_files::invocation_rewrite::Invocation>::rewrite"
           },
           {
-            "address": 17657872,
+            "address": 17638896,
             "size": 24858,
             "name": "fallow_core::analyze::members::prepare_member_scan"
           },
           {
-            "address": 38418928,
+            "address": 38399952,
             "size": 24779,
             "name": "<fallow_types::extract::semantic::_::SemanticFactEncoder as bitcode::coder::Encoder<fallow_types::extract::semantic::SemanticFact>>::encode_vectored::<core::slice::iter::Iter<fallow_types::extract::semantic::SemanticFact>>"
           },
           {
-            "address": 6443619,
+            "address": 6424505,
             "size": 24752,
             "name": "<fallow_output::health_report::HealthReport as core::clone::Clone>::clone"
           },
           {
-            "address": 34514736,
+            "address": 34495760,
             "size": 24717,
             "name": "fallow_engine::fix_plan::exports::settle_kept_exports"
           },
           {
-            "address": 34934240,
+            "address": 34915264,
             "size": 24638,
             "name": "fallow_engine::mutation::plan::plan_file"
           },
           {
-            "address": 51332720,
+            "address": 51311472,
             "size": 24608,
             "name": "fallow_output::wire_stream::count_check_rules"
           },
           {
-            "address": 35494576,
+            "address": 35475600,
             "size": 24572,
             "name": "<<fallow_config::config::rules::PartialRulesConfig as serde_core::de::Deserialize>::deserialize::__Visitor as serde_core::de::Visitor>::visit_map::<&mut serde_json::value::de::MapRefDeserializer>"
           },
           {
-            "address": 47861712,
+            "address": 47842736,
             "size": 24503,
             "name": "<fallow_mutation_runner::mutation::scheduler::Worker>::confirm_kill"
           },
           {
-            "address": 9203549,
+            "address": 9184569,
             "size": 24467,
             "name": "<<fallow_types::results::AnalysisResults as serde_core::de::Deserialize>::deserialize::__Visitor as serde_core::de::Visitor>::visit_map::<&mut serde_json::value::de::MapRefDeserializer>"
           },
           {
-            "address": 31406096,
+            "address": 31387120,
             "size": 24448,
             "name": "fallow_engine::health::scoring::compute_file_scores"
           },
           {
-            "address": 54871040,
+            "address": 54478976,
             "size": 24419,
             "name": "<similar::text::TextDiffConfig>::capture_text_ops::<similar::text::TextDiffSide<str>, similar::text::TextDiffSide<str>, str, <similar::text::TextDiffConfig>::diff<str>::{closure#0}>"
           },
           {
-            "address": 62264544,
+            "address": 61870480,
             "size": 24406,
             "name": "<oxc_resolver::ResolverImpl>::load_tsconfig"
           },
           {
-            "address": 40066928,
+            "address": 40047952,
             "size": 24387,
             "name": "<fallow_extract::component_contracts::ContractCollector>::collect_declarations"
           },
           {
-            "address": 31062480,
+            "address": 31043504,
             "size": 24386,
             "name": "<fallow_engine::duplication::detector::detect::CloneDetector>::run_suffix_pipeline::<u32>"
           },
           {
-            "address": 35248688,
+            "address": 35229712,
             "size": 24344,
             "name": "fallow_engine::diff_risk::detect_file"
           },
           {
-            "address": 56467524,
+            "address": 56073466,
             "size": 24318,
             "name": "fallow_type_aware::type_aware::client::reconcile::apply_dead_code_response"
           },
           {
-            "address": 47737168,
+            "address": 47718192,
             "size": 24281,
             "name": "<fallow_mutation_runner::mutation::scheduler::Phase>::run_unstopped"
           },
           {
-            "address": 18791248,
+            "address": 18772272,
             "size": 24268,
             "name": "fallow_core::analyze::populate_unrendered_component_findings"
           },
           {
-            "address": 18470224,
+            "address": 18451248,
             "size": 24184,
             "name": "fallow_core::analyze::security::tainted_sink::collect_module_tainted_sinks"
           },
           {
-            "address": 10823045,
+            "address": 10804065,
             "size": 24173,
             "name": "fallow_cli::migrate::v4::invocation_files::add"
           },
           {
-            "address": 31609776,
+            "address": 31590800,
             "size": 24166,
             "name": "fallow_engine::health::scoring::parse_coverage_map_tolerantly"
           },
           {
-            "address": 10703997,
+            "address": 10685017,
             "size": 24116,
             "name": "fallow_cli::audit::print_audit_command_result"
           },
           {
-            "address": 52947424,
+            "address": 52602112,
             "size": 24111,
             "name": "<core::slice::iter::Iter<fallow_output::health_findings::HealthFinding> as core::iter::traits::iterator::Iterator>::try_for_each::<<fallow_output::json_paths_stream::StrippingSerializer<serde_json::value::ser::Serializer> as serde_core::ser::Serializer>::collect_seq<&alloc::vec::Vec<fallow_output::health_findings::HealthFinding>>::{closure#0}, core::result::Result<(), serde_json::error::Error>>"
           },
           {
-            "address": 42728960,
+            "address": 42709984,
             "size": 24069,
             "name": "fallow_extract::parse::parse_source_to_module_inner"
           },
           {
-            "address": 36316896,
+            "address": 36297920,
             "size": 24011,
             "name": "fallow_engine::resolved_run::resolve::resolve_base_own_config_run"
           },
           {
-            "address": 37773664,
+            "address": 37754688,
             "size": 23968,
             "name": "fallow_engine::audit::audit_run::clone_regions::grade_clone_regions"
           },
           {
-            "address": 29843184,
+            "address": 29824208,
             "size": 23953,
             "name": "fallow_engine::health::css_analytics::markup_scan::scan_markup_css_candidates"
           },
           {
-            "address": 49699840,
+            "address": 49680864,
             "size": 23944,
             "name": "fallow_mutation_runner::runtime::mutation_after_run::scored_results"
           },
           {
-            "address": 29654016,
+            "address": 29635040,
             "size": 23859,
             "name": "fallow_engine::health::runtime_sections::prepare_health_runtime_sections"
           },
           {
-            "address": 32346704,
+            "address": 32327728,
             "size": 23786,
             "name": "fallow_engine::result_scope::retain_in_scope::<fallow_engine::diff_scope::DiffLines>"
           },
           {
-            "address": 36356176,
+            "address": 36337200,
             "size": 23765,
             "name": "fallow_engine::audit::audit_moved::take_outside_moves"
           },
           {
-            "address": 42100064,
+            "address": 42081088,
             "size": 23743,
             "name": "<fallow_extract::visitor::ModuleInfoExtractor>::record_node_runtime_call"
           },
           {
-            "address": 44424304,
+            "address": 44405328,
             "size": 23524,
             "name": "core::ptr::drop_glue::<fallow_extract::cache::conversion::_::PayloadDecoder>"
           },
           {
-            "address": 19358432,
+            "address": 19339456,
             "size": 23485,
             "name": "fallow_core::analyze::policy::tsconfig_soundness::collect_tsconfig_violations"
           },
           {
-            "address": 54352640,
+            "address": 53960576,
             "size": 23479,
             "name": "<&serde_json::value::Value as serde_core::de::Deserializer>::deserialize_struct::<<fallow_types::envelope::TypeAwareMeta as serde_core::de::Deserialize>::deserialize::__Visitor>"
           },
           {
-            "address": 10434438,
+            "address": 10415458,
             "size": 23446,
             "name": "fallow_cli::cli_agent::run_agent_command"
           },
           {
-            "address": 17154992,
+            "address": 17136016,
             "size": 23429,
             "name": "fallow_core::graph_cache_manifest::build_graph_cache_manifest"
           },
           {
-            "address": 56426139,
+            "address": 56032081,
             "size": 23397,
             "name": "fallow_type_aware::type_aware::refine_configured_dead_code_results_with_signatures"
           },
           {
-            "address": 36611008,
+            "address": 36592032,
             "size": 23236,
             "name": "fallow_engine::programmatic::runtime::fix::run"
           },
           {
-            "address": 34345488,
+            "address": 34326512,
             "size": 23136,
             "name": "<fallow_engine::fix_plan::snapshots::SourceSnapshots>::check_edits"
           },
           {
-            "address": 34818384,
+            "address": 34799408,
             "size": 23101,
             "name": "fallow_engine::mutation::server_fn::resolve_imports"
           },
           {
-            "address": 33598672,
+            "address": 33579696,
             "size": 23025,
             "name": "fallow_engine::viz::build_architecture"
           },
           {
-            "address": 66832062,
+            "address": 66438014,
             "size": 22837,
             "name": "Lp384_montjscalarmul_alt_p384_montjadd"
           },
           {
-            "address": 44592480,
+            "address": 44573504,
             "size": 22762,
             "name": "<fallow_extract::cache::conversion::_::PayloadEncoder as bitcode::coder::Buffer>::collect_into"
           },
           {
-            "address": 36808288,
+            "address": 36789312,
             "size": 22746,
             "name": "<fallow_engine::programmatic::runtime::inspect::evidence::Analyses as fallow_engine::programmatic::runtime::inspect::EvidenceSource>::section"
           },
           {
-            "address": 49149664,
+            "address": 49130688,
             "size": 22745,
             "name": "fallow_mutation_runner::runtime::mutation_claims::validate_mutation_claims"
           },
           {
-            "address": 53257856,
+            "address": 52865792,
             "size": 22726,
             "name": "<<fallow_output::saved_health::SavedHealthFinding as serde_core::de::Deserialize>::deserialize::__Visitor as serde_core::de::Visitor>::visit_map::<&mut serde_json::value::de::MapRefDeserializer>"
           },
           {
-            "address": 33372800,
+            "address": 33353824,
             "size": 22712,
             "name": "fallow_engine::workflow_paths::workflow_paths_for_session"
           },
           {
-            "address": 53883552,
+            "address": 53491488,
             "size": 22683,
             "name": "fallow_output::markdown_output::members::push_markdown_member_sections"
           },
           {
-            "address": 36436192,
+            "address": 36417216,
             "size": 22678,
             "name": "fallow_engine::health::grouping::partition_groups"
           },
           {
-            "address": 25146704,
+            "address": 25127728,
             "size": 22626,
             "name": "core::ptr::drop_glue::<fallow_types::extract::ModuleInfo>"
           },
           {
-            "address": 49057088,
+            "address": 49038112,
             "size": 22626,
             "name": "core::ptr::drop_glue::<fallow_types::extract::ModuleInfo>"
           },
           {
-            "address": 5386687,
+            "address": 5388068,
             "size": 22566,
             "name": "bitcode::derive::decode_inline_never::<fallow_cli::audit::cache::CachedAuditKeySnapshot>"
           },
           {
-            "address": 23614160,
+            "address": 23595184,
             "size": 22466,
             "name": "fallow_core::scripts::ci::makefile::makefile_commands"
           },
           {
-            "address": 37967152,
+            "address": 37948176,
             "size": 22457,
             "name": "<&serde_json::value::Value as serde_core::de::Deserializer>::deserialize_struct::<<fallow_types::results::security_finding::SecurityFinding as serde_core::de::Deserialize>::deserialize::__Visitor>"
           },
           {
-            "address": 10499597,
+            "address": 10480617,
             "size": 22453,
             "name": "fallow_cli::cli_impact::dispatch_impact"
           },
           {
-            "address": 12121058,
+            "address": 12102082,
             "size": 22444,
             "name": "<&mut serde_json::de::Deserializer<serde_json::read::StrRead> as serde_core::de::Deserializer>::deserialize_map::<<fallow_config::workspace::package_json::PackageJson as serde_core::de::Deserialize>::deserialize::__Visitor>"
           },
           {
-            "address": 9493155,
+            "address": 9474175,
             "size": 22269,
             "name": "fallow_cli::schema::build_cli_schema"
           },
           {
-            "address": 26010272,
+            "address": 25991296,
             "size": 22244,
             "name": "<fallow_config::config::resolution::ResolvedConfig as core::clone::Clone>::clone"
           },
           {
-            "address": 35959936,
+            "address": 35940960,
             "size": 22242,
             "name": "fallow_engine::audit::audit_keys::annotate_dead_code_json"
           },
           {
-            "address": 37844640,
+            "address": 37825664,
             "size": 22207,
             "name": "fallow_engine::programmatic::runtime::security::survivors_join::build_survivors_output"
           },
           {
-            "address": 60808896,
+            "address": 60414832,
             "size": 22199,
             "name": "oxc_coverage_types::parse_coverage_map"
           },
           {
-            "address": 41945968,
+            "address": 41926992,
             "size": 22103,
             "name": "<fallow_extract::visitor::ModuleInfoExtractor as oxc_ast_visit::generated::visit::Visit>::visit_assignment_expression"
           },
           {
-            "address": 18950688,
+            "address": 18931712,
             "size": 22085,
             "name": "<fallow_core::analyze::ParallelDeadCodeDetectorResults>::into_analysis_results"
           },
           {
-            "address": 4837798,
+            "address": 4839183,
             "size": 22064,
             "name": "fallow_cli::check::handle_trace_side_effects::{closure#0}"
           },
           {
-            "address": 66791198,
+            "address": 66397150,
             "size": 22027,
             "name": "Lp384_montjscalarmul_p384_montjadd"
           },
           {
-            "address": 54130880,
+            "address": 53738816,
             "size": 22006,
             "name": "<fallow_output::dead_code_codeclimate::CodeClimateBuilder>::push_component_boundary_findings"
           },
           {
-            "address": 45951392,
+            "address": 45932416,
             "size": 21995,
             "name": "fallow_graph::resolve::worker_script_urls::synthesize_worker_script_url_edges"
           },
           {
-            "address": 22384672,
+            "address": 22365696,
             "size": 21973,
             "name": "<fallow_core::plugins::nextjs::NextJsPlugin as fallow_core::plugins::Plugin>::resolve_config::{closure#0}"
           },
@@ -4786,144 +4786,144 @@
             "name": "<fallow_coverage_runner::cli_args_coverage::AnalyzeArgs as clap_builder::derive::Args>::augment_args"
           },
           {
-            "address": 54220528,
+            "address": 53828464,
             "size": 21880,
             "name": "<<alloc::vec::Vec<_> as serde_core::de::Deserialize>::deserialize::VecVisitor<fallow_types::results::security_finding::SecurityFinding> as serde_core::de::Visitor>::visit_seq::<&mut serde_json::value::de::SeqRefDeserializer>"
           },
           {
-            "address": 43951520,
+            "address": 43932544,
             "size": 21876,
             "name": "<fallow_extract::sfc_template::svelte::SvelteTemplateUsageScanner>::scan_next"
           },
           {
-            "address": 54108256,
+            "address": 53716192,
             "size": 21872,
             "name": "<fallow_output::dead_code_codeclimate::CodeClimateBuilder>::push_member_findings"
           },
           {
-            "address": 36728304,
+            "address": 36709328,
             "size": 21866,
             "name": "<fallow_engine::programmatic::runtime::dead_code::SessionDeadCode as fallow_engine::programmatic::runtime::dead_code::DeadCodeRequest>::execute"
           },
           {
-            "address": 49305024,
+            "address": 49286048,
             "size": 21865,
             "name": "fallow_mutation_runner::runtime::mutation_cache::dry_run_cache"
           },
           {
-            "address": 13331744,
+            "address": 13312768,
             "size": 21842,
             "name": "fallow_connect::ci::provider_state::load_provider_state"
           },
           {
-            "address": 66593760,
+            "address": 66199712,
             "size": 21815,
             "name": "aws_lc_0_47_0_curve25519_x25519_alt"
           },
           {
-            "address": 6803116,
+            "address": 6784136,
             "size": 21782,
             "name": "fallow_cli::report::print_duplication_report"
           }
         ],
         "rodata": [
           {
-            "address": 72507392,
+            "address": 72110080,
             "size": 151552,
             "name": "ecp_nistz256_precomputed"
           },
           {
-            "address": 72413920,
+            "address": 72015200,
             "size": 62208,
             "name": "p521_g_pre_comp"
           },
           {
-            "address": 72734844,
+            "address": 72337532,
             "size": 48576,
             "name": "curve25519_x25519base_alt_constant"
           },
           {
-            "address": 72686268,
+            "address": 72288956,
             "size": 48576,
             "name": "curve25519_x25519base_constant"
           },
           {
-            "address": 72831996,
+            "address": 72434684,
             "size": 48576,
             "name": "edwards25519_scalarmulbase_alt_constant"
           },
           {
-            "address": 72783420,
+            "address": 72386108,
             "size": 48576,
             "name": "edwards25519_scalarmulbase_constant"
           },
           {
-            "address": 72476224,
+            "address": 72077504,
             "size": 30720,
             "name": "p384_g_pre_comp"
           },
           {
-            "address": 72307456,
+            "address": 71908736,
             "size": 17152,
             "name": "zmij_ecma::STATIC_DATA"
           },
           {
-            "address": 72290304,
+            "address": 71891584,
             "size": 17152,
             "name": "zmij::STATIC_DATA"
           },
           {
-            "address": 68628200,
+            "address": 68229568,
             "size": 10416,
             "name": "core::num::imp::dec2flt::table::POWER_OF_FIVE_128"
           },
           {
-            "address": 72281808,
+            "address": 71883088,
             "size": 8192,
             "name": "zlib_rs::crc32::braid::CRC32_WORD_TABLE"
           },
           {
-            "address": 72179520,
+            "address": 71780864,
             "size": 8064,
             "name": "unicode_id_start::tables::LEAF"
           },
           {
-            "address": 72672608,
+            "address": 72275296,
             "size": 6358,
             "name": "kObjectData"
           },
           {
-            "address": 72187904,
+            "address": 71789184,
             "size": 6016,
             "name": "unicode_width::tables::WIDTH_LEAVES"
           },
           {
-            "address": 72894144,
+            "address": 72496832,
             "size": 4168,
             "name": "__pow_log_data"
           },
           {
-            "address": 72402496,
+            "address": 72003776,
             "size": 4096,
             "name": "mlkem_rej_uniform_table"
           },
           {
-            "address": 71871232,
+            "address": 71472576,
             "size": 4096,
             "name": "oxc_parser::lexer::keyword::TABLE"
           },
           {
-            "address": 72658976,
+            "address": 72261664,
             "size": 3072,
             "name": "g_p224_pre_comp"
           },
           {
-            "address": 72901344,
+            "address": 72504032,
             "size": 2760,
             "name": "ipio2"
           },
           {
-            "address": 72411360,
+            "address": 72012640,
             "size": 2496,
             "name": "mldsa_qdata"
           }
@@ -4931,8 +4931,8 @@
       }
     },
     "source": {
-      "run": "https://github.com/fallow-rs/fallow/actions/runs/53120439111",
-      "commit": "a1ad425d5961a83c3379eeb7c1ebf09dd546f362",
+      "run": "https://github.com/fallow-rs/fallow/actions/runs/53144999148",
+      "commit": "3bb728f95ace873aed4500f0b54a67f48a7954ac",
       "imageOS": "ubuntu24",
       "image": "20261129.29.1",
       "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
