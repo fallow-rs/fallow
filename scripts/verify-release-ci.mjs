@@ -18,7 +18,8 @@
 // --no-wait: with --dispatch-missing, exit 0 when each required workflow has a
 // run, and do not wait for the results. The script still waits for the grace
 // period while a run is missing, because a push run needs a moment to appear.
-// It exits 1 when a run already failed or when it cannot start a missing run.
+// It exits 1 when a run already failed, when it cannot start a missing run, or
+// when main on GitHub is not the SHA, also when no run is missing.
 // The release-ci job in release.yml does the wait for the results.
 
 import { spawnSync } from "node:child_process";
@@ -456,6 +457,9 @@ export const verifyReleaseCi = async (
 
   /** Reads and evaluates the runs once. Returns an exit code when the gate must stop now. */
   const poll = async () => {
+    // This read comes before the evaluation, so a failed read cannot leave a
+    // passing evaluation that ends the loop.
+    if (options.noWait && !(await mainIsRelease(options.sha, readMainSha, log))) return 1;
     const runs = await fetchRuns({ repo: options.repo, sha: options.sha, token });
     apiErrors = 0;
     const allowMissing = now() - graceStart < options.missingGraceMinutes * 60_000;

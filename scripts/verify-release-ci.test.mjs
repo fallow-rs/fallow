@@ -5,6 +5,7 @@ import { dirname, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { parseWorkflow } from "./lib/workflow-policy.mjs";
 import { CHANNEL_SKIPS } from "./release-channel.mjs";
 import {
   REQUIRED_WORKFLOWS,
@@ -289,7 +290,13 @@ test("parseArguments reads --no-wait only together with --dispatch-missing", () 
 const runGate = async (
   t,
   responses,
-  { dispatchMissing = true, noWait = false, mainSha = SHA, required } = {},
+  {
+    dispatchMissing = true,
+    noWait = false,
+    mainSha = SHA,
+    readMainSha = async () => mainSha,
+    required,
+  } = {},
 ) => {
   t.mock.method(globalThis, "fetch", async () => {
     const workflowRuns = responses.length > 1 ? responses.shift() : responses[0];
@@ -319,7 +326,7 @@ const runGate = async (
         clock += ms;
       },
       log: (line) => lines.push(line),
-      readMainSha: async () => mainSha,
+      readMainSha,
       dispatch: (workflow) => {
         dispatched.push(workflow.file);
         return { ok: true };
@@ -449,6 +456,39 @@ test("--no-wait fails when a run already failed or main moved", async (t) => {
   assert.deepEqual(moved.dispatched, []);
 });
 
+test("--no-wait reads main also when no run is missing", async (t) => {
+  for (const status of ["queued", "completed"]) {
+    const runs = NO_WAIT_REQUIRED.map(({ file }) => run(file, { status }));
+    const gate = (options) =>
+      runGate(t, [runs], { noWait: true, required: NO_WAIT_REQUIRED, ...options });
+
+    assert.equal((await gate({ mainSha: SHA })).code, 0, status);
+
+    const moved = await gate({ mainSha: "b".repeat(40) });
+    assert.equal(moved.code, 1, status);
+    assert.ok(
+      moved.lines.some((line) => /main is at b{12}/u.test(line)),
+      moved.lines.join("\n"),
+    );
+
+    const unreadable = await gate({
+      readMainSha: async () => {
+        throw new Error("HTTP 502");
+      },
+    });
+    assert.equal(unreadable.code, 1, status);
+  }
+});
+
+test("without --no-wait, the gate does not read main when no run is missing", async (t) => {
+  const runs = NO_WAIT_REQUIRED.map(({ file }) => run(file));
+  const { code } = await runGate(t, [runs], {
+    required: NO_WAIT_REQUIRED,
+    readMainSha: async () => assert.fail("main was read"),
+  });
+  assert.equal(code, 0);
+});
+
 // Policy checks on the real workflow files. The release gate is the only
 // barrier between a red release commit and a published release, so these
 // tests fail when an edit weakens it.
@@ -570,6 +610,34 @@ const assertReleaseJobsGated = (jobs) => {
   }
 };
 
+const CI_GATE_COMMAND =
+  /^node scripts\/verify-release-ci\.mjs --sha "\$GITHUB_SHA" --timeout-minutes (\d+)$/u;
+
+/**
+ * Requires that the release-ci job always runs the gate and fails with it.
+ * The whole command must match, so the gate cannot get `--no-wait` or
+ * `|| true`.
+ */
+const assertCiGateAlwaysRuns = (job) => {
+  assert.equal(job.if, "${{ !inputs.auth_check }}", "release-ci must run in every release");
+  assert.ok(!("continue-on-error" in job), "release-ci must not be optional");
+  for (const step of job.steps) {
+    const name = step.name ?? step.uses;
+    assert.ok(!("if" in step), `the release-ci step '${name}' must not have a condition`);
+    assert.ok(!("continue-on-error" in step), `the release-ci step '${name}' must not be optional`);
+  }
+  const gates = job.steps.filter((step) => CI_GATE_COMMAND.test(String(step.run ?? "").trim()));
+  assert.equal(gates.length, 1, "release-ci does not run the CI gate on $GITHUB_SHA");
+  const [, gateTimeout] = CI_GATE_COMMAND.exec(gates[0].run.trim());
+  assert.ok(
+    Number(job["timeout-minutes"]) > Number(gateTimeout),
+    "the release-ci timeout must be longer than the gate timeout",
+  );
+};
+
+const releaseCiJob = () =>
+  parseWorkflow(readWorkflowFile("release.yml"), "release.yml").jobs["release-ci"];
+
 test("release.yml runs the CI gate in the release-ci job", () => {
   const jobs = jobBlocks(readWorkflowFile("release.yml"));
   const ci = jobs.get("release-ci");
@@ -578,24 +646,41 @@ test("release.yml runs the CI gate in the release-ci job", () => {
     if (name !== "release-ci") assert.doesNotMatch(job, /verify-release-ci\.mjs/u, name);
   }
 
-  // The end of the line is part of the match, so the gate cannot get --no-wait.
-  const gate =
-    /run: node scripts\/verify-release-ci\.mjs --sha "\$GITHUB_SHA" --timeout-minutes (\d+)$/mu.exec(
-      ci,
-    );
-  assert.ok(gate, "release-ci does not run the CI gate on $GITHUB_SHA");
+  assertCiGateAlwaysRuns(releaseCiJob());
   assert.match(ci, /^ {6}actions: read$/mu, "release-ci lacks actions: read");
   assert.match(ci, /GITHUB_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}/u);
-  assert.doesNotMatch(ci, /continue-on-error/u, "the CI gate must not be optional");
-
-  const jobTimeout = /^ {4}timeout-minutes: (\d+)$/mu.exec(ci);
-  assert.ok(jobTimeout, "release-ci has no job timeout");
-  assert.ok(
-    Number(jobTimeout[1]) > Number(gate[1]),
-    "the release-ci timeout must be longer than the gate timeout",
-  );
 
   assertReleaseJobsGated(jobs);
+});
+
+test("the CI gate policy rejects a release-ci job that can skip or ignore the gate", () => {
+  const gateStep = (job) =>
+    job.steps.find((step) => String(step.run).includes("verify-release-ci"));
+  const condition = /must not have a condition/u;
+  const optional = /must not be optional/u;
+  const everyRelease = /must run in every release/u;
+  const noGate = /does not run the CI gate/u;
+
+  for (const [label, mutate, message] of [
+    ["gate step if", (job) => (gateStep(job).if = "inputs.pgo"), condition],
+    ["setup step if", (job) => (job.steps[0].if = "${{ always() }}"), condition],
+    [
+      "narrower job if",
+      (job) => (job.if = "${{ !inputs.auth_check && inputs.pgo }}"),
+      everyRelease,
+    ],
+    ["no job if", (job) => delete job.if, everyRelease],
+    ["optional job", (job) => (job["continue-on-error"] = true), optional],
+    ["optional gate step", (job) => (gateStep(job)["continue-on-error"] = true), optional],
+    ["optional setup step", (job) => (job.steps[1]["continue-on-error"] = true), optional],
+    ["ignored exit code", (job) => (gateStep(job).run += " || true"), noGate],
+    ["no wait", (job) => (gateStep(job).run += " --dispatch-missing --no-wait"), noGate],
+    ["short job timeout", (job) => (job["timeout-minutes"] = 150), /must be longer/u],
+  ]) {
+    const job = releaseCiJob();
+    mutate(job);
+    assert.throws(() => assertCiGateAlwaysRuns(job), message, label);
+  }
 });
 
 test("release CI gate exception rejects unsafe diagnostic and normal jobs", () => {
