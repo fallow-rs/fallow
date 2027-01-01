@@ -1247,6 +1247,8 @@ test("release runs the Windows tests, NAPI and lint checks without credentials",
       `run: cargo nextest run --profile ci --workspace --lib --bins --tests --examples --partition hash:\${{ matrix.partition }}/${partitions.length}\n`,
     ),
   );
+  assert.ok(job.includes(`name: Windows tests (\${{ matrix.partition }}/${partitions.length})\n`));
+  assert.equal(partitions.length, 4);
   assert.match(job, /fail-fast: false/);
   for (const [, partition] of job.matchAll(/^ {8}if: .*matrix\.partition == '?(\d+)/gmu)) {
     assert.ok(partitions.includes(partition), `partition ${partition} is in the matrix`);
@@ -1287,17 +1289,128 @@ test("release runs the Windows tests, NAPI and lint checks without credentials",
 });
 
 test("release runs the test suite natively on arm64 Linux and Apple Silicon", () => {
-  const validationWorkflow = readWorkflow(".github/workflows/release-validation.yml");
-  const job = indentedBlock(validationWorkflow, "arm64-verify", 2);
+  const workflow = readParsedWorkflow(".github/workflows/release-validation.yml");
+  const job = workflow.jobs["arm64-verify"];
+  const napiJob = workflow.jobs["arm64-napi"];
 
-  // The release cross-compiles the arm64 binaries, so this job is the only
-  // native arm64 test run before publication.
-  assert.match(job, /os: \[ubuntu-24\.04-arm, macos-15\]/);
-  assert.match(job, /fail-fast: false/);
-  assert.match(job, /permissions:\n\s+contents: read/);
-  assert.doesNotMatch(job, /id-token: write|contents: write|secrets\./);
-  assert.match(job, /cargo test --workspace --no-fail-fast --lib --bins --tests --examples/);
-  assert.match(job, /cd crates\/napi && npm test/);
+  // The release cross-compiles the Linux arm64 binaries, so these jobs are the
+  // only native Linux arm64 test run before publication.
+  for (const arm64Job of [job, napiJob]) {
+    assert.ok(arm64Job, "release validation has both arm64 jobs");
+    assert.equal(arm64Job["runs-on"], "${{ matrix.os }}");
+    assert.equal(arm64Job.strategy["fail-fast"], false);
+    assert.equal(
+      arm64Job.if,
+      "${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}",
+    );
+    assert.deepEqual(arm64Job.permissions, { contents: "read" });
+    assert.doesNotMatch(JSON.stringify(arm64Job), /secrets\.|continue-on-error/u);
+  }
+
+  // The partitions of each runner must cover the whole suite one time.
+  const partitionsOf = {};
+  for (const { os, partition, partitions } of job.strategy.matrix.include) {
+    (partitionsOf[os] ??= []).push(`${partition}/${partitions}`);
+  }
+  assert.deepEqual(partitionsOf, {
+    "ubuntu-24.04-arm": ["1/1"],
+    "macos-15": ["1/2", "2/2"],
+  });
+  const tests = job.steps.find(({ name }) => name === "Run workspace tests");
+  assert.equal(
+    tests.run,
+    "cargo nextest run --profile ci --workspace --lib --bins --tests --examples --partition hash:${{ matrix.partition }}/${{ matrix.partitions }}",
+  );
+  assert.equal(tests.if, undefined);
+  // Partition 1 exists on each runner, so each runner runs this step once.
+  const coverage = job.steps.find(({ name }) => name === "Run runtime-coverage integration tests");
+  assert.equal(coverage.if, "matrix.partition == 1");
+  assert.match(coverage.run, /-p fallow-coverage-runner .*--features test-sidecar-key/u);
+
+  assert.deepEqual(napiJob.strategy.matrix.os, ["ubuntu-24.04-arm", "macos-15"]);
+  assert.ok(napiJob.steps.some(({ run }) => run === "cd crates/napi && npm test"));
+});
+
+test("release validation runs 512 random drift cases on GitHub runners", () => {
+  const { jobs } = readParsedWorkflow(".github/workflows/release-validation.yml");
+  const job = jobs["drift-full"];
+  const parts = job.strategy.matrix.part;
+  assert.deepEqual(
+    parts,
+    parts.map((_, index) => index + 1),
+  );
+  assert.ok(job.name.includes(`\${{ matrix.part }}/${parts.length}`), job.name);
+  assert.equal(job.strategy["fail-fast"], false);
+  const harness = job.steps.find(({ name }) => name === "Run drift harness");
+  assert.equal(Number(harness.env.FALLOW_DRIFT_CASES) * parts.length, 512);
+  // With a fixed seed, each job would run the same cases.
+  assert.equal(harness.env.FALLOW_DRIFT_SEED, "random");
+  assert.match(harness.run, /--test drift -- --include-ignored$/u);
+
+  assert.equal(job["runs-on"], "ubuntu-26.04");
+  assert.equal(job.needs, undefined);
+  assert.equal(jobs["heavy-runner"], undefined);
+  assert.doesNotMatch(
+    readWorkflow(".github/workflows/release-validation.yml"),
+    /blacksmith/iu,
+    "release validation uses only GitHub runners",
+  );
+});
+
+test("the release loads each NAPI addon that its build runner can load", () => {
+  const job = readParsedWorkflow(".github/workflows/release.yml").jobs["build-napi"];
+  // The CPU and the libc of each runner. A container replaces the libc.
+  const hosts = {
+    "macos-latest": "aarch64-apple-darwin",
+    "ubuntu-26.04": "x86_64-unknown-linux-gnu",
+    "windows-latest": "x86_64-pc-windows-msvc",
+    "windows-11-arm": "aarch64-pc-windows-msvc",
+  };
+  const legs = job.strategy.matrix.include;
+  for (const { target, os, container, smoke } of legs) {
+    assert.ok(hosts[os], `name the host target of ${os}`);
+    if (container) assert.match(container, /^rust:[\d.]+-bullseye@/u, "a glibc container");
+    assert.equal(smoke, hosts[os] === target ? true : undefined, target);
+  }
+  assert.equal(legs.filter(({ smoke }) => smoke).length, 4);
+
+  const indexOf = (name) => {
+    const index = job.steps.findIndex((step) => step.name === name);
+    assert.notEqual(index, -1, name);
+    return index;
+  };
+  const smokeAt = indexOf("Run NAPI smoke test on the shipped addon");
+  const uploadAt = indexOf("Upload NAPI addon");
+  const lastBuildAt = job.steps.findLastIndex(({ run }) => /napi build/u.test(run ?? ""));
+  // A failure stops the upload, and no step replaces the tested file.
+  assert.ok(lastBuildAt < smokeAt, "the test uses the built addon");
+  assert.equal(uploadAt, smokeAt + 1, "the job uploads the tested addon");
+  const smokeStep = job.steps[smokeAt];
+  assert.deepEqual(smokeStep, {
+    name: "Run NAPI smoke test on the shipped addon",
+    if: "matrix.smoke",
+    run: "cd crates/napi && npm test",
+  });
+  assert.equal(job.steps[uploadAt].with.path, "crates/napi/fallow-node.${{ matrix.npm_dir }}.node");
+  assert.deepEqual(job.permissions, { contents: "read" });
+  assert.doesNotMatch(JSON.stringify(job), /secrets\.|id-token/u);
+});
+
+test("release validation builds its NAPI addons with thin LTO and the release keeps its profile", () => {
+  const { jobs } = readParsedWorkflow(".github/workflows/release-validation.yml");
+  const builds = Object.entries(jobs).flatMap(([id, { steps = [] }]) =>
+    steps.filter(({ run }) => /napi build/u.test(run ?? "")).map((step) => [id, step]),
+  );
+  assert.deepEqual(builds.map(([id]) => id).toSorted(), ["arm64-napi", "windows-napi"]);
+  for (const [id, step] of builds) {
+    assert.match(step.run, /--profile napi-release /u, id);
+    assert.deepEqual(
+      step.env,
+      { CARGO_PROFILE_NAPI_RELEASE_LTO: "thin", CARGO_PROFILE_NAPI_RELEASE_CODEGEN_UNITS: "16" },
+      id,
+    );
+  }
+  assert.doesNotMatch(readWorkflow(".github/workflows/release.yml"), /CARGO_PROFILE_NAPI/u);
 });
 
 test("CodeQL analyze jobs always report a result", () => {
@@ -4730,14 +4843,12 @@ test("heavy jobs admit a reserved runner and retain GitHub fallback after select
   for (const [file, jobName] of [
     ["ci.yml", "check"],
     ["ci.yml", "check-lint"],
-    ["release-validation.yml", "drift-full"],
   ]) {
     const workflow = readWorkflow(`.github/workflows/${file}`);
     const job = indentedBlock(workflow, jobName, 2);
     const runner = bracketKeys(
       job.match(/^    runs-on: (.+)$/m)[1].replace(/^\$\{\{ | \}\}$/g, ""),
     );
-    const inCi = file === "ci.yml";
     const blacksmith = "blacksmith-4vcpu-ubuntu-2404";
     const context = {
       github: { run_attempt: 1, event_name: "push" },
@@ -4746,32 +4857,22 @@ test("heavy jobs admit a reserved runner and retain GitHub fallback after select
         changes: {
           outputs: { rust: "true", "main-full": "true", "heavy-runner": blacksmith },
         },
-        "heavy-runner": { result: "success", outputs: { runner: blacksmith } },
       },
       always: () => true,
       cancelled: () => false,
     };
-    const setSelection = (runnerLabel, result = "success") => {
+    const setSelection = (runnerLabel) => {
       context.needs.changes.outputs["heavy-runner"] = runnerLabel;
-      context.needs["heavy-runner"] = { result, outputs: { runner: runnerLabel } };
     };
     const evaluateRunner = () =>
       runner === "ubuntu-26.04" ? runner : runInNewContext(runner, context);
     assert.equal(evaluateRunner(), blacksmith, `${file} must admit a reserved first attempt`);
     const condition = bracketKeys(job.match(/^    if: (.+)$/m)?.[1] ?? "");
     assert.ok(condition, `${file} must survive optional selector failure`);
-    if (inCi) {
-      assert.match(job, /^    needs: changes$/m, `${jobName} must not wait for a selector job`);
-      setSelection("ubuntu-26.04");
-      assert.equal(runInNewContext(condition, context), true);
-      assert.equal(evaluateRunner(), "ubuntu-26.04", "the selector fallback output");
-    } else {
-      for (const result of ["failure", "skipped", "cancelled"]) {
-        setSelection(blacksmith, result);
-        assert.equal(runInNewContext(condition, context), true);
-        assert.equal(evaluateRunner(), "ubuntu-26.04");
-      }
-    }
+    assert.match(job, /^    needs: changes$/m, `${jobName} must not wait for a selector job`);
+    setSelection("ubuntu-26.04");
+    assert.equal(runInNewContext(condition, context), true);
+    assert.equal(evaluateRunner(), "ubuntu-26.04", "the selector fallback output");
     setSelection(blacksmith);
     if (jobName === "check") {
       context.matrix.partition = 2;
@@ -4787,12 +4888,10 @@ test("heavy jobs admit a reserved runner and retain GitHub fallback after select
     }
     context.cancelled = () => true;
     assert.equal(runInNewContext(condition, context), false);
-    if (inCi) {
-      context.cancelled = () => false;
-      context.github.event_name = "pull_request";
-      context.needs.changes.outputs.rust = "false";
-      assert.equal(runInNewContext(condition, context), false, "Check retains its path condition");
-    }
+    context.cancelled = () => false;
+    context.github.event_name = "pull_request";
+    context.needs.changes.outputs.rust = "false";
+    assert.equal(runInNewContext(condition, context), false, "Check retains its path condition");
   }
 });
 
@@ -4910,27 +5009,6 @@ test("a scheduled CLI size run fails above the budget, as a dispatch does", () =
   }
 });
 
-test("the release validation heavy selector skips startup when unset", async () => {
-  const { runInNewContext } = await import("node:vm");
-  const workflow = readWorkflow(".github/workflows/release-validation.yml");
-  const selector = indentedBlock(workflow, "heavy-runner", 2);
-  const condition = bracketKeys(
-    selector.match(/    if: >-\n([\s\S]+?)\n    runs-on:/)?.[1].trim() ?? "",
-  );
-  const context = heavySelectorContext("workflow_dispatch");
-  assertHeavySelectorEligibility(runInNewContext, condition, context);
-  context.github.event_name = "schedule";
-  assert.equal(runInNewContext(condition, context), true);
-  context.github.ref = "refs/heads/topic";
-  assert.equal(runInNewContext(condition, context), false);
-  assert.match(selector, /runs-on: ubuntu-26.04/);
-  assert.match(selector, /permissions:\n      contents: read\n/);
-  assert.match(selector, /ref: refs\/heads\/main\n          persist-credentials: false/);
-  assert.match(selector, /node-version: '26'/);
-  const output = selector.match(/^      runner: \$\{\{ (.+) \}\}$/m)?.[1];
-  assertHeavySelectorScript(runInNewContext, selector, output);
-});
-
 test("CI aggregate ignores optional selector failure while real Check failure propagates", async () => {
   const { spawnSync } = await import("node:child_process");
   const workflow = readWorkflow(".github/workflows/ci.yml");
@@ -4973,55 +5051,35 @@ test("CI aggregate ignores optional selector failure while real Check failure pr
 
 test("heavy admission reserves the actual job timeouts including overhead", async () => {
   const { selectHeavyRunner } = await import("./select-heavy-runner.mjs");
-  for (const [workflow, job, event] of [
-    ["ci.yml", "check", "push"],
-    ["release-validation.yml", "drift-full", "schedule"],
-    ["release.yml", "drift-full", "workflow_dispatch"],
-  ]) {
-    const source = readWorkflow(
-      `.github/workflows/${workflow === "release.yml" ? "release-validation.yml" : workflow}`,
+  const source = readWorkflow(".github/workflows/ci.yml");
+  // A CI Check slot covers every job that runs on the runner it selects:
+  // Check and Lint and contracts. Each job has its own runner start, checkout
+  // and cache overhead.
+  const credits = ["check", "check-lint"]
+    .map((name) => Number(indentedBlock(source, name, 2).match(/^    timeout-minutes: (\d+)$/m)[1]))
+    .reduce((sum, minutes) => sum + minutes * 2 + 30, 0);
+  const selectWithBudget = (budgetCredits) =>
+    selectHeavyRunner(
+      {
+        GITHUB_REPOSITORY: "fallow-rs/fallow",
+        GITHUB_EVENT_NAME: "push",
+        GITHUB_REF: "refs/heads/main",
+        GITHUB_WORKFLOW_REF: "fallow-rs/fallow/.github/workflows/ci.yml@refs/heads/main",
+        GITHUB_RUN_ATTEMPT: "1",
+        GITHUB_RUN_NUMBER: "1",
+        GITHUB_ACTOR: "maintainer",
+        HEAVY_JOB: "check",
+        BLACKSMITH_HEAVY_ALLOCATION: JSON.stringify({
+          month: "2026-09",
+          budgetCredits,
+          priorReservedCredits: 0,
+          allocations: [{ workflow: "ci.yml", job: "check", firstRunNumber: 1, slots: 1 }],
+        }),
+      },
+      new Date("2026-09-15T00:00:00Z"),
     );
-    // A CI Check slot covers every job that runs on the runner it selects:
-    // Check and Lint and contracts.
-    const slotJobs = job === "check" ? ["check", "check-lint"] : [job];
-    // Each job has its own runner start, checkout and cache overhead.
-    const credits = slotJobs
-      .map((name) =>
-        Number(indentedBlock(source, name, 2).match(/^    timeout-minutes: (\d+)$/m)[1]),
-      )
-      .reduce((sum, minutes) => sum + minutes * 2 + 30, 0);
-    const environment = {
-      GITHUB_REPOSITORY: "fallow-rs/fallow",
-      GITHUB_EVENT_NAME: event,
-      GITHUB_REF: "refs/heads/main",
-      GITHUB_WORKFLOW_REF: `fallow-rs/fallow/.github/workflows/${workflow}@refs/heads/main`,
-      GITHUB_RUN_ATTEMPT: "1",
-      GITHUB_RUN_NUMBER: "1",
-      GITHUB_ACTOR: "maintainer",
-      HEAVY_JOB: job,
-    };
-    const reservation = {
-      month: "2026-09",
-      budgetCredits: credits,
-      priorReservedCredits: 0,
-      allocations: [{ workflow, job, firstRunNumber: 1, slots: 1 }],
-    };
-    assert.equal(
-      selectHeavyRunner(
-        { ...environment, BLACKSMITH_HEAVY_ALLOCATION: JSON.stringify(reservation) },
-        new Date("2026-09-15T00:00:00Z"),
-      ),
-      "blacksmith-4vcpu-ubuntu-2404",
-    );
-    reservation.budgetCredits -= 1;
-    assert.equal(
-      selectHeavyRunner(
-        { ...environment, BLACKSMITH_HEAVY_ALLOCATION: JSON.stringify(reservation) },
-        new Date("2026-09-15T00:00:00Z"),
-      ),
-      "ubuntu-26.04",
-    );
-  }
+  assert.equal(selectWithBudget(credits), "blacksmith-4vcpu-ubuntu-2404");
+  assert.equal(selectWithBudget(credits - 1), "ubuntu-26.04");
 });
 
 // Git 2.55 starts a detached `git repack -d` after `git commit` when two loose

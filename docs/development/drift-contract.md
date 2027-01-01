@@ -529,8 +529,8 @@ shell cannot change one surface and not the others.
 
 - The `drift` job in `.github/workflows/ci.yml` runs the harness with the fixed
   seed on each pull request that changes `crates/**`. It blocks the merge.
-- The `drift-full` job in `.github/workflows/release-validation.yml` runs a
-  large case count with a random seed. Release validation gates publication
+- The four `drift-full` jobs in `.github/workflows/release-validation.yml` each
+  run 128 cases with their own random seed, 512 cases in total. Release validation gates publication
   and also runs every week.
 
 The harness needs the `fallow-mcp` and `fallow-lsp` binaries. When a binary

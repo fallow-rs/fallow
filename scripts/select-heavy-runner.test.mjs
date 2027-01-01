@@ -76,82 +76,46 @@ test("every window is validated before any admission, including nonmatching wind
     );
   }
   assert.equal(
-    select({
-      ...allocation,
-      budgetCredits: 3000,
-      allocations: [valid, { ...valid, workflow: ["release-validation.yml"], job: "drift-full" }],
-    }),
-    "ubuntu-26.04",
-    "a coerced later identity must reject the entire record",
-  );
-  assert.equal(
     select({ ...allocation, allocations: [valid, valid] }),
     "ubuntu-26.04",
     "duplicate windows are not reusable credits",
   );
 });
 
-test("workflow run-number namespaces share the whole budget and keep separate windows", () => {
-  const record = {
-    ...allocation,
-    priorReservedCredits: 0,
-    budgetCredits: 720,
-    allocations: [
-      { workflow: "ci.yml", job: "check", firstRunNumber: 100, slots: 1 },
-      { workflow: "release-validation.yml", job: "drift-full", firstRunNumber: 200, slots: 1 },
-      { workflow: "release.yml", job: "drift-full", firstRunNumber: 300, slots: 1 },
-    ],
-  };
-  for (const [workflow, event, run, admitted] of [
-    ["ci.yml", "push", "100", true],
-    ["release-validation.yml", "schedule", "200", true],
-    ["release-validation.yml", "workflow_dispatch", "200", true],
-    ["release.yml", "workflow_dispatch", "300", true],
-    ["release.yml", "schedule", "300", false],
-    ["release.yml", "workflow_dispatch", "200", false],
-    ["release-validation.yml", "workflow_dispatch", "300", false],
-  ]) {
-    const environment = {
-      BLACKSMITH_MIRI_ALLOCATION: "",
-      GITHUB_WORKFLOW_REF: `fallow-rs/fallow/.github/workflows/${workflow}@refs/heads/main`,
-      HEAVY_JOB: workflow === "ci.yml" ? "check" : "drift-full",
-      GITHUB_RUN_NUMBER: run,
-      GITHUB_EVENT_NAME: event,
-    };
-    assert.equal(
-      select(record, environment),
-      admitted ? "blacksmith-4vcpu-ubuntu-2404" : "ubuntu-26.04",
-    );
-    assert.equal(
-      select({ ...record, budgetCredits: 719 }, environment),
-      "ubuntu-26.04",
-      "even an unmatched window consumes its full reservation",
-    );
+test("a window for a job other than Check rejects the complete record", () => {
+  const check = { workflow: "ci.yml", job: "check", firstRunNumber: 100, slots: 1 };
+  const record = { ...allocation, budgetCredits: 8000 };
+  assert.equal(select({ ...record, allocations: [check] }), "blacksmith-4vcpu-ubuntu-2404");
+  for (const workflow of ["release-validation.yml", "release.yml"]) {
+    const drift = { workflow, job: "drift-full", firstRunNumber: 100, slots: 1 };
+    assert.equal(select({ ...record, allocations: [drift, check] }), "ubuntu-26.04", workflow);
+    for (const event of ["workflow_dispatch", "schedule"]) {
+      assert.equal(
+        select(
+          { ...record, allocations: [drift] },
+          {
+            GITHUB_EVENT_NAME: event,
+            GITHUB_WORKFLOW_REF: `fallow-rs/fallow/.github/workflows/${workflow}@refs/heads/main`,
+            HEAVY_JOB: "drift-full",
+          },
+        ),
+        "ubuntu-26.04",
+        `${workflow} ${event}`,
+      );
+    }
   }
 });
 
 test("a record sized for 90-credit Check slots needs half the Check slots at 180 credits", () => {
-  const drift = [
-    { workflow: "release-validation.yml", job: "drift-full", firstRunNumber: 200, slots: 1 },
-    { workflow: "release.yml", job: "drift-full", firstRunNumber: 300, slots: 1 },
-  ];
   const check = { workflow: "ci.yml", job: "check", firstRunNumber: 100 };
-  // 2100 prior + 540 drift + 6 x 90 Check credits.
-  const sized = { ...allocation, budgetCredits: 3180 };
-  const old = { ...sized, allocations: [{ ...check, slots: 6 }, ...drift] };
-  const migrated = { ...sized, allocations: [...drift, { ...check, slots: 3 }] };
-  const releaseDrift = {
-    GITHUB_WORKFLOW_REF: "fallow-rs/fallow/.github/workflows/release.yml@refs/heads/main",
-    GITHUB_EVENT_NAME: "workflow_dispatch",
-    GITHUB_RUN_NUMBER: "300",
-    HEAVY_JOB: "drift-full",
-  };
+  // 2100 prior + 6 x 90 Check credits.
+  const sized = { ...allocation, budgetCredits: 2640 };
+  const old = { ...sized, allocations: [{ ...check, slots: 6 }] };
+  const migrated = { ...sized, allocations: [{ ...check, slots: 3 }] };
   assert.equal(select(old), "ubuntu-26.04");
-  assert.equal(select(old, releaseDrift), "ubuntu-26.04", "the whole record is rejected");
   assert.equal(select(migrated), "blacksmith-4vcpu-ubuntu-2404");
   assert.equal(select(migrated, { GITHUB_RUN_NUMBER: "102" }), "blacksmith-4vcpu-ubuntu-2404");
   assert.equal(select(migrated, { GITHUB_RUN_NUMBER: "103" }), "ubuntu-26.04");
-  assert.equal(select(migrated, releaseDrift), "blacksmith-4vcpu-ubuntu-2404");
 });
 
 test("strict shared schema rejects unsafe, partial and extra fields", () => {
@@ -295,32 +259,6 @@ test("untrusted contexts and all reruns fall back even with a reserved window", 
     { HEAVY_JOB: "drift-full" },
   ])
     assert.equal(select(allocation, environment), "ubuntu-26.04", JSON.stringify(environment));
-  const drift = {
-    ...allocation,
-    allocations: [
-      { workflow: "release-validation.yml", job: "drift-full", firstRunNumber: 100, slots: 1 },
-    ],
-    budgetCredits: 2370,
-  };
-  const direct = {
-    GITHUB_EVENT_NAME: "workflow_dispatch",
-    GITHUB_WORKFLOW_REF:
-      "fallow-rs/fallow/.github/workflows/release-validation.yml@refs/heads/main",
-    HEAVY_JOB: "drift-full",
-  };
-  assert.equal(select(drift, direct), "blacksmith-4vcpu-ubuntu-2404");
-  for (const environment of [
-    { ...direct, GITHUB_EVENT_NAME: "push" },
-    { ...direct, GITHUB_EVENT_NAME: "workflow_call" },
-    {
-      ...direct,
-      GITHUB_REF: "refs/heads/topic",
-      GITHUB_WORKFLOW_REF:
-        "fallow-rs/fallow/.github/workflows/release-validation.yml@refs/heads/topic",
-    },
-    { ...direct, GITHUB_RUN_ATTEMPT: "2" },
-  ])
-    assert.equal(select(drift, environment), "ubuntu-26.04");
 });
 
 test("the executable publishes real routing output only after a successful summary", async () => {

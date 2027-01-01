@@ -17,7 +17,8 @@ creates, moves, or publishes Git tags or GitHub Releases.
 | `release-ci` | Wait until every required CI run on the release commit passed. It runs in parallel with the build jobs, and every signing and publication job needs it | Read only, plus `actions: read` |
 | `pgo-plan` | Select the PGO mode: reuse the profiles of the release pull request run, train, or off | Read only, plus `actions: read` |
 | `pgo-profile` | Build an instrumented binary, train the PGO profile on pinned public fixtures, and upload only the profile. In `reuse` mode, copy the profile from the `pgo-staged-profiles` artifact of this run | Read only |
-| `build` | Build unsigned binaries, archives, and NAPI addons | Read only |
+| `build` | Build unsigned binaries and archives | Read only |
+| `build-napi` | Build the NAPI addons. Run the NAPI smoke test on each addon that its runner can load, before the upload | Read only |
 | `authenticode` | Add an Authenticode signature to the Windows executables and NAPI addons, then replace their build artifacts | Artifact Signing OIDC in `windows-signing` |
 | `sign` | Sign downloaded raw binaries and stage npm binary payloads on fresh runners | Artifact signing only |
 | `type-aware-bundle` | Build one type-aware bundle per Node platform from the lockfile-pinned TypeScript tarballs, check their integrity, and start the linux-x64 bundle once | Read only |
@@ -563,6 +564,12 @@ and [federated app credentials](https://learn.microsoft.com/en-us/entra/workload
   the exact Linux x64, macOS arm64, and macOS x64 sidecar artifacts against
   the committed F32 Candle baseline before any publication job can start. The
   macOS legs cover the Accelerate build.
+- Keep the NAPI smoke test in `build-napi`, between the build and the upload,
+  on each leg whose runner can load its own target. Release validation tests
+  the addon code with a fast build (thin LTO), so only this step tests the
+  addon file that the release packs. Windows gets its Authenticode signature
+  later, in `authenticode`, so the test reads the Windows addon before that
+  signature. The job executes dependency code and holds no credential.
 - Keep the similar-code sidecar dependency audit in `release-validation.yml`.
   Its `cargo audit` call ignores exactly the advisory IDs in
   `tools/similar-code-sidecar/audit-allowlist.json`. The pre-flight

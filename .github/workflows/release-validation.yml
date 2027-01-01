@@ -227,9 +227,9 @@ jobs:
   # Rust cache.
   windows-verify:
     if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
-    name: Windows tests (${{ matrix.partition }}/3)
+    name: Windows tests (${{ matrix.partition }}/4)
     runs-on: windows-latest
-    # Each partition builds every test binary (10 minutes) and runs a third of
+    # Each partition builds every test binary (10 minutes) and runs a quarter of
     # the tests. A build without a Rust cache takes about twice as long.
     timeout-minutes: 75
     permissions:
@@ -237,7 +237,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        partition: [1, 2, 3]
+        partition: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -274,7 +274,7 @@ jobs:
       # doctests. The `ci` profile runs each test after a failure, so one
       # Windows failure hides no other failure.
       - name: Run workspace tests
-        run: cargo nextest run --profile ci --workspace --lib --bins --tests --examples --partition hash:${{ matrix.partition }}/3
+        run: cargo nextest run --profile ci --workspace --lib --bins --tests --examples --partition hash:${{ matrix.partition }}/4
 
       - name: Upload test report
         if: always()
@@ -299,7 +299,7 @@ jobs:
           audit::tests::reusable_worktree_lock_excludes_concurrent_acquires
 
       - name: Run MCP timeout process-tree lifecycle test
-        if: matrix.partition == 3
+        if: matrix.partition == 4
         run: >
           cargo test -p fallow-mcp --lib
           server::tests::run::run_fallow_timeout_terminates_and_reaps_windows_job_tree
@@ -312,9 +312,8 @@ jobs:
     if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
     name: Windows NAPI package
     runs-on: windows-latest
-    # Without a Rust cache, the job takes 35 minutes: 27 minutes for the package
-    # and 7 minutes for the smoke test, which also builds the CLI and the MCP
-    # server.
+    # The smoke test takes about 7 minutes, because it also builds the CLI and
+    # the MCP server.
     timeout-minutes: 75
     permissions:
       contents: read
@@ -335,7 +334,13 @@ jobs:
       - name: Install NAPI package dependencies
         run: cd crates/napi && npm ci --omit=optional --ignore-scripts
 
+      # Thin LTO with 16 codegen units builds faster than the shipped profile.
+      # Panics still unwind. `build-napi` in release.yml builds the shipped
+      # addon and runs the same smoke test on it.
       - name: Build NAPI package
+        env:
+          CARGO_PROFILE_NAPI_RELEASE_LTO: thin
+          CARGO_PROFILE_NAPI_RELEASE_CODEGEN_UNITS: '16'
         run: cd crates/napi && npx napi build --platform --profile napi-release --no-js && npm run publish:prepare
 
       - name: Run NAPI smoke test
@@ -468,22 +473,30 @@ jobs:
 
   # The release cross-compiles the Linux arm64 binaries on x86 and never runs
   # them, and no job runs the test suite on Apple Silicon. This job runs the
-  # tests and the NAPI smoke test natively on both, so an architecture-specific
-  # bug cannot ship. Example: a hard-coded open flag that is O_NOFOLLOW only on
-  # x86-64 Linux (#3539).
+  # tests natively on both, and `arm64-napi` runs the NAPI smoke test, so an
+  # architecture-specific bug cannot ship. Example: a hard-coded open flag that
+  # is O_NOFOLLOW only on x86-64 Linux (#3539).
   arm64-verify:
     if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
-    name: arm64 correctness (${{ matrix.os }})
+    name: arm64 correctness (${{ matrix.os }}${{ matrix.partitions > 1 && format(', {0}/{1}', matrix.partition, matrix.partitions) || '' }})
     runs-on: ${{ matrix.os }}
-    # The macOS job takes about 55 minutes on a hosted runner, with or without
-    # a warm Rust cache.
-    timeout-minutes: 110
+    timeout-minutes: 90
     permissions:
       contents: read
     strategy:
       fail-fast: false
+      # The macOS runner has fewer cores, so it runs the suite in two halves.
       matrix:
-        os: [ubuntu-24.04-arm, macos-15]
+        include:
+          - os: ubuntu-24.04-arm
+            partition: 1
+            partitions: 1
+          - os: macos-15
+            partition: 1
+            partitions: 2
+          - os: macos-15
+            partition: 2
+            partitions: 2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -498,6 +511,10 @@ jobs:
         with:
           node-version: '26'
 
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-nextest
+
       - name: Install type-aware sidecar dependencies
         run: npm ci --prefix tools/type-aware-sidecar --no-audit --no-fund --ignore-scripts
 
@@ -506,17 +523,66 @@ jobs:
       - name: Build extensions for the MCP tests
         run: cargo build --locked --workspace --bin fallow-connect --bin fallow-coverage
 
-      # Without --no-fail-fast, cargo stops at the first failing test binary.
+      # The same targets as `cargo test` with these flags. Neither command runs
+      # doctests. The `ci` profile runs each test after a failure, so one
+      # failure hides no other failure.
       - name: Run workspace tests
-        run: cargo test --workspace --no-fail-fast --lib --bins --tests --examples
+        run: cargo nextest run --profile ci --workspace --lib --bins --tests --examples --partition hash:${{ matrix.partition }}/${{ matrix.partitions }}
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nextest-junit-arm64-verify-${{ matrix.os }}-${{ matrix.partition }}
+          path: target/nextest/ci/junit.xml
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Run runtime-coverage integration tests
+        if: matrix.partition == 1
         run: cargo test -p fallow-coverage-runner --no-fail-fast --features test-sidecar-key --test runtime_coverage_tests --test audit_brief_runtime_focus_tests --test wire
+
+      - name: Check for uncommitted changes
+        run: git diff --exit-code
+
+  # The NAPI build shares no build output with the tests of `arm64-verify`, so
+  # it runs in parallel.
+  arm64-napi:
+    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
+    name: arm64 NAPI package (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, macos-15]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-rust
+        with:
+          save-if: ${{ github.event_name != 'schedule' && github.ref == 'refs/heads/main' }}
+          cache-key: release-arm64-napi-${{ matrix.os }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
 
       - name: Install NAPI package dependencies
         run: cd crates/napi && npm ci --omit=optional --ignore-scripts
 
+      # Thin LTO with 16 codegen units builds faster than the shipped profile.
+      # Panics still unwind. `build-napi` in release.yml runs the same smoke
+      # test on the shipped macOS addon. It cross-compiles the Linux arm64
+      # addon and cannot load it.
       - name: Build NAPI package
+        env:
+          CARGO_PROFILE_NAPI_RELEASE_LTO: thin
+          CARGO_PROFILE_NAPI_RELEASE_CODEGEN_UNITS: '16'
         run: cd crates/napi && npx napi build --platform --profile napi-release --no-js && npm run publish:prepare
 
       - name: Run NAPI smoke test
@@ -728,58 +794,19 @@ jobs:
             --manifest-path tools/similar-code-sidecar/Cargo.toml \
             check licenses
 
-  heavy-runner:
-    name: Select drift runner
-    if: >-
-      github.event.schedule != '0 5 * * 0,2-6' &&
-      github.event.inputs.ledger != 'true' && github.event.inputs.check_size != 'true' &&
-      vars.BLACKSMITH_HEAVY_ALLOCATION != '' &&
-      github.repository == 'fallow-rs/fallow' && github.run_attempt == 1 &&
-      github.actor != 'dependabot[bot]' &&
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    outputs:
-      runner: ${{ steps.runner.outcome == 'success' && steps.runner.outputs.runner || 'ubuntu-26.04' }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: refs/heads/main
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '26'
-      - name: Select within the shared heavy allocation
-        id: runner
-        continue-on-error: true
-        env:
-          BLACKSMITH_HEAVY_ALLOCATION: ${{ vars.BLACKSMITH_HEAVY_ALLOCATION }}
-          BLACKSMITH_MIRI_ALLOCATION: ${{ vars.BLACKSMITH_MIRI_ALLOCATION }}
-          HEAVY_JOB: drift-full
-        run: |
-          if [ ! -f scripts/select-heavy-runner.mjs ]; then
-            echo 'runner=ubuntu-26.04' >> "$GITHUB_OUTPUT"
-            echo 'Drift uses GitHub: the trusted allocation helper is not available yet.' >> "$GITHUB_STEP_SUMMARY"
-          else
-            node scripts/select-heavy-runner.mjs
-          fi
-      - name: Report selector fallback
-        if: steps.runner.outcome == 'failure'
-        run: echo 'Drift uses GitHub because allocation selection failed.' >> "$GITHUB_STEP_SUMMARY"
-
+  # Each job draws its own random seed, so the four jobs together run 512 random
+  # cases for each invariant.
   drift-full:
-    name: Drift harness (full run)
-    needs: heavy-runner
-    if: always() && !cancelled() && (github.event_name != 'workflow_dispatch' || (!inputs.ledger && !inputs.check_size)) && (github.event_name != 'schedule' || github.event.schedule != '0 5 * * 0,2-6')
-    runs-on: ${{ github.run_attempt == 1 && needs['heavy-runner'].result == 'success' && needs['heavy-runner'].outputs.runner == 'blacksmith-4vcpu-ubuntu-2404' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-26.04' }}
-    # A green run on a hosted runner took 74 minutes with a warm Rust cache.
-    # `scripts/select-heavy-runner.mjs` reserves credits for this limit.
-    timeout-minutes: 120
+    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
+    name: Drift harness (full run, ${{ matrix.part }}/4)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -799,7 +826,7 @@ jobs:
       # seed and the case count, which reproduce it locally.
       - name: Run drift harness
         env:
-          FALLOW_DRIFT_CASES: '512'
+          FALLOW_DRIFT_CASES: '128'
           FALLOW_DRIFT_SEED: random
         run: cargo test -p fallow-cli -p fallow-mcp -p fallow-lsp --test drift -- --include-ignored
 
