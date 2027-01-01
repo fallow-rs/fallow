@@ -25,7 +25,8 @@ on:
         default: false
   schedule:
     - cron: '0 5 * * 1'
-    # On the other six days only the size job runs.
+    # On the other six days only the size job runs. It fails above the
+    # committed budget, so growth shows before the day of a release.
     - cron: '0 5 * * 0,2-6'
 
 permissions: {}
@@ -202,7 +203,13 @@ jobs:
           if [[ "$LEDGER" == true ]]; then
             node scripts/binary-size-ledger.mjs --from "$RUNNER_TEMP/parts" --write --update-budgets
           elif [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
-            node scripts/binary-size-ledger.mjs --from "$RUNNER_TEMP/parts" --report-only
+            status=0
+            node scripts/binary-size-ledger.mjs --from "$RUNNER_TEMP/parts" --check || status=$?
+            # Exit code 2 is an invalid measurement, not growth.
+            if (( status == 1 )); then
+              echo "::error file=benchmarks/ledger/binary-size.json::CLI size above budget. Reduce the size, or refresh the budget in benchmarks/ledger/binary-size.json: run 'gh workflow run release-validation.yml --ref main -f ledger=true' and commit the file from the binary-size artifact."
+            fi
+            exit "$status"
           else
             node scripts/binary-size-ledger.mjs --from "$RUNNER_TEMP/parts" --check
           fi

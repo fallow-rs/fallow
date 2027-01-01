@@ -4426,6 +4426,45 @@ test("the CI heavy selector step skips startup when unset and publishes only tru
   assertHeavySelectorScript(runInNewContext, selector, output);
 });
 
+test("a scheduled CLI size run fails above the budget, as a dispatch does", () => {
+  const workflow = readWorkflow(".github/workflows/release-validation.yml");
+  const job = indentedBlock(workflow, "binary-size", 2);
+  assert.doesNotMatch(job, /continue-on-error/u);
+  const script = stepScript(job, "Combine minimal and default CLI measurements");
+  // The stub prints the arguments of the ledger script and sets its exit code.
+  const run = (event, { ledger = "", exitCode = 0 } = {}) =>
+    runProcess("bash", ["-e", "-c", `node() { echo "args: $*"; return ${exitCode}; }\n${script}`], {
+      encoding: "utf8",
+      env: { ...process.env, GITHUB_EVENT_NAME: event, LEDGER: ledger, RUNNER_TEMP: "/tmp" },
+    });
+  const check = "args: scripts/binary-size-ledger.mjs --from /tmp/parts --check\n";
+
+  assert.equal(run("schedule").stdout, check);
+  assert.equal(run("schedule").status, 0);
+  const above = run("schedule", { exitCode: 1 });
+  assert.equal(above.status, 1);
+  assert.ok(above.stdout.startsWith(check));
+  assert.match(above.stdout, /^::error file=benchmarks\/ledger\/binary-size\.json::/mu);
+  assert.match(above.stdout, /gh workflow run release-validation\.yml --ref main -f ledger=true/u);
+  // Exit code 2 is an invalid measurement. A new budget does not repair it.
+  const invalid = run("schedule", { exitCode: 2 });
+  assert.equal(invalid.status, 2);
+  assert.equal(invalid.stdout, check);
+
+  for (const exitCode of [0, 1, 2]) {
+    const dispatch = run("workflow_dispatch", { exitCode });
+    assert.equal(dispatch.status, exitCode);
+    assert.equal(dispatch.stdout, check);
+  }
+  assert.equal(
+    run("workflow_dispatch", { ledger: "true" }).stdout,
+    "args: scripts/binary-size-ledger.mjs --from /tmp/parts --write --update-budgets\n",
+  );
+  for (const sizeJob of ["binary-size-build", "binary-size"]) {
+    assert.doesNotMatch(indentedBlock(workflow, sizeJob, 2), /--report-only/u, sizeJob);
+  }
+});
+
 test("the release validation heavy selector skips startup when unset", async () => {
   const { runInNewContext } = await import("node:vm");
   const workflow = readWorkflow(".github/workflows/release-validation.yml");
