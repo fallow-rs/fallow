@@ -335,8 +335,9 @@ jobs:
         run: cd crates/napi && npm ci --omit=optional --ignore-scripts
 
       # Thin LTO with 16 codegen units builds faster than the shipped profile.
-      # Panics still unwind. `build-napi` in release.yml builds the shipped
-      # addon and runs the same smoke test on it.
+      # Panics still unwind. `build-napi` in release.yml builds the addon with
+      # the shipped profile and runs the same smoke test on it, before
+      # `authenticode` signs it.
       - name: Build NAPI package
         env:
           CARGO_PROFILE_NAPI_RELEASE_LTO: thin
@@ -557,7 +558,7 @@ jobs:
     strategy:
       fail-fast: false
       # `fast_build: true` is allowed only for a target with `smoke: true` in
-      # `build-napi` of release.yml, which tests the shipped addon. The release
+      # `build-napi` of release.yml, which tests the release addon. The release
       # cross-compiles the Linux arm64 addon and cannot load it, so this job
       # tests that target with the shipped profile.
       matrix:

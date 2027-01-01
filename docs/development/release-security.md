@@ -567,9 +567,9 @@ and [federated app credentials](https://learn.microsoft.com/en-us/entra/workload
 - Keep the NAPI smoke test in `build-napi`, between the build and the upload,
   on each leg whose runner can load its own target. Only this step tests the
   addon file that the release packs. Release validation may use a fast build
-  (thin LTO) only for a target that this step tests. Windows gets its Authenticode signature
-  later, in `authenticode`, so the test reads the Windows addon before that
-  signature. The job executes dependency code and holds no credential.
+  (thin LTO) only for a target that this step tests. Windows gets its
+  Authenticode signature later, in `authenticode`, so the test reads the
+  Windows addon before that signature. The job executes dependency code and holds no credential.
 - Keep the similar-code sidecar dependency audit in `release-validation.yml`.
   Its `cargo audit` call ignores exactly the advisory IDs in
   `tools/similar-code-sidecar/audit-allowlist.json`. The pre-flight

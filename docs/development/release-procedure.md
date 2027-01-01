@@ -174,7 +174,8 @@ The steps below publish a stable release. A release candidate
    `Windows tests (4/4)`, `Windows NAPI package` and
    `Windows lint and contracts`.
    The macOS and Windows NAPI jobs test the addon code with a fast build, and
-   `build-napi` tests the shipped bytes in the release run. The Linux arm64
+   `build-napi` tests the addon file that it uploads in the release run. It
+   tests the Windows addon before its Authenticode signature. The Linux arm64
    NAPI job uses the shipped profile, because `build-napi` cannot load that
    addon. See "Release validation jobs" in `ci-placement.md`.
 

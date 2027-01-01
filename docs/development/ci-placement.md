@@ -428,9 +428,12 @@ Each step outside the nextest suite runs in one partition of its runner.
 `arm64 NAPI package (macos-15)` and `Windows NAPI package` build the addon with
 thin LTO and 16 codegen units, because the shipped profile (fat LTO, one
 codegen unit) takes much longer. On these targets, validation tests the addon
-code with a fast build. The release run tests the shipped bytes: `build-napi`
+code with a fast build. The release run tests the release build: `build-napi`
 in `release.yml` runs the same smoke test on the addon file that it uploads.
-The fast build is allowed only for a target that `build-napi` tests.
+On macOS, that file has the shipped bytes. Windows gets its Authenticode
+signature later, in `authenticode`, so the test reads the Windows addon before
+that signature. The fast build is allowed only for a target that `build-napi`
+tests.
 
 `arm64 NAPI package (ubuntu-24.04-arm)` keeps the shipped profile. The release
 cross-compiles that addon and cannot load it, so this job is the only test of
