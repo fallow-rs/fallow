@@ -1320,6 +1320,28 @@ These surfaces need no separate demand:
   not fail as expected when it runs as root, because root ignores the mode. Do
   not treat these failures as regressions. Run the tests as a normal user.
 
+### Defect-class checklist
+
+Match the branch diff against this table during implementation and review.
+Keep push and pull request CI (`.github/workflows/ci.yml`) fast.
+Put fast unit, contract, and invariant tests in `ci.yml`.
+Route slow ecosystem, scaling, Windows Git Bash, and multi-step Action checks
+to `.github/workflows/release-validation.yml`.
+When a row marks a CI job as not yet automated, require local proof in the pull
+request test plan instead of assuming CI covers it.
+
+| # | Defect class | Diff trigger | Required evidence | CI placement |
+| --- | --- | --- | --- | --- |
+| 1 | Sibling isolation | Any rule or `crates/extract`, `crates/graph`, `crates/core`, or `crates/type-aware` change that adds a project-wide bailout or `Unknown` fallback. | Put the construct in one unrelated file. Assert that sibling-file findings do not change. | Fast test in `ci.yml`. |
+| 2 | Gate exit codes and Action wrapper | Changes to CLI exit codes, `--fail-on-*`, `--gate`, `--only-analyses`, `crates/security` anchors or `stable_finding_id`, or `action/`. | Assert exit codes `1`, `2`, and `8`, plus adversarial `--gate new` and verdict-identity cases. Run `bash action/tests/run.sh` with a nonzero CLI exit after valid JSON. | Fast CLI tests in `ci.yml`; `action/tests/run.sh` in `Test GitHub Action`. |
+| 3 | Rule-registry matrix | Changes to a rule code, `overrides`, `--fail-on-issues`, or baseline save, compare, or `prune` in `crates/config`, `crates/core`, or `crates/cli`. | Check every rule code against `overrides` (applied or warned), error `--fail-on-issues` exit `1`, and baseline save, `--production`, and `prune`. | Manual until automated (target: fast matrix test in `ci.yml`). |
+| 4 | Package-manager layouts | Changes to dependency, peer, workspace, or companion resolution in `crates/core`, `crates/graph`, `crates/type-aware`, `crates/mutation-runner`, or `tools/`. | Validate non-hoisted layouts: `pnpm` global virtual store and catalogs, Bun isolated linker with `globalStore` and `bunx --bun`, and Yarn 4. | Manual until automated (target: `.github/workflows/release-validation.yml`, not push CI). |
+| 5 | Smoke corpus and `audit --base` invariance | Changes to `crates/core/src/plugins`, CSS or SFC extraction, `audit` base snapshots, or workspace alias resolution. | Run [public-project comparison](#behavior-comparison-on-public-projects) (`--clone --cache-dir`). Verify `audit --base` no-op invariance on a pnpm monorepo with symlinks, extended tsconfigs, and gitignored outputs. | Fast unit tests in `ci.yml`; extended smoke and monorepo `audit --base` are manual until added to `.github/workflows/release-validation.yml`. |
+| 6 | Scale and thread counts | Changes to workspace loops, plugin matching, tsconfig resolution, cache sizing, or parallel execution in `crates/core`, `crates/engine`, `crates/extract`, `crates/graph`, or `crates/cli`. | Run `audit` with `--threads 1` and `--threads 2` under a timeout. Verify linear time and bounded cache and payload size on a 500-package synthetic monorepo. | Manual until automated (target: low-thread test in `ci.yml`; 500-package scaling in `.github/workflows/release-validation.yml`). |
+| 7 | Major migration parity | Changes to `crates/cli/src/migrate` or breaking config, rule, or exit-code changes for a new major version. | Run the prior major binary (must exit `1` or `8`), run `fallow migrate v<N>`, and assert the new binary keeps that exit code before each `-rc`. | Unit tests in `ci.yml`; cross-major binary parity is manual until added to `.github/workflows/release-validation.yml`. |
+| 8 | Mutation-runner cluster rerun | Any fix in `crates/mutation-runner` or `tools/mutation-runner` (instrumentation, child runners, reach selection, or adapters). | Rerun the mutation suite with `FALLOW_MUTATION_E2E_REQUIRED=1` and `FALLOW_REQUIRE_BUN=1`. Cover Vitest 5, Bun strict-mode subfolders, and framework plugins. | E2E and Bun checks run in `ci.yml` and `oracle-seeds.yml`; heavy framework matrix is manual until added to `.github/workflows/release-validation.yml`. |
+| 9 | Windows Git Bash gate and multi-step Action cache | Changes to `crates/cli/src/setup_hooks/fallow-gate.sh`, shell parsing in `crates/cli/src/setup_hooks.rs`, or `action/` cache restore. | Test adversarial shell inputs (heredocs, quoted args, `cd C:/...`) under Windows Git Bash. Test multi-step Action runs (`audit` then `security`) sharing `.fallow`. | Unix parser tests run in `ci.yml` (`setup_hooks.rs` gate tests are `unix`-only). Windows Git Bash and multi-step Action runs are manual until added to `.github/workflows/release-validation.yml`. |
+
 ### Behavior comparison on public projects
 
 When runtime behavior changes, run `npm run conformance:public-smoke` twice:

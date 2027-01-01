@@ -155,7 +155,7 @@ test("Claude routes command policy through the shared repository contract", () =
   const claude = readFileSync(join(repoRoot, "CLAUDE.md"), "utf8");
 
   assert.match(claude, /@AGENTS\.md/u);
-  assert.match(claude, /@docs\/README\.md/u);
+  assert.match(claude, /`docs\/README\.md`/u);
 });
 
 test("root tool scripts do not rely on skippable npm lifecycle guards", () => {
