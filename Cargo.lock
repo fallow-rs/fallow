@@ -1089,7 +1089,7 @@ checksum = "f0440157235aa4badd45ea073af8de2ba44ffead74bf8a7833b215533c36f08e"
 
 [[package]]
 name = "fallow-benchmarks"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "codspeed-criterion-compat",
  "fallow-cli",
@@ -1109,7 +1109,7 @@ dependencies = [
 
 [[package]]
 name = "fallow-cli"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "bitcode",
  "clap",
@@ -1173,7 +1173,7 @@ dependencies = [
 
 [[package]]
 name = "fallow-code-mode"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "fallow-io",
  "fallow-process",
@@ -1186,7 +1186,7 @@ dependencies = [
 
 [[package]]
 name = "fallow-config"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "deser-core",
  "deser-value",
@@ -1216,7 +1216,7 @@ dependencies = [
 
 [[package]]
 name = "fallow-connect"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "clap",
  "dunce",
@@ -1245,7 +1245,7 @@ dependencies = [
 
 [[package]]
 name = "fallow-core"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "codspeed-criterion-compat",
  "dashmap",
@@ -1296,7 +1296,7 @@ dependencies = [
 
 [[package]]
 name = "fallow-coverage-runner"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "base64",
  "clap",
@@ -1330,7 +1330,7 @@ dependencies = [
 
 [[package]]
 name = "fallow-engine"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "bitcode",
  "codspeed-criterion-compat",
@@ -1389,7 +1389,7 @@ dependencies = [
 
 [[package]]
 name = "fallow-extract"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "bitcode",
  "cssparser",
@@ -1419,7 +1419,7 @@ dependencies = [
 
 [[package]]
 name = "fallow-graph"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "dashmap",
  "dunce",
@@ -1446,7 +1446,7 @@ dependencies = [
 
 [[package]]
 name = "fallow-io"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "dashmap",
  "dunce",
@@ -1459,7 +1459,7 @@ dependencies = [
 
 [[package]]
 name = "fallow-license"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "base64",
  "ed25519-dalek",
@@ -1470,7 +1470,7 @@ dependencies = [
 
 [[package]]
 name = "fallow-lsp"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "dunce",
  "fallow-config",
@@ -1498,7 +1498,7 @@ dependencies = [
 
 [[package]]
 name = "fallow-mcp"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "ed25519-dalek",
  "fallow-config",
@@ -1534,7 +1534,7 @@ dependencies = [
 
 [[package]]
 name = "fallow-multicall"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "fallow-cli",
  "fallow-engine",
@@ -1547,7 +1547,7 @@ dependencies = [
 
 [[package]]
 name = "fallow-mutation"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "insta",
  "oxc_allocator",
@@ -1565,7 +1565,7 @@ dependencies = [
 
 [[package]]
 name = "fallow-mutation-runner"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "dunce",
  "fallow-config",
@@ -1586,7 +1586,7 @@ dependencies = [
 
 [[package]]
 name = "fallow-node"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "fallow-config",
  "fallow-engine",
@@ -1604,7 +1604,7 @@ dependencies = [
 
 [[package]]
 name = "fallow-output"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "colored 3.1.1",
  "fallow-config",
@@ -1626,7 +1626,7 @@ dependencies = [
 
 [[package]]
 name = "fallow-process"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "ed25519-dalek",
  "libc",
@@ -1641,7 +1641,7 @@ dependencies = [
 
 [[package]]
 name = "fallow-report-protocol"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "schemars",
  "serde",
@@ -1650,7 +1650,7 @@ dependencies = [
 
 [[package]]
 name = "fallow-security"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "fallow-config",
  "fallow-types",
@@ -1663,7 +1663,7 @@ dependencies = [
 
 [[package]]
 name = "fallow-similar"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "dunce",
  "ed25519-dalek",
@@ -1684,7 +1684,7 @@ dependencies = [
 
 [[package]]
 name = "fallow-type-aware"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "dunce",
  "ed25519-dalek",
@@ -1704,7 +1704,7 @@ dependencies = [
 
 [[package]]
 name = "fallow-types"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "bitcode",
  "fallow-report-protocol",
@@ -1718,7 +1718,7 @@ dependencies = [
 
 [[package]]
 name = "fallow-v8-coverage"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "proptest",
  "serde",
@@ -1727,7 +1727,7 @@ dependencies = [
 
 [[package]]
 name = "fallow-viz"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "ed25519-dalek",
  "fallow-process",

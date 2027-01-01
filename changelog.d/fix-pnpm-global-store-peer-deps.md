@@ -1,3 +1,0 @@
-### Fixed
-
-- **A dependency that a used package needs as a peer is no longer reported as unused with pnpm's global virtual store.** With `virtualStoreType: global` or `enableGlobalVirtualStore: true`, pnpm links each package to a store outside the project, and fallow refused to read the `package.json` there. It then reported `react` as an unused dependency in a project that imports only `react-dom/client`. Fallow now reads the files of a pnpm store package that a `node_modules` link of the project leads to. This also corrects the plugins and configs that an installed ESLint preset uses. A link to any other place outside the project is still refused. (Closes [#8134](https://github.com/fallow-rs/fallow/issues/8134))

@@ -7,6 +7,520 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.3.0] - 2027-01-01
+
+### Added
+
+- **`unused-return-key` follows a returned object through an object spread.** For `const price = { net: 100, ...getTax(100) }`, a read of `price.tax` counts as a read of `tax` on the result of `getTax`.
+  Fallow also follows an object that another function returns, when Fallow can see all callers of that function.
+  A later property in the literal replaces the key with the same name.
+  Any other use of the new object, for example as an argument or in JSX, still makes Fallow skip the function.
+  (Closes [#7953](https://github.com/fallow-rs/fallow/issues/7953))
+  Thanks [@abrahamguo](https://github.com/abrahamguo) for the report.
+
+- **`audit.addedDependencyScope: "repository"` limits `added-dependency` to external packages that are new to the project.**
+  By default, the rule compares each `package.json` only with its own earlier version.
+  A new workspace then gives a finding for each tool that other workspaces already use.
+  With `repository`, `fallow audit` skips workspace dependencies, and packages that the root manifest or a workspace manifest installed at the audit base.
+  An alias such as `"x": "npm:y@1"` counts as `y`.
+  A transitive package that is only in the lockfile is new when a manifest first declares it.
+  When two workspaces add the same new package, each manifest gets a finding.
+  The default value `manifest` keeps the current behavior.
+  (Closes [#8034](https://github.com/fallow-rs/fallow/issues/8034))
+  Thanks [@hckhanh](https://github.com/hckhanh) for the report.
+
+- **Steiger built-in plugin.** Fallow now detects `steiger` projects, keeps cosmiconfig files (`steiger.config.*`, `.steigerrc*`, `.config/steigerrc*`) alive at the package root and project root, recognizes `steiger --config`/`-c` script arguments and inline `package.json` config, credits packages imported from Steiger config files, and treats `steiger` as a file-target linter tool. (Closes [#8062](https://github.com/fallow-rs/fallow/issues/8062))
+  Thanks [@VariableVince](https://github.com/VariableVince) for the report.
+
+- **Report skipped scoped style blocks.** `fallow health --css` and `fallow audit` now show how many scoped style blocks the unused-class check skipped because of their language. (Closes [#7914](https://github.com/fallow-rs/fallow/issues/7914))
+  Thanks [@kghamilton89](https://github.com/kghamilton89) for the patch in [#8154](https://github.com/fallow-rs/fallow/pull/8154), and [@Smrtnyk](https://github.com/Smrtnyk) for the report.
+
+- **An `entry`, `supportEntry` or `dynamicallyLoaded` pattern that matches no file now gives a note.**
+  Before, a typo such as `scripts/biuld.ts` or a pattern for a deleted file gave no sign.
+  Human output prints one note per setting, for example `Note: entry pattern matched no file this run: scripts/biuld.ts`.
+  JSON has an `entry-pattern-unmatched`, `support-entry-pattern-unmatched` or `dynamically-loaded-pattern-unmatched` entry in `workspace_diagnostics`.
+  SARIF, Markdown and the editor show the same entries.
+  A pattern with a `!` prefix gets its own hint, because these lists do not support exclusions.
+  The exit code does not change, and a `--production` run reports none of these patterns.
+  (Closes [#8147](https://github.com/fallow-rs/fallow/issues/8147))
+  Thanks [@abrahamguo](https://github.com/abrahamguo) for the report.
+
+- **A new `fallow setup agent install` stops a coding agent that makes a check weaker.** The command turns on two gates in the Fallow config. `fallow audit` then fails when a change adds a finding to a baseline, adds a suppression, makes a threshold less strict, or removes a security check or a unique constraint.
+  The commit gate and `fallow audit` in CI read the same config, so both can fail.
+  Pass `--no-guardrails` to skip this step.
+  An existing setup does not change. `fallow setup agent status` shows whether each gate is on, and `fallow setup agent install --guardrails` turns them on.
+  (Closes [#8051](https://github.com/fallow-rs/fallow/issues/8051))
+
+- **`audit.failOnBaselineGrowth` makes the baselines in your config shrink-only.** `fallow audit` exits 1 when a change adds an entry to a baseline that `baselines` names. The first version of a baseline passes. `--no-fail-on-baseline-growth` turns the key off for one run.
+  An older Fallow version rejects the key, so set `minimumVersion` too.
+
+- **The agent commit gate reports weakened checks that no gate enforces.** The `fallow audit` JSON of the gate has a `guardrails` object that lists each signal. Such a signal does not block the commit.
+
+- **`fallow mutation export --export-format html` writes a mutation report as one HTML page.**
+  The page opens offline: it has no script and sends no request.
+  It shows the score with and without uncovered mutants, the formula of each score, the count for each status, and each changed line per file.
+  A partial run shows its reasons above the scores.
+  Use `-o report.html` to write the page to a file. The default export stays JSON.
+  (Closes [#6813](https://github.com/fallow-rs/fallow/issues/6813))
+
+- **The new rule `unused-frozen-object-member` reports keys that no code reads in a frozen object.** It checks the static keys of internal `Object.freeze({ ... })` literals.
+  The rule is off by default. Set it in `rules` or in a file override, or run `fallow dead-code --only-rules unused-frozen-object-member`.
+  No automatic fix exists, because the value of a key can have side effects.
+  In JSON, a finding has `reachability_caveats[]` when the import graph is incomplete.
+  Twelve arrays carry it: `unused_frozen_object_members[]` joins the eleven arrays that carried it before.
+  (Closes [#7910](https://github.com/fallow-rs/fallow/issues/7910))
+  Thanks [@Smrtnyk](https://github.com/Smrtnyk) for the report.
+
+- **The new rule `unused-argument-key` reports object argument fields that a function never reads.** When `describe({ id, source })` reads only `input.id`, callers build `source` for nothing, and tests can assert a value that has no effect. The finding names the property in the parameter type and lists the fields at the calls.
+  The rule is off by default. Set `"unused-argument-key": "warn"` in `rules`, or run `fallow dead-code --only-rules unused-argument-key`.
+  Fallow reports a key only when it sees each caller and each use of the parameter. It skips exported types, shared types, spreads, computed keys and parameters that the function passes on.
+  Check the value of a field for side effects before you remove it. No automatic fix exists.
+  (Closes [#7909](https://github.com/fallow-rs/fallow/issues/7909))
+  Thanks [@Smrtnyk](https://github.com/Smrtnyk) for the report.
+
+- **`fallow dead-code` can report named Vue slots that no reachable caller fills.** Set `rules.absent-component-slot` to `warn` or `error` to enable this check.
+  Each finding lists every `<slot>` tag of the name, whether the tag has fallback content, and the inspected callers.
+  Fallow must see every caller of the component. It skips public components, dynamic slot names, components that pass on all of their slots, and components that code uses outside a template.
+  Keep the fallback content when you remove a slot. Fallow offers no automatic fix.
+  The first run rebuilds the parse cache and the duplication cache.
+  (Closes [#7911](https://github.com/fallow-rs/fallow/issues/7911))
+  Thanks [@Smrtnyk](https://github.com/Smrtnyk) for the report.
+
+- **`fallow dead-code` can report emitted Vue events that no reachable caller listens to.** Set `rules.absent-component-listener` to `warn` or `error` to enable this check.
+  Each finding gives the event, its declaration, and the inspected callers. A missing handler in a caller is a frequent cause, so check the callers before you remove the event.
+  Fallow must see every caller of the component. It skips public components, computed event names, and callers that can listen through an object, a dynamic argument, or a parent that can clone its slot content.
+  `v-model`, `.sync` and `onEvent` props count as listeners. Fallow offers no automatic fix.
+  The first run rebuilds the parse cache and the duplication cache.
+  (Closes [#7912](https://github.com/fallow-rs/fallow/issues/7912))
+  Thanks [@Smrtnyk](https://github.com/Smrtnyk) for the report.
+
+### Changed
+
+- **`fallow security` reports `weak-crypto`, `insecure-randomness` and `postmessage-wildcard-origin` by default only with source evidence.** On new test projects, most of these findings needed no fix, for example an MD5 hash that S3 requires. To keep the previous report, list the three codes in `security.candidates`, or use `--candidates`.
+
+- **Config migration plugin tables updated.** `fallow migrate` now recognizes `steiger` as a built-in plugin, maps `next-mdx`, `nuxtjs-i18n`, and `tanstack-start` to their existing built-in plugins (`nextjs`, `nuxt`, `tanstack-router`), and recognizes `babel-node` and `cloudflare` as unsupported tool sections instead of emitting unknown-key warnings.
+
+- **`dynamicallyLoaded` scopes computed `import()` and `require()` loads in `constant-parameter` and `unused-return-key`.** When `dynamicallyLoaded` matches an analyzed JS, TS, or component module, computed imports no longer suppress exports outside the matched files. Exports and re-exports of matched files stay skipped. An empty or non-code match keeps project-wide suppression. Projects that already set `dynamicallyLoaded` can get new findings. List every file that a computed load can reach. (Closes [#8057](https://github.com/fallow-rs/fallow/issues/8057))
+  Thanks [@abrahamguo](https://github.com/abrahamguo) for the report.
+
+- **The guardrail gates ignore changes that a merge of the default branch brings in.** A suppression or a baseline entry that your default branch already has does not fail your branch.
+
+- **Vue `absent-component-prop` now checks independent optional props alongside `defineModel`.** Components that use statically named or unnamed `defineModel` calls no longer skip unrelated optional props from `defineProps`. Props that overlap a model name or modifiers prop, non-literal `defineModel` first arguments, `defineExpose`, `v-bind="$attrs"`, rest-destructured props, and caller prop spreads stay skipped. (Closes [#7906](https://github.com/fallow-rs/fallow/issues/7906))
+  Thanks [@Smrtnyk](https://github.com/Smrtnyk) for the report.
+
+- **`constant-parameter` reports options that no call sets when the function reads them as `options.tint`.** Before, the rule checked option keys only for a destructured parameter. Now it also reports `never-passed` for a key of a named parameter, when each use of the parameter is a static property read and each caller passes a closed object literal or omits the argument. The finding has `option_key` and points to the first read of the key. The rule skips the keys when the function writes to the object, reads a computed key, calls a method on the object or passes the object on. For both parameter forms, a caller object with a getter that uses `this` or `super` now hides its keys. Projects that enable the rule can get new findings. (Closes [#7907](https://github.com/fallow-rs/fallow/issues/7907))
+  Thanks [@Smrtnyk](https://github.com/Smrtnyk) for the report.
+
+- **`unused-component-emit` now checks a Vue `defineEmits` call without a binding and with a local type.** The rule reads the events of `defineEmits<{ reset: [] }>()` and `defineEmits(['reset'])` when no variable holds the result. It also reads a type alias or an interface of the same `<script setup>` block, one function type, and the runtime object form. A template `$emit('reset')` call marks the event as used. An imported, generic, merged or composed type, a computed event name and a spread stay skipped. (Closes [#7913](https://github.com/fallow-rs/fallow/issues/7913))
+  Thanks [@Smrtnyk](https://github.com/Smrtnyk) for the report.
+
+### Fixed
+
+- **Tool configs are read in more export forms.** Fallow read the config object
+  of `module.exports = { ... }` and `export default config`, but it skipped the
+  same object in other forms. It then reported the entry files, loaders and
+  presets of that config as unused. Fallow now also reads
+  `export { config as default }`, `export = config`, `exports = module.exports = config`,
+  a call to a function in the same file such as `module.exports = makeConfig()`,
+  and a config that `Object.assign` builds. Tools that build each config of a
+  list, such as webpack, now also read a list that the config exports by name.
+  This applies to each plugin that uses the shared config reader.
+
+- **An export that code reads through `import(new URL('./x.js', import.meta.url))`
+  is no longer an `unused-export`.** Before, only the `default` export was
+  credited, so every other name that the result read was reported as unused, and
+  `fallow fix` removed the `export` keyword. Such an `import()` now follows the
+  rules of `import('./x.js')`, also for `.href`, `.pathname`, `.toString()`,
+  `String(...)` and a `const` that holds the URL. Other uses of `new URL(...)`
+  keep their rules.
+  Thanks [@GGGODLIN](https://github.com/GGGODLIN) for the patch in [#8032](https://github.com/fallow-rs/fallow/pull/8032).
+
+- **Some findings can be new for such an `import()`.** An unused `default` export
+  of a module that an inline URL loads is reported. `circular-dependency` treats
+  the load as an `import()`, and so does a `banned-import` policy for an inline
+  URL. A finding for an inline URL points at the line of `import(`, so a
+  suppression comment above a `new URL(...)` on a later line must move there. The
+  first run after the upgrade rebuilds the extraction cache.
+
+- **`fallow audit` keeps base line identity for equal suppressions in untouched files.**
+  When an untouched file has two equal suppression comments, `fallow audit` now
+  compares their lines against the base snapshot. The existing finding stays
+  inherited, and `fallow audit` reports the newly stale suppression at its true
+  line. (Closes [#7979](https://github.com/fallow-rs/fallow/issues/7979))
+  Thanks [@Divyanshu-kumar14](https://github.com/Divyanshu-kumar14) for the patch in [#8036](https://github.com/fallow-rs/fallow/pull/8036).
+
+- **`fallow fix` no longer removes the plugins that an oclif CLI loads.** The
+  new oclif plugin reads the `oclif` key of `package.json` and the `.oclifrc`
+  and `oclif.config` files. The packages of `plugins` and `devPlugins` are used
+  dependencies, also when a glob names them. The files of the `commands`
+  directory, the `commands` target, the `hooks` modules and the `helpClass`
+  module are entry points, so fallow no longer reports them as unused files.
+  With `includeEntryExports`, the exports that oclif uses stay used. Fallow can
+  now report unused exports and class members of the files that they import.
+  Thanks [@GGGODLIN](https://github.com/GGGODLIN) for the patch in [#8031](https://github.com/fallow-rs/fallow/pull/8031).
+
+- **Fallow credits the config files that infrastructure commands name.**
+  `RUN npx eslint --config tools/eslint-config.js .` in a `Dockerfile` keeps
+  `tools/eslint-config.js`. The same applies to a `Procfile` and a `fly.toml`.
+  (Closes [#8003](https://github.com/fallow-rs/fallow/issues/8003))
+
+- **Fallow reads the `working_directory` of a CircleCI job.** Each step without
+  its own `working_directory` uses the one of its job. The `path` of the
+  `checkout` step sets the project root, so a job in `~/repo` still runs at the
+  root. When the config does not show whether `~/project/app` is the root or a
+  subdirectory, Fallow credits the scripts in both.
+  (Closes [#8004](https://github.com/fallow-rs/fallow/issues/8004))
+
+- **Fallow follows `cd ..` from the directory of a task or a hook.** This
+  covers `dir` in a `Taskfile.yml`, `root` in Lefthook and the working directory
+  of a `justfile` recipe. A `cd` out of the project credits no file.
+  (Closes [#8005](https://github.com/fallow-rs/fallow/issues/8005))
+
+- **Command extraction now recognizes imported `node:process` for `process.execPath` and scopes program forwarders out of namespaces.**
+  `fallow dead-code` now credits `process.execPath` when code imports `process`
+  as a default, namespace, or `{ default as process }` binding from
+  `node:process` or `process`. It still rejects other specifiers, non-default
+  named imports, and inner-scope shadows. Program forwarders inside a TypeScript
+  `namespace` or ambient module block no longer leak into module scope. The
+  first run after the upgrade rebuilds the extraction cache.
+  (Fixes [#7998](https://github.com/fallow-rs/fallow/issues/7998))
+  Thanks [@olksndr08](https://github.com/olksndr08) for the patch in [#8035](https://github.com/fallow-rs/fallow/pull/8035).
+
+- **Imports read by a destructuring Svelte declaration tag are no longer reported as unused.** Fallow now credits the initializer and default values of `{const { a } = ...}`, `{const [a] = ...}` and destructuring `{@const ...}` tags, and treats the destructured names as local bindings. The first run after the upgrade rebuilds the extraction cache. (Closes [#8039](https://github.com/fallow-rs/fallow/issues/8039))
+  Thanks [@JuanMCanchala](https://github.com/JuanMCanchala) for the patch in [#8045](https://github.com/fallow-rs/fallow/pull/8045).
+
+- **`duplicate-export-alias` no longer reports names that a framework reads.** A
+  Next.js route handler that exports one function as `GET` and as `POST` needs
+  both names. Fallow now skips a binding when a framework plugin uses each of
+  its export names. The finding stays when one of the names has no such use.
+  (Closes [#8049](https://github.com/fallow-rs/fallow/issues/8049))
+  Thanks [@1RB](https://github.com/1RB) for the patch in [#8056](https://github.com/fallow-rs/fallow/pull/8056).
+
+- **A command that deletes a file of a package no longer counts as a use of that package.** `rm -rf node_modules/.bin/esbuild` in a script, a Dockerfile or a CI file credited `esbuild`, so fallow did not report it as an unused dependency. The same applies to `rmdir`, `unlink` and `rimraf`. A command that runs the binary still credits the package. (Closes [#8055](https://github.com/fallow-rs/fallow/issues/8055))
+
+- **Docusaurus site-root imports in `.md` files now resolve.** Fallow resolved
+  root-relative imports such as `/docs/partials/_n.md` from the site directory
+  only in `.mdx` files. Docusaurus compiles `.md` files as MDX as well, so
+  valid imports in `.md` pages were reported as unresolved. Root-relative page
+  resolution now treats `.md` importers the same as `.mdx` importers.
+  (Closes [#8040](https://github.com/fallow-rs/fallow/issues/8040))
+
+- **The TypeScript preset of `eslint-plugin-import-x` now credits
+  `eslint-import-resolver-typescript`.** The preset loads that resolver by
+  name, in a flat config (`importX.flatConfigs.typescript`) and in
+  `extends: ["plugin:import-x/typescript"]`. Fallow read only the resolvers in
+  `settings`, so it reported the resolver as an unused dev dependency.
+  (Closes [#8041](https://github.com/fallow-rs/fallow/issues/8041))
+
+- **Git hooks now credit scripts invoked through a root path variable.**
+  Hook scripts that compute the repository root in a shell variable, such as
+  `node "$MONOREPO_ROOT/scripts/copy-wellknown.cjs"`, previously left those
+  scripts reported as unused files. When a shell command argument starts with
+  a variable followed by a path that exists under the repository root, Fallow
+  now resolves it against the repository root.
+  (Closes [#8043](https://github.com/fallow-rs/fallow/issues/8043))
+
+- **Rollup configs now credit Babel presets and plugins passed to
+  `@rollup/plugin-babel`.** Fallow previously ignored the `presets` and
+  `plugins` options inside `babel(...)` and `getBabelOutputPlugin(...)` calls
+  in Rollup configs, reporting those packages as unused dev dependencies. The
+  Rollup plugin now reads those options with Babel name normalization and
+  `[name, options]` tuple support.
+  (Closes [#8042](https://github.com/fallow-rs/fallow/issues/8042))
+
+- **Vue and Svelte templates bind the correct names when destructuring with nested or conditional defaults.** Fallow credits the imports read by conditional defaults and treats names declared by nested patterns with defaults as local bindings. The first run after the upgrade rebuilds the extraction cache. (Closes [#8054](https://github.com/fallow-rs/fallow/issues/8054))
+  Thanks [@JuanMCanchala](https://github.com/JuanMCanchala) for the patch in [#8071](https://github.com/fallow-rs/fallow/pull/8071).
+
+- **`unused-dependency` no longer reports a package that a local
+  `import.meta.resolve` helper resolves.** With
+  `const resolvePackage = (name) => import.meta.resolve(name)`, the call
+  `resolvePackage("pkg")` now credits `pkg`. The helper can be a function
+  declaration, or a `const` with an arrow function or a function expression, and
+  can use `import.meta.resolve` or `require.resolve`. Before, only a function
+  declaration with `require.resolve` counted.
+  (Closes [#8050](https://github.com/fallow-rs/fallow/issues/8050))
+  Thanks [@1RB](https://github.com/1RB) for the patch in [#8064](https://github.com/fallow-rs/fallow/pull/8064).
+
+- **An import that only a Svelte snippet parameter default reads is no longer
+  reported as unused.** Fallow now reads default values such as
+  `{#snippet row({ item = flag ? x : y })}`.
+  (Closes [#8074](https://github.com/fallow-rs/fallow/issues/8074))
+  Thanks [@1RB](https://github.com/1RB) for the patch in [#8078](https://github.com/fallow-rs/fallow/pull/8078).
+
+- **A package that a shared TypeScript config extends is no longer reported as
+  unused when the file name does not start with `tsconfig`.** Fallow now reads
+  `extends` in each JSON file next to a `package.json` that has the shape of a
+  TypeScript config, such as `node.json`.
+  (Closes [#8048](https://github.com/fallow-rs/fallow/issues/8048))
+  Thanks [@1RB](https://github.com/1RB) for the patch in [#8075](https://github.com/fallow-rs/fallow/pull/8075).
+
+- **`fallow dead-code` now resolves imports through an alias that starts with `/`.**
+  A Vite alias such as `/@` did not apply to an import in a script file or to a
+  script of an HTML page, and a tsconfig `paths` pattern such as `/@/*` did not
+  apply to an import in a script file.
+  Fallow reported the import as unresolved, and `fallow fix` removed `export`
+  keywords that other files need. A file that a root
+  directory gives for the import, or `public` for an HTML page, still goes
+  before an alias.
+  Thanks [@GGGODLIN](https://github.com/GGGODLIN) for the patch in [#8085](https://github.com/fallow-rs/fallow/pull/8085).
+
+- **`fallow fix` no longer removes the plugins of a Vue CLI project.**
+  `vue-cli-service` loads every `@vue/cli-plugin-*`, `vue-cli-plugin-*` and
+  `@<scope>/vue-cli-plugin-*` package that `package.json` lists, with no config
+  and no import, so fallow
+  reported them as unused. Without them, commands such as `lint` and
+  `test:unit` and the build support for TypeScript are gone. The new `vue-cli`
+  plugin treats these packages as used when `@vue/cli-service` is a dependency,
+  and it keeps the local plugin files of `vuePlugins.service`. A `package.json`
+  with `vuePlugins.resolveFrom` gets neither.
+  Thanks [@GGGODLIN](https://github.com/GGGODLIN) for the patch in [#8082](https://github.com/fallow-rs/fallow/pull/8082).
+
+- **Imports of public files resolve in Astro and Vite projects.** Fallow
+  reported `import icon from "/icon.svg?url"` as unresolved when the file is
+  `public/icon.svg`. It now also looks in the public directory, or in the one
+  that `publicDir` names, as Vite does. SvelteKit projects use `static`. An
+  import of a missing file stays a finding. So does an import that Vite or Astro
+  refuses, such as a script without `?url`.
+  (Closes [#8047](https://github.com/fallow-rs/fallow/issues/8047))
+  Thanks [@1RB](https://github.com/1RB) for the patch in [#8086](https://github.com/fallow-rs/fallow/pull/8086).
+
+- **webpack and Rspack configs credit `babel-loader` options and `ProvidePlugin` modules.**
+  Fallow reported as unused the Babel presets and plugins that the `options` or
+  `query` of a `babel-loader` rule name, and the modules that `ProvidePlugin`
+  loads for a free variable, such as `{ $: 'jquery' }`. `fallow fix` removed
+  them, and the next build failed. A local file that `ProvidePlugin` names
+  with `path.resolve(__dirname, ...)` is now used too.
+  Next.js configs get the same `babel-loader` credit.
+  Thanks [@GGGODLIN](https://github.com/GGGODLIN) for the patch in [#8081](https://github.com/fallow-rs/fallow/pull/8081).
+
+- **A package that only the compiler options of a shared TypeScript config name
+  is no longer reported as unused when the file name does not start with
+  `tsconfig`.** Fallow now also reads `types`, `jsxImportSource` and `plugins`
+  in files such as `node.json`, as it does in `tsconfig.*.json`.
+  (Closes [#8076](https://github.com/fallow-rs/fallow/issues/8076))
+  Thanks [@1RB](https://github.com/1RB) for the patch in [#8087](https://github.com/fallow-rs/fallow/pull/8087).
+
+- **`fallow dead-code` no longer reports the parsers and Babel presets that `parserOptions` names.**
+  Fallow reads `parserOptions.parser`, as one package or as the map by
+  `<script lang>` of `vue-eslint-parser`, the map of
+  `parserOptions.templateTokenizer`, and the inline presets and plugins of
+  `parserOptions.babelOptions`. It reads them in the ESLint config file and in
+  the eslintrc files that its `extends` names: at the top, in `overrides` and
+  in `languageOptions`. `fallow fix` therefore keeps these packages.
+  Thanks [@GGGODLIN](https://github.com/GGGODLIN) for the patch in [#8084](https://github.com/fallow-rs/fallow/pull/8084).
+
+- **`fallow dead-code` no longer reports `eslint-import-resolver-webpack` when the import settings name `webpack`.**
+  Fallow treated `webpack` as a built-in resolver, but it is a separate
+  package.
+  Thanks [@GGGODLIN](https://github.com/GGGODLIN) for the patch in [#8084](https://github.com/fallow-rs/fallow/pull/8084).
+
+- **A type that only a Svelte snippet parameter annotation reads is no longer
+  reported as unused.** Fallow now reads annotations such as
+  `{#snippet row(item: MyType)}`.
+  (Closes [#8079](https://github.com/fallow-rs/fallow/issues/8079))
+  Thanks [@1RB](https://github.com/1RB) for the patch in [#8088](https://github.com/fallow-rs/fallow/pull/8088).
+
+- **`duplicate-export` no longer reports a name that a framework reads through
+  another file.** A Next.js route file with `export { GET } from "@/modules/a/route"`
+  makes `GET` a fixed name in that module too. Fallow now skips it there, as it
+  does in the route file.
+  (Closes [#8065](https://github.com/fallow-rs/fallow/issues/8065))
+  Thanks [@1RB](https://github.com/1RB) for the patch in [#8089](https://github.com/fallow-rs/fallow/pull/8089).
+
+- **A dependency that an app declares for a TypeScript workspace package is no
+  longer reported as unused when that package leaves out `"private": true`.** A
+  package with a `main`, `module` or `exports` entry such as `./src/index.ts` can
+  only be used from source, so its packages now count for the app that bundles
+  it.
+  (Closes [#8046](https://github.com/fallow-rs/fallow/issues/8046))
+  Thanks [@1RB](https://github.com/1RB) for the patch in [#8090](https://github.com/fallow-rs/fallow/pull/8090).
+
+- **`fallow dead-code` no longer reports a font package that an Astro config loads as an unused dependency.** `fallow fix` removed it. The build then failed or lost the font with `fontProviders.local()` and with `fontProviders.npm({ remote: false })`. The Astro plugin now credits the package in a `src`, the package in `options.package`, and the package that the npm provider finds for the font `name`, such as `@fontsource/inter` for "Inter". The package of a font with another built-in provider, such as `fontProviders.google()`, is still reported.
+  Thanks [@GGGODLIN](https://github.com/GGGODLIN) for the patch in [#8083](https://github.com/fallow-rs/fallow/pull/8083).
+
+- **`fallow dead-code` no longer reports the packages of `angular.json` builders
+  and build options.** The package of each `builder` is a used dependency, as in
+  `@angular-eslint/builder:lint`. So is a package that `styles`, `scripts` or
+  `polyfills` names, as a path into `node_modules` or as a module specifier such
+  as `@angular/material/prebuilt-themes/azure-blue.css`. A specifier that is also
+  the path of a workspace file names no package. A path into `node_modules` in
+  `assets` or `stylePreprocessorOptions.includePaths` also credits its package.
+  A local builder, such as `./tools/builder:run`, keeps the files of its builder
+  collection.
+  Thanks [@GGGODLIN](https://github.com/GGGODLIN) for the patch in [#8080](https://github.com/fallow-rs/fallow/pull/8080).
+
+- **`fallow audit` keeps old findings behind an inline suppression inherited after a config change.**
+  A `fallow-ignore` comment or an `@expected-unused` tag can hide an unused
+  file or an unused export on the base. When a config change makes that code
+  reachable, `fallow audit` no longer reports its old unused exports, types and
+  members in unchanged files as introduced. It still reports a suppression that
+  the change makes stale.
+  (Closes [#7980](https://github.com/fallow-rs/fallow/issues/7980))
+  Thanks [@Divyanshu-kumar14](https://github.com/Divyanshu-kumar14) for the patch in [#8092](https://github.com/fallow-rs/fallow/pull/8092).
+
+- **Imports read by a Svelte `{let ...}` declaration tag are no longer reported as unused.** Fallow now reads `{let ...}` tags in the same way as `{const ...}` and `{@const ...}` tags. All three tags now also credit the initializer and the types of an annotation such as `rows: Row[]`. An import that only shares its name with a declared local no longer counts as used. The first run after the upgrade rebuilds the extraction cache. (Closes [#8053](https://github.com/fallow-rs/fallow/issues/8053))
+  Thanks [@vovanmix](https://github.com/vovanmix) for the patch in [#8061](https://github.com/fallow-rs/fallow/pull/8061).
+
+- **A type that only a generic Svelte snippet reads is no longer reported as
+  unused.** Fallow now reads snippets such as
+  `{#snippet row<T extends Row>(item: T)}`, and parameter lists that end with a
+  `//` comment.
+  (Closes [#8091](https://github.com/fallow-rs/fallow/issues/8091))
+  Thanks [@1RB](https://github.com/1RB) for the patch in [#8093](https://github.com/fallow-rs/fallow/pull/8093).
+
+- **`constant-parameter` now reports never-passed method arguments on `tsrs` and TypeScript 7.1.** Method call evidence now falls back to `project.languageService.getSignatureUsage` when `project.checker.getSignatureUsage` is absent. (Closes [#8124](https://github.com/fallow-rs/fallow/issues/8124))
+  Thanks [@Smrtnyk](https://github.com/Smrtnyk) for the report.
+
+- **`fallow audit` keeps workspace build output aliases anchored in the base snapshot.**
+  A `tsconfig.json` path alias can target a linked workspace package's ignored
+  build output (for example `../types/dist/src/index.d.ts`). The base snapshot
+  now maps that symlinked output path back into the snapshot before
+  output-to-source resolution. `fallow audit` no longer reports existing
+  findings in that package as introduced after an unrelated manifest change.
+  The audit also no longer falls back to syntactic attribution in this case.
+  (Closes [#8127](https://github.com/fallow-rs/fallow/issues/8127))
+  Thanks [@Smrtnyk](https://github.com/Smrtnyk) for the report.
+
+- **semantic-release: conditional plugins and preset packages count as used.**
+  fallow reported the plugin in each branch of `flag ? "./a.mjs" : "b"` as an
+  unused file or dependency. It also reported the
+  `conventional-changelog-<preset>` package that
+  `@semantic-release/commit-analyzer` and
+  `@semantic-release/release-notes-generator` load for their `preset` option.
+  A preset package that no config names is still reported.
+  (Closes [#8098](https://github.com/fallow-rs/fallow/issues/8098))
+  Thanks [@1RB](https://github.com/1RB) for the patch in [#8131](https://github.com/fallow-rs/fallow/pull/8131).
+
+- **`unused-dependency` no longer reports the packages of
+  `serverExternalPackages` in a Next.js config.** Next.js resolves these
+  packages from the app at run time, for example when another package imports
+  them, so an app declares them without an import. The older name
+  `experimental.serverComponentsExternalPackages` counts too.
+  (Closes [#8099](https://github.com/fallow-rs/fallow/issues/8099))
+  Thanks [@1RB](https://github.com/1RB) for the patch in [#8132](https://github.com/fallow-rs/fallow/pull/8132).
+
+- **A package that only a JSDoc type comment names is no longer reported as
+  `unlisted-dependency`.** Before, `@type`, `@typedef`, `@param`, `@returns`,
+  `@template` and `@import` comments created unlisted-dependency sites. The
+  comment does not load the package at run time. This exemption also applies
+  when `checkJs` or `@ts-check` is on. Declared packages that a JSDoc comment
+  names still receive usage credit. Real TypeScript `import type` statements
+  and runtime imports keep their checks. The first run after the upgrade
+  rebuilds the extraction and graph caches.
+  (Closes [#8100](https://github.com/fallow-rs/fallow/issues/8100))
+
+- **A script that a `Dockerfile` starts by its path in the container is no longer an unused file.** fallow now follows `WORKDIR`, `COPY` and `COPY --from`. With `WORKDIR /data` and `COPY . .`, the command `cd /data/apps/worker && exec tsx worker.ts` credits `apps/worker/worker.ts` and the `tsx` dependency of that workspace. A `WORKDIR` in a workspace and a file argument such as `node /data/apps/worker/worker.ts` work too. (Closes [#8095](https://github.com/fallow-rs/fallow/issues/8095))
+
+- **fallow follows a `cd` in a quoted command, and reads the command after `exec`.** `concurrently "cd apps/worker && tsx worker.ts"` and `sh -c "cd apps/worker && tsx worker.ts"` now credit `apps/worker/worker.ts`. `exec tsx worker.ts` now credits `tsx`. This applies to `package.json` scripts and to the command files that fallow reads.
+
+- **`fallow audit` now reports findings introduced by code-config glob/workspace changes and type-aware config edits.** Changes to files matched by `ctx.fs.glob` (including docs) or workspace renames now trigger the base config comparison, and `--type-aware` audits compare type-aware findings such as `constant-parameter` against the base config. (Closes [#7982](https://github.com/fallow-rs/fallow/issues/7982))
+
+- **`fallow dead-code` no longer reports the packages that the options of a Jest transformer name.** `fallow fix` removed them, and the tests then failed. For `transform: { "\\.js$": ["babel-jest", { presets: ["@babel/preset-env"] }] }`, the Jest plugin read `babel-jest` but not the options. It now credits the Babel presets and plugins of `babel-jest`, the SWC plugins and `@swc/helpers` of `@swc/jest`, and the `astTransformers` and the inline `babelConfig` of `ts-jest` and `jest-preset-angular`, also in `globals["ts-jest"]`. A local `astTransformers` file is a used file.
+  Thanks [@GGGODLIN](https://github.com/GGGODLIN) for the patch in [#8140](https://github.com/fallow-rs/fallow/pull/8140).
+
+- **`unused-file` no longer reports a script that Node starts through the
+  resolved CLI of a script runner.** In
+  `spawn(process.execPath, [require.resolve("tsx/cli"), "worker.ts"])`, fallow
+  now reads the same command as in `spawn("tsx", ["worker.ts"])`. The form also
+  works for `ts-node`, `jiti`, `esno` and `vite-node`.
+  (Closes [#8096](https://github.com/fallow-rs/fallow/issues/8096))
+  Thanks [@1RB](https://github.com/1RB) for the patch in [#8142](https://github.com/fallow-rs/fallow/pull/8142).
+
+- **A dependency that a used package needs as a peer is no longer reported as unused with pnpm's global virtual store.** With `virtualStoreType: global` or `enableGlobalVirtualStore: true`, pnpm links each package to a store outside the project, and fallow refused to read the `package.json` there. It then reported `react` as an unused dependency in a project that imports only `react-dom/client`. Fallow now reads the files of a pnpm store package that a `node_modules` link of the project leads to. This also corrects the plugins and configs that an installed ESLint preset uses. A link to any other place outside the project is still refused. (Closes [#8134](https://github.com/fallow-rs/fallow/issues/8134))
+  Thanks [@srflp](https://github.com/srflp) for the report.
+
+- **`fallow audit <path>` points to a caller inside the requested path.**
+  For an unlisted dependency or binary with several callers, the report
+  prefers a changed file in scope and keeps the full list of callers.
+  (Closes [#8145](https://github.com/fallow-rs/fallow/issues/8145))
+  Thanks [@kghamilton89](https://github.com/kghamilton89) for the report and the patch in [#8150](https://github.com/fallow-rs/fallow/pull/8150).
+
+- **`unused-file` no longer reports files that a script imports from its
+  folder with `path.join`.** `import(path.join(DIR, file))` now credits the
+  files of `DIR`, the same as an import of `./${file}`, when `DIR` is a path
+  below the directory of the script. A `dirname` that is imported by name from
+  `node:path` also gives that directory.
+  (Closes [#8097](https://github.com/fallow-rs/fallow/issues/8097))
+  Thanks [@1RB](https://github.com/1RB) for the patch in [#8143](https://github.com/fallow-rs/fallow/pull/8143).
+
+- **`fallow dead-code` no longer reports a database driver that Knex or Sequelize lists as an optional peer.** `fallow fix` removed the driver, and the application then failed when it created the Knex or Sequelize instance. Fallow already keeps an optional peer of a used package, but it took the names from `peerDependencies` only. Knex and Sequelize name drivers such as `pg`, `mysql2` and `sqlite3` only in `peerDependenciesMeta`. Fallow now reads such an entry with `optional: true` as an optional peer, for every installed package and for the peers of the project itself.
+  Thanks [@GGGODLIN](https://github.com/GGGODLIN) for the patch in [#8139](https://github.com/fallow-rs/fallow/pull/8139).
+
+- **`fallow dead-code` no longer reports the preset package of a top-level semantic-release `preset` as unused.** A config that sets `preset` at the root, such as `{ "preset": "conventionalcommits" }`, now credits `conventional-changelog-conventionalcommits`, matching plugin-level `preset` handling. Unrelated preset packages are still reported as unused.
+  (Closes [#8135](https://github.com/fallow-rs/fallow/issues/8135))
+  Thanks [@kanalia7355](https://github.com/kanalia7355) for the patch in [#8148](https://github.com/fallow-rs/fallow/pull/8148).
+
+- **`fallow duplication` now reports duplicated call arguments passed to different functions.** The detector previously dropped any clone contained inside a call expression, even when the clone excluded the callee. It now suppresses a call clone only when the clone starts at the invocation itself and invokes the same callee, across `exact`, `structural`, and `loose` modes. Duplicated expressions and whole object literals passed to different functions, as well as duplicated trailing arguments or member calls on different receivers, are now reported, while repeated calls to the same function stay suppressed. (Closes [#8149](https://github.com/fallow-rs/fallow/issues/8149))
+  Thanks [@abrahamguo](https://github.com/abrahamguo) for the report.
+
+- **`unused-return-key` no longer reports a key that a getter, an inherited method or an import alias reads.** Fallow now skips a function in these cases:
+  - A caller or a method invokes the value of a getter. The getter can return a function that reads each key through `this`.
+  - A caller or a method invokes a method that the returned object does not define, such as `valueOf`.
+  - An import alias, such as `import alias = points.makePoint`, names the function. `constant-parameter` now also skips such a function.
+
+  (Closes [#8018](https://github.com/fallow-rs/fallow/issues/8018))
+
+- **`fallow audit` prefers a changed caller for unlisted findings in unscoped runs.**
+  Unlisted dependency and binary findings now order a changed caller first in
+  the shared audit engine so CLI, MCP, and programmatic outputs stay consistent
+  while keeping the full list of callers.
+  (Closes [#8157](https://github.com/fallow-rs/fallow/issues/8157))
+  Thanks [@erson](https://github.com/erson) for the patch in [#8166](https://github.com/fallow-rs/fallow/pull/8166).
+
+- **`fallow dead-code` no longer reports a package that the `ts-node` options of a tsconfig name.** `fallow fix` removed it, and `ts-node` then stopped at startup. For `"ts-node": { "require": ["tsconfig-paths/register"] }`, the TypeScript plugin now credits `tsconfig-paths`. It also credits the `compiler`, such as `ts-patch/compiler`, the `transpiler`, and the helpers package, `@swc/helpers` with SWC or else `tslib`, when `importHelpers` is on for `ts-node`. The options can also be in a config that the tsconfig extends. A relative path is a used file.
+  Thanks [@GGGODLIN](https://github.com/GGGODLIN) for the patch in [#8164](https://github.com/fallow-rs/fallow/pull/8164).
+
+- **`fallow duplication --mode structural` now reports a renamed copy that
+  imports a helper from the original file.** Before, structural mode split the
+  clone when one file declared the helper and the other file imported it.
+  Current `structural` groups stay unless a wider group covers them. Some
+  groups can get a new handle when a wider group replaces them. A `threshold`
+  gate can fail when the new lines pass the limit. The `exact` and `loose`
+  modes do not change.
+  (Closes [#8146](https://github.com/fallow-rs/fallow/issues/8146))
+  Thanks [@abrahamguo](https://github.com/abrahamguo) for the report.
+
+- **The agent commit gate blocks when `audit.failOnWeakening` fails.** The gate script read only the audit verdict, so it skipped a failure of this gate and let the commit run. It now blocks and prints each signal. Run `fallow setup agent install` again to update the script.
+
+- **`fallow dead-code` no longer reports a package that Vitest `setupFiles` or `globalSetup` names.** `fallow fix` removed it, and every test then failed. For `setupFiles: ["fake-indexeddb/auto", "./test/setup.ts"]`, the Vitest plugin read both values as files of the project. It now credits `fake-indexeddb`, also in an inline project.
+  Thanks [@GGGODLIN](https://github.com/GGGODLIN) for the patch in [#8165](https://github.com/fallow-rs/fallow/pull/8165).
+
+- **Fallow now reads the installed packages of Bun's global store.** With `linker = "isolated"` and `globalStore = true` in `bunfig.toml`, Bun links each package to its cache outside the project, and fallow refused to read the `package.json` there. A dependency that a used package needs as a peer was then reported as unused, for example `react` in a project that imports only `react-dom/client`. Each other unused dependency got the caveat `incomplete-peer-dependencies`, which stops the automatic fix. Fallow now reads the files of a Bun store package that a `node_modules` link of the project leads to, and type-aware analysis reads the types there. A link to any other place outside the project is still refused. (Closes [#8156](https://github.com/fallow-rs/fallow/issues/8156))
+
+- **The caveat `incomplete-peer-dependencies` no longer appears when an isolated install is complete.** pnpm and Bun link a peer that the project does not list only beside the package that needs it. Fallow looked for such a peer only in the `node_modules` of the project, so one used package with such a peer (for example `recharts`, which needs `react-is`) gave the caveat to every unused dependency and stopped the automatic fix. Fallow now also looks beside the package that needs the peer. (Refs [#8156](https://github.com/fallow-rs/fallow/issues/8156))
+
+- **Fallow saves and reuses `plugin-script-cache.bin` with pnpm's global virtual store and Bun's global store.** Before, Fallow never saved this cache when packages resolved through one of these stores, so each run read the plugin configs and scripts again. Fallow still refuses any other link that leads out of the project.
+  (Closes [#8138](https://github.com/fallow-rs/fallow/issues/8138))
+
+- **`fallow dead-code` now recognizes environment packages in inline Vitest projects.** Before dependencies were installed, a project with `environment: 'edge-runtime'` in `test.projects` could report `@edge-runtime/vm` as unused.
+  Thanks [@kghamilton89](https://github.com/kghamilton89) for the patch in [#8179](https://github.com/fallow-rs/fallow/pull/8179).
+
+- **`absent-component-prop` no longer reports a Vue prop that a caller supplies in a Pug template, in a `<template src>` file, or through `resolveComponent`.** Fallow cannot read the first two, so it now skips the Vue components of such a project.
+
+- **`absent-component-prop` no longer counts a tag that Vue does not render as a component.** A native `<dialog>` is not a caller of an imported `Dialog` component, and a tag in `v-pre` is not a caller. A component that renders itself by its `name` option is now an unknown caller.
+
+- **`unused-component-emit` no longer reports an event that a Vue component can emit in an indirect way.** The rule now skips a component that passes `emit` or `$emit` as a value in the template, such as `:emit="emit"`. It also skips a component that calls `getCurrentInstance()`, binds the Vue 2 `$listeners` object, loads its template from another file, adds a mixin with `defineOptions`, or emits from the options object of a second `<script>` block. A `useVModel` ref with a custom `eventName` now marks that event as used.
+
+- **One dynamic `<component :is>` tag no longer stops `absent-component-prop` for the whole Vue project.** Fallow now skips only the components that the tag can render: the ones that its file imports or declares, and the ones that the project registers globally, loads in a dynamic way, uses as a script value or compiles as a custom element. Projects that enable the rule can get new findings. A project with an opaque dynamic module load or a Markdown-to-Vue compiler stays skipped.
+  When a component is the only root of another component, Fallow now treats its props as unknown, because Vue passes the attributes of the caller to it. This does not apply with `inheritAttrs: false`.
+  (Closes [#8177](https://github.com/fallow-rs/fallow/issues/8177))
+
+- **`absent-component-prop` no longer reports a Vue prop that a caller supplies with `:="object"` or `v-bind.sync="object"`.** Fallow now treats both forms as `v-bind="object"`.
+
+- **`absent-component-prop` no longer reports a Vue prop of a component that is the only child of a root `<Transition>`, `<KeepAlive>`, `<ClientOnly>` or `<template v-if>`.** Vue passes the attributes of the caller to that child, so Fallow treats its props as unknown.
+
+### Performance
+
+- **Analysis time no longer grows with the square of the package count when
+  packages inherit tsconfig `paths`.** In a monorepo where many packages extend
+  one tsconfig with many `paths`, 4.2.0 compared each inherited path with all
+  the others. It also did this for Nx projects that have only a `project.json`
+  file. The plugin stage and the import resolver now use an index. Findings do
+  not change. A generated Nx workspace with 400 packages and 200 paths takes
+  about 0.1 seconds.
+  (Closes [#8183](https://github.com/fallow-rs/fallow/issues/8183))
+  Thanks [@MichaelVessia](https://github.com/MichaelVessia) for the report.
+
 ## [4.2.0] - 2026-12-30
 
 ### Added
@@ -24776,7 +25290,8 @@ The CLI flags and JSON fields stay the same.
 - Cross-workspace resolution for npm/yarn/pnpm workspaces
 
 [unreleased]: https://github.com/fallow-rs/fallow/compare/v3.59.1...HEAD
-[Unreleased]: https://github.com/fallow-rs/fallow/compare/v4.2.0...HEAD
+[Unreleased]: https://github.com/fallow-rs/fallow/compare/v4.3.0...HEAD
+[4.3.0]: https://github.com/fallow-rs/fallow/compare/v4.2.0...v4.3.0
 [4.2.0]: https://github.com/fallow-rs/fallow/compare/v4.1.0...v4.2.0
 [4.1.0]: https://github.com/fallow-rs/fallow/compare/v4.0.1...v4.1.0
 [4.0.1]: https://github.com/fallow-rs/fallow/compare/v4.0.0...v4.0.1

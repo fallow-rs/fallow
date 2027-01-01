@@ -43,7 +43,7 @@ fallow flags --format json --quiet --workspace my-package
   "protocol_version": 1,
   "schema_version": 1,
   "type_aware": { "enabled": false, "version": null },
-  "version": "4.2.0",
+  "version": "4.3.0",
   "elapsed_ms": 116,
   "feature_flags": [],
   "total_flags": 0
