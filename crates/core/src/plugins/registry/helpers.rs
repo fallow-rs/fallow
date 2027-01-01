@@ -1207,17 +1207,25 @@ fn merge_path_aliases(
     checked_alias_prefixes: Vec<String>,
     result: &mut AggregatedPluginResult,
 ) {
-    for (prefix, replacement) in path_aliases {
+    if !path_aliases.is_empty() {
+        // The config can repeat a prefix, and its last entry has effect.
+        let mut replaced: FxHashSet<String> = FxHashSet::default();
+        let mut aliases: Vec<(String, String)> = path_aliases
+            .into_iter()
+            .rev()
+            .filter(|(prefix, _)| replaced.insert(prefix.clone()))
+            .collect();
+        aliases.reverse();
         result
             .path_aliases
-            .retain(|(existing_prefix, _)| existing_prefix != &prefix);
+            .retain(|(prefix, _)| !replaced.contains(prefix));
         result
             .scoped_path_aliases
-            .retain(|existing| existing.prefix != prefix);
+            .retain(|existing| !replaced.contains(&existing.prefix));
         result
             .checked_alias_prefixes
-            .retain(|checked| checked.prefix != prefix);
-        result.path_aliases.push((prefix, replacement));
+            .retain(|checked| !replaced.contains(&checked.prefix));
+        result.path_aliases.extend(aliases);
     }
     result
         .checked_alias_prefixes

@@ -180,8 +180,7 @@ fn aliased_specifier(
 ) -> Option<String> {
     let scoped = ctx
         .scoped_path_aliases
-        .iter()
-        .filter(|alias| from_file.starts_with(ctx.root.join(&alias.scope)))
+        .matching(from_file, specifier)
         .map(|alias| {
             let depth = Path::new(&alias.scope).components().count();
             (depth, alias.prefix.as_str(), alias.replacement.as_str())

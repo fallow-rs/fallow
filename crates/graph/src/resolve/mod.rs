@@ -44,6 +44,7 @@ mod re_exports;
 mod react_native;
 mod require_imports;
 mod root_relative;
+mod scoped_aliases;
 mod semver_range;
 mod specifier;
 mod static_dirs;
@@ -112,6 +113,7 @@ use re_exports::resolve_re_exports;
 pub(crate) use react_native::build_extensions;
 use react_native::{build_condition_names, synthesize_platform_family_edges};
 use require_imports::resolve_require_imports;
+use scoped_aliases::ScopedAliases;
 use specifier::build_resolve_options;
 use static_imports::{drop_runtime_stylesheet_urls, resolve_static_imports};
 use types::{DenoImportMapEntry, PackageManifestInfo, ResolveContext};
@@ -392,7 +394,7 @@ fn resolve_all_imports_inner(
         has_deno_import_maps: session.has_deno_import_maps,
         condition_names: &session.condition_names,
         path_aliases: input.path_aliases,
-        scoped_path_aliases: input.scoped_path_aliases,
+        scoped_path_aliases: &ScopedAliases::new(input.root, input.scoped_path_aliases),
         scss_include_paths: input.scss_include_paths,
         style_load_paths: input.style_load_paths,
         static_dir_mappings: input.static_dir_mappings,
