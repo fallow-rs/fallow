@@ -1,3 +1,3 @@
 ### Fixed
 
-- **The GitHub Action rejects more `artifacts-dir` values outside the workspace.** The Action now exits with code 2 for a `..` segment or a leading slash written with backslashes. It also rejects a Windows drive path such as `C:\reports` and a value with a control character such as a tab. Before, the Action accepted these values. A relative path with backslashes, such as `reports\fallow`, stays valid. ([#8192](https://github.com/fallow-rs/fallow/pull/8192))
+- **The GitHub Action rejects more `artifacts-dir` values outside the workspace.** The Action now exits with code 2 for backslashes (such as `..\outside`, `\abs\path`, or `artifacts\nested`), Windows drive-qualified paths (such as `C:\reports` or `C:reports`), and values with ASCII control characters (such as tabs or newlines). Before, the Action accepted these values. ([#8192](https://github.com/fallow-rs/fallow/pull/8192))

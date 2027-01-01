@@ -187,7 +187,7 @@ sc_env_value() {
 
 # --- artifacts-dir validation ---
 
-for bad_dir in "../outside" "/abs/path" "-flag" "..\\outside" "reports\\..\\outside" "\\abs\\path" $'bad\tdir' \
+for bad_dir in "../outside" "/abs/path" "-flag" "..\\outside" "reports\\..\\outside" "\\abs\\path" "artifacts\\nested" $'bad\tdir' \
   "C:/outside" "C:\\outside" "C:outside"; do
   SC_W="$SC_TMP/artifacts-bad"
   rm -rf "$SC_W" "$SC_W.env"

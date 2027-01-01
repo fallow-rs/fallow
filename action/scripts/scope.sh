@@ -63,11 +63,11 @@ fallow_scope_dir() {
 # a single relative line inside the workspace.
 fallow_scope_validate_artifacts_dir() {
   local dir=$1
-  local slash="/"
-  local normalized="${dir//\\/$slash}"
-  if [[ "$normalized" = /* ]] || [[ "$normalized" = -* ]] || \
-     [[ "$normalized" =~ ^[A-Za-z]: ]] || contains_ascii_control "$dir" || \
-     [[ "$normalized" =~ (^|/)\.\.(/|$) ]]; then
+  if [[ "$dir" = /* ]] || [[ "$dir" = -* ]] || \
+     [[ "$dir" = *\\* ]] || \
+     [[ "$dir" =~ ^[A-Za-z]: ]] || \
+     contains_ascii_control "$dir" || \
+     [[ "$dir" =~ (^|/)\.\.(/|$) ]]; then
     echo "::error::artifacts-dir must be a relative path inside the workspace, got: $(escape_command_data "$dir")"
     return 1
   fi
