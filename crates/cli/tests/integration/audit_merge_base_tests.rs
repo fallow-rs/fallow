@@ -12,6 +12,8 @@ use std::path::Path;
 
 use tempfile::TempDir;
 
+#[cfg(unix)]
+use crate::common::run_fallow_raw_with_env;
 use crate::common::{CommandOutput, commit_all, git, git_capture, parse_json, run_fallow_raw};
 
 const UTIL: &str = "export const used = (n: number): number => n + 1;\n";
@@ -133,6 +135,94 @@ fn a_finding_that_a_pending_merge_brings_in_is_inherited() {
     assert_eq!(dead.len(), 1, "{}", output.stdout);
     assert_eq!(dead[0]["export_name"], "dead");
     assert_eq!(dead[0]["introduced"], false);
+}
+
+/// Git before 2.31 prints `--path-format=absolute` back as a line and then the
+/// relative path. The audit root is a subdirectory, where that output names
+/// neither the Git directory nor the pending merge.
+#[cfg(unix)]
+#[test]
+fn a_git_without_path_format_finds_the_repository_and_the_pending_merge() {
+    let tmp = diverged(
+        |dir| {
+            write(dir, "src/util.ts", UTIL);
+            write(
+                dir,
+                "app/package.json",
+                r#"{"name": "app", "main": "src/index.ts"}"#,
+            );
+            write(
+                dir,
+                "app/src/index.ts",
+                "import { used } from './util';\nconsole.log(used(1));\n",
+            );
+            write(dir, "app/src/util.ts", UTIL);
+        },
+        |dir| {
+            write(
+                dir,
+                "app/src/index.ts",
+                "import { used } from './util';\nconsole.log(used(2));\n",
+            );
+        },
+        |dir| write(dir, "app/src/util.ts", UTIL_WITH_DEAD),
+    );
+    git(tmp.path(), &["merge", "--no-ff", "--no-commit", "main"]);
+    // A changed manifest needs a checkout of the base.
+    write(
+        tmp.path(),
+        "app/package.json",
+        r#"{"name": "app", "main": "src/index.ts", "description": "app"}"#,
+    );
+
+    let bin = TempDir::new().unwrap();
+    let path = path_with_git_before_2_31(bin.path());
+    let root = tmp.path().join("app");
+    let output = run_fallow_raw_with_env(
+        &[
+            "audit",
+            "--root",
+            root.to_str().unwrap(),
+            "--base",
+            "main",
+            "--format",
+            "json",
+            "--quiet",
+        ],
+        &[("PATH", &path)],
+    );
+    assert_eq!(output.code, 0, "{}{}", output.stdout, output.stderr);
+    let json = parse_json(&output);
+    assert_eq!(json["attribution"]["dead_code_introduced"], 0);
+    assert_eq!(json["attribution"]["dead_code_inherited"], 1);
+}
+
+/// A `PATH` whose first folder holds a `git` script that handles
+/// `--path-format` as Git 2.30 does and runs the real `git` for the rest.
+#[cfg(unix)]
+fn path_with_git_before_2_31(bin: &Path) -> String {
+    let path = std::env::var("PATH").unwrap();
+    let real_git = std::env::split_paths(&path)
+        .map(|folder| folder.join("git"))
+        .find(|candidate| candidate.is_file())
+        .expect("git on PATH");
+    fallow_engine::stub_executable::write_stub_executable(
+        &bin.join("git"),
+        &format!(
+            r#"#!/bin/sh
+for arg in "$@"; do
+  shift
+  case "$arg" in
+    --path-format=*) printf '%s\n' "$arg" ;;
+    *) set -- "$@" "$arg" ;;
+  esac
+done
+exec '{}' "$@"
+"#,
+            real_git.display()
+        ),
+    );
+    format!("{}:{path}", bin.display())
 }
 
 /// `main` has the same export, but the fork point does not have it.

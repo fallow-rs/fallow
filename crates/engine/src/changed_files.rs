@@ -213,6 +213,21 @@ fn non_utf8_output(query: &str) -> ChangedFilesError {
     ))
 }
 
+/// The absolute form of a path that `git rev-parse` printed in `cwd`.
+///
+/// Git prints some paths relative to the resolved directory in which it ran,
+/// so a relative path joins the canonical `cwd`. A path with a root stays as
+/// Git printed it. Do not pass `--path-format=absolute` instead: Git before
+/// 2.31 prints that option back as a line of output.
+pub(crate) fn absolute_git_path(cwd: &Path, printed: &str) -> PathBuf {
+    let path = Path::new(printed);
+    if path.has_root() {
+        return path.to_path_buf();
+    }
+    let base = dunce::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+    fallow_io::path_guard::lexically_normalized(&base.join(path))
+}
+
 /// Resolve the canonical git toplevel for `cwd`.
 pub fn resolve_git_toplevel(cwd: &Path) -> Result<PathBuf, ChangedFilesError> {
     let output = spawn_output(&mut git_command(cwd, &["rev-parse", "--show-toplevel"]))
@@ -241,11 +256,8 @@ pub fn resolve_git_toplevel(cwd: &Path) -> Result<PathBuf, ChangedFilesError> {
 
 /// Resolve the canonical git common directory for `cwd`.
 pub fn resolve_git_common_dir(cwd: &Path) -> Result<PathBuf, ChangedFilesError> {
-    let output = spawn_output(&mut git_command(
-        cwd,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    ))
-    .map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
+    let output = spawn_output(&mut git_command(cwd, &["rev-parse", "--git-common-dir"]))
+        .map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -264,7 +276,7 @@ pub fn resolve_git_common_dir(cwd: &Path) -> Result<PathBuf, ChangedFilesError> 
         ));
     }
 
-    let path = PathBuf::from(trimmed);
+    let path = absolute_git_path(cwd, trimmed);
     Ok(dunce::canonicalize(&path).unwrap_or(path))
 }
 
@@ -324,12 +336,7 @@ pub fn resolve_git_common_dir_and_toplevel(
 ) -> Result<(PathBuf, PathBuf), ChangedFilesError> {
     let output = spawn_output(&mut git_command(
         cwd,
-        &[
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-common-dir",
-            "--show-toplevel",
-        ],
+        &["rev-parse", "--git-common-dir", "--show-toplevel"],
     ))
     .map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
 
@@ -354,7 +361,7 @@ pub fn resolve_git_common_dir_and_toplevel(
         ));
     };
     let canonical = |line: &str| {
-        let path = PathBuf::from(line);
+        let path = absolute_git_path(cwd, line);
         dunce::canonicalize(&path).unwrap_or(path)
     };
     if common.is_empty() || toplevel.is_empty() {
@@ -1908,6 +1915,24 @@ mod tests {
                 resolve_git_common_dir_and_toplevel(cwd).expect("combined probe");
             assert_eq!(common, resolve_git_common_dir(cwd).expect("common dir"));
             assert_eq!(toplevel, resolve_git_toplevel(cwd).expect("toplevel"));
+        }
+    }
+
+    /// Git prints the common dir relative to the target of a linked `cwd`.
+    #[cfg(unix)]
+    #[test]
+    fn the_common_dir_of_a_symlinked_subdirectory_is_in_the_repository() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let base = dunce::canonicalize(temp.path()).expect("canonical tempdir");
+        let repo = base.join("repo");
+        let nested = repo.join("packages/app");
+        std::fs::create_dir_all(&nested).expect("nested dir");
+        run_git(&repo, &["init", "--quiet"]);
+        let link = base.join("link");
+        std::os::unix::fs::symlink(&nested, &link).expect("symlink");
+        for cwd in [&repo, &nested, &link] {
+            let common = resolve_git_common_dir(cwd).expect("common dir");
+            assert_eq!(common, repo.join(".git"), "{}", cwd.display());
         }
     }
 

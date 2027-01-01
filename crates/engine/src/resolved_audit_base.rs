@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use crate::changed_files::absolute_git_path;
 use crate::repo_refs::run_git;
 
 /// Resolved base ref for changed-code audit.
@@ -74,17 +75,9 @@ pub fn compare_commit(root: &Path, git_ref: &str) -> Option<String> {
 /// revision `MERGE_HEAD` gives only the first commit of an octopus merge. Each
 /// linked worktree has its own file, so git supplies the path.
 fn pending_merge_heads(root: &Path) -> String {
-    run_git(
-        root,
-        &[
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-path",
-            "MERGE_HEAD",
-        ],
-    )
-    .and_then(|path| std::fs::read_to_string(path).ok())
-    .unwrap_or_default()
+    run_git(root, &["rev-parse", "--git-path", "MERGE_HEAD"])
+        .and_then(|path| std::fs::read_to_string(absolute_git_path(root, &path)).ok())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
