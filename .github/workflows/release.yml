@@ -263,24 +263,40 @@ jobs:
       # attempts 30 seconds apart (about 10 minutes): the index lag passed the
       # old budget of 4 minutes in v3.49.0.
       #
+      # An HTTP 5xx answer of crates.io has its own budget of 3 retries, after
+      # 30, 60 and 120 seconds. crates.io can store a version and still answer
+      # with a 5xx, so each retry first reads the sparse index. A version in the
+      # index counts as published. The status must be in the error text of Cargo:
+      # a bare `503` also occurs in a line such as `Packaged 503 files`.
+      #
       # The error classification is load-bearing (incident v2.98.0). The old
       # per-crate `|| echo "Already published, skipping"` swallowed EVERY
       # failure, so fallow-cli's index-lag abort shipped a release with
       # fallow-cli missing from crates.io while the job still reported success.
       # Now: a genuine "already uploaded" is swallowed (idempotent re-runs),
-      # index-lag and clear network-transient errors are retried with backoff,
-      # and any OTHER failure fails the step instead of being masked.
+      # index-lag, clear network-transient and HTTP 5xx errors are retried, and
+      # any OTHER failure fails the step instead of being masked.
       - name: Publish crates to crates.io
         shell: bash
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates_io_auth.outputs.token }}
         run: |
           set -uo pipefail
+          version="${RELEASE_TAG#v}"
+          server_error='the remote server responded with an error \(status 5[0-9][0-9]|response.*, got 5[0-9][0-9]'
+          server_error_delays=(30 60 120)
+          # The index path holds for a name with four or more characters. A
+          # failed read counts as not published, so the publish runs again.
+          in_index() {
+            curl -fsS --max-time 20 "https://index.crates.io/${1:0:2}/${1:2:2}/$1" \
+              | jq -se --arg version "$version" 'any(.[]; .vers == $version)' >/dev/null
+          }
           publish() {
             crate="$1"
             shift
             attempt=1
             max_attempts=20
+            server_errors=0
             while :; do
               if out=$(cargo publish "$@" --no-verify 2>&1); then
                 printf '%s\n' "$out"
@@ -293,9 +309,25 @@ jobs:
                 echo "::notice::${crate}: already published, skipping"
                 return 0
               fi
+              # HTTP 5xx answer -> wait, read the index, then retry.
+              if grep -qE "$server_error" <<< "$out"; then
+                if [ "$server_errors" -ge "${#server_error_delays[@]}" ]; then
+                  echo "::error::${crate}: crates.io still answers with a server error after ${server_errors} retries"
+                  return 1
+                fi
+                delay="${server_error_delays[$server_errors]}"
+                server_errors=$((server_errors + 1))
+                echo "::warning::${crate}: crates.io server error (retry ${server_errors}/${#server_error_delays[@]}); retrying in ${delay}s"
+                sleep "$delay"
+                if in_index "$crate"; then
+                  echo "::notice::${crate}: ${version} is in the crates.io index, so it is published"
+                  return 0
+                fi
+                continue
+              fi
               # crates.io index lag for a just-published dependency, or a clear
               # network-transient error -> wait and retry.
-              if [ "$attempt" -lt "$max_attempts" ] && grep -qiE 'failed to select a version for the requirement|candidate versions found which did|429 Too Many Requests|50[234] |Service Unavailable|Gateway Time-?out|timed out|error sending request' <<< "$out"; then
+              if [ "$attempt" -lt "$max_attempts" ] && grep -qiE 'failed to select a version for the requirement|candidate versions found which did|429 Too Many Requests|timed out|error sending request' <<< "$out"; then
                 echo "::warning::${crate}: transient publish error (attempt ${attempt}/${max_attempts}); retrying in 30s"
                 sleep 30
                 attempt=$((attempt + 1))

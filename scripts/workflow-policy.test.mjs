@@ -1538,6 +1538,123 @@ const packageOfBinary = (name) => {
   assert.fail(`no Cargo package has the bin ${name}`);
 };
 
+test("the crate publish loop retries a crates.io server error three times", () => {
+  const job = indentedBlock(readWorkflow(".github/workflows/release.yml"), "publish-crates", 2);
+  const script = stepScript(job, "Publish crates to crates.io");
+  const cwd = mkdtempSync(join(tmpdir(), "release-publish-crates-"));
+  const serverError = (status) =>
+    `error: failed to publish fallow-io v1.2.3 to registry at https://crates.io\n\nCaused by:\n  the remote server responded with an error (status ${status}): text`;
+  // `cargo` fails for fallow-io until it ran `failures` times. `curl` answers
+  // with the index lines of `index`, or fails when `index` is null.
+  const publish = ({ error, failures, index = ["1.2.2"] }) => {
+    const log = join(cwd, "log");
+    writeFileSync(log, "");
+    writeFileSync(join(cwd, "error"), error);
+    writeFileSync(
+      join(cwd, "index"),
+      (index ?? []).map((vers) => `${JSON.stringify({ name: "fallow-io", vers })}\n`).join(""),
+    );
+    const run = runProcess("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
+      cwd,
+      encoding: "utf8",
+      env: {
+        PATH: `${join(cwd, "bin")}:${process.env.PATH}`,
+        RELEASE_TAG: "v1.2.3",
+        STUB_DIR: cwd,
+        STUB_FAILURES: String(failures),
+        STUB_INDEX: index === null ? "fail" : "ok",
+      },
+    });
+    const calls = readFileSync(log, "utf8").trim().split("\n");
+    const first = calls.findIndex((call) => call.startsWith("cargo publish -p fallow-io "));
+    const next = calls.findIndex((call) => call.startsWith("cargo publish -p fallow-process "));
+    // The last call before the next crate is the settle delay of the loop.
+    const own = next === -1 ? calls.slice(first) : calls.slice(first, next - 1);
+    return {
+      status: run.status,
+      output: run.stdout,
+      attempts: own.filter((call) => call.startsWith("cargo ")).length,
+      delays: own.filter((call) => call.startsWith("sleep ")).map((call) => call.slice(6)),
+      indexReads: own.filter((call) => call.startsWith("curl ")),
+      reachedNext: next !== -1,
+      reachedLast: calls.at(-1).includes("packaging/crates-io/fallow/Cargo.toml"),
+    };
+  };
+  try {
+    mkdirSync(join(cwd, "bin"));
+    const stubs = {
+      cargo: `echo "cargo $*" >> "$STUB_DIR/log"
+case "$*" in
+  "publish -p fallow-io "*)
+    [ "$(grep -c '^cargo publish -p fallow-io ' "$STUB_DIR/log")" -gt "$STUB_FAILURES" ] && exit 0
+    cat "$STUB_DIR/error" >&2
+    exit 101 ;;
+esac`,
+      curl: `echo "curl $*" >> "$STUB_DIR/log"
+[ "$STUB_INDEX" = ok ] || exit 22
+cat "$STUB_DIR/index"`,
+      sleep: `echo "sleep $*" >> "$STUB_DIR/log"`,
+    };
+    for (const [name, body] of Object.entries(stubs)) {
+      writeFileSync(join(cwd, "bin", name), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
+    }
+
+    const once = publish({ error: serverError("500 Internal Server Error"), failures: 1 });
+    assert.equal(once.status, 0, once.output);
+    assert.equal(once.attempts, 2);
+    assert.deepEqual(once.delays, ["30"]);
+    assert.equal(once.indexReads.length, 1);
+    assert.match(once.indexReads[0], / https:\/\/index\.crates\.io\/fa\/ll\/fallow-io$/u);
+    assert.ok(once.reachedLast, "the loop publishes every crate");
+
+    const stored = publish({
+      error: serverError("503 Service Unavailable"),
+      failures: 1,
+      index: ["1.2.2", "1.2.3"],
+    });
+    assert.equal(stored.status, 0, stored.output);
+    assert.equal(stored.attempts, 1, "a version in the index counts as published");
+    assert.ok(stored.reachedLast);
+
+    const unread = publish({
+      error: "failed to get a 200 OK response, got 502\nheaders:",
+      failures: 1,
+      index: null,
+    });
+    assert.equal(unread.status, 0, unread.output);
+    assert.equal(unread.attempts, 2, "a failed index read does not count as published");
+
+    const always = publish({ error: serverError("500 Internal Server Error"), failures: 99 });
+    assert.equal(always.status, 1);
+    assert.equal(always.attempts, 4);
+    assert.deepEqual(always.delays, ["30", "60", "120"]);
+    assert.equal(always.reachedNext, false, "the loop stops at the failed crate");
+
+    const refused = publish({
+      error: `Packaged 503 files, 1.0MiB\n${serverError("403 Forbidden")}`,
+      failures: 99,
+    });
+    assert.equal(refused.status, 1);
+    assert.equal(refused.attempts, 1, "another error fails at once");
+
+    const lag = publish({
+      error: "failed to select a version for the requirement `fallow-types`",
+      failures: 6,
+    });
+    assert.equal(lag.status, 0, lag.output);
+    assert.equal(lag.attempts, 7, "the index lag keeps its own budget");
+
+    const uploaded = publish({
+      error: serverError("400 Bad Request: crate version `1.2.3` is already uploaded"),
+      failures: 99,
+    });
+    assert.equal(uploaded.status, 0, uploaded.output);
+    assert.equal(uploaded.attempts, 1);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
 test("release SBOMs cover every binary of the target archive and only its crates", () => {
   const workflow = readWorkflow(".github/workflows/release.yml");
   const sbom = indentedBlock(workflow, "sbom", 2);
