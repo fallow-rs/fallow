@@ -556,8 +556,15 @@ jobs:
       contents: read
     strategy:
       fail-fast: false
+      # `fast_build: true` is allowed only for a target with `smoke: true` in
+      # `build-napi` of release.yml, which tests the shipped addon. The release
+      # cross-compiles the Linux arm64 addon and cannot load it, so this job
+      # tests that target with the shipped profile.
       matrix:
-        os: [ubuntu-24.04-arm, macos-15]
+        include:
+          - os: ubuntu-24.04-arm
+          - os: macos-15
+            fast_build: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -575,11 +582,14 @@ jobs:
       - name: Install NAPI package dependencies
         run: cd crates/napi && npm ci --omit=optional --ignore-scripts
 
-      # Thin LTO with 16 codegen units builds faster than the shipped profile.
-      # Panics still unwind. `build-napi` in release.yml runs the same smoke
-      # test on the shipped macOS addon. It cross-compiles the Linux arm64
-      # addon and cannot load it.
       - name: Build NAPI package
+        if: ${{ !matrix.fast_build }}
+        run: cd crates/napi && npx napi build --platform --profile napi-release --no-js && npm run publish:prepare
+
+      # Thin LTO with 16 codegen units builds faster than the shipped profile.
+      # Panics still unwind.
+      - name: Build NAPI package with the fast build
+        if: matrix.fast_build
         env:
           CARGO_PROFILE_NAPI_RELEASE_LTO: thin
           CARGO_PROFILE_NAPI_RELEASE_CODEGEN_UNITS: '16'

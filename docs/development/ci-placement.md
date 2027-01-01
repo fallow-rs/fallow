@@ -425,11 +425,16 @@ exactly one of these jobs.
 
 Each step outside the nextest suite runs in one partition of its runner.
 
-The NAPI jobs build the addon with thin LTO and 16 codegen units, because the
-shipped profile (fat LTO, one codegen unit) takes much longer. Validation thus
-tests the addon code with a fast build. The release run tests the shipped
-bytes: `build-napi` in `release.yml` runs the same smoke test on the addon file
-that it uploads. Keep the fast build only while `build-napi` runs that test.
+`arm64 NAPI package (macos-15)` and `Windows NAPI package` build the addon with
+thin LTO and 16 codegen units, because the shipped profile (fat LTO, one
+codegen unit) takes much longer. On these targets, validation tests the addon
+code with a fast build. The release run tests the shipped bytes: `build-napi`
+in `release.yml` runs the same smoke test on the addon file that it uploads.
+The fast build is allowed only for a target that `build-napi` tests.
+
+`arm64 NAPI package (ubuntu-24.04-arm)` keeps the shipped profile. The release
+cross-compiles that addon and cannot load it, so this job is the only test of
+that target with fat LTO.
 
 `build-napi` runs the smoke test only where the runner can load its own target:
 macOS arm64, Linux x64 with glibc, Windows x64 and Windows arm64. The other

@@ -565,9 +565,9 @@ and [federated app credentials](https://learn.microsoft.com/en-us/entra/workload
   the committed F32 Candle baseline before any publication job can start. The
   macOS legs cover the Accelerate build.
 - Keep the NAPI smoke test in `build-napi`, between the build and the upload,
-  on each leg whose runner can load its own target. Release validation tests
-  the addon code with a fast build (thin LTO), so only this step tests the
-  addon file that the release packs. Windows gets its Authenticode signature
+  on each leg whose runner can load its own target. Only this step tests the
+  addon file that the release packs. Release validation may use a fast build
+  (thin LTO) only for a target that this step tests. Windows gets its Authenticode signature
   later, in `authenticode`, so the test reads the Windows addon before that
   signature. The job executes dependency code and holds no credential.
 - Keep the similar-code sidecar dependency audit in `release-validation.yml`.

@@ -173,9 +173,10 @@ The steps below publish a stable release. A release candidate
    The Windows checks are six jobs: `Windows tests (1/4)` to
    `Windows tests (4/4)`, `Windows NAPI package` and
    `Windows lint and contracts`.
-   The NAPI jobs test the addon code with a fast build. The release run tests
-   the shipped bytes in `build-napi`. See "Release validation jobs" in
-   `ci-placement.md`.
+   The macOS and Windows NAPI jobs test the addon code with a fast build, and
+   `build-napi` tests the shipped bytes in the release run. The Linux arm64
+   NAPI job uses the shipped profile, because `build-napi` cannot load that
+   addon. See "Release validation jobs" in `ci-placement.md`.
 
 ## Prepare
 

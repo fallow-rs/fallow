@@ -1327,7 +1327,10 @@ test("release runs the test suite natively on arm64 Linux and Apple Silicon", ()
   assert.equal(coverage.if, "matrix.partition == 1");
   assert.match(coverage.run, /-p fallow-coverage-runner .*--features test-sidecar-key/u);
 
-  assert.deepEqual(napiJob.strategy.matrix.os, ["ubuntu-24.04-arm", "macos-15"]);
+  assert.deepEqual(
+    napiJob.strategy.matrix.include.map(({ os }) => os),
+    ["ubuntu-24.04-arm", "macos-15"],
+  );
   assert.ok(napiJob.steps.some(({ run }) => run === "cd crates/napi && npm test"));
 });
 
@@ -1405,21 +1408,80 @@ test("the release loads each NAPI addon that its build runner can load", () => {
   assert.doesNotMatch(JSON.stringify(job), /secrets\.|id-token/u);
 });
 
-test("release validation builds its NAPI addons with thin LTO and the release keeps its profile", () => {
-  const { jobs } = readParsedWorkflow(".github/workflows/release-validation.yml");
-  const builds = Object.entries(jobs).flatMap(([id, { steps = [] }]) =>
-    steps.filter(({ run }) => /napi build/u.test(run ?? "")).map((step) => [id, step]),
+const NAPI_FAST_PROFILE = {
+  CARGO_PROFILE_NAPI_RELEASE_LTO: "thin",
+  CARGO_PROFILE_NAPI_RELEASE_CODEGEN_UNITS: "16",
+};
+
+/**
+ * The profile of each NAPI build leg in release validation, by runner, and the
+ * legs that break the rule: a fast build is allowed only for a target that
+ * `build-napi` of the release tests with `smoke: true`.
+ */
+const napiValidationBuilds = (validation, release) => {
+  const targets = {
+    "ubuntu-24.04-arm": "aarch64-unknown-linux-gnu",
+    "macos-15": "aarch64-apple-darwin",
+    "windows-latest": "x86_64-pc-windows-msvc",
+  };
+  const applies = {
+    undefined: () => true,
+    "matrix.fast_build": (leg) => leg.fast_build === true,
+    "${{ !matrix.fast_build }}": (leg) => leg.fast_build !== true,
+  };
+  const smoked = new Set(
+    release.jobs["build-napi"].strategy.matrix.include
+      .filter(({ smoke }) => smoke === true)
+      .map(({ target }) => target),
   );
-  assert.deepEqual(builds.map(([id]) => id).toSorted(), ["arm64-napi", "windows-napi"]);
-  for (const [id, step] of builds) {
-    assert.match(step.run, /--profile napi-release /u, id);
-    assert.deepEqual(
-      step.env,
-      { CARGO_PROFILE_NAPI_RELEASE_LTO: "thin", CARGO_PROFILE_NAPI_RELEASE_CODEGEN_UNITS: "16" },
-      id,
-    );
+  const profiles = {};
+  const violations = [];
+  for (const job of Object.values(validation.jobs)) {
+    const builds = (job.steps ?? []).filter(({ run }) => /napi build/u.test(run ?? ""));
+    if (builds.length === 0) continue;
+    for (const leg of job.strategy?.matrix.include ?? [{ os: job["runs-on"] }]) {
+      const steps = builds.filter((step) => applies[step.if](leg));
+      assert.equal(steps.length, 1, `${leg.os} builds the addon once`);
+      assert.match(steps[0].run, /--profile napi-release /u, leg.os);
+      assert.ok(targets[leg.os], `name the target of ${leg.os}`);
+      const fast = steps[0].env !== undefined;
+      if (fast) assert.deepEqual(steps[0].env, NAPI_FAST_PROFILE, leg.os);
+      profiles[leg.os] = fast ? "fast" : "shipped";
+      if (fast && !smoked.has(targets[leg.os])) violations.push(targets[leg.os]);
+    }
+  }
+  return { profiles, violations };
+};
+
+test("release validation uses the fast NAPI build only for an addon that the release tests", () => {
+  const validation = readParsedWorkflow(".github/workflows/release-validation.yml");
+  const release = readParsedWorkflow(".github/workflows/release.yml");
+  assert.deepEqual(napiValidationBuilds(validation, release), {
+    profiles: { "windows-latest": "fast", "ubuntu-24.04-arm": "shipped", "macos-15": "fast" },
+    violations: [],
+  });
+  // A build step can also get the override from a job, the workflow or
+  // `GITHUB_ENV`, so the file names each variable only in the two fast steps.
+  for (const key of Object.keys(NAPI_FAST_PROFILE)) {
+    const source = readWorkflow(".github/workflows/release-validation.yml");
+    assert.equal(source.split(key).length - 1, 2, key);
   }
   assert.doesNotMatch(readWorkflow(".github/workflows/release.yml"), /CARGO_PROFILE_NAPI/u);
+
+  // Mutation: a fast Linux arm64 build leaves that target without a test of
+  // the shipped profile.
+  const fastLinux = structuredClone(validation);
+  for (const leg of fastLinux.jobs["arm64-napi"].strategy.matrix.include) leg.fast_build = true;
+  assert.deepEqual(napiValidationBuilds(fastLinux, release).violations, [
+    "aarch64-unknown-linux-gnu",
+  ]);
+  // Mutation: a release without smoke tests permits no fast build.
+  const noSmoke = structuredClone(release);
+  for (const leg of noSmoke.jobs["build-napi"].strategy.matrix.include) delete leg.smoke;
+  assert.deepEqual(napiValidationBuilds(validation, noSmoke).violations.toSorted(), [
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+  ]);
 });
 
 test("CodeQL analyze jobs always report a result", () => {
