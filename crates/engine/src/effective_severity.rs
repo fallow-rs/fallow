@@ -1109,6 +1109,7 @@ pub fn promote_warns_to_errors(rules: &mut RulesConfig) {
         &mut rules.missing_package_targets,
         &mut rules.low_signal_tests,
         &mut rules.missing_unique_constraints,
+        &mut rules.writes_outside_transaction,
         &mut rules.unused_store_members,
         &mut rules.unprovided_injects,
         &mut rules.unrendered_components,
