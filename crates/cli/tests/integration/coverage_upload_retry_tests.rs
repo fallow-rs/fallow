@@ -13,7 +13,7 @@ use std::time::Duration;
 use tempfile::TempDir;
 
 use crate::common::{commit_all, fallow_bin, git};
-use crate::http_stub::{accept_within, read_request};
+use crate::http_stub::{accept_within, header, read_request};
 
 const TEST_TOKEN: &str = "test-upload-retry-secret";
 const INVENTORY_OK: &str = r#"{"data":{"id":"finv_test","functionCount":1,"blobSize":1}}"#;
@@ -102,34 +102,42 @@ fn run_against_script(
     script: Vec<String>,
     command_for: impl FnOnce(&str) -> Command,
 ) -> (Output, usize) {
+    let (output, requests) = capture_against_script(script, command_for);
+    (output, requests.len())
+}
+
+/// [`run_against_script`] that returns the text of each request.
+fn capture_against_script(
+    script: Vec<String>,
+    command_for: impl FnOnce(&str) -> Command,
+) -> (Output, Vec<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let mut command = command_for(&endpoint);
     let exited = Arc::new(AtomicBool::new(false));
     let server_exited = Arc::clone(&exited);
     let server = thread::spawn(move || {
-        let mut served = 0;
+        let mut requests = Vec::new();
         loop {
             // A connection of the exited command is already in the backlog,
             // so one more accept after the exit counts it.
             let done = server_exited.load(Ordering::SeqCst);
             match accept_within(&listener, Duration::from_millis(50)) {
                 Some(mut stream) => {
-                    let _ = read_request(&mut stream);
-                    if let Some(response) = script.get(served) {
+                    requests.push(read_request(&mut stream));
+                    if let Some(response) = script.get(requests.len() - 1) {
                         stream.write_all(response.as_bytes()).unwrap();
                     }
-                    served += 1;
                 }
-                None if done => return served,
+                None if done => return requests,
                 None => {}
             }
         }
     });
     let output = command.output().unwrap();
     exited.store(true, Ordering::SeqCst);
-    let served = server.join().unwrap();
-    (output, served)
+    let requests = server.join().unwrap();
+    (output, requests)
 }
 
 fn stderr_of(output: &Output) -> String {
@@ -439,6 +447,64 @@ fn static_findings_upload_retries_a_gateway_error_and_a_cut_response_body() {
     assert!(stderr.contains("attempt 1/3 failed (HTTP 504)"), "{stderr}");
     assert!(
         stderr.contains("attempt 2/3 failed (malformed response body"),
+        "{stderr}"
+    );
+}
+
+fn encodings(requests: &[String]) -> Vec<Option<&str>> {
+    requests
+        .iter()
+        .map(|request| header(head_of(request), "content-encoding"))
+        .collect()
+}
+
+fn head_of(request: &str) -> &str {
+    request.split_once("\r\n\r\n").unwrap().0
+}
+
+fn body_of(request: &str) -> &str {
+    request.split_once("\r\n\r\n").unwrap().1
+}
+
+#[test]
+fn only_the_inventory_upload_sends_gzip() {
+    let project = project();
+    for (subcommand, ok_body, expected) in [
+        ("upload-inventory", INVENTORY_OK, Some("gzip")),
+        ("upload-static-findings", STATIC_FINDINGS_OK, None),
+    ] {
+        let (output, requests) =
+            capture_against_script(vec![reply("201 Created", "", ok_body)], |endpoint| {
+                upload_command(project.path(), subcommand, endpoint)
+            });
+        assert!(output.status.success(), "{}", stderr_of(&output));
+        assert_eq!(encodings(&requests), [expected], "{subcommand}");
+    }
+}
+
+#[test]
+fn inventory_upload_falls_back_to_identity_for_an_endpoint_without_gzip() {
+    let project = project();
+    let script = vec![
+        reply(
+            "415 Unsupported Media Type",
+            "",
+            r#"{"error":{"code":"unsupported_content_encoding","message":"no gzip"}}"#,
+        ),
+        reply("503 Service Unavailable", "Retry-After: 0\r\n", "{}"),
+        reply("201 Created", "", INVENTORY_OK),
+    ];
+    let (output, requests) = capture_against_script(script, |endpoint| {
+        upload_command(project.path(), "upload-inventory", endpoint)
+    });
+    let stderr = stderr_of(&output);
+    assert!(output.status.success(), "{stderr}");
+    // The retry after the 503 keeps the encoding that the endpoint accepts.
+    assert_eq!(encodings(&requests), [Some("gzip"), None, None], "{stderr}");
+    assert_eq!(body_of(&requests[0]), body_of(&requests[1]));
+    assert_eq!(
+        stderr.matches("does not accept gzip").count(),
+        1,
         "{stderr}"
     );
 }

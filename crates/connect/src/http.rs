@@ -158,7 +158,7 @@ pub(crate) const fn should_retry_status(status: u16) -> bool {
 }
 
 /// Content type of a JSON request body.
-const JSON_CONTENT_TYPE: &str = "application/json; charset=utf-8";
+pub(crate) const JSON_CONTENT_TYPE: &str = "application/json; charset=utf-8";
 
 /// Send a value as a compact JSON request body.
 ///
