@@ -206,6 +206,26 @@ impl<'a> ScopedAliases<'a> {
             .filter(move |alias| alias.prefix == prefix)
     }
 
+    /// The aliases with exactly this prefix in any scope, in declaration order.
+    pub(super) fn with_prefix_in_any_scope(
+        &self,
+        prefix: &str,
+    ) -> impl Iterator<Item = &'a ScopedPathAlias> {
+        let mut positions: Vec<u32> = if self.is_empty() {
+            Vec::new()
+        } else {
+            let group = self.index().by_prefix.get(prefix_key(prefix));
+            group
+                .into_iter()
+                .flat_map(|group| &group.entries)
+                .map(|entry| entry.position)
+                .collect()
+        };
+        positions.sort_unstable();
+        self.at(positions)
+            .filter(move |alias| alias.prefix == prefix)
+    }
+
     /// Whether the alias of a nested config also applies in the wider `scope`.
     pub(super) fn is_shared(&self, scope: &str, prefix: &str, replacement: &str) -> bool {
         if self.is_empty() {
@@ -261,6 +281,14 @@ mod tests {
             .collect();
         let root = Path::new("/repo");
         let index = ScopedAliases::new(root, &aliases);
+        for prefix in prefixes {
+            let scanned: Vec<_> = aliases
+                .iter()
+                .filter(|alias| alias.prefix == prefix)
+                .collect();
+            let found: Vec<_> = index.with_prefix_in_any_scope(prefix).collect();
+            assert_eq!(found, scanned, "{prefix} in any scope");
+        }
         for file in [
             "pkg/a/x.ts",
             "pkg/ab/x.ts",

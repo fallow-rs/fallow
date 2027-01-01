@@ -177,9 +177,11 @@ fn svelte_lib_dir_from_aliases(
     manifest: &PackageManifestInfo,
 ) -> Option<PathBuf> {
     for prefix in ["$lib/", "$lib"] {
-        if let Some(alias) = ctx.scoped_path_aliases.iter().find(|alias| {
-            alias.prefix == prefix && scope_matches_manifest(ctx, &alias.scope, manifest)
-        }) {
+        if let Some(alias) = ctx
+            .scoped_path_aliases
+            .with_prefix_in_any_scope(prefix)
+            .find(|alias| scope_matches_manifest(ctx, &alias.scope, manifest))
+        {
             let relative = Path::new(&alias.replacement)
                 .strip_prefix(&alias.scope)
                 .ok()
