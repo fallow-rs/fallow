@@ -1507,21 +1507,34 @@ test("release runs Zed verification on macOS and Windows without credentials", (
   assert.match(job, /cargo fmt --check --manifest-path editors\/zed\/Cargo.toml/);
 });
 
+/** The `env` of the build step `name`, with the matrix values of the leg of `target`. */
+const buildStepEnv = (build, name, target) => {
+  const step = workflowSteps(build).find((text) => text.startsWith(`name: ${name}\n`));
+  assert.ok(step, `missing step ${name}`);
+  const entry = matrixEntry(build, target);
+  const block = step.match(/^ {8}env:\n((?: {10}\S.*\n)+)/mu)?.[1] ?? "";
+  return Object.fromEntries(
+    Array.from(block.matchAll(/^ {10}(\w+): (.+)$/gmu), ([, variable, value]) => {
+      const key = value.match(/^\$\{\{ matrix\.(\w+) \}\}$/u)?.[1];
+      assert.ok(key, `${name} does not set ${variable} from the matrix`);
+      const found = entry.match(new RegExp(`(?:^|\\n)\\s*${key}: (\\S+)(?:\\n|$)`, "u"));
+      assert.ok(found, `the build matrix has no ${key}`);
+      return [variable, found[1]];
+    }),
+  );
+};
+
 /** The binary names that the unix archive step of the release build packs. */
 const archivedBinaries = (build) => {
-  const step = workflowSteps(build).find((s) => s.startsWith("name: Package binaries (unix)"));
-  assert.ok(step, "missing step Package binaries (unix)");
-  const tar = step.match(/tar czf "[^"]+" (.+)$/mu);
+  const name = "Package binaries (unix)";
+  const env = buildStepEnv(build, name, "x86_64-unknown-linux-gnu");
+  const tar = stepScript(build, "Package binaries \\(unix\\)").match(/tar czf "[^"]+" (.+)$/mu);
   assert.ok(tar, "the archive step runs no tar command");
-  const entry = matrixEntry(build, "x86_64-unknown-linux-gnu");
   return tar[1].split(/\s+/u).map((word) => {
-    const variable = word.match(/^"\$(\w+)"$/u);
+    const variable = word.match(/^"\$(\w+)"$/u)?.[1];
     if (!variable) return word;
-    const key = step.match(new RegExp(`${variable[1]}: \\$\\{\\{ matrix\\.(\\w+) \\}\\}`, "u"));
-    assert.ok(key, `the archive step does not set ${variable[1]} from the matrix`);
-    const value = entry.match(new RegExp(`^\\s*${key[1]}: (\\S+)$`, "mu"));
-    assert.ok(value, `the build matrix has no ${key[1]}`);
-    return value[1];
+    assert.ok(env[variable], `the archive step does not set ${variable} from the matrix`);
+    return env[variable];
   });
 };
 
@@ -1539,8 +1552,8 @@ const packageOfBinary = (name) => {
   assert.fail(`no Cargo package has the bin ${name}`);
 };
 
-test("the release CLI binary in the archive and the asset is the multicall binary", () => {
-  const build = indentedBlock(readWorkflow(".github/workflows/release.yml"), "build", 2);
+/** Fails unless the CLI binary of each unix leg of `build` is the multicall binary. */
+const assertCliBinaryIsMulticall = (build) => {
   const names = workflowSteps(build).map((step) => step.match(/^(?:name|uses): (.+)$/mu)[1]);
   const copy = names.indexOf("Copy the multicall binary to the CLI binary");
   assert.notEqual(copy, -1, "a step copies the multicall binary to the CLI binary");
@@ -1557,9 +1570,27 @@ test("the release CLI binary in the archive and the asset is the multicall binar
     "every leg copies the binary",
   );
 
+  // The Windows legs run the same copy step, so the matrix of each leg must
+  // give it the multicall binary as the source and the CLI binary as the target.
+  for (const entry of matrixEntries(build)) {
+    const target = entry.match(/target: (\S+)/u)[1];
+    const exe = target.includes("windows") ? ".exe" : "";
+    assert.deepEqual(
+      buildStepEnv(build, "Copy the multicall binary to the CLI binary", target),
+      {
+        FALLOW_BINARY: `fallow${exe}`,
+        FALLOW_MULTICALL_BINARY: `fallow-multicall${exe}`,
+        FALLOW_TARGET: target,
+      },
+      `the copy of ${target}`,
+    );
+  }
+
+  const target = "x86_64-unknown-linux-gnu";
+  const platform = "linux-x64-gnu";
   const cwd = mkdtempSync(join(tmpdir(), "release-cli-binary-"));
   try {
-    const release = join(cwd, "target", "test-target", "release");
+    const release = join(cwd, "target", target, "release");
     mkdirSync(release, { recursive: true });
     for (const name of ["fallow-multicall", "fallow-lsp", "fallow-mcp", "fallow-similar-code"]) {
       writeFileSync(join(release, name), `bytes of ${name}`);
@@ -1569,27 +1600,20 @@ test("the release CLI binary in the archive and the asset is the multicall binar
     linkSync(join(release, "older-cli"), join(release, "fallow"));
     for (const name of [
       "Copy the multicall binary to the CLI binary",
-      "Package binaries \\(unix\\)",
-      "Rename CLI, LSP, MCP, and multicall binaries with target identifier \\(unix\\)",
+      "Package binaries (unix)",
+      "Rename CLI, LSP, MCP, and multicall binaries with target identifier (unix)",
     ]) {
-      const run = runProcess("bash", ["-e", "-c", stepScript(build, name)], {
+      const script = stepScript(build, name.replace(/[()]/gu, "\\$&"));
+      const run = runProcess("bash", ["-e", "-c", script], {
         cwd,
         encoding: "utf8",
-        env: {
-          PATH: process.env.PATH,
-          FALLOW_BINARY: "fallow",
-          FALLOW_LSP_BINARY: "fallow-lsp",
-          FALLOW_MCP_BINARY: "fallow-mcp",
-          FALLOW_MULTICALL_BINARY: "fallow-multicall",
-          FALLOW_NPM_DIR: "test-platform",
-          FALLOW_TARGET: "test-target",
-        },
+        env: { PATH: process.env.PATH, ...buildStepEnv(build, name, target) },
       });
       assert.equal(run.status, 0, run.stderr);
     }
     const unpacked = join(cwd, "unpacked");
     mkdirSync(unpacked);
-    const tar = runProcess("tar", ["xzf", "fallow-test-target.tar.gz", "-C", unpacked], { cwd });
+    const tar = runProcess("tar", ["xzf", `fallow-${target}.tar.gz`, "-C", unpacked], { cwd });
     assert.equal(tar.status, 0);
     assert.deepEqual(readdirSync(unpacked).toSorted(), [
       "fallow",
@@ -1599,12 +1623,31 @@ test("the release CLI binary in the archive and the asset is the multicall binar
     ]);
     const bytes = (...path) => readFileSync(join(cwd, ...path), "utf8");
     assert.equal(bytes("unpacked", "fallow"), "bytes of fallow-multicall");
-    assert.equal(bytes("fallow-test-platform"), "bytes of fallow-multicall");
-    assert.equal(bytes("fallow-multicall-test-platform"), "bytes of fallow-multicall");
-    assert.equal(bytes("fallow-lsp-test-platform"), "bytes of fallow-lsp");
+    assert.equal(bytes(`fallow-${platform}`), "bytes of fallow-multicall");
+    assert.equal(bytes(`fallow-multicall-${platform}`), "bytes of fallow-multicall");
+    assert.equal(bytes(`fallow-lsp-${platform}`), "bytes of fallow-lsp");
     assert.equal(readFileSync(join(release, "older-cli"), "utf8"), "bytes of an older CLI");
   } finally {
     rmSync(cwd, { recursive: true, force: true });
+  }
+};
+
+test("the release CLI binary in the archive and the asset is the multicall binary", () => {
+  const build = indentedBlock(readWorkflow(".github/workflows/release.yml"), "build", 2);
+  assertCliBinaryIsMulticall(build);
+
+  const step = workflowSteps(build).find((text) =>
+    text.startsWith("name: Copy the multicall binary to the CLI binary\n"),
+  );
+  for (const [from, to] of [
+    ["matrix.multicall_binary", "matrix.lsp_binary"],
+    ["matrix.binary", "matrix.mcp_binary"],
+    ['cp "$FALLOW_MULTICALL_BINARY" "$FALLOW_BINARY"', 'cp fallow-lsp "$FALLOW_BINARY"'],
+    ['cp "$FALLOW_MULTICALL_BINARY" "$FALLOW_BINARY"', 'cp "$FALLOW_MULTICALL_BINARY" other'],
+  ]) {
+    const mutated = build.replace(step, () => step.replace(from, () => to));
+    assert.notEqual(mutated, build, `${from} is in the copy step`);
+    assert.throws(() => assertCliBinaryIsMulticall(mutated), assert.AssertionError, to);
   }
 });
 
