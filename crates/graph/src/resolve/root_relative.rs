@@ -154,12 +154,8 @@ fn site_dir(ctx: &ResolveContext<'_>, from_file: &Path, source_dir: &Path) -> Op
     }
     let site = ctx
         .scoped_path_aliases
-        .iter()
-        .filter(|alias| {
-            alias.prefix == "/"
-                && !is_package_alias_replacement(&alias.replacement)
-                && from_file.starts_with(ctx.root.join(&alias.scope))
-        })
+        .with_prefix(from_file, "/")
+        .filter(|alias| !is_package_alias_replacement(&alias.replacement))
         .max_by_key(|alias| Path::new(&alias.scope).components().count())
         .map(|alias| ctx.root.join(&alias.replacement))?;
     (!is_in_nested_app(ctx, &site, source_dir)).then_some(site)
@@ -482,6 +478,7 @@ mod tests {
 
     use super::super::package_manifests::PackageManifests;
     use super::super::react_native;
+    use super::super::scoped_aliases::ScopedAliases;
     use super::super::specifier;
     use super::super::types::{
         CanonicalizeCache, ResolveContext, ResolveResult, ScopedPathAlias, TsconfigCache,
@@ -527,7 +524,7 @@ mod tests {
             has_deno_import_maps: false,
             condition_names: &condition_names,
             path_aliases: &[],
-            scoped_path_aliases,
+            scoped_path_aliases: &ScopedAliases::new(root, scoped_path_aliases),
             scss_include_paths: &[],
             style_load_paths: &[],
             static_dir_mappings: &[],

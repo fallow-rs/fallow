@@ -138,13 +138,13 @@ fn nuxt_source_dirs<'p>(ctx: &'p ResolveContext<'_>, dir: &'p Path) -> Vec<Cow<'
         .map(|(prefix, target)| (Cow::Borrowed(ctx.root), prefix, target));
     let is_app_scope = |scope: &str| {
         ctx.scoped_path_aliases
-            .iter()
-            .any(|alias| alias.prefix == NUXT_APP_ALIAS && alias.scope == scope)
+            .with_prefix(dir, NUXT_APP_ALIAS)
+            .any(|alias| alias.scope == scope)
     };
     let scoped = ctx
         .scoped_path_aliases
-        .iter()
-        .filter(|alias| alias.prefix == NUXT_SOURCE_ALIAS && is_app_scope(&alias.scope))
+        .with_prefix(dir, NUXT_SOURCE_ALIAS)
+        .filter(|alias| is_app_scope(&alias.scope))
         .map(|alias| {
             (
                 Cow::Owned(ctx.root.join(&alias.scope)),

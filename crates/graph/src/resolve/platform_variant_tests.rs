@@ -53,7 +53,7 @@ fn platform_variant_import_of_its_base_resolves_to_the_base_file() {
         has_deno_import_maps: false,
         condition_names: &condition_names,
         path_aliases: &[],
-        scoped_path_aliases: &[],
+        scoped_path_aliases: &crate::resolve::scoped_aliases::ScopedAliases::default(),
         scss_include_paths: &[],
         style_load_paths: &[],
         static_dir_mappings: &[],

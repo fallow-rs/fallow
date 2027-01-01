@@ -395,7 +395,7 @@ pub fn multiline_statement_spans(
 /// of the package that owns the framework config. Two packages can declare the
 /// same prefix, so the resolver must apply an alias only to an importing file
 /// inside the package that declared it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ScopedPathAlias {
     /// The workspace root, relative to the project root. A workspace outside
     /// the project tree keeps its absolute path.
@@ -534,7 +534,7 @@ pub(super) struct ResolveContext<'a> {
     /// [`super::package_alias_replacement`].
     pub path_aliases: &'a [(String, String)],
     /// Plugin-provided path aliases that apply only inside one workspace.
-    pub scoped_path_aliases: &'a [ScopedPathAlias],
+    pub scoped_path_aliases: &'a super::scoped_aliases::ScopedAliases<'a>,
     /// Absolute directories to search when resolving bare SCSS/Sass
     /// `@import` / `@use` specifiers. Populated from Angular's
     /// `stylePreprocessorOptions.includePaths` and equivalent settings.

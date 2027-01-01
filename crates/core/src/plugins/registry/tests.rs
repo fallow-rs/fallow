@@ -734,36 +734,18 @@ fn process_config_result_path_aliases_override_existing_prefixes() {
 
     let config_result = PluginResult {
         path_aliases: vec![
-            ("~/".to_string(), "src".to_string()),
+            ("~/".to_string(), "earlier".to_string()),
             ("@/".to_string(), "src".to_string()),
+            ("~/".to_string(), "src".to_string()),
         ],
         ..Default::default()
     };
 
     process_config_result("nuxt", config_result, &mut aggregated, None).unwrap();
 
-    let tilde_aliases: Vec<_> = aggregated
-        .path_aliases
-        .iter()
-        .filter(|(prefix, _)| prefix == "~/")
-        .collect();
-    assert_eq!(tilde_aliases.len(), 1);
-    assert_eq!(tilde_aliases[0].1, "src");
-
-    let at_aliases: Vec<_> = aggregated
-        .path_aliases
-        .iter()
-        .filter(|(prefix, _)| prefix == "@/")
-        .collect();
-    assert_eq!(at_aliases.len(), 1);
-    assert_eq!(at_aliases[0].1, "src");
-
-    assert!(
-        aggregated
-            .path_aliases
-            .contains(&("#shared".to_string(), "shared".to_string())),
-        "unrelated aliases should be preserved"
-    );
+    let expected = [("#shared", "shared"), ("@/", "src"), ("~/", "src")]
+        .map(|(prefix, target)| (prefix.to_string(), target.to_string()));
+    assert_eq!(aggregated.path_aliases, expected);
 }
 
 #[test]

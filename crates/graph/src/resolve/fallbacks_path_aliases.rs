@@ -37,7 +37,7 @@ pub(in crate::resolve) fn alias_match_remainder<'a>(
         .then_some(remainder)
 }
 
-/// Return the plugin path aliases that apply to `specifier` in `from_file`,
+/// Return the plugin path aliases that match `specifier` in `from_file`,
 /// the longest prefix first and otherwise in declaration order.
 ///
 /// The longest prefix wins, as for TypeScript `paths` patterns. Nuxt points `#layers/<name>/` at a named layer, so that alias must win over the
@@ -59,27 +59,16 @@ pub(in crate::resolve) fn applicable_path_aliases<'c>(
     from_file: &Path,
     specifier: &str,
 ) -> Vec<(&'c str, &'c str)> {
-    let owner = ctx
-        .scoped_path_aliases
+    let scoped: Vec<&ScopedPathAlias> =
+        matching_scoped_aliases(ctx, from_file, specifier).collect();
+    let owner = scoped
         .iter()
-        .filter(|alias| {
-            !is_package_alias_replacement(&alias.replacement)
-                && alias_match_remainder(specifier, &alias.prefix).is_some()
-                && scope_owns_file(ctx, alias, from_file)
-                && !is_replaced_by_declared_package(ctx, from_file, specifier, (*alias).into())
-        })
         .map(|alias| alias.scope.as_str())
         .max_by_key(|scope| Path::new(scope).components().count());
     let mut aliases: Vec<(&str, &str)> = match owner {
-        Some(owner) => ctx
-            .scoped_path_aliases
+        Some(owner) => scoped
             .iter()
-            .filter(|alias| {
-                alias.scope == owner
-                    && !is_package_alias_replacement(&alias.replacement)
-                    && scope_owns_file(ctx, alias, from_file)
-                    && !is_replaced_by_declared_package(ctx, from_file, specifier, (*alias).into())
-            })
+            .filter(|alias| alias.scope == owner)
             .map(|alias| (alias.prefix.as_str(), alias.replacement.as_str()))
             .collect(),
         None => ctx
@@ -88,6 +77,7 @@ pub(in crate::resolve) fn applicable_path_aliases<'c>(
             .filter(|alias| {
                 !alias.1.starts_with("../")
                     && !is_package_alias_replacement(&alias.1)
+                    && alias_match_remainder(specifier, &alias.0).is_some()
                     && !is_replaced_by_declared_package(ctx, from_file, specifier, (*alias).into())
             })
             .map(|(prefix, replacement)| (prefix.as_str(), replacement.as_str()))
@@ -97,15 +87,30 @@ pub(in crate::resolve) fn applicable_path_aliases<'c>(
     aliases
 }
 
-/// Whether `alias` applies to `from_file`. A `/` alias names the root directory
-/// of one site. A package or an app below that site has a root of its own.
-fn scope_owns_file(ctx: &ResolveContext<'_>, alias: &ScopedPathAlias, from_file: &Path) -> bool {
-    let scope = ctx.root.join(&alias.scope);
-    from_file.starts_with(&scope)
-        && (alias.prefix != "/"
-            || !from_file
-                .parent()
-                .is_some_and(|dir| is_in_nested_app(ctx, &scope, dir)))
+/// The scoped aliases that apply to `specifier` in `from_file`, in declaration
+/// order, also when a deeper scope owns the specifier.
+fn matching_scoped_aliases<'c>(
+    ctx: &'c ResolveContext<'_>,
+    from_file: &Path,
+    specifier: &str,
+) -> impl Iterator<Item = &'c ScopedPathAlias> {
+    ctx.scoped_path_aliases
+        .matching(from_file, specifier)
+        .filter(move |alias| {
+            !is_package_alias_replacement(&alias.replacement)
+                && !is_below_site(ctx, alias, from_file)
+                && !is_replaced_by_declared_package(ctx, from_file, specifier, (*alias).into())
+        })
+}
+
+/// Whether `from_file` is in a package or an app below the site of a `/` alias.
+/// Such an alias names the root directory of one site, and the package or the
+/// app has a root of its own.
+fn is_below_site(ctx: &ResolveContext<'_>, alias: &ScopedPathAlias, from_file: &Path) -> bool {
+    alias.prefix == "/"
+        && from_file
+            .parent()
+            .is_some_and(|dir| is_in_nested_app(ctx, &ctx.root.join(&alias.scope), dir))
 }
 
 /// Whether a plugin path alias that applies to `from_file` matches `specifier`.
@@ -116,17 +121,15 @@ pub(in crate::resolve) fn matches_plugin_path_alias(
 ) -> bool {
     // A workspace that owns the specifier has a matching alias by definition,
     // so this check needs no list of the applicable aliases.
-    ctx.scoped_path_aliases.iter().any(|alias| {
-        !is_package_alias_replacement(&alias.replacement)
-            && alias_match_remainder(specifier, &alias.prefix).is_some()
-            && scope_owns_file(ctx, alias, from_file)
-            && !is_replaced_by_declared_package(ctx, from_file, specifier, alias.into())
-    }) || ctx.path_aliases.iter().any(|alias| {
-        !alias.1.starts_with("../")
-            && !is_package_alias_replacement(&alias.1)
-            && alias_match_remainder(specifier, &alias.0).is_some()
-            && !is_replaced_by_declared_package(ctx, from_file, specifier, alias.into())
-    })
+    matching_scoped_aliases(ctx, from_file, specifier)
+        .next()
+        .is_some()
+        || ctx.path_aliases.iter().any(|alias| {
+            !alias.1.starts_with("../")
+                && !is_package_alias_replacement(&alias.1)
+                && alias_match_remainder(specifier, &alias.0).is_some()
+                && !is_replaced_by_declared_package(ctx, from_file, specifier, alias.into())
+        })
 }
 
 /// An entry of either alias table. A project-level alias has the empty scope.
@@ -157,22 +160,18 @@ impl<'a> From<&'a (String, String)> for AliasEntry<'a> {
     }
 }
 
-/// Whether `entry` matches `specifier`, but the package of `from_file` declares
-/// the imported package. See [`replaces_nested_alias`].
+/// Whether the package of `from_file` declares the package that `specifier`
+/// names, so `entry`, which matches `specifier`, does not apply. See
+/// [`replaces_nested_alias`].
 fn is_replaced_by_declared_package(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
     entry: AliasEntry<'_>,
 ) -> bool {
-    if alias_match_remainder(specifier, entry.prefix).is_none() {
-        return false;
-    }
-    let is_shared = ctx.scoped_path_aliases.iter().any(|nested| {
-        nested.fallback_scope.as_deref() == Some(entry.scope)
-            && nested.prefix == entry.prefix
-            && nested.replacement == entry.replacement
-    });
+    let is_shared = ctx
+        .scoped_path_aliases
+        .is_shared(entry.scope, entry.prefix, entry.replacement);
     let target = ctx.root.join(entry.replacement);
     replaces_nested_alias(ctx, from_file, specifier, (entry.scope, &target), is_shared)
 }
