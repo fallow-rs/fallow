@@ -1268,6 +1268,13 @@ jobs:
             fi
           fi
 
+      # The container runs as root, and the runner user owns the checkout
+      # directory. Fallow does not read the config of a parent directory that
+      # another user owns, so the smoke test fails without this step.
+      - name: Own the checkout directory in the container
+        if: matrix.smoke && matrix.container
+        run: chown "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
+
       # The loader reads `fallow-node.<npm_dir>.node` from `crates/napi`, which is
       # the file that the next step uploads. The test also builds the CLI and the
       # MCP server to compare their reports with the addon. It does not build the

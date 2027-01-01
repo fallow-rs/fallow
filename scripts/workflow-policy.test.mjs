@@ -1384,6 +1384,15 @@ test("the release loads each NAPI addon that its build runner can load", () => {
   const lastBuildAt = job.steps.findLastIndex(({ run }) => /napi build/u.test(run ?? ""));
   // A failure stops the upload, and no step replaces the tested file.
   assert.ok(lastBuildAt < smokeAt, "the test uses the built addon");
+  // Fallow ignores the config of a parent directory that another user owns. The
+  // container user is root, and the runner user owns the checkout directory.
+  const ownAt = indexOf("Own the checkout directory in the container");
+  assert.ok(ownAt < smokeAt, "the container user owns the checkout before the test");
+  assert.deepEqual(job.steps[ownAt], {
+    name: "Own the checkout directory in the container",
+    if: "matrix.smoke && matrix.container",
+    run: 'chown "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"',
+  });
   assert.equal(uploadAt, smokeAt + 1, "the job uploads the tested addon");
   const smokeStep = job.steps[smokeAt];
   assert.deepEqual(smokeStep, {
