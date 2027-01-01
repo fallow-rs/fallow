@@ -84,7 +84,8 @@ use crate::MemberKind;
 /// and mark non-relative `require.context` calls as opaque module loads.
 /// 4113: record the events that each Vue caller listens to, the component that
 /// receives a tag as a slot child, and the events of `$on` calls.
-pub const CACHE_VERSION: u32 = 4113;
+/// 4114: resolve local string constants in Vue `$on` and `$once` calls.
+pub const CACHE_VERSION: u32 = 4114;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the

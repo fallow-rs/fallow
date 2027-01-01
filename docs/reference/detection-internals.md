@@ -2946,7 +2946,9 @@ it. An event without an emission stays with `unused-component-emit`.
   modifiers. `@update:modelValue` and `@update:model-value` are one listener.
 - `v-model`, `v-model:arg`, `:prop.sync` and an `onEvent` prop are listeners.
   Code that calls `$on` or `$once` can hold any instance, so its static event
-  name is a listener for every component. A computed name there stops the rule.
+  name is a listener for every component. A local `const` initialized with a
+  string literal counts like the literal itself, including in an array of
+  names. An unknown name stops the rule.
 - `v-on="object"`, `@="object"`, a dynamic argument and an object spread with
   unknown keys make the listeners of the caller unknown.
 - A component can clone its slot content and add listeners, as `cloneVNode`
