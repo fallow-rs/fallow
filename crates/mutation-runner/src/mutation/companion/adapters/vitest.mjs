@@ -1,7 +1,7 @@
 // Generated from tools/mutation-runner/src/adapters/vitest.mjs. Do not edit.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import nodeModule, { createRequire } from "node:module";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -583,6 +583,39 @@ const provideOverlay = (vitest, overlay) => {
   const payload = encodeOverlay(overlay);
   for (const project of vitest.projects) {
     project.provide(OVERLAY_KEY, payload);
+  }
+};
+
+// A V8 coverage run needs source positions that cached bytecode can omit.
+// Keep explicit settings from the shell, init request and Vitest projects.
+const hasCacheSettings = (env) =>
+  Object.keys(env ?? {}).some((key) =>
+    /^(?:NODE_COMPILE_CACHE|NODE_DISABLE_COMPILE_CACHE|NODE_V8_COVERAGE)$/iu.test(key),
+  );
+
+// Vitest 5 flushes Node's compile cache before it stops a fork. Keep the
+// bytecode in the private work directory for the next fresh worker.
+const cacheWorkerCode = (vitest, majorVersion, dir) => {
+  if (
+    majorVersion < 5 ||
+    !nodeModule.flushCompileCache ||
+    nodeModule.getCompileCacheDir() ||
+    hasCacheSettings(process.env) ||
+    hasCacheSettings(vitest.config.env)
+  )
+    return;
+  const cache = join(dir, "compile");
+  for (const project of vitest.projects) {
+    const { config } = project;
+    if (
+      config.pool !== "forks" ||
+      config.poolRunner ||
+      config.browser?.enabled ||
+      hasCacheSettings(config.env)
+    )
+      continue;
+    config.env = { ...config.env, NODE_COMPILE_CACHE: cache };
+    project.provide("fallowWorkerCompileCache", cache);
   }
 };
 
@@ -1293,6 +1326,7 @@ export const createAdapter = async (init, loadVitest = loadProjectVitest) => {
   forceRunnerOptions(vitest, majorVersion);
   provideOverlay(vitest, overlay);
   const workDir = createWorkDir("fallow-mutation-vitest-", overlay);
+  cacheWorkerCode(vitest, majorVersion, workDir.dir);
   provideSubprocessPreload(vitest, workDir.overlayPath);
   const freshModulesPerRun = vitest.projects.every(isProjectIsolated);
   const reloadInvalidates = !freshModulesPerRun && canInvalidateOnReload(vitest);
