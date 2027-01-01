@@ -5870,27 +5870,30 @@ test("mutation tests: unpinned action and workflow references fail SHA pinning p
 
 const CAPABILITY_SCHEMA_FILE = "fallow-capability-schema.json";
 
-/** The bodies of the package scripts that `line` starts, with their `pre` hooks. */
-const startedScriptBodies = (line, dir, seen = new Set()) =>
+/**
+ * The bodies of the package scripts that `line` starts, with their `pre` and
+ * `post` hooks. `scriptsOf` returns the scripts of a package directory.
+ */
+const startedScriptBodies = (line, dir, scriptsOf, seen = new Set()) =>
   packageCommands(line, dir).flatMap(({ packageDir, name }) =>
-    [`pre${name}`, name].flatMap((script) => {
-      const body = packageScripts(packageDir)[script];
+    [`pre${name}`, name, `post${name}`].flatMap((script) => {
+      const body = scriptsOf(packageDir)[script];
       const key = `${packageDir}:${script}`;
       if (body === undefined || seen.has(key)) return [];
       seen.add(key);
-      return [body, ...startedScriptBodies(body, packageDir, seen)];
+      return [body, ...startedScriptBodies(body, packageDir, scriptsOf, seen)];
     }),
   );
 
 /** Each way in which a step of the release VS Code host smoke can start Cargo. */
-const hostSmokeCargoStarts = (doc) => {
+const hostSmokeCargoStarts = (doc, scriptsOf = packageScripts) => {
   const problems = [];
   let schemaExported = false;
   for (const step of doc.jobs["vscode-host-smoke"].steps) {
     if (typeof step.run !== "string") continue;
     const commands = [
       step.run,
-      ...step.run.split("\n").flatMap((line) => startedScriptBodies(line, ".")),
+      ...step.run.split("\n").flatMap((line) => startedScriptBodies(line, ".", scriptsOf)),
     ];
     if (commands.some((command) => /\bcargo\b/u.test(command))) {
       problems.push(`${step.name}: calls cargo`);
@@ -5940,6 +5943,17 @@ test("the release VS Code host smoke starts no Cargo process", () => {
     mutateSteps((steps) => steps.push({ name: "Extra", run: "cargo build" })).join("\n"),
     /Extra: calls cargo/u,
   );
+  for (const hook of ["prebundle", "postbuild", "posttest:integration:real"]) {
+    const scriptsWithHook = (dir) => ({ ...packageScripts(dir), [hook]: "cargo --version" });
+    assert.deepEqual(
+      hostSmokeCargoStarts(release, scriptsWithHook),
+      [
+        "Run exact release target VSIX host smoke on Linux: calls cargo",
+        "Run exact release target VSIX host smoke: calls cargo",
+      ],
+      `${hook} starts Cargo in both smoke steps`,
+    );
+  }
 });
 
 test("mutation tests: missing or overly broad permissions fail permission policy", () => {
