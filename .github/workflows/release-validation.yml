@@ -207,7 +207,7 @@ jobs:
             node scripts/binary-size-ledger.mjs --from "$RUNNER_TEMP/parts" --check || status=$?
             # Exit code 2 is an invalid measurement, not growth.
             if (( status == 1 )); then
-              echo "::error file=benchmarks/ledger/binary-size.json::CLI size above budget. Reduce the size, or refresh the budget in benchmarks/ledger/binary-size.json: run 'gh workflow run release-validation.yml --ref main -f ledger=true' and commit the file from the binary-size artifact."
+              echo "::error file=benchmarks/ledger/binary-size.json::CLI size above budget. Reduce the size, or run 'gh workflow run release-validation.yml --ref main -f ledger=true' and download the binary-size artifact. It sets every budget to the new measurement. Review each budget change, then commit benchmarks/ledger/binary-size.json with a reason."
             fi
             exit "$status"
           else

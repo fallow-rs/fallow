@@ -136,8 +136,7 @@ export function groupReport(symbols, rodata, tables, textSection) {
 // the hosted runner. Its .text size and group totals were identical.
 const pageBytes = 4096;
 
-export function compare(measurement, budget, reportOnly = false) {
-  const warnings = [];
+export function compare(measurement, budget) {
   const failures = [];
   const report = [];
   for (const build of ["minimal", "default"]) {
@@ -151,11 +150,7 @@ export function compare(measurement, budget, reportOnly = false) {
     }
     const sizeDelta = delta("stripped", current.stripped, limits.stripped);
     const line = `${build} stripped: ${current.stripped} B (budget ${limits.stripped} B + ${pageBytes} B tolerance)`;
-    if (reportOnly && sizeDelta > 0)
-      warnings.push(
-        `::warning::${build} stripped is +${sizeDelta} B above budget (${current.stripped} B vs ${limits.stripped} B)`,
-      );
-    if (!reportOnly && sizeDelta > pageBytes) failures.push(line);
+    if (sizeDelta > pageBytes) failures.push(line);
     report.push(
       "### " + line,
       "",
@@ -173,7 +168,7 @@ export function compare(measurement, budget, reportOnly = false) {
     }
     report.push("");
   }
-  return { failures, warnings, exitCode: failures.length ? 1 : 0, report: report.join("\n") };
+  return { failures, exitCode: failures.length ? 1 : 0, report: report.join("\n") };
 }
 
 export function record(ledger, key, measurement, source, updateBudgets) {
@@ -452,10 +447,9 @@ function main(args) {
   }
   const directory = args[0] === "--from" ? args.splice(0, 2)[1] : null;
   const mode = args.join(" ");
-  const reportOnly = mode === "--report-only";
-  const check = reportOnly || mode === "--check";
+  const check = mode === "--check";
   if (!check && !["--write", "--write --update-budgets"].includes(mode))
-    throw new Error("Use --check, --report-only or --write [--update-budgets]");
+    throw new Error("Use --check or --write [--update-budgets]");
   const ledger = JSON.parse(readFileSync(path, "utf8"));
   const previous = ledger[platform];
   if (check && !previous) throw new Error("No budget for " + platform);
@@ -479,12 +473,7 @@ function main(args) {
     );
   }
   if (check) {
-    const { failures, warnings, exitCode, report } = compare(
-      measurement,
-      previous.budget,
-      reportOnly,
-    );
-    for (const warning of warnings) console.log(warning);
+    const { failures, exitCode, report } = compare(measurement, previous.budget);
     console.log(report);
     if (process.env.GITHUB_STEP_SUMMARY)
       appendFileSync(process.env.GITHUB_STEP_SUMMARY, report + "\n");

@@ -4446,6 +4446,8 @@ test("a scheduled CLI size run fails above the budget, as a dispatch does", () =
   assert.ok(above.stdout.startsWith(check));
   assert.match(above.stdout, /^::error file=benchmarks\/ledger\/binary-size\.json::/mu);
   assert.match(above.stdout, /gh workflow run release-validation\.yml --ref main -f ledger=true/u);
+  // The refresh sets every budget, also one that the growth did not exceed.
+  assert.match(above.stdout, /Review each budget change, then commit .* with a reason/u);
   // Exit code 2 is an invalid measurement. A new budget does not repair it.
   const invalid = run("schedule", { exitCode: 2 });
   assert.equal(invalid.status, 2);
