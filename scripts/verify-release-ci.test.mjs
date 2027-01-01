@@ -278,8 +278,19 @@ test("parseArguments reads --dispatch-missing and uses the default repo", () => 
   assert.equal(parseArguments(["--sha", SHA, "--repo", "x/y"], { repo: "o/r" }).repo, "x/y");
 });
 
+test("parseArguments reads --no-wait only together with --dispatch-missing", () => {
+  const parse = (...flags) => parseArguments(["--sha", SHA, ...flags], { repo: "o/r" });
+  assert.equal(parse("--dispatch-missing", "--no-wait").noWait, true);
+  assert.equal(parse("--dispatch-missing").noWait, false);
+  assert.throws(() => parse("--no-wait"), /--no-wait needs --dispatch-missing/u);
+});
+
 /** Runs the gate against a scripted list of run lists, one per poll. */
-const runGate = async (t, responses, { dispatchMissing = true, mainSha = SHA, required } = {}) => {
+const runGate = async (
+  t,
+  responses,
+  { dispatchMissing = true, noWait = false, mainSha = SHA, required } = {},
+) => {
   t.mock.method(globalThis, "fetch", async () => {
     const workflowRuns = responses.length > 1 ? responses.shift() : responses[0];
     return {
@@ -298,6 +309,7 @@ const runGate = async (t, responses, { dispatchMissing = true, mainSha = SHA, re
       pollSeconds: 60,
       missingGraceMinutes: 2,
       dispatchMissing,
+      noWait,
     },
     {
       token: "t",
@@ -314,7 +326,7 @@ const runGate = async (t, responses, { dispatchMissing = true, mainSha = SHA, re
       },
     },
   );
-  return { code, dispatched, lines };
+  return { code, dispatched, lines, minutes: clock / 60_000 };
 };
 
 test("--dispatch-missing starts each missing workflow once and then waits for it", async (t) => {
@@ -368,6 +380,73 @@ test("--dispatch-missing starts nothing while another run failed", async (t) => 
   });
   assert.equal(code, 1);
   assert.deepEqual(dispatched, []);
+});
+
+const NO_WAIT_REQUIRED = [
+  { name: "CI", file: "ci.yml", dispatchable: false },
+  { name: "Benchmarks", file: "bench.yml" },
+  { name: "Coverage", file: "coverage.yml" },
+];
+
+test("--no-wait starts each missing workflow once after the grace period and exits 0", async (t) => {
+  const ci = run("ci.yml", { id: 1, status: "in_progress" });
+  const { code, dispatched, lines, minutes } = await runGate(t, [[ci]], {
+    noWait: true,
+    required: NO_WAIT_REQUIRED,
+  });
+  assert.equal(code, 0, lines.join("\n"));
+  assert.deepEqual(dispatched, ["bench.yml", "coverage.yml"]);
+  assert.equal(minutes, 2, "the run ends with the grace period");
+});
+
+test("--no-wait exits 0 at once when each required workflow has a run", async (t) => {
+  const runs = NO_WAIT_REQUIRED.map(({ file }) => run(file, { status: "queued" }));
+  const { code, dispatched, minutes } = await runGate(t, [runs], {
+    noWait: true,
+    required: NO_WAIT_REQUIRED,
+  });
+  assert.equal(code, 0);
+  assert.deepEqual(dispatched, []);
+  assert.equal(minutes, 0);
+});
+
+test("--no-wait gives a late push run the grace period and does not start it again", async (t) => {
+  const runs = NO_WAIT_REQUIRED.map(({ file }) => run(file, { status: "queued" }));
+  const { code, dispatched, minutes } = await runGate(t, [[], runs], {
+    noWait: true,
+    required: NO_WAIT_REQUIRED,
+  });
+  assert.equal(code, 0);
+  assert.deepEqual(dispatched, []);
+  assert.equal(minutes, 1);
+});
+
+test("--no-wait fails when a missing workflow cannot be dispatched", async (t) => {
+  const pending = run("bench.yml", { status: "in_progress" });
+  const { code, dispatched, lines } = await runGate(t, [[pending]], {
+    noWait: true,
+    required: NO_WAIT_REQUIRED,
+  });
+  assert.equal(code, 1);
+  assert.deepEqual(dispatched, []);
+  assert.ok(lines.some((line) => line.includes("Missing CI run::CI (ci.yml)")));
+});
+
+test("--no-wait fails when a run already failed or main moved", async (t) => {
+  const failed = await runGate(t, [[run("ci.yml", { conclusion: "failure" })]], {
+    noWait: true,
+    required: NO_WAIT_REQUIRED,
+  });
+  assert.equal(failed.code, 1);
+  assert.deepEqual(failed.dispatched, []);
+
+  const moved = await runGate(t, [[run("ci.yml")]], {
+    noWait: true,
+    required: NO_WAIT_REQUIRED,
+    mainSha: "b".repeat(40),
+  });
+  assert.equal(moved.code, 1);
+  assert.deepEqual(moved.dispatched, []);
 });
 
 // Policy checks on the real workflow files. The release gate is the only
@@ -441,7 +520,7 @@ const assertReleaseJobsGated = (jobs) => {
   // release-approval job only holds the maintainer review: it runs no code
   // and holds no token, so it is safe without release-context. A job that
   // needs only release-approval is not safe, because the review can come
-  // before the CI gate passes.
+  // before the checks of release-context pass.
   const reachesContext = (name, path = new Set()) => {
     if (name === "release-context") return true;
     if (path.has(name)) return false;
@@ -491,25 +570,29 @@ const assertReleaseJobsGated = (jobs) => {
   }
 };
 
-test("release.yml runs the CI gate before every publication job", () => {
+test("release.yml runs the CI gate in the release-ci job", () => {
   const jobs = jobBlocks(readWorkflowFile("release.yml"));
-  const context = jobs.get("release-context");
-  assert.ok(context, "release.yml has no release-context job");
+  const ci = jobs.get("release-ci");
+  assert.ok(ci, "release.yml has no release-ci job");
+  for (const [name, job] of jobs) {
+    if (name !== "release-ci") assert.doesNotMatch(job, /verify-release-ci\.mjs/u, name);
+  }
 
+  // The end of the line is part of the match, so the gate cannot get --no-wait.
   const gate =
-    /node scripts\/verify-release-ci\.mjs --sha "\$GITHUB_SHA" --timeout-minutes (\d+)/u.exec(
-      context,
+    /run: node scripts\/verify-release-ci\.mjs --sha "\$GITHUB_SHA" --timeout-minutes (\d+)$/mu.exec(
+      ci,
     );
-  assert.ok(gate, "release-context does not run the CI gate on $GITHUB_SHA");
-  assert.match(context, /^ {6}actions: read$/mu, "release-context lacks actions: read");
-  assert.match(context, /GITHUB_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}/u);
-  assert.doesNotMatch(context, /continue-on-error/u, "the CI gate must not be optional");
+  assert.ok(gate, "release-ci does not run the CI gate on $GITHUB_SHA");
+  assert.match(ci, /^ {6}actions: read$/mu, "release-ci lacks actions: read");
+  assert.match(ci, /GITHUB_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}/u);
+  assert.doesNotMatch(ci, /continue-on-error/u, "the CI gate must not be optional");
 
-  const jobTimeout = /^ {4}timeout-minutes: (\d+)$/mu.exec(context);
-  assert.ok(jobTimeout, "release-context has no job timeout");
+  const jobTimeout = /^ {4}timeout-minutes: (\d+)$/mu.exec(ci);
+  assert.ok(jobTimeout, "release-ci has no job timeout");
   assert.ok(
     Number(jobTimeout[1]) > Number(gate[1]),
-    "the release-context timeout must be longer than the gate timeout",
+    "the release-ci timeout must be longer than the gate timeout",
   );
 
   assertReleaseJobsGated(jobs);

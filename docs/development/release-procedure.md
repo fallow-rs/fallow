@@ -369,17 +369,28 @@ The steps below publish a stable release. A release candidate
     updated `fallow-skills` checkout, and require exit code 0. Require all
     companion-repository checks from step 9 to pass.
 
-    Wait for all release-required workflows on the actual release SHA:
-    `node scripts/verify-release-ci.mjs --sha "$RELEASE_COMMIT" --dispatch-missing`.
-    Path filters can skip some workflows on a release commit, for example the
+    Do not wait for CI on the release commit. The `release-ci` job of the
+    release workflow waits for it while the build jobs run. Path filters can
+    skip some required workflows on a release commit, for example the
     benchmarks, fuzz, cross-architecture, ecosystem, and protocol parity
-    workflows. With `--dispatch-missing`, the script starts each workflow
-    that has no run once with `gh workflow run <file> --ref main`, and then
-    waits for it. It refuses to start runs when `main` on GitHub is not the
-    release commit. Locally, the token comes from `gh auth token` and the
+    workflows. Start these workflows first:
+
+    ```bash
+    node scripts/verify-release-ci.mjs --sha "$RELEASE_COMMIT" \
+      --dispatch-missing --no-wait --missing-grace-minutes 1
+    ```
+
+    The script gives the push runs one minute to appear. Then it starts each
+    workflow that has no run once with `gh workflow run <file> --ref main`,
+    and exits 0 without a wait for the results. It exits 1 when a run already
+    failed, when `main` on GitHub is not the release commit, or when a missing
+    workflow has no `workflow_dispatch` trigger. Do not dispatch the release
+    after an exit 1. Locally, the token comes from `gh auth token` and the
     repository from the `origin` remote.
-    While `origin/main` is still that SHA and the version tag remains absent,
-    dispatch the release workflow from `main` with the planned tag:
+
+    Dispatch the release workflow directly after that command. `origin/main`
+    must still be the release commit, and the version tag must be absent.
+    Dispatch from `main` with the planned tag:
 
     ```bash
     set -euo pipefail
@@ -431,9 +442,10 @@ The steps below publish a stable release. A release candidate
     waits, so approve it soon after the dispatch. Reject it when the run
     points to another commit: no credential job then starts.
 
-    The first job, `release-context`, has a CI gate. It runs
-    `scripts/verify-release-ci.mjs` against the release commit, and nothing
-    builds or publishes before it passes. Pull requests run only part of CI,
+    The `release-ci` job is the CI gate. It runs
+    `scripts/verify-release-ci.mjs` against the release commit after
+    `release-context` passes, in parallel with the build jobs. No job signs or
+    publishes before `release-ci` passes. Pull requests run only part of CI,
     and the other checks run on push to `main`. Thus the gate waits for the
     push runs on the release commit, for up to 150 min. It fails when:
 
@@ -443,21 +455,31 @@ The steps below publish a stable release. A release candidate
       timed out;
     - a run is still queued or in progress after the timeout.
 
+    A red CI run fails `release-ci` after the build jobs used runner minutes.
+    Nothing is signed or published then. When the release commit stays the
+    same, fix the CI runs first. After the release run ends, rerun its failed
+    jobs with `gh run rerun <release run id> --failed`. This starts
+    `release-ci` and the jobs that wait for it, and it keeps the build
+    artifacts. When the fix needs a new release commit, cancel the release run
+    with `gh run cancel <release run id>`, because it holds the `release`
+    concurrency group.
+
     Each problem prints one `::error::` line with the fix:
 
     - A missing run: a path filter did not match the release commit, or the
       run did not start. When the workflow has a `workflow_dispatch`
       trigger, and `origin/main` is still the release commit, start it with
       `gh workflow run <file> --ref main`, or run the local gate with
-      `--dispatch-missing`. Then dispatch the release again.
+      `--dispatch-missing`. Then rerun the failed jobs of the release run.
       `ci.yml` and `commitlint.yml` have no `workflow_dispatch` trigger. For
       these, prepare a new signed release commit on a branch and use the
       protected pull request and squash-merge flow above. The error line
       tells you which fix applies.
     - A failed run: open the run from the error line. For a flaky failure,
       re-run it with `gh run rerun <id> --failed`. The gate reads the latest
-      attempt. For a real failure, fix it through a reviewed pull request,
-      then prepare a new release commit through the protected flow above.
+      attempt. Then rerun the failed jobs of the release run. For a real
+      failure, fix it through a reviewed pull request, then prepare a new
+      release commit through the protected flow above.
     - A cancelled run: on `main`, a newer push cancels an older push run of
       the same workflow. The release commit is the exception: a commit whose
       message starts with `chore: release v` gets a concurrency group of its
@@ -467,8 +489,8 @@ The steps below publish a stable release. A release candidate
       commit message. A re-run of an ordinary `CI` push run joins the shared
       push group, so it replaces a newer `CI` run that waits in the queue.
     - A timeout: the runner queue was too long. Wait until the runs finish,
-      then dispatch the release again. The runs of the release commit keep
-      their state.
+      then rerun the failed jobs of the release run. The runs of the release
+      commit keep their state.
     - A `Benchmarks` run that waits on a CodSpeed macro runner: the push run
       of the release commit has walltime jobs, and these jobs wait when
       CodSpeed has no free macro runner minutes or an outage. Start a plain
@@ -849,7 +871,7 @@ error names. Then find the cause before the next run.
    | PGO profiles | Run again. The version is part of each symbol name, and the release accepts only a profile of the same Git tree. The pull request of `chore/release-vX.Y.Z` starts the training. |
    | Pre-flight release validation (step 5) | Run again on `main`, before the version change. The dependency audit in it reads the advisories of that day. |
    | `validate` in `release.yml` | Runs again without an extra step. No input skips it. |
-   | CI on the release commit | Runs again. `release-context` waits for it. |
+   | CI on the release commit | Runs again. `release-ci` waits for it. |
    | `release-approval` and the npm 2FA approval | Give both again. |
 
    To save time, dispatch the pre-flight validation as soon as the last change
