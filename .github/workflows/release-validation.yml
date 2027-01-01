@@ -52,7 +52,8 @@ jobs:
       run:
         shell: bash
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    # The slowest measured job took 31 minutes with a cold Rust cache.
+    timeout-minutes: 90
     permissions:
       contents: read
     env:
