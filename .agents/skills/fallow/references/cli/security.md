@@ -107,7 +107,7 @@ fallow security --gate newly-reachable --changed-since origin/main --candidates
   "protocol_version": 1,
   "schema_version": 1,
   "type_aware": { "enabled": false, "version": null },
-  "version": "4.2.0",
+  "version": "4.3.0",
   "elapsed_ms": 42,
   "config": {
     "rules": {
@@ -140,7 +140,7 @@ fallow security --gate newly-reachable --changed-since origin/main --candidates
   "protocol_version": 1,
   "schema_version": 1,
   "type_aware": { "enabled": false, "version": null },
-  "version": "4.2.0",
+  "version": "4.3.0",
   "elapsed_ms": 42,
   "config": {
     "rules": {
@@ -261,7 +261,7 @@ The JSON output has `kind: "security-survivors"`. `survivors` and `needs_human_r
   "protocol_version": 1,
   "schema_version": 1,
   "type_aware": { "enabled": false, "version": null },
-  "version": "4.2.0",
+  "version": "4.3.0",
   "elapsed_ms": 3,
   "summary": {
     "candidates": 4,
