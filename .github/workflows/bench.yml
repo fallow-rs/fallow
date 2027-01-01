@@ -388,7 +388,9 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    timeout-minutes: 45
+    # A cold build with one compiler job took up to 37 minutes on these crates,
+    # and the build time differs by more than 10 minutes between runners.
+    timeout-minutes: 60
     env:
       # One rayon thread keeps simulated instruction counts stable: adaptive
       # work splitting on steals changes them between runs of the same code.
@@ -433,9 +435,10 @@ jobs:
         # Full suites include audit/git-heavy and scaling paths that are useful but noisier.
         # The resource log shows the cause when the runner stops mid-build.
         env:
-          # Four parallel compiles of the large fallow crates, with full debug
-          # info, use more than the 16 GB of the runner (#4605).
-          CARGO_BUILD_JOBS: "2"
+          # CodSpeed needs full debug information. Two concurrent compilers
+          # exhaust the 16 GB runner and push more than 5 GiB into swap, which
+          # can stall the build past the job timeout (#4605, #8185).
+          CARGO_BUILD_JOBS: "1"
         run: bash scripts/ci-with-resource-log.sh cargo codspeed build -p ${{ matrix.package }} --bench ${{ matrix.bench }} --features codspeed
 
       - name: Run full benchmark shard

@@ -182,10 +182,10 @@ compare instruction counts across a change to this profile: the codegen
 changes, so CodSpeed records a one-time baseline shift.
 
 The `cargo-codspeed` tool adds full debug information (`-Cdebuginfo=2`).
-Two concurrent compilers can use more than the 16 GB of memory on the runner.
-The fast simulation compiles the large crates with `CARGO_BUILD_JOBS=1` to
-limit peak memory. The shards still run in parallel. The full simulation uses
-`CARGO_BUILD_JOBS=2`.
+Two concurrent compilers can use more than the 16 GB of memory on the runner
+and push gigabytes into swap. Both the fast and full simulation jobs compile
+the large crates with `CARGO_BUILD_JOBS=1` to keep peak memory inside RAM. The
+shards still run in parallel.
 Each shard adds 8 GiB of swap on the temporary disk (`scripts/ci-add-swap.sh`)
 before the build.
 

@@ -4204,12 +4204,19 @@ test("bench.yml compiles the shared benchmark dependencies once, with one Cargo 
   // Cargo never accepts an old output from a restored Rust cache.
   const crates = jobs["benchmark-crates"];
   assert.equal(crates.needs, "determine-matrix");
+  assert.equal(crates["timeout-minutes"], 60);
   assert.equal(step(crates, "Build benchmark shard").env.CARGO_BUILD_JOBS, "1");
   assert.ok(!crates.steps.some(({ name }) => name === times));
   assert.deepEqual(
     crates.steps.find(({ name }) => name === "Run benchmark shard"),
     shard.steps.find(({ name }) => name === "Run benchmark shard"),
   );
+
+  // Full simulation compiles the same large crates with full debug info, so it
+  // uses one Cargo job and the same 60-minute limit to avoid swap thrashing.
+  const full = jobs["benchmark-full"];
+  assert.equal(full["timeout-minutes"], 60);
+  assert.equal(step(full, "Build full benchmark shard").env.CARGO_BUILD_JOBS, "1");
 
   // Each selected shard belongs to one of the two matrices. A job with an
   // empty matrix fails the run, so its condition must skip it.
