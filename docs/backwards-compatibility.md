@@ -2229,6 +2229,15 @@ field is informational: every field added after version 1 is optional and
 omitted when empty, so the shape itself is the compatibility mechanism and a
 reader never branches on the version to parse the body.
 
+The CLI sends the body with `Content-Encoding: gzip`. A custom `--api-endpoint`
+without gzip support must answer with HTTP 415. The CLI then sends the
+uncompressed body once, when that body is at most 26,214,400 bytes (25 MiB).
+The other upload commands do not compress their bodies.
+
+The CLI checks two size limits before it sends a request. The JSON body can be
+at most 104,857,600 bytes (100 MiB), and the gzip body at most 26,214,400 bytes
+(25 MiB). A larger inventory exits with code 11.
+
 - **Version 1**: `gitSha` plus `functions[]`, each carrying `filePath`,
   `functionName`, `lineNumber`, and the protocol `identity` block. A version 1
   body stays valid and stays readable; nothing was removed or retyped.

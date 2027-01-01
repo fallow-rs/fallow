@@ -15,6 +15,8 @@ use std::net::{TcpListener, TcpStream};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use flate2::read::GzDecoder;
+
 /// The longest time a stub waits for the next part of a request.
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 /// The longest time a stub waits for a client to connect.
@@ -87,6 +89,8 @@ pub fn read_request(stream: &mut TcpStream) -> String {
 
 /// Read one HTTP request from `reader` and return it as text.
 ///
+/// A gzip body comes back decompressed. The head stays as the client sent it.
+///
 /// Panics when the client closes the connection before the request ends, so
 /// a truncated request fails the test instead of a weaker body assertion.
 pub fn read_message(reader: &mut impl Read) -> String {
@@ -104,7 +108,16 @@ pub fn read_message(reader: &mut impl Read) -> String {
         read_chunk(reader, &mut chunk, &mut data, "body");
     }
     data.truncate(total_len);
-    String::from_utf8_lossy(&data).into_owned()
+    let (head, body) = data.split_at(head_len);
+    let mut text = String::from_utf8_lossy(head).into_owned();
+    if header(&text, "content-encoding") == Some("gzip") {
+        GzDecoder::new(body)
+            .read_to_string(&mut text)
+            .expect("gzip request body");
+    } else {
+        text.push_str(&String::from_utf8_lossy(body));
+    }
+    text
 }
 
 fn read_chunk(reader: &mut impl Read, chunk: &mut [u8], data: &mut Vec<u8>, part: &str) {
@@ -124,15 +137,16 @@ fn read_chunk(reader: &mut impl Read, chunk: &mut [u8], data: &mut Vec<u8>, part
 
 /// The value of the `content-length` header in `head`, or 0 when it is absent.
 fn content_length(head: &[u8]) -> usize {
-    String::from_utf8_lossy(head)
-        .lines()
-        .find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            name.trim()
-                .eq_ignore_ascii_case("content-length")
-                .then(|| value.trim().parse().expect("numeric content-length"))
-        })
-        .unwrap_or(0)
+    header(&String::from_utf8_lossy(head), "content-length")
+        .map_or(0, |value| value.parse().expect("numeric content-length"))
+}
+
+/// The trimmed value of the header `name` in `head`.
+pub fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
+    head.lines().find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        key.trim().eq_ignore_ascii_case(name).then(|| value.trim())
+    })
 }
 
 #[cfg(test)]

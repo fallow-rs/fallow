@@ -218,6 +218,9 @@ pub fn actionable_error_hint(operation: &str, code: &str) -> Option<&'static str
         ("upload-inventory", "payload_too_large") => Some(
             "inventory exceeds the 200,000-function server limit. Scope the walk with --include-paths or --exclude-paths, or open an issue if this is a legitimately large repo.",
         ),
+        ("upload-inventory", "request_too_large") => Some(
+            "the inventory request body exceeds the size limit of the server. Scope the walk with --include-paths or --exclude-paths.",
+        ),
         ("upload-static-findings" | "upload-test-intelligence", "unauthorized") => Some(
             "authentication failed. Generate a live API key at https://fallow.cloud/settings#api-keys and set FALLOW_API_KEY on the runner. Note: a publishable ingest key (fallow_pub_k1_) is not accepted here, and `fallow license activate --trial` will not fix this error.",
         ),

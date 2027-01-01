@@ -123,6 +123,6 @@ Uploads retry network failures, HTTP 429, and HTTP 502/503/504 up to three attem
 | `5`  | Coverage input could not be pre-processed (`setup`) |
 | `7`  | Network failure (trial activation for `setup`; upload DNS/TLS/connect for `upload-inventory`) |
 | `10` | Validation error: missing API key, unresolvable project-id, zero functions (`upload-inventory`) |
-| `11` | Payload too large: inventory exceeds the 200,000-function server cap (`upload-inventory`) |
+| `11` | Payload too large: the inventory exceeds 200,000 functions, 100 MiB of JSON, or 25 MiB after gzip (`upload-inventory`) |
 | `12` | Auth rejected: 401 / 403 from the server (`upload-inventory`) |
 | `13` | Server error: 5xx or other non-2xx status (`upload-inventory`) |
