@@ -119,6 +119,46 @@ impl AgentSetup {
         Self { scratch, exe }
     }
 
+    /// The same setup, started through the symlink `link_name` in the
+    /// directory of the binary.
+    #[cfg(unix)]
+    fn through_symlink(exe_name: &str, link_name: &str) -> Self {
+        let Self { scratch, exe } = Self::new(exe_name);
+        let link = exe.with_file_name(link_name);
+        std::os::unix::fs::symlink(&exe, &link).expect("link multicall binary");
+        Self { scratch, exe: link }
+    }
+
+    /// Setup writes an entry, and the later runs recognize it.
+    fn assert_owns_entry(&self, scope: &[&str]) {
+        for (action, status) in [
+            ("install", "written"),
+            ("install", "unchanged"),
+            ("uninstall", "removed"),
+        ] {
+            assert_eq!(
+                self.run(action, scope),
+                (Some(0), status.to_string(), None),
+                "{action} {scope:?}"
+            );
+        }
+    }
+
+    /// Setup writes no entry, and the later runs find no foreign one.
+    fn assert_writes_no_entry(&self, scope: &[&str]) {
+        for _ in 0..2 {
+            let (_, status, reason) = self.run("install", scope);
+            assert_eq!(
+                (status.as_str(), reason.as_deref()),
+                ("skipped", Some("mcp_entry_unavailable")),
+                "{scope:?}"
+            );
+        }
+        let (code, _, reason) = self.run("uninstall", scope);
+        assert_eq!(code, Some(0), "{scope:?}");
+        assert_ne!(reason.as_deref(), Some("mcp_entry_foreign"), "{scope:?}");
+    }
+
     /// Run `fallow setup agent <action>` for Codex. Returns the exit code and
     /// the `status` and `reason` of the MCP step.
     fn run(&self, action: &str, scope: &[&str]) -> (Option<i32>, String, Option<String>) {
@@ -163,17 +203,7 @@ const AGENT_SCOPES: [&[&str]; 2] = [&[], &["--user"]];
 fn agent_setup_owns_the_mcp_entry_of_a_binary_named_fallow() {
     let setup = AgentSetup::new("fallow");
     for scope in AGENT_SCOPES {
-        for (action, status) in [
-            ("install", "written"),
-            ("install", "unchanged"),
-            ("uninstall", "removed"),
-        ] {
-            assert_eq!(
-                setup.run(action, scope),
-                (Some(0), status.to_string(), None),
-                "{action} {scope:?}"
-            );
-        }
+        setup.assert_owns_entry(scope);
     }
 }
 
@@ -184,17 +214,22 @@ fn agent_setup_owns_the_mcp_entry_of_a_binary_named_fallow() {
 fn agent_setup_writes_no_mcp_entry_for_a_binary_with_another_name() {
     let setup = AgentSetup::new("fallow-darwin-arm64");
     for scope in AGENT_SCOPES {
-        for _ in 0..2 {
-            let (_, status, reason) = setup.run("install", scope);
-            assert_eq!(
-                (status.as_str(), reason.as_deref()),
-                ("skipped", Some("mcp_entry_unavailable")),
-                "{scope:?}"
-            );
-        }
-        let (code, _, reason) = setup.run("uninstall", scope);
-        assert_eq!(code, Some(0), "{scope:?}");
-        assert_ne!(reason.as_deref(), Some("mcp_entry_foreign"), "{scope:?}");
+        setup.assert_writes_no_entry(scope);
+    }
+}
+
+/// The file name that counts is the one in the written command. A project
+/// entry uses the resolved path. A user-level entry uses the path that the
+/// system reports for the process: macOS keeps the symlink, Linux resolves it.
+#[cfg(unix)]
+#[test]
+fn agent_setup_judges_a_symlinked_binary_by_the_name_in_the_entry() {
+    let setup = AgentSetup::through_symlink("fallow-darwin-arm64", "fallow");
+    setup.assert_writes_no_entry(&[]);
+    if cfg!(target_os = "macos") {
+        setup.assert_owns_entry(&["--user"]);
+    } else {
+        setup.assert_writes_no_entry(&["--user"]);
     }
 }
 
