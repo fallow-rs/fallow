@@ -44,12 +44,13 @@ Output formats, the config schema and exit codes are public contracts.
 `git_command` in `crates/engine/src/git_env.rs` builds each Git process of the engine.
 It stops the programs that the config of a repository names.
 The config probe lists the config keys, and the command line overrides each filter driver and config hook.
-Git reads `-c` in each version, so these overrides do not depend on `GIT_CONFIG_COUNT` (Git 2.31).
+Each Git version reads `-c`, so these overrides do not depend on `GIT_CONFIG_COUNT` (Git 2.31).
 
-Git fails before the subcommand in two cases:
+Git fails before the subcommand in three cases:
 
 - The config exceeds a limit of the probe.
 - A filter driver or config hook has `=` in its name, and Git is older than 2.31. The override then needs `--config-env` (Git 2.31).
+- A filter driver or config hook has an uppercase letter in its name, and Git is older than 2.13. That Git changes the key of `-c` to lowercase.
 
 Git ignores a setting that it does not know. This table lists the settings that need a newer Git:
 

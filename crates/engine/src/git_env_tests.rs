@@ -482,41 +482,46 @@ fn config_overrides_use_a_form_that_an_old_git_reads_or_rejects() {
 #[cfg(unix)]
 #[test]
 fn config_probe_lists_keys_without_a_scope_only_after_a_usage_error() {
-    let unscoped = b"file:.git/config\0core.bare\0file:.git/config\0filter.evil.clean\0";
-    let probe = |first_exit_code| {
-        let mut calls = Vec::new();
-        let (outcome, _) = probe_config_with(Path::new("/repo"), |scope_args| {
-            calls.push(scope_args.len());
-            if scope_args.is_empty() {
-                config_listing(Some(0), unscoped.to_vec())
-            } else {
-                config_listing(first_exit_code, Vec::new())
+    let probe = |first_exit_code, unscoped: &[u8]| {
+        let mut forms = Vec::new();
+        let (outcome, _) = probe_config_with(Path::new("/repo"), |form| {
+            forms.push(form);
+            match form {
+                ProbeForm::Scoped => config_listing(first_exit_code, Vec::new()),
+                ProbeForm::Unscoped => config_listing(Some(0), unscoped.to_vec()),
             }
         });
-        (outcome, calls)
+        (outcome, forms)
+    };
+    let refused_fetch = |key: &str| {
+        ProbeOutcome::Ready(ProbeData {
+            overrides: vec![(key.into(), "")],
+            fetch_policy: FetchPolicy::Refused,
+            cacheability: Cacheability::Cacheable,
+        })
     };
 
-    let (outcome, calls) = probe(Some(129));
-    assert_eq!(calls, [1, 0]);
-    let ProbeOutcome::Ready(data) = outcome else {
-        panic!("expected Ready, got {outcome:?}");
-    };
-    assert_eq!(data.overrides, [(OsString::from("filter.evil.clean"), "")]);
+    // A global key that is not on the local allowlist refuses the fetch too.
+    let lower = b"file:/home/u/.gitconfig\0core.sshcommand\0file:.git/config\0filter.evil.clean\0";
+    assert_eq!(
+        probe(Some(129), lower),
+        (
+            refused_fetch("filter.evil.clean"),
+            vec![ProbeForm::Scoped, ProbeForm::Unscoped]
+        )
+    );
+    assert_eq!(
+        probe(Some(128), lower),
+        (ProbeOutcome::ProbeUnavailable, vec![ProbeForm::Scoped])
+    );
+    assert_eq!(probe(Some(0), lower).1, [ProbeForm::Scoped]);
 
-    assert_eq!(probe(Some(128)), (ProbeOutcome::ProbeUnavailable, vec![1]));
-    assert_eq!(probe(Some(0)).1, [1]);
-
-    let (outcome, _) = probe_config_with(Path::new("/repo"), |scope_args| {
-        if scope_args.is_empty() {
-            ConfigListing::Listed(b"file:/home/u/.gitconfig\0core.sshcommand\0".to_vec())
-        } else {
-            ConfigListing::UnknownOption
-        }
-    });
-    let ProbeOutcome::Ready(data) = outcome else {
-        panic!("expected Ready, got {outcome:?}");
-    };
-    assert_eq!(data.fetch_policy, FetchPolicy::Refused);
+    // Git older than 2.13 changes the `-c` key to lowercase, so the override
+    // does not reach a driver with an uppercase letter.
+    let kept = b"file:.git/config\0filter.Evil.clean\0command line:\0safe.barerepository\0command line:\0fallow.Case.probe\0";
+    let lowered = b"file:.git/config\0filter.Evil.clean\0command line:\0safe.barerepository\0command line:\0fallow.case.probe\0";
+    assert_eq!(probe(Some(129), kept).0, refused_fetch("filter.Evil.clean"));
+    assert_eq!(probe(Some(129), lowered).0, ProbeOutcome::Overflow);
 }
 
 #[cfg(all(unix, feature = "analysis"))]

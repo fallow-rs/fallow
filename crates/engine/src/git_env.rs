@@ -320,7 +320,7 @@ enum ProbeOutcome {
     /// Apply these `(key, value)` pairs as command-line config.
     Ready(ProbeData),
     /// The probe hit a safety cap, encountered an I/O failure inside a
-    /// repository, or found an unrepresentable key. Fail closed so an
+    /// repository, or found a key that fallow cannot override. Fail closed so an
     /// oversized or hostile config cannot bypass override rules.
     Overflow,
     /// `git config` could not run (for example `cwd` does not exist, `git` is
@@ -691,6 +691,18 @@ fn static_watched_paths(repo: &RepoContext, key: &ConfigCacheKey) -> Vec<PathBuf
 /// Exit code of a Git that rejects an option as unknown.
 const GIT_USAGE_EXIT_CODE: i32 = 129;
 
+/// Key that the probe passes with `-c` to see whether Git keeps its case.
+const CASE_PROBE_KEY: &str = "fallow.Case.probe";
+
+/// Arguments of one `git config --list` process.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProbeForm {
+    /// With `--show-scope`.
+    Scoped,
+    /// Without `--show-scope`, and with [`CASE_PROBE_KEY`].
+    Unscoped,
+}
+
 /// Result of one `git config --list` process.
 enum ConfigListing {
     Listed(Vec<u8>),
@@ -704,35 +716,56 @@ fn probe_git_config_overrides(
     repo_root: Option<&Path>,
     in_repo: bool,
 ) -> (ProbeOutcome, Vec<PathBuf>) {
-    probe_config_with(repo_root.unwrap_or(cwd), |scope_args| {
-        list_config_keys(cwd, in_repo, scope_args)
+    probe_config_with(repo_root.unwrap_or(cwd), |form| {
+        list_config_keys(cwd, in_repo, form)
     })
 }
 
-/// List the config keys with `list`, which gets the scope arguments, and find
-/// the keys to override.
+/// List the config keys with `list`, and find the keys to override.
 ///
 /// Git older than 2.26 does not know `--show-scope`. Only then a second
 /// process lists the keys without a scope. That listing does not tell which
 /// keys the repository sets, so every key counts as repository-local. The
 /// fetch policy is then stricter: it refuses each explicit fetch, because the
 /// listing also holds the `safe.bareRepository` argument of fallow.
+///
+/// Git older than 2.13 changes the key of `-c` to lowercase, so `-c` cannot
+/// name a driver with an uppercase letter. Such a config is refused.
 fn probe_config_with(
     origin_base: &Path,
-    mut list: impl FnMut(&[&str]) -> ConfigListing,
+    mut list: impl FnMut(ProbeForm) -> ConfigListing,
 ) -> (ProbeOutcome, Vec<PathBuf>) {
-    let listing = match list(&["--show-scope"]) {
-        ConfigListing::UnknownOption => match list(&[]) {
-            ConfigListing::Listed(raw) => ConfigListing::Listed(with_local_scope(&raw)),
+    let mut keeps_case = true;
+    let listing = match list(ProbeForm::Scoped) {
+        ConfigListing::UnknownOption => match list(ProbeForm::Unscoped) {
+            ConfigListing::Listed(raw) => {
+                keeps_case = raw
+                    .split(|byte| *byte == 0)
+                    .any(|field| field == CASE_PROBE_KEY.as_bytes());
+                ConfigListing::Listed(with_local_scope(&raw))
+            }
             other => other,
         },
         other => other,
     };
     match listing {
-        ConfigListing::Listed(raw) => parse_config_probe_output(&raw, origin_base),
+        ConfigListing::Listed(raw) => match parse_config_probe_output(&raw, origin_base) {
+            (ProbeOutcome::Ready(data), origins)
+                if !keeps_case && has_uppercase_key(&data.overrides) =>
+            {
+                (ProbeOutcome::Overflow, origins)
+            }
+            parsed => parsed,
+        },
         ConfigListing::UnknownOption => (ProbeOutcome::ProbeUnavailable, Vec::new()),
         ConfigListing::Failed(outcome) => (outcome, Vec::new()),
     }
+}
+
+fn has_uppercase_key(overrides: &[(OsString, &str)]) -> bool {
+    overrides
+        .iter()
+        .any(|(key, _)| key.as_encoded_bytes().iter().any(u8::is_ascii_uppercase))
 }
 
 /// Put the scope `local` before each `origin` and `key` pair of a listing
@@ -748,7 +781,7 @@ fn with_local_scope(raw: &[u8]) -> Vec<u8> {
     scoped
 }
 
-fn list_config_keys(cwd: &Path, in_repo: bool, scope_args: &[&str]) -> ConfigListing {
+fn list_config_keys(cwd: &Path, in_repo: bool, form: ProbeForm) -> ConfigListing {
     let io_failure = || {
         ConfigListing::Failed(if in_repo {
             ProbeOutcome::Overflow
@@ -758,9 +791,14 @@ fn list_config_keys(cwd: &Path, in_repo: bool, scope_args: &[&str]) -> ConfigLis
     };
     let mut command = git_command_base(cwd, NetworkAccess::Disabled);
     apply_hook_disable_args(&mut command);
+    match form {
+        ProbeForm::Scoped => command.args(["config", "-z", "--list", "--show-scope"]),
+        ProbeForm::Unscoped => command
+            .arg("-c")
+            .arg(format!("{CASE_PROBE_KEY}="))
+            .args(["config", "-z", "--list"]),
+    };
     command
-        .args(["config", "-z", "--list"])
-        .args(scope_args)
         .args(["--show-origin", "--name-only"])
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
