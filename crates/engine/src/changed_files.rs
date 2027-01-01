@@ -213,21 +213,6 @@ fn non_utf8_output(query: &str) -> ChangedFilesError {
     ))
 }
 
-/// The absolute form of a path that `git rev-parse` printed in `cwd`.
-///
-/// Git prints some paths relative to the resolved directory in which it ran,
-/// so a relative path joins the canonical `cwd`. A path with a root stays as
-/// Git printed it. Do not pass `--path-format=absolute` instead: Git before
-/// 2.31 prints that option back as a line of output.
-pub(crate) fn absolute_git_path(cwd: &Path, printed: &str) -> PathBuf {
-    let path = Path::new(printed);
-    if path.has_root() {
-        return path.to_path_buf();
-    }
-    let base = dunce::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
-    fallow_io::path_guard::lexically_normalized(&base.join(path))
-}
-
 /// Resolve the canonical git toplevel for `cwd`.
 pub fn resolve_git_toplevel(cwd: &Path) -> Result<PathBuf, ChangedFilesError> {
     let output = spawn_output(&mut git_command(cwd, &["rev-parse", "--show-toplevel"]))
@@ -256,8 +241,10 @@ pub fn resolve_git_toplevel(cwd: &Path) -> Result<PathBuf, ChangedFilesError> {
 
 /// Resolve the canonical git common directory for `cwd`.
 pub fn resolve_git_common_dir(cwd: &Path) -> Result<PathBuf, ChangedFilesError> {
-    let output = spawn_output(&mut git_command(cwd, &["rev-parse", "--git-common-dir"]))
-        .map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
+    let mut command = git_command(cwd, &["rev-parse", "--git-common-dir"]);
+    let dir = run_in_resolved_dir(&mut command, cwd);
+    let output =
+        spawn_output(&mut command).map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -276,7 +263,7 @@ pub fn resolve_git_common_dir(cwd: &Path) -> Result<PathBuf, ChangedFilesError> 
         ));
     }
 
-    let path = absolute_git_path(cwd, trimmed);
+    let path = absolute_git_path(&dir, trimmed);
     Ok(dunce::canonicalize(&path).unwrap_or(path))
 }
 
@@ -295,6 +282,7 @@ pub fn resolve_git_common_dir(cwd: &Path) -> Result<PathBuf, ChangedFilesError> 
 pub fn resolve_git_hooks_dir(cwd: &Path) -> Result<PathBuf, ChangedFilesError> {
     let mut command = crate::git_process::git_command_with_repository_hooks(cwd);
     command.args(["rev-parse", "--git-path", "hooks"]);
+    let dir = run_in_resolved_dir(&mut command, cwd);
     let output =
         spawn_output(&mut command).map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
     if !output.status.success() {
@@ -312,9 +300,8 @@ pub fn resolve_git_hooks_dir(cwd: &Path) -> Result<PathBuf, ChangedFilesError> {
             "git rev-parse --git-path hooks printed {trimmed:?}"
         )));
     }
-    let base = dunce::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
     Ok(fallow_io::path_guard::lexically_normalized(
-        &base.join(trimmed),
+        &dir.join(trimmed),
     ))
 }
 
@@ -334,11 +321,10 @@ pub fn resolve_git_hooks_dir(cwd: &Path) -> Result<PathBuf, ChangedFilesError> {
 pub fn resolve_git_common_dir_and_toplevel(
     cwd: &Path,
 ) -> Result<(PathBuf, PathBuf), ChangedFilesError> {
-    let output = spawn_output(&mut git_command(
-        cwd,
-        &["rev-parse", "--git-common-dir", "--show-toplevel"],
-    ))
-    .map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
+    let mut command = git_command(cwd, &["rev-parse", "--git-common-dir", "--show-toplevel"]);
+    let dir = run_in_resolved_dir(&mut command, cwd);
+    let output =
+        spawn_output(&mut command).map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -361,7 +347,7 @@ pub fn resolve_git_common_dir_and_toplevel(
         ));
     };
     let canonical = |line: &str| {
-        let path = absolute_git_path(cwd, line);
+        let path = absolute_git_path(&dir, line);
         dunce::canonicalize(&path).unwrap_or(path)
     };
     if common.is_empty() || toplevel.is_empty() {
@@ -379,6 +365,10 @@ pub use committed::{committed_changed_files_since, try_get_committed_renamed_fil
 #[path = "changed_files_report.rs"]
 mod report;
 pub use report::retain_findings_in_files;
+
+#[path = "changed_files_git_path.rs"]
+mod git_path;
+pub(crate) use git_path::{absolute_git_path, run_in_resolved_dir};
 
 #[path = "changed_files_excluded.rs"]
 mod excluded;
