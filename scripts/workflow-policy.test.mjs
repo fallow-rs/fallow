@@ -1654,9 +1654,12 @@ test("the release CLI binary in the archive and the asset is the multicall binar
 test("the crate publish loop retries each crates.io server error and reads the index first", () => {
   const job = indentedBlock(readWorkflow(".github/workflows/release.yml"), "publish-crates", 2);
   const script = stepScript(job, "Publish crates to crates.io");
+  // The loop finds the final error by its plain `error:` prefix.
+  const step = workflowSteps(job).find((s) => s.startsWith("name: Publish crates to crates.io\n"));
+  assert.match(step, /^ {10}CARGO_TERM_COLOR: never$/mu);
   const cwd = mkdtempSync(join(tmpdir(), "release-publish-crates-"));
-  const serverError = (status) =>
-    `error: failed to publish fallow-io v1.2.3 to registry at https://crates.io\n\nCaused by:\n  the remote server responded with an error (status ${status}): text`;
+  const serverError = (status, detail = "text") =>
+    `error: failed to publish fallow-io v1.2.3 to registry at https://crates.io\n\nCaused by:\n  the remote server responded with an error (status ${status}): ${detail}`;
   // `cargo` fails for fallow-io until it ran `failures` times. `curl` answers
   // with the index lines of `index`, or fails when `index` is null.
   const publish = ({ error, failures, index = ["1.2.2"] }) => {
@@ -1730,7 +1733,8 @@ cat "$STUB_DIR/index"`,
     assert.ok(stored.reachedLast);
 
     const unread = publish({
-      error: "failed to get a 200 OK response, got 502\nheaders:",
+      error:
+        "error: failed to publish fallow-io v1.2.3\n\nCaused by:\n  failed to get a 200 OK response, got 502\n  headers:",
       failures: 1,
       index: null,
     });
@@ -1754,7 +1758,7 @@ cat "$STUB_DIR/index"`,
 
     const indexError = publish({
       error:
-        "failed to get successful HTTP response from `https://index.crates.io/config.json` (192.0.2.1), got 503\nbody:",
+        "error: failed to query the index\n\nCaused by:\n  failed to get successful HTTP response from `https://index.crates.io/config.json` (192.0.2.1), got 503\nbody:",
       failures: 5,
     });
     assert.equal(indexError.status, 0, indexError.output);
@@ -1767,20 +1771,59 @@ cat "$STUB_DIR/index"`,
     assert.equal(refused.status, 1);
     assert.equal(refused.attempts, 1, "another error fails at once");
 
+    // Cargo recovers from the index error itself. Only its final error counts.
+    const recovered = publish({
+      error: `warning: spurious network error (3 tries remaining): failed to get successful HTTP response from \`https://index.crates.io/fa/ll/fallow-io\` (192.0.2.1), got 500\nbody:\nindex down\n${serverError("403 Forbidden")}`,
+      failures: 99,
+    });
+    assert.equal(recovered.status, 1);
+    assert.equal(recovered.attempts, 1, "a recovered request does not make the error transient");
+    assert.match(recovered.output, /spurious network error/u, "the log keeps the full output");
+
+    const killed = publish({ error: "warning: request timed out", failures: 99 });
+    assert.equal(killed.status, 1);
+    assert.equal(killed.attempts, 1, "an output without an error line is not transient");
+
     const lag = publish({
-      error: "failed to select a version for the requirement `fallow-types`",
+      error:
+        "error: failed to prepare local package for uploading\n\nCaused by:\n  failed to select a version for the requirement `fallow-types`",
       failures: 6,
     });
     assert.equal(lag.status, 0, lag.output);
     assert.equal(lag.attempts, 7, "the index lag is retried without an index read");
     assert.equal(lag.indexReads.length, 0);
 
-    const uploaded = publish({
-      error: serverError("400 Bad Request: crate version `1.2.3` is already uploaded"),
-      failures: 99,
-    });
+    const alreadyUploaded = serverError(
+      "400 Bad Request",
+      "crate version `1.2.3` is already uploaded",
+    );
+    const uploaded = publish({ error: alreadyUploaded, failures: 99, index: ["1.2.3"] });
     assert.equal(uploaded.status, 0, uploaded.output);
     assert.equal(uploaded.attempts, 1);
+    assert.equal(uploaded.indexReads.length, 1, "the index confirms the version");
+
+    // crates.io has the version, but the index lags or cannot be read.
+    for (const index of [["1.2.2"], null]) {
+      const unconfirmed = publish({ error: alreadyUploaded, failures: 99, index });
+      assert.equal(unconfirmed.status, 1, "an unconfirmed version is not published");
+      assert.equal(unconfirmed.attempts, 20);
+    }
+
+    const storage = serverError(
+      "500 Internal Server Error",
+      "storage error: object already exists",
+    );
+    const objectExists = publish({ error: storage, failures: 99 });
+    assert.equal(objectExists.status, 1, "a failed publish does not count as published");
+    assert.equal(objectExists.attempts, 20);
+    assert.equal(publish({ error: storage, failures: 2 }).attempts, 3);
+
+    const conflict = publish({
+      error: serverError("409 Conflict", "object already exists"),
+      failures: 99,
+    });
+    assert.equal(conflict.status, 1);
+    assert.equal(conflict.attempts, 1, "only the crates.io text for a stored version is retried");
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

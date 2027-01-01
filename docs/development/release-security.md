@@ -282,8 +282,9 @@ and [federated app credentials](https://learn.microsoft.com/en-us/entra/workload
   edited workflow on another ref from publishing crates over OIDC.
 - Retry `cargo publish` in `publish-crates` only for the crates.io index lag, a
   network error, or an HTTP 5xx answer. After a 5xx answer, wait and read the
-  sparse index before the retry. A version in the index counts as published.
-  All these errors share 20 attempts per crate, 30 seconds apart. Any other
+  sparse index before the retry. A failed publish counts as published only when
+  the index has the version, also after an "already uploaded" answer. Only the
+  final error of Cargo decides, not a warning before it. All these errors share 20 attempts per crate, 30 seconds apart. Any other
   error fails the job at once. Each attempt keeps `--no-verify`, so no build
   script runs next to the token.
 - Run `authenticode` alone in the `windows-signing` environment, with a

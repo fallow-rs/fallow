@@ -269,17 +269,25 @@ jobs:
       # status must be in the error text of Cargo: a bare `503` also occurs in a
       # line such as `Packaged 503 files`.
       #
+      # Only the final error of Cargo decides: the text from the last line that
+      # starts with `error:`. Cargo also prints a warning for each request that
+      # it retried itself, and such a warning can hold a 5xx before a permanent
+      # error. Color would put an escape code before `error:`, so it is off.
+      #
       # The error classification is load-bearing (incident v2.98.0). The old
       # per-crate `|| echo "Already published, skipping"` swallowed EVERY
       # failure, so fallow-cli's index-lag abort shipped a release with
       # fallow-cli missing from crates.io while the job still reported success.
-      # Now: a genuine "already uploaded" is swallowed (idempotent re-runs),
-      # index-lag, clear network-transient and HTTP 5xx errors are retried, and
-      # any OTHER failure fails the step instead of being masked.
+      # Now: an "already uploaded" answer counts as published only when the index
+      # has the version (idempotent re-runs). crates.io storage can also answer
+      # `object already exists` for a version that it did not publish. Index-lag,
+      # clear network-transient and HTTP 5xx errors are retried, and any OTHER
+      # failure fails the step instead of being masked.
       - name: Publish crates to crates.io
         shell: bash
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates_io_auth.outputs.token }}
+          CARGO_TERM_COLOR: never
         run: |
           set -uo pipefail
           version="${RELEASE_TAG#v}"
@@ -302,13 +310,14 @@ jobs:
                 return 0
               fi
               printf '%s\n' "$out"
+              error=$(awk '/^error:/ { text = "" } /^error:/ || text { text = text $0 "\n" } END { printf "%s", text }' <<< "$out")
               # Already on the registry (idempotent re-run) -> not an error.
-              if grep -qiE 'already (been )?uploaded|already exists' <<< "$out"; then
+              if grep -qiE 'already (been )?uploaded|already exists' <<< "$error" && in_index "$crate"; then
                 echo "::notice::${crate}: already published, skipping"
                 return 0
               fi
               # HTTP 5xx answer -> wait, read the index, then retry.
-              if [ "$attempt" -lt "$max_attempts" ] && grep -qE "$server_error" <<< "$out"; then
+              if [ "$attempt" -lt "$max_attempts" ] && grep -qE "$server_error" <<< "$error"; then
                 echo "::warning::${crate}: crates.io server error (attempt ${attempt}/${max_attempts}); retrying in 30s"
                 sleep 30
                 attempt=$((attempt + 1))
@@ -318,9 +327,9 @@ jobs:
                 fi
                 continue
               fi
-              # crates.io index lag for a just-published dependency, or a clear
-              # network-transient error -> wait and retry.
-              if [ "$attempt" -lt "$max_attempts" ] && grep -qiE 'failed to select a version for the requirement|candidate versions found which did|429 Too Many Requests|timed out|error sending request' <<< "$out"; then
+              # crates.io index lag for a just-published dependency or for this
+              # version, or a clear network-transient error -> wait and retry.
+              if [ "$attempt" -lt "$max_attempts" ] && grep -qiE 'failed to select a version for the requirement|candidate versions found which did|crate version .+ is already uploaded|429 Too Many Requests|timed out|error sending request' <<< "$error"; then
                 echo "::warning::${crate}: transient publish error (attempt ${attempt}/${max_attempts}); retrying in 30s"
                 sleep 30
                 attempt=$((attempt + 1))
