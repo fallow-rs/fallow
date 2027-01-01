@@ -283,8 +283,9 @@ and [federated app credentials](https://learn.microsoft.com/en-us/entra/workload
 - Retry `cargo publish` in `publish-crates` only for the crates.io index lag, a
   network error, or an HTTP 5xx answer. After a 5xx answer, wait and read the
   sparse index before the retry. A version in the index counts as published.
-  Stop after three such retries. Any other error fails the job at once. Each
-  attempt keeps `--no-verify`, so no build script runs next to the token.
+  All these errors share 20 attempts per crate, 30 seconds apart. Any other
+  error fails the job at once. Each attempt keeps `--no-verify`, so no build
+  script runs next to the token.
 - Run `authenticode` alone in the `windows-signing` environment, with a
   main-only deployment branch policy. The Entra signing app trusts only that
   environment subject.

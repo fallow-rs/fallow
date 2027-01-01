@@ -263,11 +263,11 @@ jobs:
       # attempts 30 seconds apart (about 10 minutes): the index lag passed the
       # old budget of 4 minutes in v3.49.0.
       #
-      # An HTTP 5xx answer of crates.io has its own budget of 3 retries, after
-      # 30, 60 and 120 seconds. crates.io can store a version and still answer
-      # with a 5xx, so each retry first reads the sparse index. A version in the
-      # index counts as published. The status must be in the error text of Cargo:
-      # a bare `503` also occurs in a line such as `Packaged 503 files`.
+      # An HTTP 5xx answer of crates.io shares this budget. crates.io can store
+      # a version and still answer with a 5xx, so each retry after a 5xx first
+      # reads the sparse index. A version in the index counts as published. The
+      # status must be in the error text of Cargo: a bare `503` also occurs in a
+      # line such as `Packaged 503 files`.
       #
       # The error classification is load-bearing (incident v2.98.0). The old
       # per-crate `|| echo "Already published, skipping"` swallowed EVERY
@@ -284,7 +284,6 @@ jobs:
           set -uo pipefail
           version="${RELEASE_TAG#v}"
           server_error='the remote server responded with an error \(status 5[0-9][0-9]|response.*, got 5[0-9][0-9]'
-          server_error_delays=(30 60 120)
           # The index path holds for a name with four or more characters. A
           # failed read counts as not published, so the publish runs again.
           in_index() {
@@ -296,7 +295,6 @@ jobs:
             shift
             attempt=1
             max_attempts=20
-            server_errors=0
             while :; do
               if out=$(cargo publish "$@" --no-verify 2>&1); then
                 printf '%s\n' "$out"
@@ -310,15 +308,10 @@ jobs:
                 return 0
               fi
               # HTTP 5xx answer -> wait, read the index, then retry.
-              if grep -qE "$server_error" <<< "$out"; then
-                if [ "$server_errors" -ge "${#server_error_delays[@]}" ]; then
-                  echo "::error::${crate}: crates.io still answers with a server error after ${server_errors} retries"
-                  return 1
-                fi
-                delay="${server_error_delays[$server_errors]}"
-                server_errors=$((server_errors + 1))
-                echo "::warning::${crate}: crates.io server error (retry ${server_errors}/${#server_error_delays[@]}); retrying in ${delay}s"
-                sleep "$delay"
+              if [ "$attempt" -lt "$max_attempts" ] && grep -qE "$server_error" <<< "$out"; then
+                echo "::warning::${crate}: crates.io server error (attempt ${attempt}/${max_attempts}); retrying in 30s"
+                sleep 30
+                attempt=$((attempt + 1))
                 if in_index "$crate"; then
                   echo "::notice::${crate}: ${version} is in the crates.io index, so it is published"
                   return 0
@@ -334,7 +327,7 @@ jobs:
                 continue
               fi
               # Anything else is a real failure: do NOT mask it.
-              echo "::error::${crate}: cargo publish failed and is neither already-published nor a known transient error"
+              echo "::error::${crate}: cargo publish failed on attempt ${attempt}/${max_attempts}; the error is not transient or the attempts are used up"
               return 1
             done
           }

@@ -1608,7 +1608,7 @@ test("the release CLI binary in the archive and the asset is the multicall binar
   }
 });
 
-test("the crate publish loop retries a crates.io server error three times", () => {
+test("the crate publish loop retries each crates.io server error and reads the index first", () => {
   const job = indentedBlock(readWorkflow(".github/workflows/release.yml"), "publish-crates", 2);
   const script = stepScript(job, "Publish crates to crates.io");
   const cwd = mkdtempSync(join(tmpdir(), "release-publish-crates-"));
@@ -1694,11 +1694,28 @@ cat "$STUB_DIR/index"`,
     assert.equal(unread.status, 0, unread.output);
     assert.equal(unread.attempts, 2, "a failed index read does not count as published");
 
-    const always = publish({ error: serverError("500 Internal Server Error"), failures: 99 });
-    assert.equal(always.status, 1);
-    assert.equal(always.attempts, 4);
-    assert.deepEqual(always.delays, ["30", "60", "120"]);
-    assert.equal(always.reachedNext, false, "the loop stops at the failed crate");
+    for (const status of [
+      "500 Internal Server Error",
+      "502 Bad Gateway",
+      "503 Service Unavailable",
+      "504 Gateway Timeout",
+      "520",
+    ]) {
+      const always = publish({ error: serverError(status), failures: 99 });
+      assert.equal(always.status, 1);
+      assert.equal(always.attempts, 20, status);
+      assert.deepEqual(always.delays, Array(19).fill("30"), status);
+      assert.equal(always.indexReads.length, 19, "each retry reads the index first");
+      assert.equal(always.reachedNext, false, "the loop stops at the failed crate");
+    }
+
+    const indexError = publish({
+      error:
+        "failed to get successful HTTP response from `https://index.crates.io/config.json` (192.0.2.1), got 503\nbody:",
+      failures: 5,
+    });
+    assert.equal(indexError.status, 0, indexError.output);
+    assert.equal(indexError.attempts, 6, "a server error of the index is retried too");
 
     const refused = publish({
       error: `Packaged 503 files, 1.0MiB\n${serverError("403 Forbidden")}`,
@@ -1712,7 +1729,8 @@ cat "$STUB_DIR/index"`,
       failures: 6,
     });
     assert.equal(lag.status, 0, lag.output);
-    assert.equal(lag.attempts, 7, "the index lag keeps its own budget");
+    assert.equal(lag.attempts, 7, "the index lag is retried without an index read");
+    assert.equal(lag.indexReads.length, 0);
 
     const uploaded = publish({
       error: serverError("400 Bad Request: crate version `1.2.3` is already uploaded"),
