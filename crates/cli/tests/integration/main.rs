@@ -192,6 +192,7 @@ mod fix_sveltekit_virtual_module_tests;
 mod fix_tests;
 mod fix_unread_import_tests;
 mod flags_tests;
+mod gate_exit_code_matrix_tests;
 mod gate_outcome_tests;
 mod gate_severity_tests;
 mod git_hook_location_tests;
