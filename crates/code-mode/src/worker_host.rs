@@ -930,11 +930,16 @@ fn handshake_worker_ready(
         Ok(other) => Err(protocol_error(&format!(
             "expected ready frame from code-config worker, got {other:?}"
         ))),
-        Err(err) => Err(if is_cancelled(cancellation) {
-            cancelled_error()
-        } else {
-            err
-        }),
+        Err(_) if is_cancelled(cancellation) => Err(cancelled_error()),
+        Err(mut err) => {
+            if err.kind == WorkerErrorKind::Timeout {
+                err.hint = Some(
+                    "The JavaScript runtime did not start in time. A busy machine, a cold disk or an antivirus scan can cause this. Run the command again."
+                        .to_owned(),
+                );
+            }
+            Err(err)
+        }
     }
 }
 
@@ -1108,6 +1113,8 @@ mod tests {
         let err = evaluate_config_once(&req).expect_err("must time out");
         assert_eq!(err.kind, WorkerErrorKind::Timeout);
         assert!(err.message.contains("startup"), "{err}");
+        let hint = err.hint.expect("hint");
+        assert!(hint.contains("did not start in time"), "{hint}");
     }
 
     #[test]
