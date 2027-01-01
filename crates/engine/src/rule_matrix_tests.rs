@@ -282,6 +282,26 @@ fn contract(rule: Rule) -> Contract {
     }
 }
 
+/// Why an override that cannot turn on the rule gives no
+/// `override-rule-ineffective` entry in a run of the command of the rule.
+fn silent_when_off(case: &Case) -> Option<&'static str> {
+    match case.rule {
+        Rule::UntestedFile
+        | Rule::UntestedExport
+        | Rule::CssTokenDrift
+        | Rule::CssDuplicateBlock
+        | Rule::CssSelectorComplexity
+        | Rule::CssDeadSurface
+        | Rule::CssBrokenReference => {
+            Some("`fallow health` has no entry of this kind, `fallow dead-code` has it")
+        }
+        Rule::StaleSuppression => {
+            Some("the entry works in `fallow duplication`, which checks its own markers")
+        }
+        _ => None,
+    }
+}
+
 /// The configurable registry rows that are not a [`Rule`], with the test that
 /// holds their contract.
 const ROWS_OUTSIDE_THE_ENUM: &[(&str, &str)] = &[(
@@ -906,6 +926,8 @@ fn each_rule_honors_its_severity_and_the_findings_gate() {
             Strict::StaysAdvisory(_) => 0,
         };
         expect_run(broken, "warn with --fail-on-findings", &strict, true, exit);
+        let shown = if exit == 1 { "error" } else { "warn" };
+        expect_severity(broken, "warn with --fail-on-findings", case, &strict, shown);
     });
 }
 
@@ -936,6 +958,24 @@ fn each_rule_honors_overrides_or_reports_them_as_ineffective() {
         let error = overridden("warn", &files, "error");
         let other_file = overridden("error", &elsewhere, "off");
         expect_run(broken, "override of another file", &other_file, true, 1);
+        // An override starts some detectors. The run must report each other
+        // entry, unless `silent_when_off` has the reason.
+        let started = overridden("off", &files, "error");
+        let reported = !started.reported.is_empty();
+        expect_run(
+            broken,
+            "override of a rule that is off",
+            &started,
+            reported,
+            u8::from(reported),
+        );
+        let silent = !reported && !started.ineffective_override;
+        if silent != silent_when_off(case).is_some() || (reported && started.ineffective_override) {
+            broken.push(format!(
+                "override of a rule that is off: reported {:?}, ineffective {}",
+                started.reported, started.ineffective_override
+            ));
+        }
         if case.overrides == Overrides::EachFile {
             let one_file = overridden("error", &reported_files, "warn");
             expect_run(broken, "override of one file to warn", &one_file, true, 1);
