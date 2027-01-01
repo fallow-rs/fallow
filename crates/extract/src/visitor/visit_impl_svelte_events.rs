@@ -25,8 +25,12 @@ pub struct MarkupContext {
     pub(in crate::visitor) locals: Vec<String>,
     /// The event names of the emit calls with a literal event name.
     pub(in crate::visitor) emitted: Vec<String>,
-    /// An emit call has no literal event name. The component then abstains.
+    /// An emit call has no literal event name, or the emit function or the
+    /// listeners go to other code. The component then abstains.
     pub(in crate::visitor) dynamic: bool,
+    /// The source offset of the callee of the last emit call. The reference at
+    /// this offset is the call itself, not a use of the function as a value.
+    emit_callee_start: Option<u32>,
 }
 
 impl MarkupContext {
@@ -106,6 +110,7 @@ impl ModuleInfoExtractor {
         if !self.markup.is_emit_binding(callee.name.as_str()) {
             return;
         }
+        self.markup.emit_callee_start = Some(callee.span.start);
         match expr.arguments.first() {
             Some(Argument::StringLiteral(lit)) => {
                 self.markup.emitted.push(lit.value.text().into_owned());
@@ -117,6 +122,17 @@ impl ModuleInfoExtractor {
             }
             _ => self.markup.dynamic = true,
         }
+    }
+
+    /// Record a markup reference that can emit an event the scan cannot name:
+    /// the emit function as a value (`:emit="$emit"`, `@click="emit"`), or the
+    /// Vue 2 `$listeners` object, which forwards every listener of the parent.
+    pub(super) fn record_template_emit_value(&mut self, ident: &IdentifierReference<'_>) {
+        let name = ident.name.as_str();
+        let forwards_events = name == "$listeners" && self.markup.script_for(name).is_some();
+        let passes_emit = self.markup.is_emit_binding(name)
+            && self.markup.emit_callee_start != Some(ident.span.start);
+        self.markup.dynamic |= forwards_events || passes_emit;
     }
 
     /// Track the load-data detector's two call-argument exceptions.

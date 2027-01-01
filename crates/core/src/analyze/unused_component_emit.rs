@@ -1,8 +1,7 @@
 //! Detection of unused Vue `<script setup>` `defineEmits` events: a declared
-//! emit event EMITTED nowhere inside its own single-file component (no
-//! `emit('<name>')` call). Script-only: emits are called in script via
-//! `emit('x')`, never in the template (the template `@event` is the PARENT
-//! listening, not an emit).
+//! emit event EMITTED nowhere inside its own single-file component: no
+//! `emit('<name>')` call in the script, and no `emit` or `$emit` call in the
+//! template. The template `@event` is the PARENT listening, not an emit.
 //!
 //! Single-file finding, zero-FP doctrine. The harvest + usage flag lives on
 //! `ModuleInfo.component_emits` (set during extraction); this detector only reads
@@ -14,11 +13,14 @@
 //! `sfc_use_vmodel` in the extract crate).
 //!
 //! Abstain ladder (each abstains the WHOLE file's emit findings):
-//! - not `<script setup>`: no `component_emits` harvested (the field is empty).
-//! - `has_unharvestable_emits`: a type-reference `defineEmits<MyEmits>()` arg, a
-//!   non-literal runtime form, or an unbound bare `defineEmits([...])`.
-//! - `has_dynamic_emit`: an `emit(<nonLiteral>)` call (event unknowable).
-//! - `has_emit_whole_object_use`: the emit binding passed / returned / spread.
+//! - no declared events harvested (the field is empty).
+//! - `has_unharvestable_emits`: an imported, generic, merged or composed
+//!   `defineEmits<MyEmits>()` type, or a computed or spread event name.
+//! - `has_dynamic_emit`: an `emit(<nonLiteral>)` call (event unknowable), the
+//!   emit function as a value in the template, or a second way to emit, such as
+//!   `getCurrentInstance()`.
+//! - `has_emit_whole_object_use`: the script passes, returns or spreads the
+//!   emit binding.
 //! - `has_define_model`: `defineModel` creates implicit `update:x` emits, so a
 //!   file with `defineModel` must abstain emits too (reuses the props flag).
 

@@ -493,7 +493,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Unused component emits",
         short: "A Vue <script setup> defineEmits event is emitted nowhere in its own component",
-        full: "A Vue `<script setup>` `defineEmits` event that is never emitted inside the component (no matching `emit('<name>')` call). `vue-tsc` and Volar validate caller-side listeners but do not flag events the component never fires. Skips components with `$attrs` fallthrough, whole-object emit usage, `defineExpose`, `defineModel`, or imported emit-type aliases. Defaults to `warn`; remove the event or suppress the finding.",
+        full: "A Vue `<script setup>` `defineEmits` event that is never emitted inside the component (no matching `emit('<name>')` call in the script, and no `emit` or `$emit` call in the template). `vue-tsc` and Volar validate caller-side listeners but do not flag events the component never fires. The `defineEmits` call can have no binding, and its type can be an alias or an interface of the same script block. Skips components that pass the emit function to other code, emit a computed event name, call `defineModel` or `getCurrentInstance`, or use an imported, generic, or composed emit type. Defaults to `warn`; remove the event or suppress the finding.",
         docs_path: "rules/unused-component-emit",
     },
     RuleDef {

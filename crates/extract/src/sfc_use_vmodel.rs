@@ -62,9 +62,6 @@ pub fn harvest_model_refs<'n>(
         .map(str::to_string)
         .collect();
     let mut harvest = ModelRefHarvest::default();
-    if update_events.is_empty() {
-        return harvest;
-    }
 
     let vueuse_imports = vueuse_imports(program);
     let calls: Vec<(&BindingPattern<'_>, &CallExpression<'_>)> = program

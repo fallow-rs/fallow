@@ -1988,6 +1988,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.record_factory_local_value_use(ident);
         self.record_bare_namespace_reference(ident);
         self.count_local_import_loader_reference(ident.name.as_str());
+        self.record_template_emit_value(ident);
         walk::walk_identifier_reference(self, ident);
     }
 }

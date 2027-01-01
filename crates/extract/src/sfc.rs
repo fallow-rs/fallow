@@ -490,10 +490,11 @@ pub(crate) fn parse_sfc_to_module_with_mode(
     }
 
     // The template can call `$emit` and the `defineEmits()` binding. A template in
-    // another language (`lang="pug"`) is not scanned, so the component abstains.
+    // another language (`lang="pug"`) or another file (`src`) is not scanned, so the
+    // component abstains.
     if kind == SfcKind::Vue && !combined.component_emits().is_empty() {
         combined.update_sfc_facts(|facts| {
-            facts.has_dynamic_emit |= crate::sfc_template::vue_template_is_not_html(source);
+            facts.has_dynamic_emit |= crate::sfc_template::vue_template_is_unscanned(source);
         });
         script_binding_context
             .emit_bindings
