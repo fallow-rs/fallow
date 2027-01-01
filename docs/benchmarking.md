@@ -66,13 +66,15 @@ each library with `opt --strip-debug`. On one commit, the stripped size of
 both builds is equal with and without this step. At most six group totals
 change, each by 16 bytes or less. `cargo-bloat` reads only the symbol table.
 
-| Build | LTO input | Peak swap | Build time |
-|---|---|---:|---:|
-| Default | With debug information | 22.6 GiB | 65 min |
-| Default | Without debug information | 10.8 GiB | 24 min |
-| Minimal | With debug information | 19.5 GiB | 45 min |
-| Minimal | Without debug information | SWAPMIN GiB | 25 min |
+| Build | LTO input | Runs | Peak swap | Build time |
+|---|---|---:|---:|---:|
+| Default | With debug information | 1 | 22.6 GiB | 65 min |
+| Default | Without debug information | 2 | 10.6 and 12.4 GiB | 24 and 29 min |
+| Minimal | With debug information | 1 | 19.5 GiB | 45 min |
+| Minimal | Without debug information | 2 | 11.5 and 11.5 GiB | 18 and 24 min |
 
+The runs without debug information had
+[no Rust cache](https://github.com/fallow-rs/fallow/actions/runs/53214838633).
 The job adds a 36 GiB swap file. `fallow-core` and `fallow-engine` compile at
 the same time and use most of the remaining swap. With one Cargo job, the
 default build uses no swap, but takes 35 minutes.
