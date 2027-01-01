@@ -3,7 +3,9 @@
 use super::*;
 use crate::report::Level;
 use crate::report::human::DetailLines;
-use fallow_types::results::{AbsentComponentSlot, ConstantParameterFinding};
+use fallow_types::results::{
+    AbsentComponentListener, AbsentComponentSlot, ConstantParameterFinding,
+};
 use std::fmt::Write as _;
 
 /// The most callers that the line of one finding names.
@@ -15,7 +17,8 @@ pub(super) fn has_caller_review(results: &AnalysisResults) -> bool {
         && results.constant_parameters.is_empty()
         && results.unused_return_keys.is_empty()
         && results.unused_argument_keys.is_empty()
-        && results.absent_component_slots.is_empty())
+        && results.absent_component_slots.is_empty()
+        && results.absent_component_listeners.is_empty())
 }
 
 pub(super) fn push_caller_review_sections(
@@ -46,6 +49,18 @@ pub(super) fn push_caller_review_sections(
         slots,
         |finding| finding.slot.path.as_path(),
         |finding| format_absent_component_slot(&finding.slot, root),
+    );
+    let listeners = &results.absent_component_listeners;
+    push_caller_review_section(
+        lines,
+        root,
+        (
+            "Absent component listeners",
+            caller_review_level(listeners.iter().map(|finding| finding.effective_severity)),
+        ),
+        listeners,
+        |finding| finding.listener.path.as_path(),
+        |finding| format_absent_component_listener(&finding.listener, root),
     );
     push_constant_parameter_section(lines, results, root);
     let keys = &results.unused_return_keys;
@@ -138,6 +153,9 @@ pub(super) fn collect_caller_rules(
     for p in &results.absent_component_slots {
         insert_matching_rule(rules, &p.slot.path, root, resolver);
     }
+    for p in &results.absent_component_listeners {
+        insert_matching_rule(rules, &p.listener.path, root, resolver);
+    }
 }
 
 /// Append a non-empty section in which each finding takes more than one line.
@@ -185,6 +203,29 @@ fn format_absent_component_slot(slot: &AbsentComponentSlot, root: &Path) -> Deta
         ),
         slot.explanation.clone(),
         format!("Inspected callers: {callers}"),
+    ])
+}
+
+fn format_absent_component_listener(
+    listener: &AbsentComponentListener,
+    root: &Path,
+) -> DetailLines {
+    let callers = &listener.inspected_call_sites;
+    let sites = callers.iter().map(|site| (&site.path, site.line));
+    DetailLines(vec![
+        format!(
+            ":{} {} emits \"{}\" (no listener)",
+            listener.line, listener.component_name, listener.emit_name
+        ),
+        listener.explanation.clone(),
+        format!(
+            "Inspected callers: {}",
+            list_sites(
+                sites,
+                u32::try_from(callers.len()).unwrap_or(u32::MAX),
+                root
+            )
+        ),
     ])
 }
 

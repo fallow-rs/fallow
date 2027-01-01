@@ -9,8 +9,8 @@ use super::*;
 /// as hideable (a source-owned finding family routed through the ignore filter)
 /// or always visible. Without this guard a new family silently escapes
 /// `ignoreFindings`, which is the failure mode issue #2017 describes.
-pub(super) fn classify_ignore_findings_fields(results: &AnalysisResults) {
-    let AnalysisResults {
+pub(super) fn classify_ignore_findings_fields(
+    AnalysisResults {
         shared_state: _,
         // Hideable: counted source-owned dead-code families.
         unused_files: _unused_files,
@@ -46,6 +46,7 @@ pub(super) fn classify_ignore_findings_fields(results: &AnalysisResults) {
         unused_return_keys: _unused_return_keys,
         unused_argument_keys: _unused_argument_keys,
         absent_component_slots: _absent_component_slots,
+        absent_component_listeners: _absent_component_listeners,
         unused_component_emits: _unused_component_emits,
         unused_component_inputs: _unused_component_inputs,
         unused_component_outputs: _unused_component_outputs,
@@ -118,5 +119,6 @@ pub(super) fn classify_ignore_findings_fields(results: &AnalysisResults) {
         constant_parameter_candidates: _,
         suppressed_semantic_groups: _,
         has_flow_parse_degradation: _,
-    } = results;
+    }: &AnalysisResults,
+) {
 }

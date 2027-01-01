@@ -183,6 +183,11 @@ const ANALYZE_SECTIONS: &[ToolGuideSection] = &[
         detail: r#"Set only_rules to ["absent-component-slot"] to enable this default-off rule. Each finding has every `<slot>` tag of the name in `outlets`, with `has_fallback`, and the inspected callers. When `has_fallback` is true, each caller renders that content: keep it when you remove the slot. Suppress with a markup comment, not a `//` comment. One Pug template or one parse error in reachable code stops the rule for all Vue components, so an empty result does not prove that each slot has a caller. No automatic fix is available."#,
     },
     ToolGuideSection {
+        topic: "absent_component_listeners",
+        summary: "Vue events that a component emits and no inspected caller listens to.",
+        detail: r#"Set only_rules to ["absent-component-listener"] to enable this default-off rule. Each finding has the event in `emit_name`, the position of its declaration, and the inspected callers. First check whether a caller misses a handler: the finding can be a bug in the caller, not dead code. For an `update:` event, check for a missing `v-model`. An event that the component never emits is a finding of `unused-component-emit`. One Pug template, one parse error or one computed `$on` event name stops the rule for all Vue components, so an empty result does not prove that each event has a listener. No automatic fix is available."#,
+    },
+    ToolGuideSection {
         topic: "constant_parameters",
         summary: "Parameters that each visible call passes in one way.",
         detail: r#"Set only_rules to ["constant-parameter"] to enable this default-off rule. Each candidate carries the function, the parameter, the reason (identical-argument, never-passed, or unused-default), the value, the call count, the condition reads and up to 20 inspected calls. The rule abstains when any caller can be invisible. Review the calls and the intent manually; a test caller counts unless production mode is on. Its actions are not auto-fixable."#,

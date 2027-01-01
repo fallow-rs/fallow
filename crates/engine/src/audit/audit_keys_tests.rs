@@ -1945,6 +1945,35 @@ fn duplicate_export_alias_findings(
     ]
 }
 
+fn add_vue_component_results(results: &mut AnalysisResults, root: &Path) {
+    results.absent_component_listeners.push(
+        fallow_types::results::AbsentComponentListenerFinding::with_actions(
+            fallow_types::results::AbsentComponentListener::new(
+                root.join("src/Notice.vue"),
+                "Notice".to_string(),
+                "reset".to_string(),
+                (2, 29),
+                Vec::new(),
+            ),
+        ),
+    );
+    results.absent_component_slots.push(
+        fallow_types::results::AbsentComponentSlotFinding::with_actions(
+            fallow_types::results::AbsentComponentSlot::new(
+                root.join("src/Notice.vue"),
+                "Notice".to_string(),
+                "footer".to_string(),
+                vec![fallow_types::results::ComponentSlotOutletSite {
+                    line: 6,
+                    col: 4,
+                    has_fallback: true,
+                }],
+                Vec::new(),
+            ),
+        ),
+    );
+}
+
 fn absent_component_prop_results(root: &Path) -> AnalysisResults {
     let mut results = AnalysisResults::default();
     results
@@ -1975,21 +2004,7 @@ fn absent_component_prop_results(root: &Path) -> AnalysisResults {
             line: 6,
             col: 4,
         }));
-    results.absent_component_slots.push(
-        fallow_types::results::AbsentComponentSlotFinding::with_actions(
-            fallow_types::results::AbsentComponentSlot::new(
-                root.join("src/Notice.vue"),
-                "Notice".to_string(),
-                "footer".to_string(),
-                vec![fallow_types::results::ComponentSlotOutletSite {
-                    line: 6,
-                    col: 4,
-                    has_fallback: true,
-                }],
-                Vec::new(),
-            ),
-        ),
-    );
+    add_vue_component_results(&mut results, root);
     results
         .unused_frozen_object_members
         .push(UnusedFrozenObjectMemberFinding::with_actions(

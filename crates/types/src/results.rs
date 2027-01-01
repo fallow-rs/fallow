@@ -444,6 +444,9 @@ pub struct AnalysisResults {
     /// Named Vue slots that no inspected reachable caller fills. Off by default.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub absent_component_slots: Vec<AbsentComponentSlotFinding>,
+    /// Emitted Vue events that no inspected reachable caller listens to. Off by default.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub absent_component_listeners: Vec<AbsentComponentListenerFinding>,
     /// Vue `<script setup>` `defineEmits` events emitted nowhere in their own SFC
     /// (no `emit('<name>')` call). Wrapped in [`UnusedComponentEmitFinding`] so
     /// each entry carries a typed `actions` array natively. Default severity is
@@ -829,6 +832,7 @@ struct AnalysisResultsFrameworkMergeParts {
     unused_return_keys: Vec<UnusedReturnKeyFinding>,
     unused_argument_keys: Vec<UnusedArgumentKeyFinding>,
     absent_component_slots: Vec<AbsentComponentSlotFinding>,
+    absent_component_listeners: Vec<AbsentComponentListenerFinding>,
     unused_component_emits: Vec<UnusedComponentEmitFinding>,
     unused_component_inputs: Vec<UnusedComponentInputFinding>,
     unused_component_outputs: Vec<UnusedComponentOutputFinding>,
@@ -936,6 +940,7 @@ macro_rules! counted_analysis_result_fields {
             unused_return_keys => "unused_return_keys",
             unused_argument_keys => "unused_argument_keys",
             absent_component_slots => "absent_component_slots",
+            absent_component_listeners => "absent_component_listeners",
             unused_component_emits => "unused_component_emits",
             unused_component_inputs => "unused_component_inputs",
             unused_component_outputs => "unused_component_outputs",
@@ -1007,6 +1012,7 @@ impl_single_source_dead_code! {
     UnusedReturnKeyFinding => key.path,
     UnusedArgumentKeyFinding => key.path,
     AbsentComponentSlotFinding => slot.path,
+    AbsentComponentListenerFinding => listener.path,
     UnusedComponentEmitFinding => emit.path,
     UnusedComponentInputFinding => input.path,
     UnusedComponentOutputFinding => output.path,
@@ -1422,6 +1428,8 @@ impl AnalysisResults {
         self.unused_argument_keys.extend(parts.unused_argument_keys);
         self.absent_component_slots
             .extend(parts.absent_component_slots);
+        self.absent_component_listeners
+            .extend(parts.absent_component_listeners);
         self.unused_component_emits
             .extend(parts.unused_component_emits);
         self.unused_component_inputs

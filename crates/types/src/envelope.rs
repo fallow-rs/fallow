@@ -222,6 +222,9 @@ pub struct CheckSummary {
     /// Named Vue slots that no inspected reachable caller fills.
     #[serde(default, skip_serializing_if = "zero_count")]
     pub absent_component_slots: usize,
+    /// Emitted Vue events that no inspected reachable caller listens to.
+    #[serde(default, skip_serializing_if = "zero_count")]
+    pub absent_component_listeners: usize,
     /// Vue `<script setup>` emits emitted nowhere inside their own SFC.
     #[serde(default)]
     pub unused_component_emits: usize,

@@ -32,13 +32,18 @@ pub(super) struct Consumer<'a> {
     fallthrough_root: bool,
     /// The slots that the caller fills, when all of them are known.
     pub(super) filled_slots: Option<&'a [String]>,
+    /// The events that the directives of the caller name. `None` when the
+    /// caller, or a component that clones its slot content, can listen to an
+    /// event without a known name.
+    pub(super) listened_events: Option<&'a [String]>,
 }
 
 /// The part of the component contract that a rule reviews.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReviewedContract {
     Props,
-    VueSlots,
+    /// The slots and the events of each Vue single-file component.
+    VueComponent,
 }
 
 /// The reviewed inputs of one component.
@@ -233,10 +238,10 @@ impl<'a> ContractIndex<'a> {
                             .push(prop);
                     }
                 }
-                // A component without a named slot is also an entry. Its
+                // A component without a named slot or an event is also an entry. Its
                 // callers then resolve, and do not make the other exports of
                 // the same barrel file ineligible.
-                ReviewedContract::VueSlots => {
+                ReviewedContract::VueComponent => {
                     if let Some(slots) = &facts.slots {
                         declarations
                             .entry(ComponentId {
@@ -306,6 +311,53 @@ impl<'a> ContractIndex<'a> {
             declarations,
             selectors,
             vue_names,
+        }
+    }
+
+    /// The extracted facts of the file that declares the component.
+    pub(super) fn module(&self, id: &ComponentId) -> Option<&'a ModuleInfo> {
+        self.modules.get(&id.file).copied()
+    }
+
+    /// Whether the component that receives a tag as a direct slot child can
+    /// clone the tag with more listeners, as `cloneVNode` does.
+    /// Only a Vue component of the project that renders its slots in place
+    /// cannot.
+    fn slot_host_can_clone(&self, file: FileId, host: &ComponentReference) -> bool {
+        !self.declaring_file(file, host).is_some_and(|host| {
+            self.modules
+                .get(&host)
+                .and_then(|module| module.component_contracts.as_ref()?.slots.as_ref())
+                .is_some_and(|slots| slots.renders_in_place)
+        })
+    }
+
+    /// The file that declares the value of an import reference. Unlike
+    /// [`Self::reference`], it also finds a component without reviewed inputs.
+    fn declaring_file(&self, file: FileId, reference: &ComponentReference) -> Option<FileId> {
+        let (local, span_start, member) = match reference {
+            ComponentReference::Import { local, span_start } => (local, *span_start, None),
+            ComponentReference::NamespaceMember {
+                local,
+                span_start,
+                member,
+            } => (local, *span_start, Some(member.as_str())),
+            _ => return None,
+        };
+        let import = self.import(file, local, span_start)?;
+        let name = match (member, import.info.imported_name()) {
+            (Some(member), _) => member,
+            (None, ImportedName::Default) => "default",
+            (None, ImportedName::Named(name)) => name,
+            (None, ImportedName::Namespace | ImportedName::SideEffect) => return None,
+        };
+        match self.input.graph.resolve_export(
+            import.target.internal_file_id()?,
+            name,
+            ExportNamespace::Value,
+        ) {
+            EffectiveExportResolution::Unique(binding) => Some(binding.origin_file()),
+            _ => None,
         }
     }
 
@@ -1035,6 +1087,12 @@ fn collect_invocations<'a>(
                 supplied: &invocation.supplied,
                 properties: &invocation.supplied_properties,
                 filled_slots: invocation.filled_slots.as_deref(),
+                listened_events: invocation.listened_events.as_deref().filter(|_| {
+                    !invocation
+                        .slot_host
+                        .as_ref()
+                        .is_some_and(|host| index.slot_host_can_clone(file, host))
+                }),
                 fallthrough_root: invocation.fallthrough_root,
                 unknown: invocation.unknown_props
                     || (invocation.framework != ComponentFramework::Lit

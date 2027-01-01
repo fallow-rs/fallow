@@ -544,6 +544,17 @@ pub const FINDING_RESULT_META: &[FindingResultMeta] = &[
         counts_in_total: true,
     },
     FindingResultMeta {
+        code: "absent-component-listener",
+        sarif_description: "The Vue component emits this event, but no inspected reachable caller listens to it. A caller can miss a handler, or the event is obsolete.",
+        meta_description: "The Vue component emits this event, but no inspected reachable caller listens to it. A caller can miss a handler, or the event is obsolete.",
+        meta_docs_path: "rules/absent-component-listener",
+        meta_name: "Absent component listeners",
+        summary_label: "Absent component listeners",
+        docs_anchor: "absent-component-listeners",
+        result_key: "absent_component_listeners",
+        counts_in_total: true,
+    },
+    FindingResultMeta {
         code: "unused-component-emit",
         sarif_description: "A Vue <script setup> defineEmits event is emitted nowhere in its own component",
         meta_description: "A Vue script setup defineEmits event is emitted nowhere in its own component.",

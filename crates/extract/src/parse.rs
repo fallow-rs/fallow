@@ -464,6 +464,9 @@ fn assemble_module_info(input: ModuleAssemblyInput) -> ModuleInfo {
         || contracts.has_unreadable_vue_markup
         || contracts.registers_global_components
         || contracts.vue_inherit_attrs_false
+        || contracts.vue_2_events.model_option
+        || contracts.vue_2_events.dynamic_instance_listener
+        || !contracts.vue_2_events.instance_listeners.is_empty()
     {
         info.component_contracts = Some(Box::new(contracts));
     }

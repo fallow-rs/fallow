@@ -69,6 +69,10 @@ const RULE_RATIONALES: &[(&str, &str)] = &[
         "No caller uses this extension point, so the component always renders its fallback content or nothing. The slot makes the component look more configurable than it is.",
     ),
     (
+        "fallow/absent-component-listener",
+        "The component announces something that no caller handles. Either a handler is missing and the user action has no effect, or the event is dead code.",
+    ),
+    (
         "fallow/unused-component-prop",
         "Callers pass a value the component ignores, misleading them into thinking it affects behavior. The unused prop also clutters the component's type signature and call sites.",
     ),

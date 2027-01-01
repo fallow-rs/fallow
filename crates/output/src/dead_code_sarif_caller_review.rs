@@ -35,6 +35,7 @@ pub(super) fn push_caller_review_sarif_results(
     push_unused_return_key_sarif_results(sarif_results, ctx, snippets);
     push_unused_argument_key_sarif_results(sarif_results, ctx, snippets);
     push_absent_component_slot_sarif_results(sarif_results, ctx, snippets);
+    push_absent_component_listener_sarif_results(sarif_results, ctx, snippets);
 }
 
 pub(super) fn push_absent_component_prop_sarif_results(
@@ -205,6 +206,41 @@ fn push_absent_component_slot_sarif_results(
                 &relative_uri(&slot.path, ctx.root),
                 Some((slot.line, slot.col + 1)),
                 snippets.line_text(&slot.path, slot.line),
+            )
+        });
+    }
+}
+
+fn push_absent_component_listener_sarif_results(
+    sarif_results: &mut SarifResultSink<'_>,
+    ctx: &SarifCtx<'_>,
+    snippets: &mut SourceSnippetCache,
+) {
+    for finding in &ctx.results.absent_component_listeners {
+        let listener = &finding.listener;
+        let related = inspected_call_sites(
+            listener
+                .inspected_call_sites
+                .iter()
+                .map(|site| (site.path.as_path(), site.line, site.col)),
+            "Inspected caller does not listen to this event",
+            ctx.root,
+            snippets,
+        );
+        sarif_results.push(SarifFindingInput {
+            omit_unconfirmed_column: true,
+            properties: Some(serde_json::json!({
+                "framework": "vue",
+            })),
+            related_locations: Some(related),
+            finding_id: finding.finding_id(),
+            ..SarifFindingInput::new(
+                "fallow/absent-component-listener",
+                finding_level(finding, ctx.rules.absent_component_listeners),
+                &listener.message(),
+                &relative_uri(&listener.path, ctx.root),
+                Some((listener.line, listener.col + 1)),
+                snippets.line_text(&listener.path, listener.line),
             )
         });
     }

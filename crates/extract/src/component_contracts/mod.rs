@@ -19,7 +19,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use fallow_types::extract::{
     ComponentContractFacts, ComponentFramework, ComponentInvocation, ComponentPropDeclaration,
-    ComponentReference, ImportInfo,
+    ComponentReference, ImportInfo, normalized_event_name,
 };
 
 use crate::js_text::JsText;
@@ -375,6 +375,7 @@ impl ContractCollector<'_, '_> {
                 AstKind::CallExpression(call) => {
                     self.dynamic_dom_call(call);
                     self.vue_runtime_lookup(call);
+                    self.vue_instance_listener(call);
                     if matches!(
                         self.semantic.nodes().parent_kind(node.id()),
                         AstKind::ExpressionStatement(_)
@@ -991,6 +992,8 @@ impl ContractCollector<'_, '_> {
                 fallthrough_root: false,
                 framework: self.framework,
                 filled_slots: None,
+                listened_events: None,
+                slot_host: None,
             });
         }
     }
@@ -1342,6 +1345,9 @@ impl ContractCollector<'_, '_> {
                         self.facts.vue_inherit_attrs_false = true;
                     }
                 }
+                Some("model") => {
+                    self.facts.vue_2_events.model_option = true;
+                }
                 _ => {}
             }
         }
@@ -1387,7 +1393,43 @@ impl ContractCollector<'_, '_> {
             fallthrough_root: false,
             framework: ComponentFramework::Vue,
             filled_slots: None,
+            listened_events: None,
+            slot_host: None,
         });
+    }
+
+    /// Record the events of a Vue 2 `instance.$on("event", fn)` or `$once`
+    /// call. The instance can be any component.
+    fn vue_instance_listener(&mut self, call: &CallExpression<'_>) {
+        let Expression::StaticMemberExpression(member) = &call.callee else {
+            return;
+        };
+        if !matches!(member.property.name.as_str(), "$on" | "$once") {
+            return;
+        }
+        let names: Option<Vec<String>> =
+            match call.arguments.first().and_then(Argument::as_expression) {
+                Some(Expression::StringLiteral(name)) => Some(vec![name.value.text().into_owned()]),
+                Some(Expression::ArrayExpression(names)) => names
+                    .elements
+                    .iter()
+                    .map(|name| match name {
+                        ArrayExpressionElement::StringLiteral(name) => {
+                            Some(name.value.text().into_owned())
+                        }
+                        _ => None,
+                    })
+                    .collect(),
+                _ => None,
+            };
+        match names {
+            Some(names) => self
+                .facts
+                .vue_2_events
+                .instance_listeners
+                .extend(names.iter().map(|name| normalized_event_name(name))),
+            None => self.facts.vue_2_events.dynamic_instance_listener = true,
+        }
     }
 
     fn dynamic_dom_call(&mut self, call: &CallExpression<'_>) {
@@ -1561,6 +1603,9 @@ pub fn merge(
     for invocation in &mut facts.invocations {
         invocation.span_start += offset;
         remap_reference(&mut invocation.target, offset);
+        if let Some(host) = &mut invocation.slot_host {
+            remap_reference(host, offset);
+        }
     }
     for escape in &mut facts.escapes {
         remap_reference(escape, offset);
@@ -1599,6 +1644,12 @@ pub fn merge(
     target.registers_global_components |= facts.registers_global_components;
     target.vue_component_names.extend(facts.vue_component_names);
     target.vue_inherit_attrs_false |= facts.vue_inherit_attrs_false;
+    target.vue_2_events.model_option |= facts.vue_2_events.model_option;
+    target
+        .vue_2_events
+        .instance_listeners
+        .extend(facts.vue_2_events.instance_listeners);
+    target.vue_2_events.dynamic_instance_listener |= facts.vue_2_events.dynamic_instance_listener;
     if facts.slots.is_some() {
         target.slots = facts.slots;
     }

@@ -52,6 +52,16 @@ pub(super) fn collect_component_findings(
             )),
         );
     }
+    for finding in &results.absent_component_listeners {
+        push(
+            &finding.listener.path,
+            "absent-component-listener",
+            Some(format!(
+                "{}.{}",
+                finding.listener.component_name, finding.listener.emit_name
+            )),
+        );
+    }
     for finding in &results.absent_component_props {
         push(
             &finding.prop.path,

@@ -26,6 +26,7 @@
 //! ignore, baseline and rule filters, so a filter never changes the id of a
 //! finding that stays in the report.
 
+use crate::results::AbsentComponentListenerFinding;
 use crate::results::AbsentComponentSlotFinding;
 use crate::results::ConstantParameterFinding;
 use crate::results::UnusedArgumentKeyFinding;
@@ -509,6 +510,7 @@ fn visit_families<V: FamilyVisitor>(results: &mut AnalysisResults, visitor: &mut
         unused_return_keys,
         unused_argument_keys,
         absent_component_slots,
+        absent_component_listeners,
         unused_component_emits,
         unused_component_inputs,
         unused_component_outputs,
@@ -612,6 +614,7 @@ fn visit_families<V: FamilyVisitor>(results: &mut AnalysisResults, visitor: &mut
     visitor.visit(unused_return_keys);
     visitor.visit(unused_argument_keys);
     visitor.visit(absent_component_slots);
+    visitor.visit(absent_component_listeners);
     visitor.visit(unused_component_emits);
     visitor.visit(unused_component_inputs);
     visitor.visit(unused_component_outputs);
@@ -1282,6 +1285,16 @@ identified!(
         f.slot.slot_name.clone(),
     ],
     position: |g| (g.slot.line, g.slot.col, 0),
+);
+identified!(
+    AbsentComponentListenerFinding,
+    token: |_t| "absent-component-listener",
+    parts: |f, p| vec![
+        p.key(&f.listener.path),
+        f.listener.component_name.clone(),
+        f.listener.emit_name.clone(),
+    ],
+    position: |g| (g.listener.line, g.listener.col, 0),
 );
 identified!(
     AbsentComponentPropFinding,

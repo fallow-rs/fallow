@@ -1,3 +1,4 @@
+mod absent_component_listener;
 mod absent_component_prop;
 mod absent_component_slot;
 mod constant_parameter;
@@ -848,6 +849,7 @@ fn populate_component_contract_findings(input: &mut FrameworkSpecificFindingsInp
     populate_unused_component_prop_findings(input);
     absent_component_prop::populate(input);
     absent_component_slot::populate(input);
+    absent_component_listener::populate(input);
     populate_unused_component_emit_findings(input);
     populate_unused_component_input_findings(input);
     populate_unused_component_output_findings(input);

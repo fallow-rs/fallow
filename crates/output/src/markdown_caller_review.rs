@@ -53,6 +53,54 @@ fn push_unused_key_sections(
     );
 }
 
+/// The slots and the events of Vue components that no caller uses.
+fn push_vue_component_sections(
+    out: &mut String,
+    results: &AnalysisResults,
+    rel: &dyn Fn(&Path) -> String,
+) {
+    markdown_section(
+        out,
+        &results.absent_component_slots,
+        "Absent component slots",
+        |finding| {
+            let slot = &finding.slot;
+            let callers = inspected_callers(&slot.inspected_call_sites, rel);
+            vec![format!(
+                "- {} in {} (fallback: {}). {} Inspected callers: {}",
+                markdown_code_span(&format!("{}#{}", slot.component_name, slot.slot_name)),
+                markdown_code_span(&format!("{}:{}", rel(&slot.path), slot.line)),
+                if slot.has_fallback() {
+                    "present"
+                } else {
+                    "absent"
+                },
+                slot.explanation,
+                callers
+            )]
+        },
+    );
+    markdown_section(
+        out,
+        &results.absent_component_listeners,
+        "Absent component listeners",
+        |finding| {
+            let listener = &finding.listener;
+            let callers = inspected_callers(&listener.inspected_call_sites, rel);
+            vec![format!(
+                "- {} in {}. {} Inspected callers: {}",
+                markdown_code_span(&format!(
+                    "{}.{}",
+                    listener.component_name, listener.emit_name
+                )),
+                markdown_code_span(&format!("{}:{}", rel(&listener.path), listener.line)),
+                listener.explanation,
+                callers
+            )]
+        },
+    );
+}
+
 pub(super) fn push_markdown_caller_review_sections(
     out: &mut String,
     results: &AnalysisResults,
@@ -81,27 +129,7 @@ pub(super) fn push_markdown_caller_review_sections(
         },
     );
     push_unused_key_sections(out, results, rel);
-    markdown_section(
-        out,
-        &results.absent_component_slots,
-        "Absent component slots",
-        |finding| {
-            let slot = &finding.slot;
-            let callers = inspected_callers(&slot.inspected_call_sites, rel);
-            vec![format!(
-                "- {} in {} (fallback: {}). {} Inspected callers: {}",
-                markdown_code_span(&format!("{}#{}", slot.component_name, slot.slot_name)),
-                markdown_code_span(&format!("{}:{}", rel(&slot.path), slot.line)),
-                if slot.has_fallback() {
-                    "present"
-                } else {
-                    "absent"
-                },
-                slot.explanation,
-                callers
-            )]
-        },
-    );
+    push_vue_component_sections(out, results, rel);
     markdown_section(
         out,
         &results.constant_parameters,

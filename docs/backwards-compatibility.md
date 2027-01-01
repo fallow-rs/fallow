@@ -114,6 +114,18 @@ The `absent-component-slot` rule defaults to `off`. Set it in `rules`, in a file
 - The parse cache stores the slots and the callers. Fallow rebuilds this cache and the duplication cache, which stores suppression indexes.
 - The dead-code report keeps its current `schema_version`. The SARIF catalog includes the rule even when the project disables it.
 
+## Absent component listeners
+
+The `absent-component-listener` rule defaults to `off`. Set it in `rules`, in a file override, or with `--only-rules`.
+
+- Each finding has the rule ID `fallow/absent-component-listener`. Its `details` include `component_name`, `framework`, `emit_name`, `path`, `line`, `col`, `inspected_call_sites` and `explanation`.
+- `line` and `col` give the position of the event in the `defineEmits` type or argument, or in the `emits` option.
+- The optional count `summary.absent_component_listeners` contributes to `total_findings`. Fallow omits the count when it is zero.
+- Only this rule offers the manual action `review-absent-component-listener`. The suppression comment is a `//` comment in the script block.
+- An event that the component declares and never emits stays a finding of `unused-component-emit`. No event gives a finding of both rules.
+- The parse cache stores the listeners of each caller. Fallow rebuilds this cache and the duplication cache, which stores suppression indexes.
+- The dead-code report keeps its current `schema_version`. The SARIF catalog includes the rule even when the project disables it.
+
 ## Missing unique constraints in v4.2 (2026-12-28)
 
 The new rule `missing-unique-constraint` reports a Prisma or Drizzle create that runs only when a read of the same table finds no row, while no unique constraint covers the checked fields.

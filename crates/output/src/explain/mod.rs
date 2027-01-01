@@ -457,6 +457,14 @@ pub const CHECK_RULES: &[RuleDef] = &[
         docs_path: "rules/absent-component-slot",
     },
     RuleDef {
+        id: "fallow/absent-component-listener",
+        category: "Dead code",
+        name: "Absent component listeners",
+        short: "Known reachable callers never listen to an event that a Vue component emits",
+        full: "Set `absent-component-listener` to `warn` or `error` to enable this rule. The default is `off`. A Vue single-file component declares an event and emits it, but none of its inspected reachable callers listens to it. An event that the component declares and never emits is a finding of `unused-component-emit`, so no event gives both findings. An event without a declaration gives no finding. Fallow reads `@event`, `v-on:event`, `v-model`, `v-model:name`, `:name.sync`, `onEvent` props and Vue 2 `$on` calls. It compares names without case and hyphens. It skips a component that is public API or an entry point, that code uses outside a template, or that computes an event name. A caller with `v-on=\"object\"`, an unknown `v-bind=\"object\"`, a dynamic event name or JSX makes the component ineligible. So does a caller that is the root element of its own component, because Vue passes unknown listeners to it. So does a caller that is the direct slot content of a library component, or of a component that reads or forwards its slots, because such a component can add listeners. A dynamic `<component :is>` makes each component ineligible that its file imports, or that Nuxt registers by name. One Pug or external template, or one file with a parse error in reachable code, makes every Vue component ineligible. So does a `$on` call with a computed event name, and a dependency that compiles Markdown to Vue, such as `vitepress` or `@nuxt/content`. No findings can therefore mean that fallow could not see every caller. A listener in a test does not count.",
+        docs_path: "rules/absent-component-listener",
+    },
+    RuleDef {
         id: "fallow/unused-return-key",
         category: "Dead code",
         name: "Unused return keys",
@@ -789,6 +797,10 @@ fn source_dead_code_rule_guide(id: &str) -> Option<RuleGuide> {
         "fallow/absent-component-slot" => RuleGuide {
             example: "`Notice.vue` has `<slot name=\"footer\">End</slot>`, yet every inspected reachable caller renders `<Notice />` without `#footer`.",
             how_to_fix: "When the slot has fallback content, put that content in the place of the `<slot>` tag. When it has none, remove the tag and the `$slots` checks that only serve it. To keep an intentional extension point, put `<!-- fallow-ignore-next-line absent-component-slot -->` above the tag. No automatic fix is available.",
+        },
+        "fallow/absent-component-listener" => RuleGuide {
+            example: "`Notice.vue` calls `emit('reset')`, yet every inspected reachable caller renders `<Notice />` without `@reset`.",
+            how_to_fix: "First check whether a caller must handle the event, and add the listener there. For an `update:` event, check for a missing `v-model`. If the event is obsolete, remove its declaration and each place that emits it. To keep an intentional event, put `// fallow-ignore-next-line absent-component-listener` above its declaration. No automatic fix is available.",
         },
         "fallow/unused-file" => RuleGuide {
             example: "`src/old-widget.ts` is not imported by any entry point, route, script, or config file.",

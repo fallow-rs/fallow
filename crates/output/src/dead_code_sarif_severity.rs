@@ -53,6 +53,7 @@ pub(super) fn dead_code_rule_severity(rules: &RulesConfig, finding_code: &str) -
         "unused-return-key" => rules.unused_return_keys,
         "unused-argument-key" => rules.unused_argument_keys,
         "absent-component-slot" => rules.absent_component_slots,
+        "absent-component-listener" => rules.absent_component_listeners,
         "unused-component-emit" => rules.unused_component_emits,
         "unused-component-input" => rules.unused_component_inputs,
         "unused-component-output" => rules.unused_component_outputs,

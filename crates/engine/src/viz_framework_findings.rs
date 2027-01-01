@@ -181,8 +181,14 @@ fn push_caller_review_findings(
         "absent-component-slot",
         "Absent component slot review candidate"
     );
+    add!(
+        absent_component_listeners,
+        "absent-component-listener",
+        "Absent component listener review candidate"
+    );
     results.constant_parameters.len()
         + results.unused_return_keys.len()
         + results.unused_argument_keys.len()
         + results.absent_component_slots.len()
+        + results.absent_component_listeners.len()
 }

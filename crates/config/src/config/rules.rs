@@ -320,6 +320,12 @@ pub struct RulesConfig {
     /// Named slots of internal Vue components that no reachable caller fills. Defaults to `off`.
     #[serde(default = "Severity::default_off", rename = "absent-component-slot")]
     pub absent_component_slots: Severity,
+    /// Events that internal Vue components emit and that no reachable caller listens to. Defaults to `off`.
+    #[serde(
+        default = "Severity::default_off",
+        rename = "absent-component-listener"
+    )]
+    pub absent_component_listeners: Severity,
     /// Events declared with `defineEmits` in Vue `<script setup>` that are
     /// never emitted inside the component (no matching `emit('<name>')` call).
     ///
@@ -815,6 +821,7 @@ impl Default for RulesConfig {
             unused_return_keys: Severity::Off,
             unused_argument_keys: Severity::Off,
             absent_component_slots: Severity::Off,
+            absent_component_listeners: Severity::Off,
             unused_component_emits: Severity::Warn,
             unused_component_inputs: Severity::Warn,
             unused_component_outputs: Severity::Warn,
@@ -999,6 +1006,7 @@ rule_severities! {
     Rule::UnusedReturnKey => unused_return_keys,
     Rule::UnusedArgumentKey => unused_argument_keys,
     Rule::AbsentComponentSlot => absent_component_slots,
+    Rule::AbsentComponentListener => absent_component_listeners,
     Rule::UnusedComponentEmit => unused_component_emits,
     Rule::UnusedComponentInput => unused_component_inputs,
     Rule::UnusedComponentOutput => unused_component_outputs,
@@ -1182,6 +1190,7 @@ impl RulesConfig {
                 unused_return_keys,
                 unused_argument_keys,
                 absent_component_slots,
+                absent_component_listeners,
                 unused_component_emits,
                 unused_component_inputs,
                 unused_component_outputs,
@@ -1613,6 +1622,13 @@ pub struct PartialRulesConfig {
         rename = "absent-component-slot"
     )]
     pub absent_component_slots: Option<Severity>,
+    /// Override severity for `absent-component-listener` on matching files. Omit to inherit from top-level `rules`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "absent-component-listener"
+    )]
+    pub absent_component_listeners: Option<Severity>,
     /// Override severity for `unused-component-emit` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,

@@ -1,3 +1,4 @@
+pub mod absent_component_listeners;
 pub mod absent_component_slots;
 pub mod absent_props;
 mod component_health;
@@ -151,6 +152,11 @@ pub fn build_diagnostics(input: DiagnosticInput<'_>) -> FxHashMap<Uri, Vec<Diagn
     unused_return_keys::push_unused_return_key_diagnostics(&mut map, results, &mut mapper);
     unused_argument_keys::push_unused_argument_key_diagnostics(&mut map, results, &mut mapper);
     absent_component_slots::push_absent_component_slot_diagnostics(&mut map, results, &mut mapper);
+    absent_component_listeners::push_absent_component_listener_diagnostics(
+        &mut map,
+        results,
+        &mut mapper,
+    );
     quality::push_duplicate_export_diagnostics(&mut map, results, &mut mapper);
     quality::push_duplicate_export_alias_diagnostics(&mut map, results, &mut mapper);
     quality::push_duplication_diagnostics(&mut map, duplication, &mut mapper);
@@ -542,7 +548,11 @@ mod severity_gate {
     ///   with a FIXED `INFORMATION` severity that is not rule-mapped).
     #[test]
     fn severity_gate_classifies_every_result_field() {
-        let AnalysisResults {
+        classify_every_result_field(&AnalysisResults::default());
+    }
+
+    fn classify_every_result_field(
+        AnalysisResults {
             shared_state: _,
             // ---- dead-code diagnostic fields (each has a row in the table) ----
             unused_files: _,
@@ -599,6 +609,7 @@ mod severity_gate {
             unused_return_keys: _,
             unused_argument_keys: _,
             absent_component_slots: _,
+            absent_component_listeners: _,
             unused_component_emits: _,
             unused_component_inputs: _,
             unused_component_outputs: _,
@@ -661,7 +672,8 @@ mod severity_gate {
             // names through in the editor. The finding is for cleanup sweeps
             // and JSON consumers.
             deprecated_exports_in_use: _,
-        } = AnalysisResults::default();
+        }: &AnalysisResults,
+    ) {
     }
 
     /// Build a one-finding `AnalysisResults` for a single dead-code kind, stamp
@@ -1563,6 +1575,23 @@ mod severity_gate {
                                 argument_field_count: 2,
                                 argument_fields: vec![],
                             },
+                        ),
+                    );
+                }),
+            ),
+            (
+                "absent-component-listener",
+                S::WARNING,
+                Box::new(|root, r| {
+                    r.absent_component_listeners.push(
+                        fallow_types::results::AbsentComponentListenerFinding::with_actions(
+                            fallow_types::results::AbsentComponentListener::new(
+                                root.join("Notice.vue"),
+                                "Notice".to_string(),
+                                "reset".to_string(),
+                                (1, 0),
+                                Vec::new(),
+                            ),
                         ),
                     );
                 }),

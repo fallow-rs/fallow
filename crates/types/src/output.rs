@@ -280,6 +280,9 @@ pub enum FixActionType {
     /// Replace the outlet with its fallback content, or remove an empty outlet
     /// (manual; used by absent-component-slot findings).
     ReviewAbsentComponentSlot,
+    /// Add the missing listener to a caller, or remove the event (manual; used
+    /// by absent-component-listener findings).
+    ReviewAbsentComponentListener,
     /// Emit a declared component event or remove it from the component API
     /// (manual; used by unused-component-emit findings).
     EmitComponentEvent,

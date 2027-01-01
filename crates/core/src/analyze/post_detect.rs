@@ -303,6 +303,7 @@ fn merge_framework_results(
     dst.unused_component_props_exempted += contract.unused_component_props_exempted;
     dst.absent_component_props = contract.absent_component_props;
     dst.absent_component_slots = contract.absent_component_slots;
+    dst.absent_component_listeners = contract.absent_component_listeners;
     dst.unused_component_emits = contract.unused_component_emits;
     dst.unused_component_inputs = contract.unused_component_inputs;
     dst.unused_component_outputs = contract.unused_component_outputs;

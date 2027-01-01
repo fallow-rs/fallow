@@ -34,7 +34,7 @@ struct Case {
     add: fn(&mut AnalysisResults, PathBuf),
 }
 
-const CASES: [Case; 10] = [
+const CASES: [Case; 11] = [
     Case {
         token: "absent-component-prop",
         source: "type Props = {\n\thighlight?: boolean\n};\n",
@@ -79,6 +79,15 @@ const CASES: [Case; 10] = [
         title: "Keep the slot 'footer' of 'Notice' (suppress on this line)",
         reads_saved_file: true,
         add: add_absent_component_slot,
+    },
+    Case {
+        token: "absent-component-listener",
+        source: "const emit = defineEmits<{\n  reset: [];\n}>();\n",
+        moved_anchor: Some("const emit = defineEmits<{\n  close: [];\n}>();\n"),
+        indent: "  ",
+        title: "Keep the event 'reset' of 'Notice' (suppress on this line)",
+        reads_saved_file: true,
+        add: add_absent_component_listener,
     },
     Case {
         token: "namespace-escape",
@@ -223,6 +232,20 @@ fn add_absent_component_slot(results: &mut AnalysisResults, path: PathBuf) {
     results
         .absent_component_slots
         .push(slot_finding(path, FINDING_LINE, 2));
+}
+
+fn add_absent_component_listener(results: &mut AnalysisResults, path: PathBuf) {
+    results.absent_component_listeners.push(
+        fallow_types::results::AbsentComponentListenerFinding::with_actions(
+            fallow_types::results::AbsentComponentListener::new(
+                path,
+                "Notice".to_string(),
+                "reset".to_string(),
+                (FINDING_LINE, 2),
+                Vec::new(),
+            ),
+        ),
+    );
 }
 
 fn add_namespace_escape(results: &mut AnalysisResults, path: PathBuf) {
@@ -423,7 +446,8 @@ fn each_rule_inserts_its_comment_above_the_line_of_the_finding() {
 
 #[test]
 fn one_response_offers_the_rules_in_a_fixed_order() {
-    let source = "type Props = {\n  highlight, compact, Formats, seam, 0x10, source <slot\n};\n";
+    let source =
+        "type Props = {\n  highlight, compact, Formats, seam, 0x10, source <slot reset\n};\n";
     let project = tempfile::tempdir().expect("project");
     let path = project.path().join("app.ts");
     std::fs::write(&path, source).expect("source");
@@ -436,6 +460,7 @@ fn one_response_offers_the_rules_in_a_fixed_order() {
     results.unused_return_keys[0].key.col = 37;
     results.unused_argument_keys[0].key.col = 43;
     results.absent_component_slots[0].slot.col = 50;
+    results.absent_component_listeners[0].listener.col = 56;
 
     let comments: Vec<String> = line_actions(&results, &path, FINDING_LINE - 1, source)
         .into_iter()

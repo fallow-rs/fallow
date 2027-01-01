@@ -17,6 +17,25 @@ pub fn forwards_slots(source: &str) -> bool {
     })
 }
 
+/// Whether the source can read the nodes of a slot, so that it can clone a
+/// slot child with more props. A check such as `v-if="$slots.footer"` does not
+/// read the nodes. This is a text scan, as in [`forwards_slots`].
+pub fn reads_slot_content(source: &str) -> bool {
+    ["cloneVNode", "useSlots", "slots", "$scopedSlots"]
+        .iter()
+        .any(|word| occurrences(source, word).next().is_some())
+        || occurrences(source, "$slots").any(|(start, end)| {
+            let before = source[..start].trim_end();
+            let tests = ["v-if=\"", "v-else-if=\"", "v-show=\"", "!", "&&", "||"]
+                .iter()
+                .any(|operator| before.ends_with(operator));
+            let member = source[end..].trim_start_matches(|character: char| {
+                is_part(character) || matches!(character, '.' | '?' | '[' | ']' | '\'' | '-')
+            });
+            !tests || member.trim_start().starts_with('(')
+        })
+}
+
 /// Byte ranges of `word` that are complete identifiers.
 fn occurrences<'a>(source: &'a str, word: &'a str) -> impl Iterator<Item = (usize, usize)> + 'a {
     source.match_indices(word).filter_map(move |(start, _)| {

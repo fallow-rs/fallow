@@ -36,6 +36,7 @@ const CATEGORY_TO_REGISTRY_CODE = {
   "unused-return-key": "unused-return-key",
   "unused-argument-key": "unused-argument-key",
   "absent-component-slot": "absent-component-slot",
+  "absent-component-listener": "absent-component-listener",
   "unused-component-emit": "unused-component-emit",
   "unused-component-input": "unused-component-input",
   "unused-component-output": "unused-component-output",

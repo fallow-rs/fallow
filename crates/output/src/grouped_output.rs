@@ -426,6 +426,11 @@ where
                 .absent_component_slots
                 .push(item.clone());
         }
+        for item in &results.absent_component_listeners {
+            self.entry_for_path(&item.listener.path)
+                .absent_component_listeners
+                .push(item.clone());
+        }
         for item in &results.absent_component_props {
             self.entry_for_path(&item.prop.path)
                 .absent_component_props

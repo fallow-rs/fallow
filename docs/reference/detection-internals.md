@@ -2936,6 +2936,26 @@ because a component can render itself by its `name` option.
 A read of one slot (`$slots.footer`) keeps a component eligible. A use of the
 whole slots object does not.
 
+### Absent component listeners
+
+`absent-component-listener` uses the same caller review. It reports an event
+that a Vue component declares and emits, when no reachable caller listens to
+it. An event without an emission stays with `unused-component-emit`.
+
+- The event names compare without letter case and hyphens, and without
+  modifiers. `@update:modelValue` and `@update:model-value` are one listener.
+- `v-model`, `v-model:arg`, `:prop.sync` and an `onEvent` prop are listeners.
+  Code that calls `$on` or `$once` can hold any instance, so its static event
+  name is a listener for every component. A computed name there stops the rule.
+- `v-on="object"`, `@="object"`, a dynamic argument and an object spread with
+  unknown keys make the listeners of the caller unknown.
+- A component can clone its slot content and add listeners, as `cloneVNode`
+  does. The listeners of a direct slot child are thus unknown, unless the
+  parent is a project component that renders its slots in place
+  (`ComponentSlotFacts::renders_in_place`). This block applies only to
+  listeners. For props it would remove a large part of the correct findings.
+- A computed `emit(name)` excludes the component that contains it.
+
 ### Unused return keys
 
 `unused-return-key` uses the caller checks of `constant-parameter` before the minimum call count applies.

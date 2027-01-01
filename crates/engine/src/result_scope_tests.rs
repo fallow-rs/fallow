@@ -208,6 +208,17 @@ fn push_caller_findings(results: &mut AnalysisResults, path: PathBuf) {
             line: REAL_LINE,
             col: 0,
         }));
+    results.absent_component_listeners.push(
+        fallow_types::results::AbsentComponentListenerFinding::with_actions(
+            fallow_types::results::AbsentComponentListener::new(
+                path.clone(),
+                "Notice".to_string(),
+                "reset".to_string(),
+                (REAL_LINE, 0),
+                Vec::new(),
+            ),
+        ),
+    );
     results.absent_component_slots.push(
         fallow_types::results::AbsentComponentSlotFinding::with_actions(
             fallow_types::results::AbsentComponentSlot::new(
@@ -897,6 +908,7 @@ fn changed_file_scope_keeps_the_expected_arrays() {
             ("unused_return_keys", 1),
             ("unused_argument_keys", 1),
             ("absent_component_slots", 1),
+            ("absent_component_listeners", 1),
             ("unused_server_actions", 1),
             ("unused_store_members", 1),
             ("unused_svelte_events", 1),
@@ -981,6 +993,7 @@ fn diff_scope_keeps_the_expected_arrays() {
             ("unused_return_keys", 1),
             ("unused_argument_keys", 1),
             ("absent_component_slots", 1),
+            ("absent_component_listeners", 1),
             ("unused_server_actions", 1),
             ("unused_store_members", 1),
             ("unused_svelte_events", 1),
@@ -1056,6 +1069,7 @@ fn workspace_scope_keeps_the_expected_arrays() {
             ("unused_return_keys", 1),
             ("unused_argument_keys", 1),
             ("absent_component_slots", 1),
+            ("absent_component_listeners", 1),
             ("unused_server_actions", 1),
             ("unused_store_members", 1),
             ("unused_svelte_events", 1),

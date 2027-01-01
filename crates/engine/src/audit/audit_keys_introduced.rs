@@ -1,9 +1,7 @@
 //! Classification of the dead-code fields that an audit run introduced.
 
 pub(super) fn classify_introduced_dead_code_fields(
-    results: &fallow_types::results::AnalysisResults,
-) {
-    let fallow_types::results::AnalysisResults {
+    fallow_types::results::AnalysisResults {
         shared_state: _,
         unused_files: _unused_files,
         unused_exports: _unused_exports,
@@ -60,6 +58,7 @@ pub(super) fn classify_introduced_dead_code_fields(
         unused_return_keys: _unused_return_keys,
         unused_argument_keys: _unused_argument_keys,
         absent_component_slots: _absent_component_slots,
+        absent_component_listeners: _absent_component_listeners,
         unused_component_emits: _unused_component_emits,
         unused_component_inputs: _unused_component_inputs,
         unused_component_outputs: _unused_component_outputs,
@@ -115,5 +114,6 @@ pub(super) fn classify_introduced_dead_code_fields(
         constant_parameter_candidates: _constant_parameter_candidates,
         suppressed_semantic_groups: _,
         has_flow_parse_degradation: _,
-    } = results;
+    }: &fallow_types::results::AnalysisResults,
+) {
 }

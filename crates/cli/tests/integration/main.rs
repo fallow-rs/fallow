@@ -18,6 +18,7 @@ mod http_stub;
 #[cfg(unix)]
 mod linked_cwd_root_tests;
 
+mod absent_component_listener_tests;
 mod absent_component_prop_tests;
 mod absent_component_slot_tests;
 mod advisory_component_gate_tests;

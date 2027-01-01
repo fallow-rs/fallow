@@ -56,6 +56,7 @@ const CASES: &[Case] = &[
     ("rules.unused-return-key", r#""warn""#, "dead-code"),
     ("rules.unused-argument-key", r#""warn""#, "dead-code"),
     ("rules.absent-component-slot", r#""warn""#, "dead-code"),
+    ("rules.absent-component-listener", r#""warn""#, "dead-code"),
     ("rules.write-outside-transaction", r#""off""#, "dead-code"),
 ];
 
@@ -251,11 +252,12 @@ fn project() -> Project {
     project.file(
         "src/App.vue",
         "<script setup>import Notice from './Notice.vue';</script>\n\
-         <template><Notice /></template>\n",
+         <template><main><Notice /></main></template>\n",
     );
     project.file(
         "src/Notice.vue",
-        "<template><p><slot name=\"footer\">End</slot></p></template>\n",
+        "<script setup>const emit = defineEmits(['reset']);</script>\n\
+         <template><p @click=\"emit('reset')\"><slot name=\"footer\">End</slot></p></template>\n",
     );
     project.file(
         "src/greet.ts",
