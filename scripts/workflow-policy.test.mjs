@@ -1603,7 +1603,7 @@ const assertCliBinaryIsMulticall = (build) => {
       "Package binaries (unix)",
       "Rename CLI, LSP, MCP, and multicall binaries with target identifier (unix)",
     ]) {
-      const script = stepScript(build, name.replace(/[()]/gu, "\\$&"));
+      const script = stepScript(build, escapeRegExp(name));
       const run = runProcess("bash", ["-e", "-c", script], {
         cwd,
         encoding: "utf8",
