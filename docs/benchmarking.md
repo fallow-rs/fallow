@@ -38,6 +38,7 @@ repository root.
 
 ```bash
 rustup target add x86_64-unknown-linux-musl
+rustup component add llvm-tools
 cargo install cargo-bloat --version 0.12.1 --locked
 node scripts/binary-size-ledger.mjs --check
 ```
@@ -53,27 +54,34 @@ runner agent stays outside that limit. The build runs at lower CPU and
 I/O priority. Keep swap available. The runner samples memory, swap, disk
 use and pressure on memory and I/O every 30 seconds.
 
-The job adds a 36 GiB swap file. With a 20 GiB file, the default build of
-4.3.0 used all swap of the runner. The kernel killed some of these builds,
-and one job reached the 180-minute limit.
-
-If a build fails and the cgroup records an OOM kill, the runner retries
-that build once. A lost runner cannot retry. A third job checks both
-measurements against the same commit. A missing or invalid measurement
-holds the release with `CLI size measurement did not complete`. A file
-above the limit holds it with `CLI size above budget`. Neither result
-triggers a retry of the comparison.
-
-In [six hosted checks on 8e50bf6eb](https://github.com/fallow-rs/fallow/pull/6683),
-the minimal jobs took 20m13s to 28m25s. The default jobs took 29m30s to
-47m33s. All 12 builds reached 12 GiB of cgroup memory. Peak sampled
-swap use reached 15,222,001,664 bytes. All six checks completed the
-measurements and reported excess size. No build needed a retry.
-
-Keep full debug information until after the link. In the
+The build keeps full debug information while rustc generates code. rustc
+generates different code without it. In the
 [hosted comparison](https://github.com/fallow-rs/fallow/actions/runs/49634636317),
-disabling it reduced the stripped files by 24,664 bytes for minimal and
-16,472 bytes for default. It changed 12 minimal and 11 default group totals.
+`debug = 0` changed the stripped files by 24,664 bytes for minimal and
+16,472 bytes for default.
+
+The fat LTO step does not need the debug information, but loads it into
+memory. `scripts/size-rustc-wrapper.sh` removes it from the LTO bitcode of
+each library with `opt --strip-debug`. On one commit, the stripped size of
+both builds is equal with and without this step. At most six group totals
+change, each by 16 bytes or less. `cargo-bloat` reads only the symbol table.
+
+| Build | LTO input | Peak swap | Build time |
+|---|---|---:|---:|
+| Default | With debug information | 22.6 GiB | 65 min |
+| Default | Without debug information | 10.8 GiB | 24 min |
+| Minimal | With debug information | 19.5 GiB | 45 min |
+| Minimal | Without debug information | SWAPMIN GiB | 25 min |
+
+The job adds a 36 GiB swap file. `fallow-core` and `fallow-engine` compile at
+the same time and use most of the remaining swap. With one Cargo job, the
+default build uses no swap, but takes 35 minutes.
+
+When the kernel kills a build process, the job fails at once. The error
+annotation names the memory limit, the peak memory and the peak swap. A
+third job checks both measurements against the same commit. A missing or
+invalid measurement holds the release with `CLI size measurement did not
+complete`. A file above the limit holds it with `CLI size above budget`.
 
 The npm multicall package also includes LSP
 and MCP. To compare release builds, dispatch `binary-size-pgo.yml` with
