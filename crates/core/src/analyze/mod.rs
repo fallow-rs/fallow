@@ -766,6 +766,11 @@ fn populate_post_detection_findings(
             input.results,
         );
     }
+    // The export pass also runs for `unused-server-action` alone. The exports
+    // that are not server actions then have no rule that reports them.
+    if input.config.rules.unused_exports == Severity::Off {
+        input.results.unused_exports.clear();
+    }
 
     let post_diags = post_detect::run_parallel_post_detection(input);
     populate_stale_suppression_findings(input);
@@ -1782,10 +1787,17 @@ fn run_export_detectors(
 }
 
 fn export_rules_are_disabled(config: &ResolvedConfig) -> bool {
-    config.rules.unused_exports == Severity::Off
+    !needs_unused_exports(config)
         && config.rules.unused_types == Severity::Off
         && config.rules.private_type_leaks == Severity::Off
         && config.rules.deprecated_exports_in_use == Severity::Off
+}
+
+/// An unused server action starts as an unused export, so either rule needs the
+/// unused-export findings.
+fn needs_unused_exports(config: &ResolvedConfig) -> bool {
+    config.rules.unused_exports != Severity::Off
+        || config.rules.unused_server_actions != Severity::Off
 }
 
 fn populate_unused_export_findings(
@@ -1793,7 +1805,7 @@ fn populate_unused_export_findings(
     config: &ResolvedConfig,
     exports: Vec<UnusedExport>,
 ) {
-    if config.rules.unused_exports == Severity::Off {
+    if !needs_unused_exports(config) {
         return;
     }
     results.unused_exports = exports
