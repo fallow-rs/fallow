@@ -175,6 +175,16 @@ const clearRequireCache = () => {
   }
 };
 
+// Node has already opened the cache. Keep the adapter's path out of the
+// environment of project tests and the child processes they start.
+const workerCache = inject("fallowWorkerCompileCache");
+if (
+  typeof workerCache === "string" &&
+  globalThis.process?.env?.NODE_COMPILE_CACHE === workerCache
+) {
+  delete globalThis.process.env.NODE_COMPILE_CACHE;
+}
+
 // A worker that the adapter keeps for more than one run still has the
 // modules of the earlier runs. Each test file then loads them again.
 const freshModules = inject(FRESH_MODULES_KEY) === true;

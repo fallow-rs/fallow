@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import Module from "node:module";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 
@@ -153,3 +154,67 @@ for (const { packageName, version } of VITEST_MAJORS) {
     });
   });
 }
+
+test("Vitest 5 forks share bytecode without exporting the cache path to test children", async (t) => {
+  if (!Module.flushCompileCache) return t.skip("Node has no compile cache flush API");
+  const fixture = createFixtureProject();
+  t.after(() => fixture.cleanup());
+  const file = "test/compile-cache.test.ts";
+  const log = join(fixture.root, "worker.json");
+  writeFileSync(
+    join(fixture.root, file),
+    `
+import { writeFileSync } from "node:fs";
+import Module from "node:module";
+import { test, expect } from "vitest";
+import { add } from "../src/math";
+test("adds", () => {
+  writeFileSync("worker.json", JSON.stringify({
+    cache: Module.getCompileCacheDir?.(),
+    env: process.env.NODE_COMPILE_CACHE,
+    pid: process.pid,
+  }));
+  expect(add(2, 3)).toBe(5);
+});
+`,
+  );
+  const worker = () => JSON.parse(readFileSync(log, "utf8"));
+  const companion = startCompanion({
+    setEnv: { TMPDIR: fixture.runDir, TEMP: fixture.runDir, TMP: fixture.runDir },
+    unsetEnv: ["NODE_COMPILE_CACHE", "NODE_DISABLE_COMPILE_CACHE", "NODE_V8_COVERAGE"],
+  });
+  t.after(() => companion.stop());
+  let nextId = 1;
+  const request = (message) => companion.request({ id: nextId++, ...message });
+  const ready = await request({
+    type: "init",
+    root: fixture.root,
+    runner: "vitest",
+    config_path: "vitest.config.mjs",
+    run_dir: fixture.runDir,
+    path_map: fixture.pathMap,
+    options: { test_files: [file] },
+  });
+  assert.equal(ready.type, "ready", JSON.stringify(ready));
+  const dry = await request({ type: "dry_run", test_files: [file] });
+  assert.equal(dry.tests[0].status, "pass", JSON.stringify(dry));
+  const first = worker();
+  assert.equal(first.env, undefined);
+  const killed = await request({
+    type: "run",
+    mutant_id: "m1",
+    test_ids: [dry.tests[0].test_id],
+    timeout_ms: 10_000,
+    bail: true,
+  });
+  assert.equal(killed.status, "killed", JSON.stringify(killed));
+  const second = worker();
+  assert.notEqual(first.pid, second.pid);
+  assert.equal(second.cache, first.cache);
+  assert.equal(second.env, undefined);
+  assert.ok(first.cache);
+  assert.ok(readdirSync(first.cache).length > 0);
+  companion.send({ id: nextId, type: "shutdown" });
+  assert.deepEqual(await companion.exited, { code: 0, signal: null });
+  assert.equal(existsSync(first.cache), false);
+});
