@@ -2997,16 +2997,26 @@ jobs:
           $extensionPath = (Resolve-Path "$destination/extension").Path
           "FALLOW_EXTENSION_PATH=$extensionPath" >> $env:GITHUB_ENV
 
+      # The smoke build generates the extension contracts before the bundle.
+      # Without this file, the generator compiles the CLI with Cargo.
+      - name: Export the capability schema of the release CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$FALLOW_BIN" schema --format json --quiet > "$RUNNER_TEMP/fallow-capability-schema.json"
+
       - name: Run exact release target VSIX host smoke on Linux
         if: runner.os == 'Linux'
         env:
           FALLOW_VSCODE_TEST_CACHE_PATH: ${{ runner.temp }}/fallow-vscode-test-cache
+          FALLOW_CODEGEN_CAPABILITY_SCHEMA: ${{ runner.temp }}/fallow-capability-schema.json
         run: xvfb-run -a pnpm --dir editors/vscode run test:integration:real
 
       - name: Run exact release target VSIX host smoke
         if: runner.os != 'Linux'
         env:
           FALLOW_VSCODE_TEST_CACHE_PATH: ${{ runner.temp }}/fallow-vscode-test-cache
+          FALLOW_CODEGEN_CAPABILITY_SCHEMA: ${{ runner.temp }}/fallow-capability-schema.json
         run: pnpm --dir editors/vscode run test:integration:real
 
   vscode-publish-marketplace:

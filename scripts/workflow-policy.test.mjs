@@ -5868,6 +5868,80 @@ test("mutation tests: unpinned action and workflow references fail SHA pinning p
   );
 });
 
+const CAPABILITY_SCHEMA_FILE = "fallow-capability-schema.json";
+
+/** The bodies of the package scripts that `line` starts, with their `pre` hooks. */
+const startedScriptBodies = (line, dir, seen = new Set()) =>
+  packageCommands(line, dir).flatMap(({ packageDir, name }) =>
+    [`pre${name}`, name].flatMap((script) => {
+      const body = packageScripts(packageDir)[script];
+      const key = `${packageDir}:${script}`;
+      if (body === undefined || seen.has(key)) return [];
+      seen.add(key);
+      return [body, ...startedScriptBodies(body, packageDir, seen)];
+    }),
+  );
+
+/** Each way in which a step of the release VS Code host smoke can start Cargo. */
+const hostSmokeCargoStarts = (doc) => {
+  const problems = [];
+  let schemaExported = false;
+  for (const step of doc.jobs["vscode-host-smoke"].steps) {
+    if (typeof step.run !== "string") continue;
+    const commands = [
+      step.run,
+      ...step.run.split("\n").flatMap((line) => startedScriptBodies(line, ".")),
+    ];
+    if (commands.some((command) => /\bcargo\b/u.test(command))) {
+      problems.push(`${step.name}: calls cargo`);
+    }
+    if (commands.some((command) => command.includes("codegen-contracts.mjs"))) {
+      const schema = step.env?.FALLOW_CODEGEN_CAPABILITY_SCHEMA;
+      if (schema !== `\${{ runner.temp }}/${CAPABILITY_SCHEMA_FILE}`) {
+        problems.push(`${step.name}: generates contracts without the capability schema`);
+      } else if (!schemaExported) {
+        problems.push(`${step.name}: no earlier step exports the capability schema on each leg`);
+      }
+    }
+    schemaExported ||=
+      step.if === undefined &&
+      step.run.includes(
+        `"$FALLOW_BIN" schema --format json --quiet > "$RUNNER_TEMP/${CAPABILITY_SCHEMA_FILE}"`,
+      );
+  }
+  return problems;
+};
+
+test("the release VS Code host smoke starts no Cargo process", () => {
+  const release = readParsedWorkflow(".github/workflows/release.yml");
+  assert.deepEqual(hostSmokeCargoStarts(release), []);
+
+  const mutateSteps = (mutate) =>
+    hostSmokeCargoStarts(
+      mutateWorkflow("release.yml", (doc) => mutate(doc.jobs["vscode-host-smoke"].steps)),
+    );
+  const exportStep = (steps) => steps.find((step) => step.run?.includes(CAPABILITY_SCHEMA_FILE));
+
+  assert.equal(
+    mutateSteps((steps) => {
+      for (const step of steps) delete step.env?.FALLOW_CODEGEN_CAPABILITY_SCHEMA;
+    }).length,
+    2,
+    "the Linux step and the Windows and macOS step each need the schema",
+  );
+  for (const mutate of [
+    (steps) => steps.splice(steps.indexOf(exportStep(steps)), 1),
+    (steps) => (exportStep(steps).if = "runner.os == 'Linux'"),
+    (steps) => steps.push(...steps.splice(steps.indexOf(exportStep(steps)), 1)),
+  ]) {
+    assert.match(mutateSteps(mutate).join("\n"), /no earlier step exports/u);
+  }
+  assert.match(
+    mutateSteps((steps) => steps.push({ name: "Extra", run: "cargo build" })).join("\n"),
+    /Extra: calls cargo/u,
+  );
+});
+
 test("mutation tests: missing or overly broad permissions fail permission policy", () => {
   const missingTop = mutateWorkflow("fuzz-smoke.yml", (doc) => {
     delete doc.permissions;
