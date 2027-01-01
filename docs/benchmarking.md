@@ -53,6 +53,10 @@ runner agent stays outside that limit. The build runs at lower CPU and
 I/O priority. Keep swap available. The runner samples memory, swap, disk
 use and pressure on memory and I/O every 30 seconds.
 
+The job adds a 36 GiB swap file. With a 20 GiB file, the default build of
+4.3.0 used all swap of the runner. The kernel killed some of these builds,
+and one job reached the 180-minute limit.
+
 If a build fails and the cgroup records an OOM kill, the runner retries
 that build once. A lost runner cannot retry. A third job checks both
 measurements against the same commit. A missing or invalid measurement
