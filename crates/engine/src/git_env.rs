@@ -735,7 +735,7 @@ fn probe_git_config_overrides(
 /// fetch policy is then stricter: it refuses each explicit fetch, because the
 /// listing also holds the `safe.bareRepository` argument of fallow.
 ///
-/// Git older than 2.13 changes the key of `-c` to lowercase, so `-c` cannot
+/// Git older than 2.12.2 changes the key of `-c` to lowercase, so `-c` cannot
 /// name a driver with an uppercase letter. Such a config is refused.
 fn probe_config_with(
     origin_base: &Path,
@@ -1147,6 +1147,39 @@ fn bytes_to_path_buf(bytes: &[u8]) -> Option<PathBuf> {
     std::str::from_utf8(bytes).ok().map(PathBuf::from)
 }
 
+#[cfg(all(test, any(unix, feature = "analysis")))]
+mod version_support {
+    /// Major and minor version of the Git that runs the tests.
+    pub fn git_version() -> (u32, u32) {
+        let version =
+            crate::git_fixture::fixture_git_capture(std::path::Path::new("."), &["--version"]);
+        let mut numbers = version
+            .trim_start_matches("git version ")
+            .split(|c: char| !c.is_ascii_digit())
+            .filter_map(|part| part.parse::<u32>().ok());
+        let major = numbers.next().unwrap_or(0);
+        let minor = numbers.next().unwrap_or(0);
+        (major, minor)
+    }
+
+    /// Check the result of a command in a repository that has a driver or hook
+    /// with `=` in its name. Git 2.31 and later run the command, which exits
+    /// with one of `codes`. An older Git refuses it before the subcommand.
+    pub fn assert_equals_name_result(output: &std::process::Output, codes: &[i32]) {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let code = output.status.code().expect("git exits with a code");
+        if git_version() >= (2, 31) {
+            assert!(codes.contains(&code), "exit code {code}: {stderr}");
+        } else {
+            assert_eq!(code, super::GIT_USAGE_EXIT_CODE, "{stderr}");
+            assert!(
+                stderr.starts_with("unknown option: --config-env="),
+                "{stderr}"
+            );
+        }
+    }
+}
+
 #[cfg(all(test, feature = "analysis"))]
 mod path_tests {
     use std::ffi::OsStr;
@@ -1278,12 +1311,7 @@ mod path_tests {
             .args(["diff", "--quiet"])
             .output()
             .expect("git starts");
-        assert_eq!(
-            output.status.code(),
-            Some(1),
-            "stderr: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        super::version_support::assert_equals_name_result(&output, &[1]);
         assert!(
             !marker.exists(),
             "cross-platform clean filter must not execute"
