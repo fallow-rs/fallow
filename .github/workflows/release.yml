@@ -1278,8 +1278,9 @@ jobs:
       # The loader reads `fallow-node.<npm_dir>.node` from `crates/napi`, which is
       # the file that the next step uploads. The test also builds the CLI and the
       # MCP server to compare their reports with the addon. It does not build the
-      # addon.
-      - name: Run NAPI smoke test on the shipped addon
+      # addon. `authenticode` signs the Windows addons later, so this test reads
+      # them before that signature.
+      - name: Run NAPI smoke test on the built addon
         if: matrix.smoke
         run: cd crates/napi && npm test
 

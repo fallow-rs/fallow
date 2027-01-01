@@ -1331,7 +1331,6 @@ test("release runs the test suite natively on arm64 Linux and Apple Silicon", ()
     napiJob.strategy.matrix.include.map(({ os }) => os),
     ["ubuntu-24.04-arm", "macos-15"],
   );
-  assert.ok(napiJob.steps.some(({ run }) => run === "cd crates/napi && npm test"));
 });
 
 test("release validation runs 512 random drift cases on GitHub runners", () => {
@@ -1382,7 +1381,7 @@ test("the release loads each NAPI addon that its build runner can load", () => {
     assert.notEqual(index, -1, name);
     return index;
   };
-  const smokeAt = indexOf("Run NAPI smoke test on the shipped addon");
+  const smokeAt = indexOf("Run NAPI smoke test on the built addon");
   const uploadAt = indexOf("Upload NAPI addon");
   const lastBuildAt = job.steps.findLastIndex(({ run }) => /napi build/u.test(run ?? ""));
   // A failure stops the upload, and no step replaces the tested file.
@@ -1399,13 +1398,89 @@ test("the release loads each NAPI addon that its build runner can load", () => {
   assert.equal(uploadAt, smokeAt + 1, "the job uploads the tested addon");
   const smokeStep = job.steps[smokeAt];
   assert.deepEqual(smokeStep, {
-    name: "Run NAPI smoke test on the shipped addon",
+    name: "Run NAPI smoke test on the built addon",
     if: "matrix.smoke",
     run: "cd crates/napi && npm test",
   });
   assert.equal(job.steps[uploadAt].with.path, "crates/napi/fallow-node.${{ matrix.npm_dir }}.node");
   assert.deepEqual(job.permissions, { contents: "read" });
   assert.doesNotMatch(JSON.stringify(job), /secrets\.|id-token/u);
+});
+
+/** Each `napi build` command in the steps of a job. Each must select the release profile. */
+const napiReleaseBuildCommands = ({ steps = [] }) => {
+  const commands = steps.flatMap(({ run }) =>
+    (run ?? "").split(/&&|\|\||;|\n/u).filter((command) => /\bnapi\s+build\b/u.test(command)),
+  );
+  for (const command of commands) {
+    // Without this argument, the NAPI CLI makes a debug build.
+    assert.deepEqual(
+      Array.from(command.matchAll(/--profile[ =](\S+)/gu), (match) => match[1]),
+      ["napi-release"],
+      `this command must select the napi-release profile: ${command.trim()}`,
+    );
+  }
+  return commands;
+};
+
+/** The smoke test of a NAPI validation job runs on each leg, and a failure stops the job. */
+const assertNapiValidationSmoke = (id, job) => {
+  const smokeAt = job.steps.findIndex(({ name }) => name === "Run NAPI smoke test");
+  assert.notEqual(smokeAt, -1, `${id} has no NAPI smoke test`);
+  assert.deepEqual(
+    job.steps[smokeAt],
+    { name: "Run NAPI smoke test", run: "cd crates/napi && npm test" },
+    `${id} must run the NAPI smoke test without a condition`,
+  );
+  const lastBuildAt = job.steps.findLastIndex(({ run }) => /\bnapi\s+build\b/u.test(run ?? ""));
+  assert.ok(lastBuildAt < smokeAt, `${id} tests the addon that it builds`);
+  assert.equal(job["continue-on-error"], undefined, id);
+};
+
+test("each NAPI validation job runs the smoke test on each leg", () => {
+  const { jobs } = readParsedWorkflow(".github/workflows/release-validation.yml");
+  for (const id of ["arm64-napi", "windows-napi"]) {
+    assertNapiValidationSmoke(id, jobs[id]);
+    const mutate = (change) => {
+      const job = structuredClone(jobs[id]);
+      change(
+        job.steps.find(({ name }) => name === "Run NAPI smoke test"),
+        job,
+      );
+      return () => assertNapiValidationSmoke(id, job);
+    };
+    const condition = /without a condition/u;
+    assert.throws(
+      mutate((step) => (step.if = "matrix.fast_build")),
+      condition,
+    );
+    assert.throws(
+      mutate((step) => (step["continue-on-error"] = true)),
+      condition,
+    );
+    assert.throws(
+      mutate((step, job) => job.steps.splice(job.steps.indexOf(step), 1)),
+      /has no NAPI smoke test/u,
+    );
+  }
+});
+
+test("each release and validation NAPI build selects the napi-release profile", () => {
+  const release = readParsedWorkflow(".github/workflows/release.yml").jobs["build-napi"];
+  const { jobs } = readParsedWorkflow(".github/workflows/release-validation.yml");
+  for (const [job, count] of [
+    [release, 2],
+    [jobs["arm64-napi"], 2],
+    [jobs["windows-napi"], 1],
+  ]) {
+    assert.equal(napiReleaseBuildCommands(job).length, count);
+    for (const [index, { run }] of job.steps.entries()) {
+      if (!/\bnapi\s+build\b/u.test(run ?? "")) continue;
+      const debug = structuredClone(job);
+      debug.steps[index].run = run.replace("--profile napi-release ", "");
+      assert.throws(() => napiReleaseBuildCommands(debug), /must select the napi-release profile/u);
+    }
+  }
 });
 
 const NAPI_FAST_PROFILE = {
@@ -1442,7 +1517,6 @@ const napiValidationBuilds = (validation, release) => {
     for (const leg of job.strategy?.matrix.include ?? [{ os: job["runs-on"] }]) {
       const steps = builds.filter((step) => applies[step.if](leg));
       assert.equal(steps.length, 1, `${leg.os} builds the addon once`);
-      assert.match(steps[0].run, /--profile napi-release /u, leg.os);
       assert.ok(targets[leg.os], `name the target of ${leg.os}`);
       const fast = steps[0].env !== undefined;
       if (fast) assert.deepEqual(steps[0].env, NAPI_FAST_PROFILE, leg.os);
