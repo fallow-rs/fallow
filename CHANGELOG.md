@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [4.3.0] - 2027-01-01
+## [4.3.0] - 2027-01-02
 
 ### Added
 
@@ -113,6 +113,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`unused-component-emit` now checks a Vue `defineEmits` call without a binding and with a local type.** The rule reads the events of `defineEmits<{ reset: [] }>()` and `defineEmits(['reset'])` when no variable holds the result. It also reads a type alias or an interface of the same `<script setup>` block, one function type, and the runtime object form. A template `$emit('reset')` call marks the event as used. An imported, generic, merged or composed type, a computed event name and a spread stay skipped. (Closes [#7913](https://github.com/fallow-rs/fallow/issues/7913))
   Thanks [@Smrtnyk](https://github.com/Smrtnyk) for the report.
+
+- **`fallow coverage upload-inventory` sends a gzip request body.** The Fallow Cloud API accepts an inventory of up to 100 MiB of JSON when the compressed body is at most 25 MiB. Before, the 25 MiB limit applied to the JSON itself, and an inventory of about 62,000 functions reached it. When a custom `--api-endpoint` answers with HTTP 415, the CLI sends the uncompressed body once. The other upload commands do not change. ([#5453](https://github.com/fallow-rs/fallow/issues/5453))
 
 ### Fixed
 
@@ -509,6 +511,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`absent-component-prop` no longer reports a Vue prop of a component that is the only child of a root `<Transition>`, `<KeepAlive>`, `<ClientOnly>` or `<template v-if>`.** Vue passes the attributes of the caller to that child, so Fallow treats its props as unknown.
 
+- **`fallow coverage upload-inventory` checks the request size before the upload.** The API closes the connection on a body that is too large, so the upload failed with `Broken pipe (os error 32)` and exit code 7. The command now exits with code 11 before it sends a request. The message gives the size, the limit, and the flags that reduce the inventory (`--include-paths` and `--exclude-paths`). ([#5453](https://github.com/fallow-rs/fallow/issues/5453))
+  Thanks [@chbert](https://github.com/chbert) for the report.
+
 ### Performance
 
 - **Analysis time no longer grows with the square of the package count when
@@ -520,6 +525,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   about 0.1 seconds.
   (Closes [#8183](https://github.com/fallow-rs/fallow/issues/8183))
   Thanks [@MichaelVessia](https://github.com/MichaelVessia) for the report.
+
+- **Fresh Vitest 5 forks can reuse compiled JavaScript during `fallow mutation`.** On Node versions that support flushing the compile cache, each companion keeps a private cache until it exits. Fallow respects existing Node cache settings and skips this optimization when V8 coverage is active. Mutants still get the same isolated confirmation runs. ([#6853](https://github.com/fallow-rs/fallow/issues/6853))
+  Thanks [@kghamilton89](https://github.com/kghamilton89) for the patch in [#8191](https://github.com/fallow-rs/fallow/pull/8191).
 
 ## [4.2.0] - 2026-12-30
 
