@@ -175,6 +175,48 @@ mod tests {
         assert_eq!(found, vec![7]);
     }
 
+    /// Issue #5196: checking one page and one regular module per workspace must
+    /// scale linearly with workspace count. Putting all workspace rules in one
+    /// unsplit set multiplies glob evaluations by 16 when workspaces quadruple.
+    #[test]
+    fn workspace_used_export_lookups_scale_linearly_with_workspace_count() {
+        let measure = |workspaces: usize| -> usize {
+            let patterns: Vec<String> = (0..workspaces)
+                .flat_map(|w| {
+                    [
+                        format!("packages/pkg{w:03}/app/**/page.tsx"),
+                        format!("packages/pkg{w:03}/app/**/layout.tsx"),
+                        format!("packages/pkg{w:03}/pages/**/*.tsx"),
+                    ]
+                })
+                .collect();
+            let refs: Vec<&str> = patterns.iter().map(String::as_str).collect();
+            let (_, index) = index(&refs);
+
+            let before = super::super::prefix_glob_index::glob_evals_for_test();
+            for w in 0..workspaces {
+                let page = format!("packages/pkg{w:03}/app/home/page.tsx");
+                let found: Vec<usize> = index.matching(&page).into_iter().copied().collect();
+                assert_eq!(found, vec![w * 3], "page match for workspace {w}");
+
+                let util = format!("packages/pkg{w:03}/src/util.ts");
+                assert!(
+                    index.matching(&util).is_empty(),
+                    "regular module must not match page rules in workspace {w}"
+                );
+            }
+            super::super::prefix_glob_index::glob_evals_for_test() - before
+        };
+
+        let small = measure(20);
+        let large = measure(80);
+        // Linear work grows by 4, quadratic work by 16.
+        assert!(
+            small > 0 && large <= 5 * small,
+            "workspace rule lookup work grew super-linearly: {small} -> {large} glob evaluations"
+        );
+    }
+
     #[cfg(windows)]
     #[test]
     fn looks_up_a_path_with_backslashes_on_windows() {
