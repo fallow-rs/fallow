@@ -322,6 +322,8 @@ mod runtime_loaded_folders;
 mod safe_analysis;
 #[path = "integration_test/sfc_parsing.rs"]
 mod sfc_parsing;
+#[path = "integration_test/sibling_isolation.rs"]
+mod sibling_isolation;
 #[path = "integration_test/signature_backing_unused_backer.rs"]
 mod signature_backing_unused_backer;
 #[path = "integration_test/size_limit_plugin.rs"]

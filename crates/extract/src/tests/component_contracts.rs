@@ -375,11 +375,14 @@ fn component_contract_svelte_children_dynamic_and_dom_uncertainty() {
     );
     let facts = info.component_contracts.as_deref().expect("contracts");
     assert_eq!(facts.invocations[0].supplied, ["children"]);
+    // The dynamic tag makes `Card` uncertain, but not each Svelte component.
     assert!(
-        facts
-            .incomplete_frameworks
-            .contains(&ComponentFramework::Svelte)
+        facts.escapes.iter().any(
+            |target| matches!(target, ComponentReference::Import { local, .. } if local == "Card")
+        ),
+        "{facts:?}"
     );
+    assert_eq!(facts.incomplete_frameworks, [ComponentFramework::Lit]);
     let info = parse_at_path(
         "view.ts",
         "import { html } from 'lit'; const view=html`<app-card/>`; document.querySelector('app-card').flag=true;",
