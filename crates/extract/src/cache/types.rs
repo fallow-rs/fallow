@@ -96,7 +96,9 @@ use crate::MemberKind;
 /// literal dots in normalized event names.
 /// 4119: record whether static text narrows the file name of an import of a
 /// run-time path join.
-pub const CACHE_VERSION: u32 = 4119;
+/// 4120: decode HTML character references in Vue slot outlet and legacy slot
+/// attribute names.
+pub const CACHE_VERSION: u32 = 4120;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
