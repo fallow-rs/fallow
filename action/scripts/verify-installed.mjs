@@ -15,7 +15,11 @@ const SIGNAL_EXIT_CODES = new Map([
   ["SIGTERM", 143],
 ]);
 
-const cleanMessage = (value) => String(value).replace(/[\r\n]+/g, " ");
+// Escapes workflow command data, like `escape_command_data` of
+// workflow-command.sh. The percent sign comes first, so it does not change the
+// other escapes.
+const cleanMessage = (value) =>
+  String(value).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
 
 const runVerification = async () => {
   const require = createRequire(import.meta.url);
@@ -31,9 +35,9 @@ const runVerification = async () => {
     return 0;
   }
   if (!result.ok) {
-    const where = result.binary ? ` ${result.binary}` : "";
+    const where = result.binary ? ` ${cleanMessage(result.binary)}` : "";
     console.error(
-      `::error::fallow binary verification failed${where} (${result.code}): ${cleanMessage(result.message)}`,
+      `::error::fallow binary verification failed${where} (${cleanMessage(result.code)}): ${cleanMessage(result.message)}`,
     );
     return 1;
   }

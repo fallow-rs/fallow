@@ -28,6 +28,7 @@ import {
   PLATFORM_PACKAGES,
   ROOT_PACKAGE,
   TARBALL_MANIFEST,
+  npmCommand,
   readJson,
 } from "./packages.mjs";
 
@@ -65,9 +66,10 @@ export const loaderWithVersion = (loader, from, to) => {
 };
 
 const packDirectory = (dir, out, expectedFiles) => {
+  const [npm, npmArgs] = npmCommand();
   const output = execFileSync(
-    "npm",
-    ["pack", "--json", "--ignore-scripts", "--pack-destination", out],
+    npm,
+    [...npmArgs, "pack", "--json", "--ignore-scripts", "--pack-destination", out],
     { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] },
   );
   const parsed = JSON.parse(output);
@@ -83,7 +85,12 @@ const packDirectory = (dir, out, expectedFiles) => {
 };
 
 const stageRoot = (stage, version) => {
-  const { private: _private, ...manifest } = readJson(join(PACKAGE_ROOT, "package.json"));
+  const {
+    private: _private,
+    scripts: _scripts,
+    devDependencies: _devDependencies,
+    ...manifest
+  } = readJson(join(PACKAGE_ROOT, "package.json"));
   for (const file of manifest.files) copyFileSync(join(PACKAGE_ROOT, file), join(stage, file));
   const loader = readFileSync(join(stage, "index.js"), "utf8");
   writeFileSync(join(stage, "index.js"), loaderWithVersion(loader, manifest.version, version));

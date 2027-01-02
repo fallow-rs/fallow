@@ -41,6 +41,7 @@ import type { KvPair } from "./panel-parts";
 import { confidenceLabel, securityCategoryLabel, severityRank } from "./explain";
 import { LENSES, type LensCount } from "./lenses";
 import { getGVS } from "./graph/shared";
+import { shellQuote } from "./shell-quote";
 
 /** Called when the user clicks through to another file. */
 export type NavigateFn = (fileIndex: number) => void;
@@ -509,7 +510,9 @@ const duplicationSection = (
     if (file.clone_groups.length > 4) {
       dup.appendChild(el("div", "muted", `… ${file.clone_groups.length - 4} more clone groups`));
     }
-    dup.appendChild(commandHint("Explore", `fallow duplication --trace ${file.path}:1`));
+    dup.appendChild(
+      commandHint("Explore", `fallow duplication --trace=${shellQuote(`${file.path}:1`)}`),
+    );
     return dup;
   }
   return null;
@@ -2323,7 +2326,7 @@ const renderClonePanel = (
     shared.appendChild(
       commandHint(
         "Verify",
-        `fallow duplication --trace ${state.data.files[first.file].path}:${first.start_line}`,
+        `fallow duplication --trace=${shellQuote(`${state.data.files[first.file].path}:${first.start_line}`)}`,
       ),
     );
   }

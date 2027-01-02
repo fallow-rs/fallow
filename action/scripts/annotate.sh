@@ -6,8 +6,8 @@ set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/render-common.sh"
 
 MAX="${MAX_ANNOTATIONS:-50}"
-if ! [[ "$MAX" =~ ^[0-9]+$ ]]; then
-  echo "::warning::max-annotations must be a positive integer, got: ${MAX_ANNOTATIONS}. Using default: 50"
+if ! [[ "$MAX" =~ ^[1-9][0-9]*$ ]]; then
+  echo "::warning::max-annotations must be a positive integer, got: $(escape_command_data "$MAX_ANNOTATIONS"). Using default: 50"
   MAX=50
 fi
 
@@ -30,7 +30,7 @@ emit_annotations() {
   err_file=$(mktemp)
   _FALLOW_TMPS+=("$err_file")
   if ! "${FALLOW_BIN:-fallow}" "${args[@]}" > "$native_file" 2>"$err_file"; then
-    cat "$err_file" >&2
+    replay_without_commands "$err_file"
     echo "::warning::fallow native annotation render failed (fallow report --format github-annotations)"
     return 1
   fi

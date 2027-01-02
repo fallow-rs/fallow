@@ -855,6 +855,26 @@ for shape in parent leaf dangling directory; do
   assert_contains "$(cat "$W/log")" '::error::Artifact' "mutation artifacts: $shape explains the refusal"
 done
 
+for bad_path in 'C:\outside' 'C:outside' 'D:/outside' 'reports\..\outside' '\\server\share' $'reports\033[2J'; do
+  RC=0
+  (
+    cd "$MUT_TMP" || exit 99
+    source "$MUT_SCRIPTS/mutation_common.sh"
+    fallow_artifact_check "$bad_path" directory
+  ) > "$MUT_TMP/bad-path.log" 2>&1 || RC=$?
+  mut_assert_eq "$RC" 2 "mutation artifacts: refuses the path $(printf '%q' "$bad_path")"
+done
+
+# A glob in the scope stays a pattern for fallow. The shell does not expand it,
+# so a file name in the workspace cannot stop the run.
+W="$MUT_TMP/scope-glob"
+mkdir -p "$W"
+touch "$W/-flag.ts"
+OUT=$(cd "$W" && source "$MUT_SCRIPTS/mutation_common.sh" && FALLOW_MUTATION_SCOPE='*.ts' fallow_mutation_validate_inputs)
+mut_assert_eq "$?:$OUT" "0:" "mutation scope: does not expand a glob against the workspace"
+OUT=$(cd "$W" && source "$MUT_SCRIPTS/mutation_common.sh" && FALLOW_MUTATION_SCOPE='src,-flag.ts' fallow_mutation_validate_inputs)
+mut_assert_eq "$?" "1" "mutation scope: refuses a path that starts with a hyphen"
+
 W="$MUT_TMP/artifact-regular"
 mkdir -p "$W"
 for attempt in event-refused fork-refused; do

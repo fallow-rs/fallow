@@ -590,6 +590,7 @@ runs:
         bash "${GITHUB_ACTION_PATH}/action/scripts/check-inputs.sh"
 
     - name: Install fallow
+      id: install
       shell: bash
       env:
         FALLOW_VERSION: ${{ inputs.version }}
@@ -654,10 +655,12 @@ runs:
     # The scope step resolves the base ref, the changed files and the unified
     # diff once, before the mutation run, so the mutation run, the analysis,
     # the comment and the review use the same diff. It runs no project code,
-    # so it alone gets the token for the GitHub API fallbacks.
+    # so it alone gets the token for the GitHub API fallbacks. The step starts
+    # the installed fallow to read the config, so it runs only after the install
+    # step verified the binary. A failed cache or token step does not stop it.
     - name: Resolve change scope
       id: scope
-      if: always()
+      if: ${{ !cancelled() && steps.install.outcome == 'success' }}
       shell: bash
       env:
         INPUT_ROOT: ${{ inputs.root }}
@@ -929,8 +932,8 @@ runs:
         CHANGED_SINCE: ${{ steps.analyze.outputs.changed_since }}
         INPUT_ROOT: ${{ inputs.root }}
         FALLOW_RESULTS_FILE: ${{ steps.analyze.outputs.results }}
-        FALLOW_SCOPED_RESULTS_FILE: ${{ inputs.artifacts-dir }}/fallow-results-scoped.json
-        FALLOW_CHANGED_FILES_FILE: ${{ inputs.artifacts-dir }}/fallow-changed-files.json
+        FALLOW_SCOPED_RESULTS_FILE: ${{ inputs.artifacts-dir || '.' }}/fallow-results-scoped.json
+        FALLOW_CHANGED_FILES_FILE: ${{ inputs.artifacts-dir || '.' }}/fallow-changed-files.json
       run: bash "${GITHUB_ACTION_PATH}/action/scripts/annotate.sh"
 
     - name: Job summary
@@ -941,8 +944,8 @@ runs:
         CHANGED_SINCE: ${{ steps.analyze.outputs.changed_since }}
         INPUT_ROOT: ${{ inputs.root }}
         FALLOW_RESULTS_FILE: ${{ steps.analyze.outputs.results }}
-        FALLOW_SCOPED_RESULTS_FILE: ${{ inputs.artifacts-dir }}/fallow-results-scoped.json
-        FALLOW_CHANGED_FILES_FILE: ${{ inputs.artifacts-dir }}/fallow-changed-files.json
+        FALLOW_SCOPED_RESULTS_FILE: ${{ inputs.artifacts-dir || '.' }}/fallow-results-scoped.json
+        FALLOW_CHANGED_FILES_FILE: ${{ inputs.artifacts-dir || '.' }}/fallow-changed-files.json
         FALLOW_BASELINE_ADVISORY: ${{ steps.analyze.outputs.baseline_advisory }}
         FALLOW_BASELINE_STALE_ENTRIES: ${{ steps.analyze.outputs.baseline_stale_entries }}
         FALLOW_BASELINE_TIGHTENABLE_ENTRIES: ${{ steps.analyze.outputs.baseline_tightenable_entries }}

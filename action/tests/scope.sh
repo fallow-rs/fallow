@@ -381,6 +381,56 @@ assert_not_contains "$SC_DIFF_TEXT" "packages/" \
 assert_contains "$SC_DIFF_TEXT" "+export const a = 1;" \
   "scope: gh pr diff fallback keeps the hunks"
 
+# Real Git output: a rename into the root, a rename out of it, and names that
+# Git puts in quotes. The root also has a name that Git quotes.
+SC_W="$SC_TMP/diff-names"
+SC_ROOT_NAME=$'packages/caf\303\251'
+mkdir -p "$SC_W/$SC_ROOT_NAME/src" "$SC_W/other"
+(
+  cd "$SC_W" || exit 1
+  sc_git init -q
+  git config core.quotePath true
+  for name in "other/in.ts" "other/pure.ts" "$SC_ROOT_NAME/src/out.ts" "$SC_ROOT_NAME/src/with space.ts" \
+      "$SC_ROOT_NAME/src/a b/x.ts" "$SC_ROOT_NAME/src/same.ts"; do
+    mkdir -p "$(dirname -- "$name")"
+    printf 'export const a = "%s";\nexport const b = 1;\nexport const c = 1;\n' "$name" > "$name"
+  done
+  sc_git add -A && sc_git commit -qm base
+  sc_git mv other/in.ts "$SC_ROOT_NAME/src/in.ts"
+  printf 'export const added = 1;\n' >> "$SC_ROOT_NAME/src/in.ts"
+  sc_git mv other/pure.ts "$SC_ROOT_NAME/src/pure.ts"
+  sc_git mv "$SC_ROOT_NAME/src/out.ts" other/out.ts
+  sc_git mv "$SC_ROOT_NAME/src/same.ts" "$SC_ROOT_NAME/src/same b.ts"
+  printf '++ b/packages/content\n' >> "$SC_ROOT_NAME/src/with space.ts"
+  printf 'export const d = 1;\n' >> "$SC_ROOT_NAME/src/a b/x.ts"
+  sc_git add -A && sc_git commit -qm change
+  . "$SC_SCRIPTS/scope.sh"
+  sc_git diff -M HEAD~1 HEAD | rebase_diff_to_root "$SC_ROOT_NAME/" > "$SC_TMP/diff-names.rebased"
+)
+SC_DIFF_TEXT=$(cat "$SC_TMP/diff-names.rebased")
+assert_contains "$SC_DIFF_TEXT" 'diff --git a/other/in.ts "b/src/in.ts"' \
+  "scope: the PR diff keeps a changed file that moves into the root"
+assert_contains "$SC_DIFF_TEXT" '+++ "b/src/in.ts"' \
+  "scope: a file that moves into the root gets a path relative to the root"
+assert_contains "$SC_DIFF_TEXT" '+export const added = 1;' \
+  "scope: a file that moves into the root keeps its changed lines"
+assert_not_contains "$SC_DIFF_TEXT" 'rename from other/' \
+  "scope: a file that moves into the root names no base file outside the root"
+assert_not_contains "$SC_DIFF_TEXT" 'pure.ts' \
+  "scope: the PR diff drops an unchanged file that moves into the root"
+assert_not_contains "$SC_DIFF_TEXT" "out.ts" "scope: the PR diff drops a rename out of the root"
+assert_contains "$SC_DIFF_TEXT" 'diff --git "a/src/with space.ts" "b/src/with space.ts"' \
+  "scope: the PR diff strips a quoted root from the header"
+assert_contains "$SC_DIFF_TEXT" '--- "a/src/a b/x.ts"' \
+  "scope: the PR diff strips a quoted root from the old path"
+assert_contains "$SC_DIFF_TEXT" '+++ "b/src/a b/x.ts"' \
+  "scope: the PR diff strips a quoted root from the new path"
+assert_contains "$SC_DIFF_TEXT" 'diff --git "a/src/same.ts" "b/src/same b.ts"' \
+  "scope: the PR diff strips a quoted root from a rename"
+assert_contains "$SC_DIFF_TEXT" '+++ b/packages/content' \
+  "scope: the PR diff keeps a hunk line that looks like a header"
+assert_not_contains "$SC_DIFF_TEXT" 'packages/caf\303' "scope: the PR diff has no path with the quoted root"
+
 # A PR job with auto-changed-since: false and no changed-since has no base ref,
 # but the comment and the review still filter on the PR diff.
 SC_W="$SC_TMP/gh-diff-no-auto"
@@ -759,6 +809,24 @@ mkdir -p "$SC_OLD_REPO/src"
 ) > "$SC_TMP/old-cli-res"
 assert_eq_sc "$(cat "$SC_TMP/old-cli-res")" "src=|cfg='.fallowrc.json' changed" \
   "scope: older CLI without config_fingerprint falls back to path-diff"
+
+# The GitHub API list reaches the older CLI fallback as a file, also when Git
+# has no diff of the base.
+SC_W="$SC_TMP/old-cli-api"
+mkdir -p "$SC_W"
+sc_api_stub "$SC_TMP/old-cli-api-bin/gh" \
+  '[{"filename":"src/a.ts"},{"filename":"packages/x/.fallowrc.json","previous_filename":"fallow.toml"}]'
+OUT=$(sc_run_scope "$SC_W" PATH="$SC_OLD_BIN:$SC_TMP/old-cli-api-bin:$SC_TMP/fakegit:$PATH" \
+  FAKE_GIT_FAIL_DIFF=1 INPUT_COMMAND=dead-code INPUT_BASELINE=base.json \
+  INPUT_AUTO_CHANGED_SINCE=true EVENT_NAME=pull_request PR_BASE_SHA=base1234 \
+  PR_NUMBER=7 GH_REPO=owner/repo GH_TOKEN=test)
+assert_contains "$OUT" "because 'packages/x/.fallowrc.json' changed" \
+  "scope: the older CLI fallback reads the changed files of the GitHub API"
+assert_eq_sc "$(jq -c . "$SC_W.runner/fallow-scope/api-changed-files.json" 2>/dev/null)" \
+  '["src/a.ts","packages/x/.fallowrc.json","fallow.toml"]' \
+  "scope: the API list has the old name of a renamed file"
+assert_eq_sc "$(find "$SC_W.runner" -maxdepth 1 -type f | wc -l | tr -d ' ')" "0" \
+  "scope: the API fallback removes its temporary files"
 
 # Failing post-checkout hook does not break drift detection and leaves no
 # prunable worktree entry behind.
@@ -1179,6 +1247,17 @@ else
 fi
 assert_contains "$MG_ENV_OUT" "changed-since must not begin with '-'" \
   "analyze.sh reports option-like GITHUB_ENV changed-since error"
+
+# A line break in this value would add an output of the analyze step.
+MG_UNAVAILABLE_OUT=$(sc_run_analyze "$MG_WORK" INPUT_ROOT="." INPUT_COMMAND="dead-code" \
+  FALLOW_SCOPE_CHANGED_FILES_UNAVAILABLE=$'false\nresults=injected')
+MG_UNAVAILABLE_EXIT=$?
+assert_eq_sc "$MG_UNAVAILABLE_EXIT" "2" \
+  "analyze.sh rejects a tampered FALLOW_SCOPE_CHANGED_FILES_UNAVAILABLE"
+assert_contains "$MG_UNAVAILABLE_OUT" "::error::Invalid FALLOW_SCOPE_CHANGED_FILES_UNAVAILABLE." \
+  "analyze.sh names the tampered scope value"
+assert_not_contains "$(cat "$MG_WORK.output" 2>/dev/null)" "results=injected" \
+  "analyze.sh writes no output from a tampered scope value"
 
 # A full checkout with a successful empty three-dot diff (for example
 # changed-since: HEAD) preserves the empty scope, skips two-dot and API

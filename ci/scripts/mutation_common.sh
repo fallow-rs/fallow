@@ -38,8 +38,8 @@ fallow_artifact_check() {
     "$workspace"/*) path=${path#"$workspace"/} ;;
     "$PWD"/*) path=${path#"$PWD"/} ;;
   esac
-  if [[ "$path" = /* || "$path" = -* || "$path" == *$'\n'* || "$path" == *$'\r'* \
-      || "$path" =~ (^|/)\.\.(/|$) ]]; then
+  if [[ "$path" = /* || "$path" = -* || "$path" == *\\* || "$path" =~ ^[A-Za-z]: \
+      || "$path" == *[[:cntrl:]]* || "$path" =~ (^|/)\.\.(/|$) ]]; then
     printf '%s\n' '::error::Artifact paths must stay inside the workspace without traversal or control characters.' >&2
     return 2
   fi
@@ -137,14 +137,14 @@ fallow_mutation_is_not_run_reason() {
 # Prints the problem and returns 1 for a bad path.
 fallow_mutation_validate_inputs() {
   local token
-  for token in $(fallow_mutation_scope_paths); do
+  while IFS= read -r token; do
     case "$token" in
       -*)
         printf 'A mutation scope path must not start with "-", got: %s\n' "$token"
         return 1
         ;;
     esac
-  done
+  done < <(fallow_mutation_scope_paths)
   return 0
 }
 

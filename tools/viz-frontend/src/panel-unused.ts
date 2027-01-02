@@ -11,15 +11,7 @@ import {
 import type { GenericFindingView } from "./data";
 import { el } from "./dom";
 import { commandHint, findingActions, sectionEl } from "./panel-parts";
-
-/**
- * Quote one shell argument for a POSIX shell. A path with a space or a shell
- * character stays one argument; a plain path stays unquoted. The Verify
- * commands join each value to its flag with `=`, so a value that starts with
- * `-` is not read as another flag.
- */
-export const shellQuote = (value: string): string =>
-  /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
+import { shellQuote } from "./shell-quote";
 
 /** The command that reports whether an unused file is reachable from an entry point. */
 export const unusedFileVerifyCommand = (path: string): string =>

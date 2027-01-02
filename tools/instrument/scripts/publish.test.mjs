@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -12,6 +13,7 @@ import {
   PLATFORM_PACKAGES,
   ROOT_PACKAGE,
   TARBALL_MANIFEST,
+  readJson,
 } from "./packages.mjs";
 import { compareVersions, npmField, publish } from "./publish.mjs";
 import { VERSION, writeAddons } from "./test-support/addons.mjs";
@@ -106,6 +108,67 @@ test("publish refuses a tarball whose own manifest has another version", () => {
     /contains @fallow-cli\/instrument-darwin-arm64@0\.1\.0-rc\.3/u,
   );
   assert.equal(published.length, 0);
+});
+
+/** A copy of the release whose root tarball holds the changed manifest. */
+const withRootManifest = (label, change) => {
+  const copy = join(dir, label);
+  const unpacked = join(dir, `${label}-root`);
+  cpSync(out, copy, { recursive: true });
+  mkdirSync(unpacked);
+  const root = tarballs.at(-1);
+  const path = join(copy, root.file);
+  execFileSync("tar", ["-xzf", path, "-C", unpacked]);
+  const manifestPath = join(unpacked, "package", "package.json");
+  writeFileSync(manifestPath, JSON.stringify(change(readJson(manifestPath))));
+  execFileSync("tar", ["-czf", path, "-C", unpacked, "package"]);
+  const integrity = `sha512-${createHash("sha512").update(readFileSync(path)).digest("base64")}`;
+  const list = [...tarballs.slice(0, -1), { ...root, integrity }];
+  writeFileSync(join(copy, TARBALL_MANIFEST), JSON.stringify(list));
+  return copy;
+};
+
+test("publish refuses a root package that is private, has a script or has a loose pin", () => {
+  const cases = [
+    ["private", (manifest) => ({ ...manifest, private: true }), /is private/u],
+    ["scripts", (manifest) => ({ ...manifest, scripts: { install: "x" } }), /contains scripts/u],
+    [
+      "loose",
+      (manifest) => ({
+        ...manifest,
+        optionalDependencies: {
+          ...manifest.optionalDependencies,
+          [PLATFORM_PACKAGES[1]]: `^${VERSION}`,
+        },
+      }),
+      /does not pin @fallow-cli\/instrument-darwin-x64 to/u,
+    ],
+  ];
+  for (const [label, change, message] of cases) {
+    const { npm, published } = fakeNpm();
+    const copy = withRootManifest(label, change);
+    assert.throws(() => publish({ ...release, dir: copy, npm }), message);
+    assert.equal(published.length, 0);
+  }
+});
+
+test("publish refuses a tarball name that npm can read as a flag or a folder", () => {
+  for (const [index, file] of [
+    "--registry=x.tgz",
+    "..",
+    "../a.tgz",
+    "package",
+    "a&b.tgz",
+  ].entries()) {
+    const copy = join(dir, `name-${index}`);
+    cpSync(out, copy, { recursive: true });
+    const list = [{ ...tarballs[0], file }, ...tarballs.slice(1)];
+    writeFileSync(join(copy, TARBALL_MANIFEST), JSON.stringify(list));
+    assert.throws(
+      () => publish({ ...release, dir: copy, npm: fakeNpm().npm }),
+      /is not a tarball file name/u,
+    );
+  }
 });
 
 test("a second run of an old release does not move the dist-tag back", () => {
