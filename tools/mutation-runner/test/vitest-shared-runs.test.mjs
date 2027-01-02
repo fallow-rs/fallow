@@ -63,6 +63,8 @@ const startFixture = async (fixture, companion, configPath, env = {}) => {
       test_ids: testIds,
       timeout_ms: 10_000,
       bail: true,
+      share_process:
+        extra.worker_mode === "reused" && mutantId !== null && !extra.isolate_passing_batches,
       ...extra,
     });
   const check = async (testIds) => {
@@ -241,8 +243,8 @@ for (const { packageName, version } of VITEST_MAJORS) {
     });
 
     test("test files that differ in one worker keep their results when no run has both", async () => {
-      assert.equal(await pair.check([PAIR_A]), "reused");
-      assert.equal(await pair.check([PAIR_B]), "reused");
+      assert.equal(await pair.check([PAIR_A]), "isolated");
+      assert.equal(await pair.check([PAIR_B]), "isolated");
       for (const ids of [[PAIR_A], [PAIR_B], [PAIR_A], [PAIR_B]]) {
         const result = await pair.run("m9", ids, { worker_mode: "reused" });
         assert.equal(result.status, "survived", `${ids}: ${JSON.stringify(result)}`);
@@ -250,12 +252,134 @@ for (const { packageName, version } of VITEST_MAJORS) {
     });
 
     test("a kill in the first run of a set after another set in the process is confirmed", async () => {
-      assert.equal(await crossSet.check([CROSS_A]), "reused");
-      assert.equal(await crossSet.check([CROSS_B]), "reused");
+      assert.equal(await crossSet.check([CROSS_A]), "isolated");
+      assert.equal(await crossSet.check([CROSS_B]), "isolated");
       const first = await crossSet.run("m9", [CROSS_A], { worker_mode: "reused" });
       assert.equal(first.status, "survived", JSON.stringify(first));
       const next = await crossSet.run("m9", [CROSS_B], { worker_mode: "reused" });
       assert.equal(next.status, "survived", JSON.stringify(next));
+    });
+
+    test("a mutation-only write in the same file cannot decide the next verdict", async (t) => {
+      const fixture = createFixtureProject({ packageName });
+      const companion = startCompanion();
+      t.after(() => {
+        companion.stop();
+        fixture.cleanup();
+      });
+      writeFileSync(join(fixture.root, "locale.cjs"), 'module.exports = { locale: "en" };\n');
+      writeFileSync(
+        join(fixture.root, "locale.test.ts"),
+        `import { createRequire } from "node:module";
+import { expect, test } from "vitest";
+import { add, isPositive } from "./src/math";
+const state = createRequire(import.meta.url)("./locale.cjs");
+test("changes locale under mutation", () => {
+  if (add(2, 3) < 0) state.locale = "fr";
+});
+test("uses the default locale", () => {
+  expect(state.locale).toBe("en");
+});
+test("checks zero in English", () => {
+  if (state.locale === "en") expect(isPositive(0)).toBe(false);
+});
+test("always checks zero", () => {
+  expect(isPositive(0)).toBe(false);
+});
+`,
+      );
+      writeFileSync(
+        join(fixture.root, "vitest.locale.config.mjs"),
+        'export default { test: { include: ["locale.test.ts"] } };\n',
+      );
+      const project = await startFixture(fixture, companion, "vitest.locale.config.mjs");
+      const write = "locale.test.ts::changes locale under mutation";
+      const read = "locale.test.ts::uses the default locale";
+      const conditional = "locale.test.ts::checks zero in English";
+      const unconditional = "locale.test.ts::always checks zero";
+      assert.equal(await project.check([write, read, conditional, unconditional]), "isolated");
+
+      // A check of several sets can still send one file to a reused process.
+      const firstPass = { worker_mode: "reused", share_process: true };
+      // m1 changes addition to subtraction. Only that mutant writes the locale.
+      const first = await project.run("m1", [write, read], firstPass);
+      assert.equal(first.status, "killed");
+      // A real detection also needs the correct killer from the fresh worker.
+      const confirmed = await project.run("m2", [read, unconditional], firstPass);
+      assert.equal(confirmed.status, "killed");
+      assert.equal(confirmed.killed_by, unconditional);
+      assert.deepEqual(
+        confirmed.worker_runs.map((run) => run.worker_mode),
+        ["reused", "isolated"],
+      );
+
+      // An unrelated mutation would now fail in the reused process.
+      const next = await project.run("m9", [read], firstPass);
+      assert.equal(next.status, "survived", JSON.stringify(next));
+      assert.equal(next.worker_mode, "isolated");
+
+      // The same write can also hide m2 (zero becomes positive).
+      await project.run("m1", [write, conditional], firstPass);
+      const hidden = await project.run("m2", [write, conditional], firstPass);
+      assert.equal(hidden.status, "survived");
+      assert.equal(hidden.shared_process, true);
+      const final = await project.run("m2", [write, conditional], {
+        worker_mode: "reused",
+        share_process: false,
+      });
+      assert.equal(final.status, "killed");
+      assert.equal(final.worker_mode, "shared");
+      const retry = await project.run("m2", [write, conditional], {
+        worker_mode: "reused",
+        isolate_passing_batches: true,
+      });
+      assert.equal(retry.worker_mode, "isolated");
+      assert.equal(retry.status, "killed");
+    });
+
+    test("a pass of more test files in a shared worker is provisional", async (t) => {
+      const fixture = createFixtureProject({ packageName });
+      const companion = startCompanion();
+      t.after(() => {
+        companion.stop();
+        fixture.cleanup();
+      });
+      writeFileSync(
+        join(fixture.root, "a.hide.test.ts"),
+        `import { test } from "vitest";
+import { add } from "./src/math";
+test("hides a wrong sum", () => {
+  if (add(2, 3) !== 5) globalThis.hidden = true;
+});
+`,
+      );
+      writeFileSync(
+        join(fixture.root, "b.hide.test.ts"),
+        `import { expect, test } from "vitest";
+import { add } from "./src/math";
+test("adds", () => {
+  if (!globalThis.hidden) expect(add(2, 3)).toBe(5);
+});
+`,
+      );
+      writeFileSync(
+        join(fixture.root, "vitest.hide.config.mjs"),
+        'export default { test: { include: ["*.hide.test.ts"] } };\n',
+      );
+      const project = await startFixture(fixture, companion, "vitest.hide.config.mjs");
+      const ids = ["a.hide.test.ts::hides a wrong sum", "b.hide.test.ts::adds"];
+      const mode = { worker_mode: "shared" };
+      const first = await project.run("m1", ids, { ...mode, share_process: true });
+      assert.equal(first.status, "survived");
+      assert.equal(first.shared_process, true, "the isolated retry decides this pass");
+      const retry = await project.run("m1", ids, { ...mode, isolate_passing_batches: true });
+      assert.equal(retry.status, "killed");
+      const single = await project.run("m9", ids.slice(1), { ...mode, share_process: true });
+      assert.equal(single.status, "survived");
+      assert.equal(single.shared_process, undefined, "one file in a new worker is isolated");
+      const matrix = await project.run("m1", ids, { ...mode, bail: false });
+      assert.equal(matrix.worker_mode, "isolated");
+      assert.equal(matrix.killed_by, ids[1]);
     });
 
     test("a repeated subset in a reused process confirms kills and recycles stale state", async () => {
@@ -321,6 +445,7 @@ test("resets counter", () => {
             timeout_ms: 10_000,
             bail: true,
             worker_mode: "reused",
+            share_process: true,
             confirm_reused_kills: true,
           });
         const first = await runSubsetA();
@@ -383,20 +508,16 @@ test("resets counter", () => {
     });
 
     test("a module cache of an earlier mutant run does not hide a later mutant", async () => {
-      assert.equal(await reuse.check([MEMO]), "reused");
+      assert.equal(await reuse.check([MEMO, EXIT]), "reused");
       writeFileSync(pidLog, "");
       const first = await reuse.run("m9", [MEMO], { worker_mode: "reused" });
       assert.equal(first.status, "survived", JSON.stringify(first));
-      const later = await reuse.run("m40", [MEMO], { worker_mode: "reused" });
-      assert.equal(later.status, "killed", JSON.stringify(later));
-      assert.equal(later.worker_runs, undefined, JSON.stringify(later));
-      assert.equal(new Set(pidsOf(pidLog)).size, 1, "both runs used one reused process");
-      const confirmed = await reuse.run("m40", [MEMO], {
-        worker_mode: "reused",
-        confirm_reused_kills: true,
-      });
+      const confirmed = await reuse.run("m40", [MEMO], { worker_mode: "reused" });
+      const pids = pidsOf(pidLog);
+      assert.equal(pids[0], pids[1], "the second run starts in the same process");
+      assert.notEqual(pids[1], pids[2], "a fresh process confirms the kill");
       assert.equal(confirmed.status, "killed", JSON.stringify(confirmed));
-      assert.equal(confirmed.worker_mode, "reused", JSON.stringify(confirmed));
+      assert.equal(confirmed.worker_mode, "isolated", JSON.stringify(confirmed));
       assert.deepEqual(
         confirmed.worker_runs.map((entry) => entry.worker_mode),
         ["reused", "isolated"],
@@ -426,6 +547,13 @@ test("resets counter", () => {
         [2, 2, 2],
         "each run used its own process for both of its test files",
       );
+      // A retry can add tests and get a different mode from the first check.
+      const retry = await registry.run("m9", [REGISTRY_A, REGISTRY_B], {
+        worker_mode: "shared",
+        isolate_passing_batches: true,
+      });
+      assert.equal(retry.worker_mode, "isolated");
+      assert.equal(retry.status, "survived");
     });
 
     test("a worker crash gives host evidence and does not break the next run", async () => {
@@ -480,11 +608,11 @@ test("reads task location", ({ task }) => {
         assert.equal(isolated.status, "survived", JSON.stringify(isolated));
         assert.equal(isolated.worker_mode, "isolated");
         const mode = await project.check(ids);
-        assert.equal(mode, "reused");
-        const reused = await project.run("m9", ids, { worker_mode: mode });
+        assert.equal(mode, "isolated");
+        const reused = await project.run("m9", ids, { worker_mode: "reused" });
         assert.equal(reused.status, "survived", JSON.stringify(reused));
         assert.equal(reused.worker_mode, "reused");
-        const killed = await project.run("m1", ids, { worker_mode: mode });
+        const killed = await project.run("m1", ids, { worker_mode: "reused" });
         assert.equal(killed.status, "killed", JSON.stringify(killed));
         assert.match(killed.tests[0].message, /expected -1 to be 5/u);
       });

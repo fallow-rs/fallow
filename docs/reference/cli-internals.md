@@ -958,9 +958,9 @@ file is not empty.
   remapped). A skipped base pass or `--gate all` turns that rule off. Rename
   sources are skipped, and a rename target reads its base text at the old
   path. `removed-tests` and `assertion-drop` report a file only when the total
-  over all changed test files also dropped. An `added-suppression` finding
-  honors only a suppression that names its rule, so a new blanket
-  `fallow-ignore` comment cannot hide itself. The rule tokens are in
+  over all changed test files also dropped. `added-suppression` and
+  `weakened-test` findings honor only a suppression that names their rule, so
+  a blanket `fallow-ignore` comment cannot hide them. The rule tokens are in
   `NON_CORE_KINDS`, so the dead-code stale-suppression pass ignores them.
   `added-dependency` compares a manifest with its own base text. With
   `audit.addedDependencyScope: repository`, `diff_risk/dependency_scope.rs`
@@ -1000,8 +1000,10 @@ file is not empty.
   `threshold-lowered` signal. The same pass compares the gate settings and
   seals of the config chain (`crates/engine/src/diff_risk/policy_change.rs`):
   `audit.failOnWeakening` as a set of armed kinds, `audit.gate`,
-  `audit.failOnFindings`, `audit.failOnBaselineGrowth`, the three `baselines`
-  paths, and the `sealed` flag of each source. The loader
+  `audit.failOnFindings`, `audit.failOnBaselineGrowth`, `audit.deadCode`,
+  `audit.health`, `audit.duplication`, `duplication.enabled`, `audit.worsened`,
+  `audit.gateTestFiles`, `audit.typeAware`, `typeAware.enabled`, the three
+  `baselines` paths, and the `sealed` flag of each source. The loader
   reads `sealed` per source and does not merge it, so the detector pairs
   sources by path. The head root pairs with the base root only when the
   base root left the head chain. The records go to the top-level

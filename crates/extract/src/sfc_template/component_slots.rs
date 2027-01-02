@@ -7,6 +7,8 @@ use fallow_types::extract::{
     ComponentContractFacts, ComponentInvocation, ComponentReference, ComponentSlotFacts,
     ComponentSlotOutlet,
 };
+use oxc_syntax::xml_entities::XML_ENTITIES;
+use std::borrow::Cow;
 
 /// HTML elements without a closing tag.
 const VOID_TAGS: &[&str] = &[
@@ -69,7 +71,7 @@ impl TagRole {
 
 /// The slot that an attribute fills.
 enum SlotTarget<'a> {
-    Named(&'a str),
+    Named(Cow<'a, str>),
     /// A name that only the runtime knows.
     Dynamic,
 }
@@ -142,7 +144,7 @@ impl SlotScan {
             };
             let Some(owner) = owner else { continue };
             match target {
-                SlotTarget::Named(name) => fill(&mut facts.invocations[owner], name),
+                SlotTarget::Named(name) => fill(&mut facts.invocations[owner], &name),
                 SlotTarget::Dynamic => facts.invocations[owner].filled_slots = None,
             }
         }
@@ -208,7 +210,7 @@ impl SlotScan {
         {
             return None;
         }
-        let name = tag
+        let raw_name = tag
             .attrs
             .iter()
             .find(|attr| attr.name == "name")?
@@ -218,11 +220,15 @@ impl SlotScan {
             .attrs
             .iter()
             .any(|attr| binds(&attr.name, "name") || attr.name.contains('['));
-        if dynamic || name.is_empty() || name == "default" || name.contains("{{") {
+        if dynamic || raw_name.is_empty() || raw_name.contains("{{") {
+            return None;
+        }
+        let name = decode_html_char_refs(raw_name)?;
+        if name.is_empty() || name == "default" {
             return None;
         }
         self.outlets.push(ComponentSlotOutlet {
-            name: name.to_string(),
+            name: name.into_owned(),
             span_start: start as u32,
             has_fallback: false,
         });
@@ -328,18 +334,127 @@ fn directive_target(attr: &ParsedAttr) -> Option<SlotTarget<'_>> {
     Some(if name.contains('[') {
         SlotTarget::Dynamic
     } else {
-        SlotTarget::Named(name)
+        SlotTarget::Named(Cow::Borrowed(name))
     })
 }
 
 /// The slot of the Vue 2 `slot` attribute.
 fn legacy_attribute_target(attr: &ParsedAttr) -> Option<SlotTarget<'_>> {
     if attr.name == "slot" {
-        return Some(SlotTarget::Named(
-            attr.value.as_deref().unwrap_or("default"),
-        ));
+        let name = attr.value.as_deref().unwrap_or("default");
+        return Some(decode_html_char_refs(name).map_or(SlotTarget::Dynamic, SlotTarget::Named));
     }
     binds(&attr.name, "slot").then_some(SlotTarget::Dynamic)
+}
+
+/// Decode the HTML character references of an attribute value as Vue 3 does, so
+/// that `<slot name="r&amp;d">` matches `#r&d`. `None` when a reference has no
+/// known value: a guess could give a slot name that no caller can fill.
+fn decode_html_char_refs(input: &str) -> Option<Cow<'_, str>> {
+    if !input.contains('&') {
+        return Some(Cow::Borrowed(input));
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some((text, after)) = rest.split_once('&') {
+        out.push_str(text);
+        let (decoded, tail) = if let Some(number) = after.strip_prefix('#') {
+            decode_numeric_reference(number)?
+        } else {
+            decode_named_reference(after)?
+        };
+        out.push(decoded.unwrap_or('&'));
+        rest = if decoded.is_some() { tail } else { after };
+    }
+    out.push_str(rest);
+    Some(Cow::Owned(out))
+}
+
+/// The character of a numeric reference and the text after it. The character
+/// is `None` when the text is not a reference. `number` starts after `&#`.
+fn decode_numeric_reference(number: &str) -> Option<(Option<char>, &str)> {
+    let (digits, radix) = number
+        .strip_prefix(['x', 'X'])
+        .map_or((number, 10), |hex| (hex, 16));
+    let end = digits
+        .find(|ch: char| !ch.is_digit(radix))
+        .unwrap_or(digits.len());
+    let (digits, tail) = digits.split_at(end);
+    if digits.is_empty() {
+        return Some((None, tail));
+    }
+    let decoded = match u32::from_str_radix(digits, radix) {
+        // HTML maps these codes to Windows-1252 characters.
+        Ok(0x80..=0x9F) => return None,
+        Ok(0) | Err(_) => char::REPLACEMENT_CHARACTER,
+        Ok(code) => char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER),
+    };
+    Some((Some(decoded), tail.strip_prefix(';').unwrap_or(tail)))
+}
+
+/// The same as [`decode_numeric_reference`] for a named reference. `text`
+/// starts after `&`.
+fn decode_named_reference(text: &str) -> Option<(Option<char>, &str)> {
+    let end = text
+        .find(|ch: char| !ch.is_ascii_alphanumeric())
+        .unwrap_or(text.len());
+    let (name, tail) = text.split_at(end);
+    if name.is_empty() {
+        return Some((None, tail));
+    }
+    if let Some(tail) = tail.strip_prefix(';') {
+        return named_character(name).map(|decoded| (Some(decoded), tail));
+    }
+    // HTML accepts only the Latin-1 names without a semicolon, and in an
+    // attribute not before `=`.
+    let decoded = named_character(name).filter(|decoded| {
+        *decoded <= '\u{FF}'
+            && !tail.starts_with('=')
+            && (XML_ENTITIES.contains_key(name) || name.bytes().all(|b| b.is_ascii_uppercase()))
+            && name != "apos"
+    });
+    Some((decoded, tail))
+}
+
+/// The HTML 4 names, and the HTML 5 names of the printable ASCII characters.
+fn named_character(name: &str) -> Option<char> {
+    Some(match name {
+        // HTML 5 gives these two names other characters than HTML 4.
+        "lang" => '\u{27E8}',
+        "rang" => '\u{27E9}',
+        "AMP" => '&',
+        "LT" => '<',
+        "GT" => '>',
+        "QUOT" => '"',
+        "COPY" => '\u{A9}',
+        "REG" => '\u{AE}',
+        "excl" => '!',
+        "num" => '#',
+        "dollar" => '$',
+        "percnt" => '%',
+        "lpar" => '(',
+        "rpar" => ')',
+        "ast" | "midast" => '*',
+        "plus" => '+',
+        "comma" => ',',
+        "period" => '.',
+        "sol" => '/',
+        "colon" => ':',
+        "semi" => ';',
+        "equals" => '=',
+        "quest" => '?',
+        "commat" => '@',
+        "lbrack" | "lsqb" => '[',
+        "bsol" => '\\',
+        "rbrack" | "rsqb" => ']',
+        "Hat" => '^',
+        "lowbar" | "UnderBar" => '_',
+        "grave" | "DiacriticalGrave" => '`',
+        "lbrace" | "lcub" => '{',
+        "verbar" | "vert" | "VerticalLine" => '|',
+        "rbrace" | "rcub" => '}',
+        _ => return XML_ENTITIES.get(name).copied(),
+    })
 }
 
 /// Whether the attribute binds `target` to an expression.
