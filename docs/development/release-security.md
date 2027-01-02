@@ -294,6 +294,13 @@ and [federated app credentials](https://learn.microsoft.com/en-us/entra/workload
   crates.io accepts an environment claim when a config sets none, and rejects a
   token without the matching claim once it does, so the pin is what stops an
   edited workflow on another ref from publishing crates over OIDC.
+- Retry `cargo publish` in `publish-crates` only for the crates.io index lag, a
+  network error, or an HTTP 5xx answer. After a 5xx answer, wait and read the
+  sparse index before the retry. A failed publish counts as published only when
+  the index has the version, also after an "already uploaded" answer. Only the
+  final error of Cargo decides, not a warning before it. All these errors share 20 attempts per crate, 30 seconds apart. Any other
+  error fails the job at once. Each attempt keeps `--no-verify`, so no build
+  script runs next to the token.
 - Run `authenticode` alone in the `windows-signing` environment, with a
   main-only deployment branch policy. The Entra signing app trusts only that
   environment subject.
@@ -357,6 +364,12 @@ and [federated app credentials](https://learn.microsoft.com/en-us/entra/workload
   release artifact names and npm multicall payload names. Every consumer of
   signed binaries must wait for `sign`, including npm preparation and
   similar-code conformance.
+- Ship one CLI binary. `build` copies `fallow-multicall` to `fallow` before it
+  checks, packs or uploads a binary. So `fallow-<platform>`,
+  `fallow-multicall-<platform>` and the `fallow` file of the release archive
+  have the same bytes when they enter `sign` or `authenticode`. `authenticode`
+  signs each Windows file separately, so the signed files can differ. The SBOM
+  lists the `fallow-multicall` crate and its bin for the `fallow` file.
 - Sign every release artifact twice. `sign-binary.mjs` writes the Ed25519
   signature `<file>.sig` with `ED25519_BINARY_SIGNING_PRIVATE_KEY`.
   `sign-binary-mldsa.mjs` writes the pure ML-DSA-65 (FIPS 204) signature

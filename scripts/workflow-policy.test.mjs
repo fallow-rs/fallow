@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   copyFileSync,
+  linkSync,
   writeFileSync,
   rmSync,
 } from "node:fs";
@@ -1506,21 +1507,34 @@ test("release runs Zed verification on macOS and Windows without credentials", (
   assert.match(job, /cargo fmt --check --manifest-path editors\/zed\/Cargo.toml/);
 });
 
+/** The `env` of the build step `name`, with the matrix values of the leg of `target`. */
+const buildStepEnv = (build, name, target) => {
+  const step = workflowSteps(build).find((text) => text.startsWith(`name: ${name}\n`));
+  assert.ok(step, `missing step ${name}`);
+  const entry = matrixEntry(build, target);
+  const block = step.match(/^ {8}env:\n((?: {10}\S.*\n)+)/mu)?.[1] ?? "";
+  return Object.fromEntries(
+    Array.from(block.matchAll(/^ {10}(\w+): (.+)$/gmu), ([, variable, value]) => {
+      const key = value.match(/^\$\{\{ matrix\.(\w+) \}\}$/u)?.[1];
+      assert.ok(key, `${name} does not set ${variable} from the matrix`);
+      const found = entry.match(new RegExp(`(?:^|\\n)\\s*${key}: (\\S+)(?:\\n|$)`, "u"));
+      assert.ok(found, `the build matrix has no ${key}`);
+      return [variable, found[1]];
+    }),
+  );
+};
+
 /** The binary names that the unix archive step of the release build packs. */
 const archivedBinaries = (build) => {
-  const step = workflowSteps(build).find((s) => s.startsWith("name: Package binaries (unix)"));
-  assert.ok(step, "missing step Package binaries (unix)");
-  const tar = step.match(/tar czf "[^"]+" (.+)$/mu);
+  const name = "Package binaries (unix)";
+  const env = buildStepEnv(build, name, "x86_64-unknown-linux-gnu");
+  const tar = stepScript(build, "Package binaries \\(unix\\)").match(/tar czf "[^"]+" (.+)$/mu);
   assert.ok(tar, "the archive step runs no tar command");
-  const entry = matrixEntry(build, "x86_64-unknown-linux-gnu");
   return tar[1].split(/\s+/u).map((word) => {
-    const variable = word.match(/^"\$(\w+)"$/u);
+    const variable = word.match(/^"\$(\w+)"$/u)?.[1];
     if (!variable) return word;
-    const key = step.match(new RegExp(`${variable[1]}: \\$\\{\\{ matrix\\.(\\w+) \\}\\}`, "u"));
-    assert.ok(key, `the archive step does not set ${variable[1]} from the matrix`);
-    const value = entry.match(new RegExp(`^\\s*${key[1]}: (\\S+)$`, "mu"));
-    assert.ok(value, `the build matrix has no ${key[1]}`);
-    return value[1];
+    assert.ok(env[variable], `the archive step does not set ${variable} from the matrix`);
+    return env[variable];
   });
 };
 
@@ -1538,6 +1552,283 @@ const packageOfBinary = (name) => {
   assert.fail(`no Cargo package has the bin ${name}`);
 };
 
+/** Fails unless the CLI binary of each unix leg of `build` is the multicall binary. */
+const assertCliBinaryIsMulticall = (build) => {
+  const names = workflowSteps(build).map((step) => step.match(/^(?:name|uses): (.+)$/mu)[1]);
+  const copy = names.indexOf("Copy the multicall binary to the CLI binary");
+  assert.notEqual(copy, -1, "a step copies the multicall binary to the CLI binary");
+  for (const [index, step] of workflowSteps(build).entries()) {
+    if (/\bcargo (?:zig)?build\b/u.test(step)) {
+      assert.ok(index < copy, `${names[index]} must run before the copy`);
+    } else if (index !== copy && /\$\{?FALLOW_BINARY\b/u.test(step)) {
+      assert.ok(index > copy, `${names[index]} must read the copy`);
+    }
+  }
+  assert.doesNotMatch(
+    workflowSteps(build)[copy],
+    /^ {8}(?:if|continue-on-error):/mu,
+    "every leg copies the binary",
+  );
+
+  // The Windows legs run the same copy step, so the matrix of each leg must
+  // give it the multicall binary as the source and the CLI binary as the target.
+  for (const entry of matrixEntries(build)) {
+    const target = entry.match(/target: (\S+)/u)[1];
+    const exe = target.includes("windows") ? ".exe" : "";
+    assert.deepEqual(
+      buildStepEnv(build, "Copy the multicall binary to the CLI binary", target),
+      {
+        FALLOW_BINARY: `fallow${exe}`,
+        FALLOW_MULTICALL_BINARY: `fallow-multicall${exe}`,
+        FALLOW_TARGET: target,
+      },
+      `the copy of ${target}`,
+    );
+  }
+
+  const target = "x86_64-unknown-linux-gnu";
+  const platform = "linux-x64-gnu";
+  const cwd = mkdtempSync(join(tmpdir(), "release-cli-binary-"));
+  try {
+    const release = join(cwd, "target", target, "release");
+    mkdirSync(release, { recursive: true });
+    for (const name of ["fallow-multicall", "fallow-lsp", "fallow-mcp", "fallow-similar-code"]) {
+      writeFileSync(join(release, name), `bytes of ${name}`);
+    }
+    // A hard link to a Cargo output, as an older build leaves it.
+    writeFileSync(join(release, "older-cli"), "bytes of an older CLI");
+    linkSync(join(release, "older-cli"), join(release, "fallow"));
+    for (const name of [
+      "Copy the multicall binary to the CLI binary",
+      "Package binaries (unix)",
+      "Rename CLI, LSP, MCP, and multicall binaries with target identifier (unix)",
+    ]) {
+      const script = stepScript(build, escapeRegExp(name));
+      const run = runProcess("bash", ["-e", "-c", script], {
+        cwd,
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, ...buildStepEnv(build, name, target) },
+      });
+      assert.equal(run.status, 0, run.stderr);
+    }
+    const unpacked = join(cwd, "unpacked");
+    mkdirSync(unpacked);
+    const tar = runProcess("tar", ["xzf", `fallow-${target}.tar.gz`, "-C", unpacked], { cwd });
+    assert.equal(tar.status, 0);
+    assert.deepEqual(readdirSync(unpacked).toSorted(), [
+      "fallow",
+      "fallow-lsp",
+      "fallow-mcp",
+      "fallow-similar-code",
+    ]);
+    const bytes = (...path) => readFileSync(join(cwd, ...path), "utf8");
+    assert.equal(bytes("unpacked", "fallow"), "bytes of fallow-multicall");
+    assert.equal(bytes(`fallow-${platform}`), "bytes of fallow-multicall");
+    assert.equal(bytes(`fallow-multicall-${platform}`), "bytes of fallow-multicall");
+    assert.equal(bytes(`fallow-lsp-${platform}`), "bytes of fallow-lsp");
+    assert.equal(readFileSync(join(release, "older-cli"), "utf8"), "bytes of an older CLI");
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+};
+
+test("the release CLI binary in the archive and the asset is the multicall binary", () => {
+  const build = indentedBlock(readWorkflow(".github/workflows/release.yml"), "build", 2);
+  assertCliBinaryIsMulticall(build);
+
+  const step = workflowSteps(build).find((text) =>
+    text.startsWith("name: Copy the multicall binary to the CLI binary\n"),
+  );
+  for (const [from, to] of [
+    ["matrix.multicall_binary", "matrix.lsp_binary"],
+    ["matrix.binary", "matrix.mcp_binary"],
+    ['cp "$FALLOW_MULTICALL_BINARY" "$FALLOW_BINARY"', 'cp fallow-lsp "$FALLOW_BINARY"'],
+    ['cp "$FALLOW_MULTICALL_BINARY" "$FALLOW_BINARY"', 'cp "$FALLOW_MULTICALL_BINARY" other'],
+  ]) {
+    const mutated = build.replace(step, () => step.replace(from, () => to));
+    assert.notEqual(mutated, build, `${from} is in the copy step`);
+    assert.throws(() => assertCliBinaryIsMulticall(mutated), assert.AssertionError, to);
+  }
+});
+
+test("the crate publish loop retries each crates.io server error and reads the index first", () => {
+  const job = indentedBlock(readWorkflow(".github/workflows/release.yml"), "publish-crates", 2);
+  const script = stepScript(job, "Publish crates to crates.io");
+  // The loop finds the final error by its plain `error:` prefix.
+  const step = workflowSteps(job).find((s) => s.startsWith("name: Publish crates to crates.io\n"));
+  assert.match(step, /^ {10}CARGO_TERM_COLOR: never$/mu);
+  const cwd = mkdtempSync(join(tmpdir(), "release-publish-crates-"));
+  const serverError = (status, detail = "text") =>
+    `error: failed to publish fallow-io v1.2.3 to registry at https://crates.io\n\nCaused by:\n  the remote server responded with an error (status ${status}): ${detail}`;
+  // `cargo` fails for fallow-io until it ran `failures` times. `curl` answers
+  // with the index lines of `index`, or fails when `index` is null.
+  const publish = ({ error, failures, index = ["1.2.2"] }) => {
+    const log = join(cwd, "log");
+    writeFileSync(log, "");
+    writeFileSync(join(cwd, "error"), error);
+    writeFileSync(
+      join(cwd, "index"),
+      (index ?? []).map((vers) => `${JSON.stringify({ name: "fallow-io", vers })}\n`).join(""),
+    );
+    const run = runProcess("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
+      cwd,
+      encoding: "utf8",
+      env: {
+        PATH: `${join(cwd, "bin")}:${process.env.PATH}`,
+        RELEASE_TAG: "v1.2.3",
+        STUB_DIR: cwd,
+        STUB_FAILURES: String(failures),
+        STUB_INDEX: index === null ? "fail" : "ok",
+      },
+    });
+    const calls = readFileSync(log, "utf8").trim().split("\n");
+    const first = calls.findIndex((call) => call.startsWith("cargo publish -p fallow-io "));
+    const next = calls.findIndex((call) => call.startsWith("cargo publish -p fallow-process "));
+    // The last call before the next crate is the settle delay of the loop.
+    const own = next === -1 ? calls.slice(first) : calls.slice(first, next - 1);
+    return {
+      status: run.status,
+      output: run.stdout,
+      attempts: own.filter((call) => call.startsWith("cargo ")).length,
+      delays: own.filter((call) => call.startsWith("sleep ")).map((call) => call.slice(6)),
+      indexReads: own.filter((call) => call.startsWith("curl ")),
+      reachedNext: next !== -1,
+      reachedLast: calls.at(-1).includes("packaging/crates-io/fallow/Cargo.toml"),
+    };
+  };
+  try {
+    mkdirSync(join(cwd, "bin"));
+    const stubs = {
+      cargo: `echo "cargo $*" >> "$STUB_DIR/log"
+case "$*" in
+  "publish -p fallow-io "*)
+    [ "$(grep -c '^cargo publish -p fallow-io ' "$STUB_DIR/log")" -gt "$STUB_FAILURES" ] && exit 0
+    cat "$STUB_DIR/error" >&2
+    exit 101 ;;
+esac`,
+      curl: `echo "curl $*" >> "$STUB_DIR/log"
+[ "$STUB_INDEX" = ok ] || exit 22
+cat "$STUB_DIR/index"`,
+      sleep: `echo "sleep $*" >> "$STUB_DIR/log"`,
+    };
+    for (const [name, body] of Object.entries(stubs)) {
+      writeFileSync(join(cwd, "bin", name), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
+    }
+
+    const once = publish({ error: serverError("500 Internal Server Error"), failures: 1 });
+    assert.equal(once.status, 0, once.output);
+    assert.equal(once.attempts, 2);
+    assert.deepEqual(once.delays, ["30"]);
+    assert.equal(once.indexReads.length, 1);
+    assert.match(once.indexReads[0], / https:\/\/index\.crates\.io\/fa\/ll\/fallow-io$/u);
+    assert.ok(once.reachedLast, "the loop publishes every crate");
+
+    const stored = publish({
+      error: serverError("503 Service Unavailable"),
+      failures: 1,
+      index: ["1.2.2", "1.2.3"],
+    });
+    assert.equal(stored.status, 0, stored.output);
+    assert.equal(stored.attempts, 1, "a version in the index counts as published");
+    assert.ok(stored.reachedLast);
+
+    const unread = publish({
+      error:
+        "error: failed to publish fallow-io v1.2.3\n\nCaused by:\n  failed to get a 200 OK response, got 502\n  headers:",
+      failures: 1,
+      index: null,
+    });
+    assert.equal(unread.status, 0, unread.output);
+    assert.equal(unread.attempts, 2, "a failed index read does not count as published");
+
+    for (const status of [
+      "500 Internal Server Error",
+      "502 Bad Gateway",
+      "503 Service Unavailable",
+      "504 Gateway Timeout",
+      "520",
+    ]) {
+      const always = publish({ error: serverError(status), failures: 99 });
+      assert.equal(always.status, 1);
+      assert.equal(always.attempts, 20, status);
+      assert.deepEqual(always.delays, Array(19).fill("30"), status);
+      assert.equal(always.indexReads.length, 19, "each retry reads the index first");
+      assert.equal(always.reachedNext, false, "the loop stops at the failed crate");
+    }
+
+    const indexError = publish({
+      error:
+        "error: failed to query the index\n\nCaused by:\n  failed to get successful HTTP response from `https://index.crates.io/config.json` (192.0.2.1), got 503\nbody:",
+      failures: 5,
+    });
+    assert.equal(indexError.status, 0, indexError.output);
+    assert.equal(indexError.attempts, 6, "a server error of the index is retried too");
+
+    const refused = publish({
+      error: `Packaged 503 files, 1.0MiB\n${serverError("403 Forbidden")}`,
+      failures: 99,
+    });
+    assert.equal(refused.status, 1);
+    assert.equal(refused.attempts, 1, "another error fails at once");
+
+    // Cargo recovers from the index error itself. Only its final error counts.
+    const recovered = publish({
+      error: `warning: spurious network error (3 tries remaining): failed to get successful HTTP response from \`https://index.crates.io/fa/ll/fallow-io\` (192.0.2.1), got 500\nbody:\nindex down\n${serverError("403 Forbidden")}`,
+      failures: 99,
+    });
+    assert.equal(recovered.status, 1);
+    assert.equal(recovered.attempts, 1, "a recovered request does not make the error transient");
+    assert.match(recovered.output, /spurious network error/u, "the log keeps the full output");
+
+    const killed = publish({ error: "warning: request timed out", failures: 99 });
+    assert.equal(killed.status, 1);
+    assert.equal(killed.attempts, 1, "an output without an error line is not transient");
+
+    const lag = publish({
+      error:
+        "error: failed to prepare local package for uploading\n\nCaused by:\n  failed to select a version for the requirement `fallow-types`",
+      failures: 6,
+    });
+    assert.equal(lag.status, 0, lag.output);
+    assert.equal(lag.attempts, 7, "the index lag is retried without an index read");
+    assert.equal(lag.indexReads.length, 0);
+
+    const alreadyUploaded = serverError(
+      "400 Bad Request",
+      "crate version `1.2.3` is already uploaded",
+    );
+    const uploaded = publish({ error: alreadyUploaded, failures: 99, index: ["1.2.3"] });
+    assert.equal(uploaded.status, 0, uploaded.output);
+    assert.equal(uploaded.attempts, 1);
+    assert.equal(uploaded.indexReads.length, 1, "the index confirms the version");
+
+    // crates.io has the version, but the index lags or cannot be read.
+    for (const index of [["1.2.2"], null]) {
+      const unconfirmed = publish({ error: alreadyUploaded, failures: 99, index });
+      assert.equal(unconfirmed.status, 1, "an unconfirmed version is not published");
+      assert.equal(unconfirmed.attempts, 20);
+    }
+
+    const storage = serverError(
+      "500 Internal Server Error",
+      "storage error: object already exists",
+    );
+    const objectExists = publish({ error: storage, failures: 99 });
+    assert.equal(objectExists.status, 1, "a failed publish does not count as published");
+    assert.equal(objectExists.attempts, 20);
+    assert.equal(publish({ error: storage, failures: 2 }).attempts, 3);
+
+    const conflict = publish({
+      error: serverError("409 Conflict", "object already exists"),
+      failures: 99,
+    });
+    assert.equal(conflict.status, 1);
+    assert.equal(conflict.attempts, 1, "only the crates.io text for a stored version is retried");
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
 test("release SBOMs cover every binary of the target archive and only its crates", () => {
   const workflow = readWorkflow(".github/workflows/release.yml");
   const sbom = indentedBlock(workflow, "sbom", 2);
@@ -1553,8 +1844,10 @@ test("release SBOMs cover every binary of the target archive and only its crates
     ["fallow", "fallow-lsp", "fallow-mcp", "fallow-similar-code"],
     "the archive ships these binaries",
   );
+  // The `fallow` file of the archive is a copy of the multicall binary.
+  const shippedBins = shipped.map((name) => (name === "fallow" ? "fallow-multicall" : name));
   const bins = Array.from(script.matchAll(/--bin (\S+)/gu), (match) => match[1]);
-  assert.deepEqual(bins.toSorted(), shipped.toSorted(), "the SBOM keeps the shipped bins only");
+  assert.deepEqual(bins.toSorted(), shippedBins.toSorted(), "the SBOM keeps the shipped bins only");
 
   const trees = script.match(/cargo tree [^>]+/gu) ?? [];
   for (const tree of trees) {
@@ -1562,7 +1855,7 @@ test("release SBOMs cover every binary of the target archive and only its crates
     assert.match(tree, /--locked/u);
   }
   const sidecar = script.match(/^sidecar=(\S+)$/mu)?.[1];
-  for (const binary of shipped) {
+  for (const binary of shippedBins) {
     const pkg = packageOfBinary(binary);
     assert.ok(
       script.includes(`"${pkg.dir}/fallow-\${FALLOW_TARGET}.cdx.json"`),
@@ -3162,6 +3455,8 @@ const PGO_GENERATE_RUSTFLAGS =
   "rustflags = ['-Cprofile-generate=/tmp/pgo-raw', '-Clto=off', '-Clinker-plugin-lto=no'%s]";
 const PROFILE_LTO_OVERRIDE = /profile\.release\.lto|CARGO_PROFILE_RELEASE_LTO/u;
 const PGO_RUST_BINARY_PACKAGES = ["fallow-cli", "fallow-lsp", "fallow-mcp", "fallow-multicall"];
+const SECOND_BUILD_CHECK =
+  /unexpected="\$\(grep -E '\^ \+Compiling ' target\/pgo-profile\/link\.log \| grep -vE '\^ \+Compiling fallow-\(lsp\|mcp\) v' \|\| true\)"\n\s+if \[ -n "\$unexpected" \]; then\n(?:\s+echo .*\n)+\s+exit 1\n\s+fi\n/u;
 const RELEASE_CONTAINER = /container: rust:1\.97\.1-bullseye@sha256:[0-9a-f]{64}/u;
 // A profile matches only a build for the same target on the same runner and
 // container, so each PGO target has a training leg that mirrors its build leg.
@@ -3258,21 +3553,33 @@ test("release builds every Rust binary with the PGO config and nothing else", ()
     assert.doesNotMatch(step, /CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER/u);
   }
   const packagesOf = (run) => Array.from(run.matchAll(/-p (fallow-[a-z]+)/gu), (match) => match[1]);
+  const binsOf = (run) => Array.from(run.matchAll(/--bin (\S+)/gu), (match) => match[1]);
   const [multicallRun, linkRun] = binaryRuns.filter((run) => /^cargo build\b/u.test(run));
   const [zigMulticallRun, zigLinkRun] = binaryRuns.filter((run) => /^cargo zigbuild\b/u.test(run));
 
   // Two builds per leg (including aarch64-musl): fallow-multicall builds first
   // so shared workspace crates compile once (and match the PGO training build
-  // on PGO legs), then the second build links the remaining three binaries.
+  // on PGO legs). The second build names the same packages for the same
+  // features, but it links only the two server binaries.
   assert.equal(binaryRuns.length, 4);
   assert.deepEqual(packagesOf(multicallRun), ["fallow-multicall"]);
   assert.match(multicallRun, /pgo-build-log\.mjs target\/pgo-profile\/build\.log$/u);
   assert.deepEqual(packagesOf(linkRun), PGO_RUST_BINARY_PACKAGES);
   assert.match(linkRun, /\$\{LINK_JOBS:\+-j "\$LINK_JOBS"\}/u);
   assert.match(linkRun, /pgo-build-log\.mjs target\/pgo-profile\/link\.log$/u);
+  for (const run of [linkRun, zigLinkRun]) {
+    assert.deepEqual(binsOf(run), ["fallow-lsp", "fallow-mcp"]);
+  }
+  const buildSteps = workflowSteps(build).filter((step) => /-p fallow-multicall\b/u.test(step));
+  assert.equal(buildSteps.length, 2);
+  for (const step of buildSteps) {
+    assert.match(step, /set -euo pipefail/u);
+    assert.match(step, /CARGO_TERM_COLOR: never/u, "the check reads uncolored Cargo output");
+    assert.match(step, SECOND_BUILD_CHECK, "the second build may compile only the servers");
+  }
   assert.deepEqual(packagesOf(zigMulticallRun), ["fallow-multicall"]);
   assert.deepEqual(packagesOf(zigLinkRun).toSorted(), PGO_RUST_BINARY_PACKAGES);
-  assert.match(zigLinkRun, /-j 1$/u);
+  assert.match(zigLinkRun, /-j 1 2>&1 \| tee target\/pgo-profile\/link\.log$/u);
   assert.deepEqual(
     [...new Set(binaryRuns.flatMap((run) => run.match(/fallow-[a-z]+/gu)))].toSorted(),
     PGO_RUST_BINARY_PACKAGES,
@@ -3484,18 +3791,15 @@ test("release trains one PGO profile per PGO target and can build without it", (
   );
   assert.match(resolve, /PGO is off for this release/u);
   assert.match(resolve, /No PGO profile for/u);
-  assert.ok(combined, "one step builds the four Rust binaries");
+  assert.ok(combined, "one step builds the Rust binaries");
   assert.match(combined, /shell: bash/u);
   assert.match(combined, /set -euo pipefail/u);
   assert.match(combined, /LINK_JOBS: \$\{\{ runner\.os == 'macOS' && '1' \|\| '' \}\}/u);
   // The grep below reads plain `Compiling` lines, so the step turns off color.
   assert.match(combined, /CARGO_TERM_COLOR: never/u);
-  // A crate other than the three binaries in the second build means another
-  // feature set, so the binaries would not get the profile.
-  assert.match(
-    combined,
-    /unexpected="\$\(grep -E '\^ \+Compiling ' target\/pgo-profile\/link\.log \| grep -vE '\^ \+Compiling fallow-\(cli\|lsp\|mcp\) v' \|\| true\)"\n\s+if \[ -n "\$unexpected" \]; then\n(?:\s+echo .*\n)+\s+exit 1\n\s+fi\n/u,
-  );
+  // A crate other than the two server binaries in the second build means
+  // another feature set, so the binaries would not get the profile.
+  assert.match(combined, SECOND_BUILD_CHECK);
   assert.ok(match, "the build job must check that the profile matches the build");
   assert.match(match, /if: needs\.pgo-profile\.outputs\.enabled == 'true' && matrix\.pgo_profile/u);
   assert.match(match, /pgo-profile-match\.mjs/u);

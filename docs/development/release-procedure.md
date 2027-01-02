@@ -969,10 +969,12 @@ The aarch64 leg is the important one. It is the only build that links with
 multicall), and it has no PGO profile.
 
 To run the script outside Actions, download the musl assets of a release and
-run the script in the pinned image for each platform. The GitHub release does
-not ship the multicall binary, so set `FALLOW_SMOKE_SKIP_MULTICALL=1` or copy
-`fallow` from the matching `@fallow-cli/<platform>` npm package to
-`fallow-multicall-<platform>`:
+run the script in the pinned image for each platform. The GitHub release has
+no asset with the name `fallow-multicall-<platform>`, so set
+`FALLOW_SMOKE_SKIP_MULTICALL=1`. To run the multicall checks too, copy
+`fallow-<platform>` to `fallow-multicall-<platform>`: the build job makes both
+files from the same bytes. In v4.3.0 and older, the asset is a separate CLI
+binary, so copy `fallow` from the `@fallow-cli/<platform>` npm package instead:
 
 ```bash
 docker run --rm --network none --platform linux/arm64 \
@@ -995,9 +997,10 @@ local image before you run the other platform.
 `release.yml` builds the Rust release binaries with profile-guided
 optimization (PGO) on these targets: `x86_64-unknown-linux-gnu`,
 `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-musl`,
-`aarch64-unknown-linux-gnu`, and `x86_64-pc-windows-msvc`. These binaries are `fallow`, `fallow-lsp`,
-`fallow-mcp`, and the multicall binary that the npm packages ship. The other
-build legs, the similar-code provider, and the NAPI addon do not use PGO.
+`aarch64-unknown-linux-gnu`, and `x86_64-pc-windows-msvc`. These binaries are
+`fallow-multicall`, `fallow-lsp`, and `fallow-mcp`. The npm packages, the
+release archives, and the `fallow-<platform>` release assets ship
+`fallow-multicall` as `fallow`. The other build legs, the similar-code provider, and the NAPI addon do not use PGO.
 
 The `aarch64-unknown-linux-musl` leg cannot get a profile. Its build links
 with `cargo zigbuild`, and the zig linker rejects the profiler runtime of an
@@ -1059,25 +1062,26 @@ The release workflow does these steps:
    `target/pgo-profile/pgo.toml`. That file sets `target.<triple>.rustflags`
    to `-Cprofile-use` and `-Cllvm-args=-pgo-warn-missing-function`. The other
    legs write a `pgo.toml` file without flags.
-6. Two cargo builds make the four binaries, both with
+6. Two cargo builds make the three binaries, both with
    `--config target/pgo-profile/pgo.toml`. The first build has only
    `-p fallow-multicall`, the package set of the training build, so the
    shared crates get the same hashes as in the training build. It also
    compiles every lib crate of the other binaries. The second build has
-   `-p fallow-cli -p fallow-lsp -p fallow-mcp -p fallow-multicall`. Cargo
-   resolves the same features, so it only links the `fallow`, `fallow-lsp`,
-   and `fallow-mcp` binaries. The step fails when the second build compiles
-   any other crate. On macOS, the second build links one binary at a time
-   (`-j 1`). The `aarch64-unknown-linux-musl` leg also builds
-   `fallow-multicall` first and then links the remaining three binaries with
-   `-j 1` using `cargo zigbuild`, because every binary compiles C on musl
-   (the mimalloc allocator, plus QuickJS in MCP and multicall) and four
-   concurrent fat-LTO links exceed the runner memory limit.
+   `-p fallow-cli -p fallow-lsp -p fallow-mcp -p fallow-multicall`, so Cargo
+   resolves the same features. It also has `--bin fallow-lsp --bin fallow-mcp`,
+   so it links only these two binaries. The step fails when the second build
+   compiles any other crate. On macOS, the second build links one binary at a
+   time (`-j 1`). The `aarch64-unknown-linux-musl` leg does the same two builds
+   with `cargo zigbuild`, because every binary compiles C on musl (the mimalloc
+   allocator, plus QuickJS in MCP and multicall). Its second build also has
+   `-j 1`, because concurrent fat-LTO links exceed the runner memory limit.
+   The job then copies `fallow-multicall` to `fallow`. No build links the CLI
+   binary of the `fallow-cli` crate.
 7. On the PGO legs, `.github/scripts/pgo-profile-match.mjs` counts the
    warnings for functions without a profile record in the log of the first
    build. The leg fails when that count is more than 1% of the profile
    functions. Do not count the log of the second build: Cargo prints the
-   stored warnings of each fresh crate again. The `fallow`, `fallow-lsp`, and
+   stored warnings of each fresh crate again. The `fallow-lsp` and
    `fallow-mcp` binaries link the crates of the first build, so the guard of
    step 6 is the profile check for them. A build that matches has almost no
    function without a record, on macOS because of the linker script of step 2.
@@ -1181,6 +1185,11 @@ samples per variant, in one run:
 
 The runner did not swap in any sample. The second build compiled only the
 three binaries, so the profile match did not change.
+
+The probe linked a separate CLI binary. In v4.2.0, the three links of the
+second build took 9 minutes (`fallow-lsp`), 17 minutes (`fallow-mcp`), and 23
+minutes (`fallow`) on the macOS arm64 leg. The release now ships the multicall
+binary as `fallow`, so the second build makes two links and has no CLI link.
 
 Decision: keep PGO on the macOS x64 leg (8.5% to 10.2% less CPU time) and
 build in two steps on every leg (with `-j 1` on the second link step on
@@ -1315,8 +1324,9 @@ runs. The gate fails when these conditions occur:
   speed in two measurements, so the build keeps LTO off. `-Clto=thin` in
   rustflags fails, because rustc accepts LTO only for the final crate. A
   profile LTO value of `thin` changes the crate hashes.
-- Build the four Rust binaries as the build job does: first
-  `fallow-multicall` alone, then all four packages in one invocation. A
+- Build the Rust binaries as the build job does: first `fallow-multicall`
+  alone, then all four packages in one invocation with
+  `--bin fallow-lsp --bin fallow-mcp`. A
   build of `fallow-cli`, `fallow-lsp`, or `fallow-mcp` alone resolves other
   features and gives other crate hashes.
 - `absolute_path` in `scripts/pgo-train.sh` runs `cd` in a command

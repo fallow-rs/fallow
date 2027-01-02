@@ -87,63 +87,150 @@ fn lsp_server_subcommand_completes_initialize_handshake() {
     );
 }
 
-/// `fallow setup agent install` accepts the running binary as the MCP launcher only
-/// when `mcp-server --version` prints the MCP server version. The multicall
-/// build prints it, so the install must name the multicall binary with
-/// `mcp-server`, also when no other launcher exists.
-#[test]
-fn agent_install_resolves_the_multicall_binary_as_mcp_launcher() {
-    let scratch = std::env::temp_dir().join(format!(
-        "fallow-multicall-agent-install-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&scratch);
-    let root = scratch.join("project");
-    std::fs::create_dir_all(&root).expect("create scratch project");
-    std::fs::create_dir_all(scratch.join("home")).expect("create scratch home");
-    std::fs::write(root.join("package.json"), r#"{"name": "scratch"}"#)
+/// A project, a home directory and a copy of the multicall binary under the
+/// file name `exe_name`. The copy has its own directory, so a `fallow-mcp` of
+/// the same build directory is not on `PATH`. That directory is outside the
+/// project, because a user-level launcher must not be a file of the project.
+struct AgentSetup {
+    scratch: tempfile::TempDir,
+    exe: std::path::PathBuf,
+}
+
+impl AgentSetup {
+    fn new(exe_name: &str) -> Self {
+        let scratch = tempfile::tempdir().expect("create scratch directory");
+        for dir in ["project", "home", "bin"] {
+            std::fs::create_dir_all(scratch.path().join(dir)).expect("create scratch folder");
+        }
+        std::fs::write(
+            scratch.path().join("project/package.json"),
+            r#"{"name": "scratch"}"#,
+        )
         .expect("write package.json");
-    // A copy in its own directory keeps a `fallow-mcp` of the same build
-    // directory off `PATH`; that launcher would be chosen first. The
-    // directory is outside the project, because a user-level launcher must
-    // not be a file of the project.
-    let bin_dir = scratch.join("bin");
-    std::fs::create_dir_all(&bin_dir).expect("create binary directory");
-    let source = std::path::Path::new(MULTICALL);
-    let multicall = bin_dir.join(source.file_name().expect("multicall file name"));
+        let exe = scratch
+            .path()
+            .join("bin")
+            .join(format!("{exe_name}{}", std::env::consts::EXE_SUFFIX));
+        let source = std::path::Path::new(MULTICALL);
+        #[cfg(unix)]
+        fallow_engine::stub_executable::copy_stub_executable(source, &exe);
+        #[cfg(not(unix))]
+        std::fs::copy(source, &exe).expect("copy multicall binary");
+        Self { scratch, exe }
+    }
+
+    /// The same setup, started through the symlink `link_name` in the
+    /// directory of the binary.
     #[cfg(unix)]
-    fallow_engine::stub_executable::copy_stub_executable(source, &multicall);
-    #[cfg(not(unix))]
-    std::fs::copy(source, &multicall).expect("copy multicall binary");
-    let out = Command::new(&multicall)
-        .args([
-            "setup",
-            "agent",
-            "install",
-            "--dry-run",
-            "--harness",
-            "codex",
-        ])
-        .arg("--root")
-        .arg(&root)
-        .args(["--format", "json"])
-        .env("HOME", scratch.join("home"))
-        .env("PATH", &bin_dir)
-        .env("CLAUDECODE", "")
-        .env("CODEX_THREAD_ID", "")
-        .env("CURSOR_AGENT", "")
-        .output()
-        .expect("run agent install");
-    let _ = std::fs::remove_dir_all(&scratch);
-    let stdout = String::from_utf8(out.stdout).expect("utf8 stdout");
-    assert!(out.status.success(), "agent install failed: {stdout}");
-    assert!(
-        stdout.contains(r#""harness":"codex","step":"mcp","status":"written""#)
-            && stdout.contains("fallow-multicall")
-            && stdout.contains(" mcp-server\""),
-        "the multicall binary must be the MCP launcher: {stdout}"
-    );
-    assert!(!stdout.contains("mcp_entry_unavailable"), "{stdout}");
+    fn through_symlink(exe_name: &str, link_name: &str) -> Self {
+        let Self { scratch, exe } = Self::new(exe_name);
+        let link = exe.with_file_name(link_name);
+        std::os::unix::fs::symlink(&exe, &link).expect("link multicall binary");
+        Self { scratch, exe: link }
+    }
+
+    /// Setup writes an entry, and the later runs recognize it.
+    fn assert_owns_entry(&self, scope: &[&str]) {
+        for (action, status) in [
+            ("install", "written"),
+            ("install", "unchanged"),
+            ("uninstall", "removed"),
+        ] {
+            assert_eq!(
+                self.run(action, scope),
+                (Some(0), status.to_string(), None),
+                "{action} {scope:?}"
+            );
+        }
+    }
+
+    /// Setup writes no entry, and the later runs find no foreign one.
+    fn assert_writes_no_entry(&self, scope: &[&str]) {
+        for _ in 0..2 {
+            let (_, status, reason) = self.run("install", scope);
+            assert_eq!(
+                (status.as_str(), reason.as_deref()),
+                ("skipped", Some("mcp_entry_unavailable")),
+                "{scope:?}"
+            );
+        }
+        let (code, _, reason) = self.run("uninstall", scope);
+        assert_eq!(code, Some(0), "{scope:?}");
+        assert_ne!(reason.as_deref(), Some("mcp_entry_foreign"), "{scope:?}");
+    }
+
+    /// Run `fallow setup agent <action>` for Codex. Returns the exit code and
+    /// the `status` and `reason` of the MCP step.
+    fn run(&self, action: &str, scope: &[&str]) -> (Option<i32>, String, Option<String>) {
+        let home = self.scratch.path().join("home");
+        let out = Command::new(&self.exe)
+            .args(["setup", "agent", action, "--harness", "codex"])
+            .args(scope)
+            .arg("--root")
+            .arg(self.scratch.path().join("project"))
+            .args(["--format", "json"])
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("PATH", self.exe.parent().expect("binary directory"))
+            .env_remove("CODEX_HOME")
+            .env("CLAUDECODE", "")
+            .env("CODEX_THREAD_ID", "")
+            .env("CURSOR_AGENT", "")
+            .output()
+            .expect("run fallow setup agent");
+        let report: serde_json::Value =
+            serde_json::from_slice(&out.stdout).expect("setup agent prints JSON");
+        let step = report["steps"]
+            .as_array()
+            .expect("steps")
+            .iter()
+            .find(|step| step["step"] == "mcp")
+            .unwrap_or_else(|| panic!("no MCP step: {report}"));
+        (
+            out.status.code(),
+            step["status"].as_str().expect("status").to_string(),
+            step["reason"].as_str().map(str::to_string),
+        )
+    }
+}
+
+const AGENT_SCOPES: [&[&str]; 2] = [&[], &["--user"]];
+
+/// `fallow setup agent` accepts the running binary as the MCP launcher when
+/// `mcp-server --version` prints the MCP server version. A later run must
+/// recognize the entry, or it refuses to update it and uninstall leaves it.
+#[test]
+fn agent_setup_owns_the_mcp_entry_of_a_binary_named_fallow() {
+    let setup = AgentSetup::new("fallow");
+    for scope in AGENT_SCOPES {
+        setup.assert_owns_entry(scope);
+    }
+}
+
+/// A release asset keeps its download name until the user renames it. Setup
+/// recognizes its own entry by the file name `fallow`, so it must not write
+/// an entry for another name.
+#[test]
+fn agent_setup_writes_no_mcp_entry_for_a_binary_with_another_name() {
+    let setup = AgentSetup::new("fallow-darwin-arm64");
+    for scope in AGENT_SCOPES {
+        setup.assert_writes_no_entry(scope);
+    }
+}
+
+/// The file name that counts is the one in the written command. A project
+/// entry uses the resolved path. A user-level entry uses the path that the
+/// system reports for the process: macOS keeps the symlink, Linux resolves it.
+#[cfg(unix)]
+#[test]
+fn agent_setup_judges_a_symlinked_binary_by_the_name_in_the_entry() {
+    let setup = AgentSetup::through_symlink("fallow-darwin-arm64", "fallow");
+    setup.assert_writes_no_entry(&[]);
+    if cfg!(target_os = "macos") {
+        setup.assert_owns_entry(&["--user"]);
+    } else {
+        setup.assert_writes_no_entry(&["--user"]);
+    }
 }
 
 /// Read one `Content-Length` framed LSP message body from `reader`.
