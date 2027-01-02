@@ -1126,6 +1126,11 @@ pub trait Plugin: Send + Sync {
         &[]
     }
 
+    /// Only resolve configs the file walk admitted, even in production mode.
+    fn discovered_configs_only(&self) -> bool {
+        false
+    }
+
     /// Config patterns whose files do not get the `default` export credit.
     ///
     /// Under `includeEntryExports`, the `default` export of a file that one of
@@ -1810,6 +1815,7 @@ mod bun;
 mod c8;
 mod capacitor;
 mod changesets;
+pub(crate) mod cloudflare_cli;
 mod coderabbit;
 mod commit_and_tag_version;
 mod commitizen;

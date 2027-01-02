@@ -1876,6 +1876,21 @@ The `exclude` globs are relative to
 each page directory, and an excluded file is not an entry point. The plugin
 also marks `vite.config.*` as always used. The entries have the runtime role.
 
+## Cloudflare cf CLI
+
+The `cloudflare-cli` plugin activates on `cloudflare.config.ts`, including in
+a Worker folder without a package manifest. The config is a runtime entry.
+The plugin credits its default export and the `cf` tooling dependency.
+
+A Worker can use a local import with `with { type: "cf-worker" }` or a literal
+`worker.entrypoint` path relative to the config. The plugin also reads a
+literal path inside an inline `defineWorker({ ... })` call. It does not run
+config code or assume Wrangler's conventional file names.
+
+Production mode excludes root `*.config.*` files from the source graph.
+The file walk keeps the root Cloudflare config for the plugin to read, so
+the Worker stays reachable. An explicit ignore still takes precedence.
+
 ## Wrangler config location
 
 A folder can hold only a Wrangler config, such as `workers/og/wrangler.jsonc`

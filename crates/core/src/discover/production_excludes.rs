@@ -64,6 +64,16 @@ pub fn production_exclude_globs(config: &ResolvedConfig) -> Option<globset::Glob
     builder.build().ok()
 }
 
+/// The root Worker config matches the built-in *.config.* exclusion. Keep
+/// it for plugin resolution only, unless a user production glob excludes it.
+pub(super) fn keep_worker_config(path: &std::path::Path, excludes: &globset::GlobSet) -> bool {
+    path == std::path::Path::new(crate::plugins::cloudflare_cli::CONFIG)
+        && excludes
+            .matches(path)
+            .iter()
+            .all(|&i| i < PRODUCTION_EXCLUDE_PATTERNS.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::PRODUCTION_EXCLUDE_PATTERNS;

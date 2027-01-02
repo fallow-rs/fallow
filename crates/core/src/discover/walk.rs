@@ -740,10 +740,6 @@ impl ignore::ParallelVisitor for FileVisitor<'_> {
         if ignored && !self.record_exclusion_and_keep_config(relative) {
             return ignore::WalkState::Continue;
         }
-        let production_excluded = self
-            .production_excludes
-            .as_ref()
-            .is_some_and(|excludes| excludes.is_match(relative));
         if self.ignore_patterns.has_exceptions()
             && is_under_exception_only_hidden_dir(self.root, entry.path(), self.hidden_dir_scopes)
             && !self.ignore_patterns.is_lifted(relative)
@@ -774,7 +770,11 @@ impl ignore::ParallelVisitor for FileVisitor<'_> {
             && (has_source_extension(entry.path())
                 || self.bin_scripts.admits(relative)
                 || self.markdown.rule(entry.path()).is_some());
-        if production_excluded {
+        let excludes = self.production_excludes.as_ref();
+        if let Some(set) = excludes.filter(|set| set.is_match(relative)) {
+            if !ignored && super::production_excludes::keep_worker_config(relative, set) {
+                self.config_local.push(entry.path().to_owned());
+            }
             if let Some(probe) = self.prod_probe {
                 let size = symlink_info.as_ref().map(|(_, size)| *size);
                 self.prod_local

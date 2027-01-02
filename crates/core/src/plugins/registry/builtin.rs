@@ -2,6 +2,7 @@
 //!
 //! Contains the canonical list of all built-in plugins, categorized by domain.
 
+use super::super::cloudflare_cli::CloudflareCliPlugin;
 use super::super::{
     Plugin, adonis::AdonisPlugin, ag_ui::AgUiPlugin, alchemy::AlchemyPlugin, analog::AnalogPlugin,
     angular::AngularPlugin, angular_collections::AngularCollectionsPlugin, astro::AstroPlugin,
@@ -251,6 +252,7 @@ fn add_tooling_and_infra_plugins(plugins: &mut Vec<Box<dyn Plugin>>) {
         NetlifyPlugin,
         VercelPlugin,
         WranglerPlugin,
+        CloudflareCliPlugin,
         AlchemyPlugin,
         OpenNextCloudflarePlugin,
         SentryPlugin,
