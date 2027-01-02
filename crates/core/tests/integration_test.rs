@@ -302,6 +302,9 @@ mod orm_entity_reflection;
 mod output_extension_sibling;
 #[path = "integration_test/package_dist_to_src_entries.rs"]
 mod package_dist_to_src_entries;
+#[cfg(unix)]
+#[path = "integration_test/package_manager_layouts.rs"]
+mod package_manager_layouts;
 #[path = "integration_test/parse_degraded_diagnostic.rs"]
 mod parse_degraded_diagnostic;
 #[path = "integration_test/redwoodsdk.rs"]
