@@ -402,12 +402,17 @@ pub fn load_snapshot_config(
     let install_dir = if options.no_cache {
         WorkerInstallDir::Ephemeral
     } else {
-        WorkerInstallDir::Cache(
-            options
-                .cache_dir
-                .clone()
-                .unwrap_or_else(|| install_root.join(".fallow")),
-        )
+        let cache_dir = options.cache_dir.as_deref().map_or_else(
+            || install_root.join(".fallow"),
+            |dir| {
+                if dir.is_absolute() {
+                    dir.to_path_buf()
+                } else {
+                    install_root.join(dir)
+                }
+            },
+        );
+        WorkerInstallDir::Cache(cache_dir)
     };
     let code_access = match options.code_config {
         CodeConfigTrust::Unset => CodeConfigAccess::Unset,

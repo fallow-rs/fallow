@@ -532,6 +532,20 @@ function dedupeWalkRoots(patterns) {
   return roots;
 }
 
+// Match Rust `fallow_io::read_guard::DEFAULT_MAX_READ_BYTES` (16 MiB) so
+// memoization hashes stay aligned between worker reads and host invalidation.
+const MAX_CTX_READ_BYTES = 16 * 1024 * 1024;
+
+function hashFileStreaming(target) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash("sha256");
+    const stream = fs.createReadStream(target);
+    stream.on("data", (chunk) => hash.update(chunk));
+    stream.on("end", () => resolve(hash.digest("hex")));
+    stream.on("error", reject);
+  });
+}
+
 function createFsApi(canonicalRoot, recordedFiles, recordedGlobs, isSealed) {
   function assertOpen(method) {
     if (isSealed()) {
@@ -543,6 +557,38 @@ function createFsApi(canonicalRoot, recordedFiles, recordedGlobs, isSealed) {
 
   function outsideRoot(rel) {
     return rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel);
+  }
+
+  async function verifyAncestorsInsideRoot(resolved, relPath) {
+    let cursor = path.dirname(resolved);
+    while (true) {
+      try {
+        const realAncestor = await fsp.realpath(cursor);
+        if (outsideRoot(path.relative(canonicalRoot, realAncestor))) {
+          throw new Error(`ctx.fs path '${relPath}' links outside the project root`);
+        }
+        return;
+      } catch (err) {
+        if (!err || err.code !== "ENOENT") throw err;
+        try {
+          const lstat = await fsp.lstat(cursor);
+          if (lstat.isSymbolicLink()) {
+            throw new Error(`ctx.fs path '${relPath}' links outside the project root`, {
+              cause: err,
+            });
+          }
+        } catch (lstatErr) {
+          if (!lstatErr || lstatErr.code !== "ENOENT") throw lstatErr;
+        }
+        const parent = path.dirname(cursor);
+        if (parent === cursor) {
+          throw new Error(`ctx.fs path '${relPath}' resolves outside the project root`, {
+            cause: err,
+          });
+        }
+        cursor = parent;
+      }
+    }
   }
 
   async function resolveInsideRoot(relPath) {
@@ -566,6 +612,17 @@ function createFsApi(canonicalRoot, recordedFiles, recordedGlobs, isSealed) {
       return real;
     } catch (err) {
       if (err && err.code === "ENOENT") {
+        try {
+          const lstat = await fsp.lstat(resolved);
+          if (lstat.isSymbolicLink()) {
+            throw new Error(`ctx.fs path '${relPath}' links outside the project root`, {
+              cause: err,
+            });
+          }
+        } catch (lstatErr) {
+          if (!lstatErr || lstatErr.code !== "ENOENT") throw lstatErr;
+        }
+        await verifyAncestorsInsideRoot(resolved, relPath);
         return resolved;
       }
       throw err;
@@ -576,16 +633,37 @@ function createFsApi(canonicalRoot, recordedFiles, recordedGlobs, isSealed) {
     async readText(relPath) {
       assertOpen("readText");
       const target = await resolveInsideRoot(relPath);
+      const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0);
+      let fh;
       try {
-        const bytes = await fsp.readFile(target);
-        recordedFiles.set(target, sha256Hex(bytes));
-        return bytes.toString("utf8");
+        fh = await fsp.open(target, openFlags);
       } catch (err) {
         if (err && err.code === "ENOENT") {
           recordedFiles.set(target, null);
           return undefined;
         }
         throw err;
+      }
+      try {
+        const stat = fs.fstatSync(fh.fd);
+        if (!stat.isFile()) {
+          throw new Error(`ctx.fs.readText('${relPath}') requires a regular file`);
+        }
+        if (stat.size > MAX_CTX_READ_BYTES) {
+          throw new Error(
+            `ctx.fs.readText('${relPath}') exceeds the ${MAX_CTX_READ_BYTES}-byte limit`,
+          );
+        }
+        const bytes = await fh.readFile();
+        if (bytes.length > MAX_CTX_READ_BYTES) {
+          throw new Error(
+            `ctx.fs.readText('${relPath}') exceeds the ${MAX_CTX_READ_BYTES}-byte limit`,
+          );
+        }
+        recordedFiles.set(target, sha256Hex(bytes));
+        return bytes.toString("utf8");
+      } finally {
+        await fh.close();
       }
     },
 
@@ -609,10 +687,13 @@ function createFsApi(canonicalRoot, recordedFiles, recordedGlobs, isSealed) {
       try {
         const stat = await fsp.stat(target);
         if (stat.isFile()) {
-          const bytes = await fsp.readFile(target);
-          recordedFiles.set(target, sha256Hex(bytes));
-        } else {
+          recordedFiles.set(target, await hashFileStreaming(target));
+        } else if (stat.isDirectory()) {
           recordedFiles.set(target, "dir");
+        } else {
+          throw new Error(
+            `ctx.fs.exists('${relPath}') supports only regular files and directories`,
+          );
         }
         return true;
       } catch (err) {

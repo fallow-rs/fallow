@@ -104,7 +104,7 @@ impl Drop for EphemeralInstall {
 #[derive(Debug)]
 pub struct InstalledWorker {
     dir: PathBuf,
-    files: Vec<(PathBuf, String)>,
+    files: Vec<(PathBuf, u64, String)>,
     _ephemeral: Option<EphemeralInstall>,
 }
 
@@ -114,17 +114,38 @@ impl InstalledWorker {
     }
 
     pub fn verify(&self) -> Result<(), String> {
-        for (path, expected) in &self.files {
-            let bytes = fs::read(path).map_err(|error| {
+        for (path, expected_len, expected_sha) in &self.files {
+            let meta = fs::symlink_metadata(path).map_err(|error| {
                 format!(
                     "the code-config worker file {} cannot be read: {error}",
                     path.display()
                 )
             })?;
-            let actual = sha256_hex(&bytes);
-            if &actual != expected {
+            if meta.file_type().is_symlink() || !meta.is_file() {
                 return Err(format!(
-                    "the code-config worker file {} changed after install (sha256 {actual}, expected {expected}). Delete {} to restore it from the binary.",
+                    "the code-config worker file {} is not a regular file. Delete {} to restore it from the binary.",
+                    path.display(),
+                    self.dir.display()
+                ));
+            }
+            let rel_path = path.strip_prefix(&self.dir).unwrap_or(path);
+            let bytes =
+                fallow_io::read_guard::read_bytes_inside(&self.dir, rel_path, *expected_len)
+                    .map_err(|error| match error {
+                        fallow_io::read_guard::ReadRefusal::TooLarge { .. } => format!(
+                            "the code-config worker file {} changed after install (file size exceeds {expected_len} bytes). Delete {} to restore it from the binary.",
+                            path.display(),
+                            self.dir.display()
+                        ),
+                        _ => format!(
+                            "the code-config worker file {} cannot be read: {error}",
+                            path.display()
+                        ),
+                    })?;
+            let actual = sha256_hex(&bytes);
+            if &actual != expected_sha {
+                return Err(format!(
+                    "the code-config worker file {} changed after install (sha256 {actual}, expected {expected_sha}). Delete {} to restore it from the binary.",
                     path.display(),
                     self.dir.display()
                 ));
@@ -160,43 +181,99 @@ enum CacheInstallError {
 
 fn check_cache_directory(path: &Path) -> Result<(), CacheInstallError> {
     let metadata = fs::symlink_metadata(path).map_err(|_| CacheInstallError::Unavailable)?;
-    if !metadata.is_dir() {
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
         return Err(CacheInstallError::Unavailable);
     }
+    // Run `symlink_metadata` before `only_owner_writes` because the latter
+    // follows symlinks. Keep `only_owner_writes` Unix-only because it returns
+    // `false` unconditionally on non-Unix targets.
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if metadata.permissions().mode() & 0o022 != 0 {
-            return Err(CacheInstallError::Unavailable);
-        }
+    if !fallow_io::read_scope::only_owner_writes(path) {
+        return Err(CacheInstallError::Unavailable);
     }
     Ok(())
+}
+
+fn ensure_private_cache_root(cache_root: &Path) -> Result<(), CacheInstallError> {
+    let existing = cache_root
+        .ancestors()
+        .find(|p| p.as_os_str().is_empty() || fs::symlink_metadata(p).is_ok())
+        .ok_or(CacheInstallError::Unavailable)?;
+    let existing_check = if existing.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        existing
+    };
+    let existing_meta =
+        fs::symlink_metadata(existing_check).map_err(|_| CacheInstallError::Unavailable)?;
+    if existing_meta.file_type().is_symlink() || !existing_meta.is_dir() {
+        return Err(CacheInstallError::Unavailable);
+    }
+    let rel = if existing.as_os_str().is_empty() {
+        cache_root
+    } else {
+        cache_root
+            .strip_prefix(existing)
+            .map_err(|_| CacheInstallError::Unavailable)?
+    };
+    let mut cursor = existing.to_path_buf();
+    for component in rel.components() {
+        match component {
+            std::path::Component::Normal(part) => {
+                cursor.push(part);
+                ensure_private_subdir(&cursor)?;
+            }
+            std::path::Component::CurDir => {}
+            _ => return Err(CacheInstallError::Unavailable),
+        }
+    }
+    check_cache_directory(cache_root)
+}
+
+fn ensure_private_subdir(dir: &Path) -> Result<(), CacheInstallError> {
+    match fs::symlink_metadata(dir) {
+        Ok(meta) if !meta.file_type().is_symlink() && meta.is_dir() => {}
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            if let Err(create_err) = private_dir_builder().create(dir)
+                && create_err.kind() != io::ErrorKind::AlreadyExists
+            {
+                return Err(CacheInstallError::Unavailable);
+            }
+        }
+        Ok(_) | Err(_) => return Err(CacheInstallError::Unavailable),
+    }
+    check_cache_directory(dir)
 }
 
 fn install_into_cache(
     cache_root: &Path,
     files: &[EmbeddedFile],
 ) -> Result<InstalledWorker, CacheInstallError> {
-    let parent = cache_root.join("code-worker");
     // Check each directory before use. Its writers can replace the next component.
-    fs::create_dir_all(cache_root).map_err(|_| CacheInstallError::Unavailable)?;
-    check_cache_directory(cache_root)?;
-    private_dir_builder()
-        .recursive(true)
-        .create(&parent)
-        .map_err(|_| CacheInstallError::Unavailable)?;
-    check_cache_directory(&parent)?;
+    ensure_private_cache_root(cache_root)?;
+    let parent = cache_root.join("code-worker");
+    ensure_private_subdir(&parent)?;
     let dir = parent.join(bundle_digest(files));
     let installed = InstalledWorker {
         files: files
             .iter()
-            .map(|file| (dir.join(file.path), sha256_hex(file.text.as_bytes())))
+            .map(|file| {
+                (
+                    dir.join(file.path),
+                    file.text.len() as u64,
+                    sha256_hex(file.text.as_bytes()),
+                )
+            })
             .collect(),
         dir: dir.clone(),
         _ephemeral: None,
     };
-    if !dir.is_dir() {
-        write_atomically(&parent, &dir, files).map_err(|_| CacheInstallError::Unavailable)?;
+    match fs::symlink_metadata(&dir) {
+        Ok(meta) if !meta.file_type().is_symlink() && meta.is_dir() => {}
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            write_atomically(&parent, &dir, files).map_err(|_| CacheInstallError::Unavailable)?;
+        }
+        Ok(_) | Err(_) => return Err(CacheInstallError::Unavailable),
     }
     check_cache_directory(&dir)?;
     installed.verify().map_err(CacheInstallError::Tampered)?;
@@ -224,7 +301,10 @@ fn write_atomically(parent: &Path, dir: &Path, files: &[EmbeddedFile]) -> Result
     })();
     if let Err(error) = result {
         let _ = fs::remove_dir_all(&staging);
-        if dir.is_dir() {
+        if matches!(
+            fs::symlink_metadata(dir),
+            Ok(meta) if !meta.file_type().is_symlink() && meta.is_dir()
+        ) {
             return Ok(());
         }
         return Err(io_err(error));
@@ -272,7 +352,13 @@ fn install_ephemeral(parent: &Path, files: &[EmbeddedFile]) -> Result<InstalledW
         let installed = InstalledWorker {
             files: files
                 .iter()
-                .map(|file| (dir.join(file.path), sha256_hex(file.text.as_bytes())))
+                .map(|file| {
+                    (
+                        dir.join(file.path),
+                        file.text.len() as u64,
+                        sha256_hex(file.text.as_bytes()),
+                    )
+                })
                 .collect(),
             dir,
             _ephemeral: Some(ephemeral),
@@ -378,6 +464,37 @@ mod tests {
         fs::write(installed.entry(), "// tampered\n").expect("tamper");
         let err = install_worker(&dir).expect_err("tampered worker must fail");
         assert!(err.contains("changed after install"), "{err}");
+
+        // Appending past expected_len must also report tampering with recovery hint.
+        let mut oversized = WORKER_FILES[0].text.to_owned();
+        oversized.push_str("\n// appended\n");
+        fs::write(installed.entry(), oversized).expect("append tamper");
+        let err = install_worker(&dir).expect_err("oversized tampered worker must fail");
+        assert!(err.contains("changed after install"), "{err}");
+        assert!(err.contains("Delete "), "{err}");
+    }
+
+    #[test]
+    fn relative_cache_path_verifies_without_double_joining() {
+        let temp = tempfile::Builder::new()
+            .prefix(".test-rel-cache-")
+            .tempdir_in(".")
+            .expect("relative tempdir");
+        let rel = PathBuf::from(temp.path().file_name().expect("temp dir name")).join("nested");
+        assert!(
+            rel.is_relative(),
+            "expected relative path: {}",
+            rel.display()
+        );
+        let installed =
+            install_worker(&WorkerInstallDir::Cache(rel.clone())).expect("relative cache install");
+        assert!(
+            installed.dir.starts_with(&rel),
+            "expected cache install under {}, got {}",
+            rel.display(),
+            installed.dir.display()
+        );
+        installed.verify().expect("relative cache verify");
     }
 
     #[cfg(unix)]
@@ -426,5 +543,34 @@ mod tests {
         drop(installed);
         assert!(!dir.exists());
         assert_eq!(fs::read_dir(parent.path()).expect("parent dir").count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_cache_ancestor_and_worker_file_are_rejected() {
+        let root = private_cache_root();
+        let target = private_cache_root();
+        let link_root = root.path().join("link-root");
+        std::os::unix::fs::symlink(target.path(), &link_root).expect("symlink root");
+
+        // Nested path under a symlinked ancestor must fall back to ephemeral install
+        // without creating directories through the symlink.
+        let nested = link_root.join("nested");
+        let installed = install_worker(&WorkerInstallDir::Cache(nested)).expect("ephemeral");
+        assert!(!installed.dir.starts_with(&link_root));
+        assert!(!target.path().join("nested").exists());
+
+        // Replacing an installed worker file with a symlink (even to identical bytes)
+        // must fail verify().
+        let cache_dir = WorkerInstallDir::Cache(root.path().join("real-cache"));
+        let cached = install_worker(&cache_dir).expect("cache install");
+        let entry = cached.entry();
+        let copy = target.path().join("copy.mjs");
+        fs::copy(&entry, &copy).expect("copy worker");
+        fs::remove_file(&entry).expect("remove original");
+        std::os::unix::fs::symlink(&copy, &entry).expect("symlink worker");
+
+        let err = cached.verify().expect_err("symlink worker file must fail");
+        assert!(err.contains("not a regular file"), "{err}");
     }
 }
