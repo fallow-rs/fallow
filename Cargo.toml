@@ -1153,7 +1153,7 @@ message = "{path} publishes {pattern}. Wrap the type in a contract that the engi
 
 [[workspace.metadata.fallow.boundaries.sources]]
 rule = "graph-facts-from-engine"
-paths = ["crates/cli/src/audit.rs", "crates/coverage-runner/src/health/coverage.rs"]
+paths = ["crates/cli/src/audit.rs", "crates/coverage-runner/src/health/coverage.rs", "crates/coverage-runner/src/health/coverage_remap.rs"]
 deny = [
     "graph.modules", ".impact_closure(&changed_ids)", ".partition_order(&changed_ids)",
     ".focus_file_facts(&changed_ids)", "fallow_engine::ModuleNode", ".is_test_reachable",
