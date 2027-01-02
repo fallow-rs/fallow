@@ -36,6 +36,7 @@ const PROOF_EVENTS = new Set(["pull_request", "workflow_dispatch"]);
 const SHA = /^[0-9a-f]{40}$/u;
 const REPO = /^[\w.-]+\/[\w.-]+$/u;
 const MATRIX_VALUE = /\$\{\{\s*matrix\.([\w-]+)\s*\}\}/gu;
+const HAS_MATRIX_VALUE = /\$\{\{\s*matrix\.([\w-]+)\s*\}\}/u;
 const PAGE_SIZE = 100;
 const API_ATTEMPTS = 3;
 const API_RETRY_MS = 5_000;
@@ -50,8 +51,8 @@ const isPlainObject = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
 /** Orders runs by the start of their last attempt, so a rerun counts as new. */
-const newestFirst = (a, b) =>
-  Date.parse(b.run_started_at) - Date.parse(a.run_started_at) || Number(b.id) - Number(a.id);
+const runTime = (run) => Date.parse(run.run_started_at ?? run.created_at);
+const newestFirst = (a, b) => runTime(b) - runTime(a) || Number(b.id) - Number(a.id);
 
 const validate = (reason, rejected = []) => ({ mode: "run", reason, rejected });
 
@@ -90,7 +91,11 @@ const matrixLegs = (id, matrix) => {
 const jobNames = (id, job) => {
   if (!isPlainObject(job) || job.uses !== undefined) throw new Error(`job ${id} has no steps`);
   const template = String(job.name ?? id);
-  const names = matrixLegs(id, job.strategy?.matrix).map((leg) =>
+  const matrix = job.strategy?.matrix;
+  if (matrix !== undefined && !HAS_MATRIX_VALUE.test(template)) {
+    throw new Error(`the name of job ${id} does not resolve for each matrix leg`);
+  }
+  const names = matrixLegs(id, matrix).map((leg) =>
     template.replace(MATRIX_VALUE, (text, key) => (Object.hasOwn(leg, key) ? leg[key] : text)),
   );
   // GitHub adds the matrix values to a name that does not use them, so the
@@ -172,9 +177,7 @@ const planSource = ({ api, repo }) => ({
       `repos/${repo}/actions/workflows/${WORKFLOW_FILE}/runs?per_page=${PAGE_SIZE}`,
     );
     if (!Array.isArray(runs)) throw new Error("the run list has no runs");
-    const undated = runs.find((run) => Number.isNaN(Date.parse(run.run_started_at)));
-    if (undated) throw new Error(`run ${undated.id} has no start time`);
-    return runs.toSorted(newestFirst);
+    return runs;
   },
   /** Returns the jobs of the last attempt of a run. */
   jobs: (run) =>
@@ -205,15 +208,20 @@ const planFromRuns = async ({ source, repo, sha }) => {
   const expected = expectedJobNames(await source.workflowAt(sha));
   const rejected = [];
   const reject = (run, problem) => rejected.push(`Run ${run.id}: ${problem}.`);
+  const qualifying = [];
   for (const run of await source.runs()) {
-    const runTree = run.head_commit?.tree_id ?? (await source.treeOf(run.head_sha));
-    if (runTree !== releaseTree) {
-      reject(run, `it tested tree ${shortSha(runTree)}`);
-      continue;
-    }
     const origin = originProblem(run, repo);
     if (origin) {
       reject(run, origin);
+      continue;
+    }
+    if (Number.isNaN(runTime(run))) throw new Error(`run ${run.id} has no start time`);
+    qualifying.push(run);
+  }
+  for (const run of qualifying.toSorted(newestFirst)) {
+    const runTree = run.head_commit?.tree_id ?? (await source.treeOf(run.head_sha));
+    if (runTree !== releaseTree) {
+      reject(run, `it tested tree ${shortSha(runTree)}`);
       continue;
     }
     const { decides, proof, problem } = await judgeRun(run, source, expected);

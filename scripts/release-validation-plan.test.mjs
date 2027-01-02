@@ -221,8 +221,24 @@ test("the newest attempt on the release tree decides", async () => {
 
 test("a run of a fork or of another tree does not hide the proof", async () => {
   const fork = run(9, { conclusion: "failure", head_repository: { full_name: "fork/fallow" } });
+  const deletedFork = run(11, {
+    head_repository: { full_name: "fork/fallow" },
+    head_commit: null,
+    head_sha: "d".repeat(40),
+  });
+  const unstartedFork = run(10, {
+    head_repository: { full_name: "fork/fallow" },
+    status: "action_required",
+    conclusion: null,
+    run_started_at: null,
+  });
   const otherTree = run(8, { conclusion: "failure", head_commit: { tree_id: OTHER_TREE } });
-  assert.equal((await plan({ runs: [fork, otherTree, run(7)] })).runId, "7");
+  const result = await plan({
+    runs: [deletedFork, unstartedFork, fork, otherTree, run(7)],
+    fail: (path) => path.includes("d".repeat(40)),
+  });
+  assert.equal(result.mode, "reuse");
+  assert.equal(result.runId, "7");
 });
 
 test("an API error gives run", async () => {
@@ -242,6 +258,7 @@ test("the expected jobs come from the workflow file", () => {
     ["jobs:\n  a:\n    uses: ./x.yml", /no steps/u],
     [job("A ${{ inputs.x }}"), /does not resolve/u],
     [job("A ${{ matrix.x }}"), /does not resolve/u],
+    [job("A\n    strategy: { matrix: { x: [1] } }"), /does not resolve/u],
     [job("A\n    strategy: { matrix: { x: [1, 2] } }"), /does not resolve/u],
     [job("A ${{ matrix.x }}\n    strategy: { matrix: { x: '${{ fromJSON(1) }}' } }"), /literal/u],
     [job("A ${{ matrix.x }}\n    strategy: { matrix: '${{ fromJSON(1) }}' }"), /not literal/u],

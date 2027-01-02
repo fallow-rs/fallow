@@ -60,10 +60,21 @@ const otherEvent = (eventName, inputs = {}) => ({
   inputs,
 });
 
-const startedJobs = (context) =>
-  Object.keys(jobs)
-    .filter((name) => evaluate(jobs[name].if, context))
-    .toSorted();
+const startedJobs = (context) => {
+  const started = new Set(Object.keys(jobs).filter((name) => evaluate(jobs[name].if, context)));
+  // GitHub skips a job when any job in its `needs` chain was skipped.
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const name of started) {
+      if (jobNeeds(jobs[name]).some((need) => !started.has(need))) {
+        started.delete(name);
+        changed = true;
+      }
+    }
+  }
+  return [...started].toSorted();
+};
 
 const step = (job, name) => {
   const found = job.steps.find((item) => item.name === name);
