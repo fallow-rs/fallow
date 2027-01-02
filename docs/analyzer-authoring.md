@@ -54,6 +54,7 @@ Use this as the default map for a new finding:
 - `crates/output/src/explain/mod.rs`: add the `RuleDef`, docs path, guide text, and aliases for `fallow explain`.
 - Analyzer code: keep extraction, graph facts, and reporting changes in the narrowest crate that already owns that stage.
 - Rule example: add a project in `crates/output/rule-examples/<rule>/`. `rule_example_tests` runs it in SARIF, JSON, Code Climate and compact output, and checks that each format reports each finding in the same file and on the same line. Set `"anchor": "file-level"` in `example.json` when the finding is on a whole file. Otherwise keep the code of the finding away from line 1, column 0, because a location that a format fills in for a missing span is there.
+- Rule contract: add the rule to `contract` in `crates/engine/src/rule_matrix_tests.rs`. The tests run the rule example and check `overrides`, the findings gate, a saved baseline and a prune.
 - Output formats: verify human, JSON, SARIF, Code Climate, compact, markdown, GitHub, and GitLab consumers when the finding is user visible.
 - Total counts: if a new serialized `AnalysisResults` array contributes to `total_findings()`, add it to `TOTAL_FINDING_RESULT_KEYS` and set the metadata row's `counts_in_total`. If the array is advisory, keep `counts_in_total` false so schema consumers know not to gate PR summary surfaces on it.
 - Actions: add suppress, fix, trace, or config actions when agents can act on the finding safely.

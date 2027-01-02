@@ -368,6 +368,9 @@ fn engine_error(err: impl fmt::Display) -> EngineError {
     EngineError::new(err.to_string())
 }
 
+#[cfg(all(test, feature = "analysis"))]
+mod rule_matrix_tests;
+
 #[cfg(test)]
 #[cfg(feature = "analysis")]
 mod tests {
