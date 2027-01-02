@@ -19,6 +19,7 @@ import {
   payloads,
   record,
   sectionSizes,
+  sizeTargetDir,
 } from "./binary-size-ledger.mjs";
 
 test("size addresses are decimal and nm keeps the largest alias in either order", () => {
@@ -254,6 +255,11 @@ test("two parts must describe the same build and include every section", () => {
   parts.default.source.debug = "full";
   delete parts.default.measurement.sections[".text"];
   assert.throws(() => combine(parts, "abc"), /Invalid default/u);
+});
+
+test("the size build has its own folder below the default and a set target folder", () => {
+  assert.equal(sizeTargetDir("target"), join("target", "binary-size"));
+  assert.equal(sizeTargetDir("/build"), join("/build", "binary-size"));
 });
 
 const sizeTarget =

@@ -368,8 +368,14 @@ export function payloads(binary, dir, root = "crates/output/src/explain") {
   };
 }
 
+// Cargo does not rebuild a library when RUSTC_WRAPPER changes. A separate folder
+// keeps the stripped libraries out of other release-debug builds.
+export function sizeTargetDir(base = process.env.CARGO_TARGET_DIR || "target") {
+  return join(base, "binary-size");
+}
+
 function measure(minimal, symbolCount = 300) {
-  const root = process.env.CARGO_TARGET_DIR || "target";
+  const root = sizeTargetDir();
   const dir = join(root, target, "release-debug");
   const binary = join(dir, "fallow");
   const args = [
