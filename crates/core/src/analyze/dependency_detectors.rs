@@ -13,6 +13,7 @@ pub(super) struct DependencyDetectorInput<'a> {
     pub(super) resolved_modules: &'a [ResolvedModule],
     pub(super) modules: &'a [ModuleInfo],
     pub(super) line_offsets_by_file: &'a LineOffsetsMap<'a>,
+    pub(super) source_overrides: Option<&'a SourceOverrides>,
 }
 
 pub(super) struct DependencyDetectorResults {
@@ -160,6 +161,7 @@ fn populate_unused_dependency_findings(
         input.config,
         input.plugin_result,
         input.workspaces,
+        input.source_overrides,
     );
     populate_unused_prod_dependency_findings(results, input.config, outcome.prod);
     populate_unused_dev_dependency_findings(results, input.config, outcome.dev);

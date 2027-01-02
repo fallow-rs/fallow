@@ -64,6 +64,21 @@ pub(super) fn extend(
     unlisted
 }
 
+/// The tooling dependencies of the plugins that found evidence that the
+/// project uses them.
+pub(super) fn credited_plugin_tooling(plugin_result: &AggregatedPluginResult) -> FxHashSet<&str> {
+    plugin_result
+        .plugin_tooling
+        .iter()
+        .filter(|entry| {
+            entry
+                .evidence(&plugin_result.script_used_packages)
+                .is_some()
+        })
+        .flat_map(|entry| entry.dependencies.iter().map(String::as_str))
+        .collect()
+}
+
 /// The packages that plugins credit as used.
 ///
 /// A required dependency counts as a use: the config needs the package, so a

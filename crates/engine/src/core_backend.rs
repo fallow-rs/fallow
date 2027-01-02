@@ -9,7 +9,7 @@ use fallow_config::{
 };
 use fallow_types::cache_rejection::{CacheRejection, GraphCacheSkip};
 use fallow_types::trace::{PipelineCounters, PipelineTimings};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -616,12 +616,14 @@ pub fn build_dead_code_graph_without_cache(
 pub use fallow_core::RawCustomPolicyFinding;
 
 #[derive(Default)]
-pub struct DetectorRunOptions {
+pub struct DetectorRunOptions<'a> {
     pub collect_usages: bool,
     pub cancellation: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// Source text by absolute path that replaces the file on disk.
+    pub source_overrides: Option<&'a FxHashMap<PathBuf, String>>,
 }
 
-impl DetectorRunOptions {
+impl<'a> DetectorRunOptions<'a> {
     #[must_use]
     pub const fn new(
         collect_usages: bool,
@@ -630,7 +632,18 @@ impl DetectorRunOptions {
         Self {
             collect_usages,
             cancellation,
+            source_overrides: None,
         }
+    }
+
+    /// Give the detectors `overrides` instead of the files on disk.
+    #[must_use]
+    pub const fn with_source_overrides(
+        mut self,
+        overrides: &'a FxHashMap<PathBuf, String>,
+    ) -> Self {
+        self.source_overrides = Some(overrides);
+        self
     }
 }
 
@@ -640,7 +653,7 @@ pub fn run_dead_code_detectors(
     resolved: &[fallow_graph::resolve::ResolvedModule],
     modules: &[ModuleInfo],
     entry_points: &DeadCodeEntryPoints,
-    options: DetectorRunOptions,
+    options: DetectorRunOptions<'_>,
 ) -> crate::EngineResult<DeadCodeDetectorRun> {
     let custom_findings = crate::custom_rules::run_custom_rules(
         prelude.inner.config(),
@@ -659,6 +672,7 @@ pub fn run_dead_code_detectors(
         fallow_core::DeadCodeDetectorOptions {
             collect_usages: options.collect_usages,
             custom_findings: &custom_findings,
+            source_overrides: options.source_overrides,
         },
     );
     Ok(DeadCodeDetectorRun {

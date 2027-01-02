@@ -79,7 +79,8 @@ impl AuditDeadCodeDeltaState {
     /// size/minification filters, is a symlink (or the project has discovered
     /// symlinks), gains or loses a call that makes it an entry point, or fails
     /// to parse cleanly. Also returns `None` when an added doc may be imported
-    /// by a module, or when production mode is active. The
+    /// by a module, when production mode is active, or when the config has
+    /// `contractConsumers`. The
     /// `missing-unique-constraint` rule reads the Drizzle tables from disk, so
     /// a change of such a table also returns `None` when that rule has work.
     #[must_use]
@@ -90,7 +91,9 @@ impl AuditDeadCodeDeltaState {
         need_complexity: bool,
         head_results: Option<&AnalysisResults>,
     ) -> Option<BaseDeadCodeDeltaOutput> {
-        if self.config.production() {
+        // The entry points of the head hold the export credits of the contract
+        // clients, and a base client can credit other exports.
+        if self.config.production() || !self.config.contract_consumers.is_empty() {
             return None;
         }
         let modified_paths: Vec<&Path> = base_sources.keys().map(PathBuf::as_path).collect();
@@ -173,7 +176,8 @@ impl AuditDeadCodeDeltaState {
             &resolved.project.modules,
             &base_modules,
             &self.entry_points,
-            core_backend::DetectorRunOptions::new(false, self.cancellation),
+            core_backend::DetectorRunOptions::new(false, self.cancellation)
+                .with_source_overrides(base_sources),
         )
         .ok()?;
         let script_used_packages = prelude.script_used_packages();

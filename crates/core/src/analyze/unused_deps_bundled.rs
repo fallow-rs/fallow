@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::path::Path;
 
 use fallow_config::{PackageJson, ResolvedConfig};
@@ -7,7 +8,8 @@ use crate::{discover::FileId, graph::ModuleGraph};
 
 use super::super::bundle_externalization::source_sets_packages_external;
 use super::{
-    WorkspaceManifest, WorkspaceOwnershipIndex, collect_build_files, is_production_module,
+    SourceOverrides, WorkspaceManifest, WorkspaceOwnershipIndex, collect_build_files,
+    is_production_module,
 };
 
 impl WorkspaceManifest<'_> {
@@ -142,6 +144,7 @@ pub(super) fn collect_externalizing_workspaces(
     graph: &ModuleGraph,
     manifests: &[WorkspaceManifest<'_>],
     ownership: &WorkspaceOwnershipIndex,
+    source_overrides: Option<&SourceOverrides>,
 ) -> FxHashSet<usize> {
     let mut externalizing: FxHashSet<usize> = manifests
         .iter()
@@ -175,9 +178,11 @@ pub(super) fn collect_externalizing_workspaces(
         let Some(module) = graph.module(*id) else {
             continue;
         };
-        if std::fs::read_to_string(&module.path)
-            .is_ok_and(|source| source_sets_packages_external(&source, &module.path))
-        {
+        let source = match source_overrides.and_then(|sources| sources.get(&module.path)) {
+            Some(text) => Some(Cow::Borrowed(text.as_str())),
+            None => std::fs::read_to_string(&module.path).ok().map(Cow::Owned),
+        };
+        if source.is_some_and(|source| source_sets_packages_external(&source, &module.path)) {
             externalizing.insert(index);
         }
     }

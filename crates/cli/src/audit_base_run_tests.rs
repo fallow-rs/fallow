@@ -64,7 +64,7 @@ fn options<'a>(
 
 /// The head run of `fallow audit`. `env` is the whole environment of the
 /// run, so the process environment does not reach the test.
-fn head_run(root: &Path, env: &[(&str, &str)]) -> ResolvedRun {
+pub fn head_run(root: &Path, env: &[(&str, &str)]) -> ResolvedRun {
     let mut inputs = RunInputs::new(
         Surface::Cli,
         EnvSnapshot::from_pairs(env, Some(root)),
@@ -108,12 +108,21 @@ fn optional_key_hash(
     head: &ResolvedRun,
     type_aware: AuditTypeAwareOptions<'_>,
 ) -> Option<u64> {
+    key_hash_at(opts, head, type_aware, "HEAD")
+}
+
+fn key_hash_at(
+    opts: &AuditOptions<'_>,
+    head: &ResolvedRun,
+    type_aware: AuditTypeAwareOptions<'_>,
+    base_ref: &str,
+) -> Option<u64> {
     let base_run = BaseRunInputs::resolve(opts);
     audit_base_snapshot_cache_key(&BaseKeyRequest {
         opts,
         host_root: opts.root,
         base_run: &base_run,
-        base_ref: "HEAD",
+        base_ref,
         changed_files: &FxHashSet::default(),
         workspace_patterns: &[],
         head,
@@ -376,5 +385,42 @@ fn auto_discovered_config_path_stays_stable_across_ephemeral_staged_roots() {
     assert_eq!(
         first_fp, second_fp,
         "identical configs in distinct staged roots must share the same config fingerprint"
+    );
+}
+
+#[test]
+fn a_renamed_critical_entry_changes_the_base_key() {
+    let tmp = repo(&[("src/entry.ts", "import './index';\nconsole.log('entry');\n")]);
+    let root = tmp.path();
+    git(root, &["tag", "base"]);
+    let config_path = None;
+    let cache_dir = root.join(".fallow/cache");
+    let selectors = vec!["src/moved.ts".to_owned()];
+    let mut opts = options(root, &config_path, &cache_dir);
+    opts.flags = opts.flags.with(AuditFlags::BRIEF);
+    opts.critical_entries = &selectors;
+    let key = || {
+        key_hash_at(
+            &opts,
+            &head_run(root, &[]),
+            AuditTypeAwareOptions::default(),
+            "base",
+        )
+        .expect("key should exist")
+    };
+
+    write(root, "src/moved.ts", "console.log('new file');\n");
+    let new_file = key();
+    std::fs::remove_file(root.join("src/moved.ts")).expect("new file should be removed");
+    git(root, &["mv", "src/entry.ts", "src/moved.ts"]);
+    git(
+        root,
+        &["-c", "commit.gpgsign=false", "commit", "-m", "rename"],
+    );
+
+    assert_ne!(
+        new_file,
+        key(),
+        "the base pass of a renamed entry reads the old path"
     );
 }

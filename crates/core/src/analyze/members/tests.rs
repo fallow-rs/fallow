@@ -32,11 +32,10 @@ fn find_unused_members(
     user_class_member_allowlist: &[UsedClassMemberRule],
     ignore_decorators: &[String],
 ) -> (Vec<UnusedMember>, Vec<UnusedMember>) {
-    let resolved_refs: Vec<&ResolvedModule> = resolved_modules.iter().collect();
     let results = find_unused_members_with_public_api_entry_points(UnusedMemberScanInput {
         root: Path::new("/project"),
         graph,
-        resolved_modules: &resolved_refs,
+        resolved_modules: &resolved_modules.iter().collect::<Vec<_>>(),
         modules,
         suppressions,
         line_offsets_by_file,
@@ -47,6 +46,7 @@ fn find_unused_members(
         entry_exports_config: None,
         lit_active: false,
         report_unmatched_patterns: true,
+        source_overrides: None,
     });
     (
         results.enum_members,

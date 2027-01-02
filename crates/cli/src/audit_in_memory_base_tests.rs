@@ -4,8 +4,8 @@ use std::sync::OnceLock;
 
 use fallow_config::{AuditGate, AuditWorsened, OutputFormat};
 use fallow_engine::audit::audit_run::{
-    AuditAnalyses, AuditBackend, AuditKeySnapshot, AuditRunInput, InMemoryBaseOutcome,
-    base_focus_files, cleared_complexity, remap_focus_files,
+    AuditAnalyses, AuditBackend, AuditKeySnapshot, AuditRunInput, BaseReuseOptions,
+    InMemoryBaseOutcome, base_focus_files, cleared_complexity, remap_focus_files,
 };
 use rustc_hash::FxHashSet;
 
@@ -168,6 +168,13 @@ fn assert_snapshots_equal(in_memory: &AuditKeySnapshot, worktree: &AuditKeySnaps
     assert_eq!(in_memory.public_api, worktree.public_api);
 }
 
+fn line_count_reuse(compare_line_counts: bool) -> BaseReuseOptions {
+    BaseReuseOptions {
+        compare_line_counts,
+        ..BaseReuseOptions::default()
+    }
+}
+
 fn run_in_memory_check(
     opts: &AuditOptions<'_>,
     root: &Path,
@@ -204,7 +211,7 @@ fn run_in_memory_check(
         changed_files: changed_files.clone(),
         unscoped_changed_files: None,
         inherited_base_refs: &[],
-        compare_line_counts,
+        base_reuse: line_count_reuse(compare_line_counts),
     };
     let outcome = run_head_with_in_memory_base(&backend, &input).expect("run should not error");
     let worktree = run_worktree_snapshot(&backend, root, base_ref, changed_files);
@@ -244,10 +251,10 @@ fn in_memory_base_keeps_inspected_sources_and_cache_key_on_the_same_commit() {
         changed_files: std::iter::once(source.clone()).collect(),
         unscoped_changed_files: None,
         inherited_base_refs: &[],
-        compare_line_counts: false,
+        base_reuse: BaseReuseOptions::default(),
     };
 
-    let git = super::inspect_base_git_inputs(&input).expect("inspect base");
+    let git = super::inspect_base_git_inputs(&backend, &input).expect("inspect base");
     run_git(&root, &["branch", "-f", "base", "HEAD"]);
     let super::PreparedBaseGit::NeedBase(need) =
         super::prepare_base_git_inputs(&backend, &input.changed_files, git).expect("prepare base")
@@ -439,7 +446,7 @@ fn in_memory_base_falls_back_when_base_file_is_minified_generated_js() {
         changed_files,
         unscoped_changed_files: None,
         inherited_base_refs: &[],
-        compare_line_counts: false,
+        base_reuse: BaseReuseOptions::default(),
     };
     let outcome = run_head_with_in_memory_base(&backend, &input).expect("should not error");
     assert!(matches!(
@@ -506,7 +513,7 @@ fn in_memory_base_falls_back_on_storybook_config_edit() {
         changed_files,
         unscoped_changed_files: None,
         inherited_base_refs: &[],
-        compare_line_counts: false,
+        base_reuse: BaseReuseOptions::default(),
     };
     let outcome = run_head_with_in_memory_base(&backend, &input).expect("should not error");
     assert!(matches!(
@@ -560,7 +567,7 @@ fn in_memory_base_falls_back_on_symlink_alias_and_base_symlink_mode() {
         changed_files,
         unscoped_changed_files: None,
         inherited_base_refs: &[],
-        compare_line_counts: false,
+        base_reuse: BaseReuseOptions::default(),
     };
     let outcome = run_head_with_in_memory_base(&backend, &input).expect("should not error");
     assert!(matches!(
@@ -587,7 +594,7 @@ fn in_memory_base_falls_back_on_symlink_alias_and_base_symlink_mode() {
         changed_files,
         unscoped_changed_files: None,
         inherited_base_refs: &[],
-        compare_line_counts: false,
+        base_reuse: BaseReuseOptions::default(),
     };
     assert!(
         run_head_with_in_memory_base(&backend, &input)
@@ -644,7 +651,7 @@ fn in_memory_base_falls_back_on_deleted_or_added_imported_doc() {
         changed_files,
         unscoped_changed_files: None,
         inherited_base_refs: &[],
-        compare_line_counts: false,
+        base_reuse: BaseReuseOptions::default(),
     };
     assert!(
         run_head_with_in_memory_base(&backend, &input)
@@ -676,7 +683,7 @@ fn in_memory_base_falls_back_on_deleted_or_added_imported_doc() {
         changed_files,
         unscoped_changed_files: None,
         inherited_base_refs: &[],
-        compare_line_counts: false,
+        base_reuse: BaseReuseOptions::default(),
     };
     let outcome = run_head_with_in_memory_base(&backend, &input).expect("should not error");
     assert!(matches!(
@@ -850,7 +857,7 @@ fn in_memory_base_declines_diverged_base_and_disallowed_modes_before_head() {
         changed_files,
         unscoped_changed_files: None,
         inherited_base_refs: &[],
-        compare_line_counts: false,
+        base_reuse: BaseReuseOptions::default(),
     };
     assert!(
         run_head_with_in_memory_base(&backend, &input)
@@ -912,7 +919,7 @@ fn in_memory_base_declines_scoped_non_source_and_ignore_exports_used_in_file() {
         changed_files: pkg_changed,
         unscoped_changed_files: None,
         inherited_base_refs: &[],
-        compare_line_counts: false,
+        base_reuse: BaseReuseOptions::default(),
     };
     assert!(
         run_head_with_in_memory_base(&backend, &input)
@@ -941,7 +948,7 @@ fn in_memory_base_declines_scoped_non_source_and_ignore_exports_used_in_file() {
         changed_files: src_changed,
         unscoped_changed_files: None,
         inherited_base_refs: &[],
-        compare_line_counts: false,
+        base_reuse: BaseReuseOptions::default(),
     };
     assert!(
         run_head_with_in_memory_base(&scoped_backend, &scoped_input)
@@ -1015,7 +1022,7 @@ fn no_cache_audit_without_head_styling_findings_matches_worktree_audit() {
         changed_files: changed_files.clone(),
         unscoped_changed_files: None,
         inherited_base_refs: &[],
-        compare_line_counts: false,
+        base_reuse: BaseReuseOptions::default(),
     };
     let outcome = run_head_with_in_memory_base(&backend, &input)
         .expect("in-memory base should succeed")
@@ -1081,7 +1088,7 @@ fn assert_no_cache_in_memory_matches_worktree_attribution(
         changed_files: changed_files.clone(),
         unscoped_changed_files: None,
         inherited_base_refs: &[],
-        compare_line_counts,
+        base_reuse: line_count_reuse(compare_line_counts),
     };
     let InMemoryBaseOutcome::Computed {
         mut analyses,
@@ -1306,4 +1313,343 @@ fn no_cache_in_memory_base_preserves_namespace_escape_hiding_only_types() {
         head_check.results.unused_types.is_empty(),
         "fixture must have no unused_types findings on HEAD"
     );
+}
+
+fn write_files(root: &Path, files: &[(&str, &str)]) {
+    for (relative, contents) in files {
+        let path = root.join(relative);
+        std::fs::create_dir_all(path.parent().expect("file should have a parent"))
+            .expect("parent dir should be created");
+        std::fs::write(path, contents).expect("file should write");
+    }
+}
+
+fn commit_files(root: &Path, files: &[(&str, &str)]) {
+    write_files(root, files);
+    run_git(root, &["add", "."]);
+    run_git(root, &["commit", "-q", "-m", "add files"]);
+}
+
+/// Edit one committed file and compare the in-memory snapshot with the
+/// worktree snapshot. `head_only` is a key that only the head run reports, so
+/// a base pass that reads the head text of the edited file fails.
+fn assert_edit_reads_base_text(root: &Path, edited: &str, head_text: &str, head_only: &str) {
+    write_files(root, &[(edited, head_text)]);
+    let changed_files: FxHashSet<PathBuf> = std::iter::once(root.join(edited)).collect();
+    let (analyses, in_memory, worktree) =
+        assert_no_cache_in_memory_matches_worktree_attribution(root, &changed_files, false);
+    let head = AuditKeySnapshot::from_base_view(&analyses.view(), None);
+    let has_key = |snapshot: &AuditKeySnapshot| {
+        snapshot
+            .unscoped_dead_code
+            .iter()
+            .chain(snapshot.dead_code.iter())
+            .any(|key| key.contains(head_only))
+    };
+    assert!(has_key(&head), "the head run must report {head_only}");
+    assert!(!has_key(&worktree), "the base must not report {head_only}");
+    assert_eq!(in_memory.dead_code, worktree.dead_code);
+    assert_eq!(in_memory.unscoped_dead_code, worktree.unscoped_dead_code);
+}
+
+#[test]
+fn in_memory_base_reads_the_base_text_of_a_declaration_file() {
+    let (_tmp, root) = init_sample_repo();
+    commit_files(
+        &root,
+        &[
+            (
+                "package.json",
+                r#"{"name":"sample","main":"src/index.ts","dependencies":{"lib":"1"}}"#,
+            ),
+            (
+                ".fallowrc.json",
+                r#"{"rules":{"unused-class-member":"error"}}"#,
+            ),
+            (
+                "src/index.ts",
+                "import { Box } from './box';\nconst box = new Box();\nconsole.log(box.used());\n",
+            ),
+            (
+                "src/box.ts",
+                "import type { Contract } from 'lib';\n\
+                 export class Box implements Contract { used() { return 2; } legacy() { return 1; } }\n",
+            ),
+            (
+                "src/lib.d.ts",
+                "declare module 'lib' { export interface Contract { used(): number; legacy(): number } }\n",
+            ),
+        ],
+    );
+    assert_edit_reads_base_text(
+        &root,
+        "src/lib.d.ts",
+        "declare module 'lib' { export interface Contract { used(): number } }\n",
+        "legacy",
+    );
+}
+
+#[test]
+fn in_memory_base_reads_the_base_text_of_a_build_script() {
+    let (_tmp, root) = init_sample_repo();
+    let build = |option: &str| {
+        format!(
+            "import * as esbuild from 'esbuild';\n\
+             await esbuild.build({{ entryPoints: ['src/index.ts'], bundle: true, {option}outdir: 'dist' }});\n"
+        )
+    };
+    commit_files(
+        &root,
+        &[
+            (
+                "package.json",
+                r#"{"name":"sample","private":true,"workspaces":["packages/*"]}"#,
+            ),
+            (
+                "packages/consumer/package.json",
+                r#"{"name":"consumer","version":"1.0.0","main":"src/index.ts","scripts":{"build":"node build.mjs"},"dependencies":{"lodash-es":"4.17.21","shared":"1.0.0"},"devDependencies":{"esbuild":"0.25.0"}}"#,
+            ),
+            ("packages/consumer/build.mjs", &build("")),
+            (
+                "packages/consumer/src/index.ts",
+                "import { value } from 'shared';\nconsole.log(value);\n",
+            ),
+            (
+                "packages/shared/package.json",
+                r#"{"name":"shared","version":"1.0.0","private":true,"main":"src/index.ts","dependencies":{"lodash-es":"4.17.21"}}"#,
+            ),
+            (
+                "packages/shared/src/index.ts",
+                "import { chunk } from 'lodash-es';\nexport const value = chunk([1]);\n",
+            ),
+        ],
+    );
+    assert_edit_reads_base_text(
+        &root,
+        "packages/consumer/build.mjs",
+        &build("packages: 'external', "),
+        "lodash-es",
+    );
+}
+
+/// The eligibility of an edit to `src/index.ts`, before the head run.
+/// `audit.typeAware` comes from the config, as in the command dispatch.
+fn pre_head_eligible(
+    root: &Path,
+    env: &[(&str, &str)],
+    type_aware: AuditTypeAwareOptions<'_>,
+) -> bool {
+    let cache_dir = root.join(".fallow");
+    let config_path = None;
+    let opts = test_audit_options(root, &config_path, &cache_dir);
+    let head = crate::audit::base_run::tests::head_run(root, env);
+    let backend = AuditArtifacts {
+        opts: &opts,
+        head: &head,
+        host_root: root,
+        type_aware: AuditTypeAwareOptions {
+            config_default: head.config().audit.type_aware,
+            ..type_aware
+        },
+        base_ref: "HEAD",
+        base_run: OnceLock::new(),
+    };
+    let input = AuditRunInput {
+        root,
+        gate: AuditGate::NewOnly,
+        worsened: AuditWorsened::Warn,
+        fail_on_findings: false,
+        gate_test_files: false,
+        base_ref: "HEAD",
+        cache_dir: None,
+        changed_files: std::iter::once(root.join("src/index.ts")).collect(),
+        unscoped_changed_files: None,
+        inherited_base_refs: &[],
+        base_reuse: BaseReuseOptions::default(),
+    };
+    super::is_pre_head_eligible(&backend, &input)
+}
+
+#[test]
+fn type_aware_precedence_decides_the_in_memory_base_before_head() {
+    let flag = |enabled| AuditTypeAwareOptions {
+        enabled: Some(enabled),
+        ..AuditTypeAwareOptions::default()
+    };
+    let unset = AuditTypeAwareOptions::default;
+    let env_on: &[(&str, &str)] = &[("FALLOW_TYPE_AWARE", "1")];
+    let env_off: &[(&str, &str)] = &[("FALLOW_TYPE_AWARE", "0")];
+    let audit_on = r#"{"audit":{"typeAware":true}}"#;
+    let audit_off = r#"{"audit":{"typeAware":false},"typeAware":{"enabled":true}}"#;
+    let section_on = r#"{"typeAware":{"enabled":true}}"#;
+    for (name, config, env, type_aware, eligible) in [
+        ("nothing set", "{}", &[][..], unset(), true),
+        ("section", section_on, &[][..], unset(), false),
+        ("audit over section, on", audit_on, &[][..], unset(), false),
+        ("audit over section, off", audit_off, &[][..], unset(), true),
+        ("variable over config, on", "{}", env_on, unset(), false),
+        (
+            "variable over config, off",
+            audit_on,
+            env_off,
+            unset(),
+            true,
+        ),
+        ("flag over variable, on", "{}", env_off, flag(true), false),
+        (
+            "flag over variable, off",
+            section_on,
+            env_on,
+            flag(false),
+            true,
+        ),
+    ] {
+        let (_tmp, root) = init_sample_repo();
+        write_files(&root, &[(".fallowrc.json", config)]);
+        assert_eq!(
+            pre_head_eligible(&root, env, type_aware),
+            eligible,
+            "case: {name}"
+        );
+    }
+}
+
+#[test]
+fn contract_consumers_decline_the_in_memory_base_before_head() {
+    let (_tmp, root) = init_sample_repo();
+    let unset = AuditTypeAwareOptions::default;
+    assert!(pre_head_eligible(&root, &[], unset()));
+    write_files(
+        &root,
+        &[
+            (
+                "openapi.json",
+                r#"{"openapi":"3.0.3","info":{"title":"t","version":"1"},"paths":{}}"#,
+            ),
+            (
+                ".fallowrc.json",
+                r#"{"contractConsumers":[{"spec":"openapi.json","handlers":["src/helper.ts"],"clients":["src/index.ts"]}]}"#,
+            ),
+        ],
+    );
+    assert!(!pre_head_eligible(&root, &[], unset()));
+}
+
+#[test]
+fn a_markdown_edit_reuses_the_head_only_without_css_or_a_stylesheet() {
+    let (_tmp, root) = init_sample_repo();
+    let cache_dir = root.join(".fallow");
+    let config_path = None;
+    let reuses_head = |css: bool| {
+        let mut opts = test_audit_options(&root, &config_path, &cache_dir);
+        if !css {
+            opts.flags = opts.flags.without(AuditFlags::CSS);
+        }
+        let head = runs::options_run(&opts).expect("resolved run should load");
+        let backend = AuditArtifacts {
+            opts: &opts,
+            head: &head,
+            host_root: &root,
+            type_aware: AuditTypeAwareOptions::default(),
+            base_ref: "HEAD",
+            base_run: OnceLock::new(),
+        };
+        let changed: FxHashSet<PathBuf> = std::iter::once(root.join("README.md")).collect();
+        let options = opts.engine_options();
+        let base_reuse = backend
+            .prepared(&options, (changed.clone(), None), "HEAD", &[])
+            .base_reuse;
+        let input = AuditRunInput {
+            root: &root,
+            gate: AuditGate::NewOnly,
+            worsened: AuditWorsened::Warn,
+            fail_on_findings: false,
+            gate_test_files: false,
+            base_ref: "HEAD",
+            cache_dir: None,
+            changed_files: changed,
+            unscoped_changed_files: None,
+            inherited_base_refs: &[],
+            base_reuse,
+        };
+        let git = super::inspect_base_git_inputs(&backend, &input).expect("inspect base");
+        matches!(git.inspected, super::InMemoryBaseFiles::ReuseHead)
+    };
+    assert!(reuses_head(true), "equal text keeps the head run");
+    write_files(&root, &[("README.md", "gone\n")]);
+    assert!(!reuses_head(true));
+    assert!(reuses_head(false));
+    std::fs::remove_file(root.join("src/styles.css")).expect("styles.css should be removed");
+    assert!(reuses_head(true), "no stylesheet keeps the head run");
+}
+
+#[test]
+fn no_cache_in_memory_base_keeps_findings_that_a_baseline_hides() {
+    let (_tmp, root) = init_sample_repo();
+    commit_files(
+        &root,
+        &[
+            (
+                "src/types.ts",
+                "export type Hidden = string;\nexport const live = 1;\n",
+            ),
+            (
+                "src/index.ts",
+                "import { live } from './types';\nconsole.log(live);\n",
+            ),
+        ],
+    );
+    write_files(
+        &root,
+        &[(
+            "src/types.ts",
+            "export type Hidden = string;\nexport const live = 2;\n",
+        )],
+    );
+    let changed_files: FxHashSet<PathBuf> = std::iter::once(root.join("src/types.ts")).collect();
+    let cache_dir = root.join(".fallow");
+    let config_path = None;
+    let baseline_path = root.join("baseline.json");
+    let mut opts = test_audit_options(&root, &config_path, &cache_dir);
+    let head = runs::options_run(&opts).expect("resolved run should load");
+    let plain = super::run_audit_head_analyses_with_delta(
+        &opts,
+        super::HeadPass::new(&opts, &head, &changed_files),
+        AuditTypeAwareOptions::default(),
+        Some("HEAD"),
+        None,
+    )
+    .expect("head run should succeed");
+    let results = &plain.check.as_ref().expect("head check present").results;
+    assert!(!results.unused_types.is_empty());
+    let baseline = fallow_engine::baseline::BaselineData::from_results_with_identity(
+        results,
+        &root,
+        fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
+    );
+    std::fs::write(
+        &baseline_path,
+        serde_json::json!({"version": 4, "dead_code": baseline}).to_string(),
+    )
+    .expect("baseline should write");
+
+    opts.dead_code_baseline = Some(&baseline_path);
+    let (outcome, worktree) =
+        run_in_memory_check(&opts, &root, &cache_dir, "HEAD", &changed_files, false);
+    let Some(InMemoryBaseOutcome::Computed {
+        analyses, snapshot, ..
+    }) = outcome
+    else {
+        panic!("expected Computed outcome");
+    };
+    let head_check = analyses.check.as_ref().expect("head check present");
+    assert!(
+        head_check.results.unused_types.is_empty(),
+        "the baseline must hide the unused type"
+    );
+    assert!(
+        worktree.dead_code.iter().any(|key| key.contains("Hidden")),
+        "the base must report the unused type"
+    );
+    assert_eq!(snapshot.dead_code, worktree.dead_code);
 }

@@ -78,7 +78,7 @@ pub(super) struct PackageContracts<'a> {
     parent_to_children: FxHashMap<ExportKey, Vec<ExportKey>>,
     parents: OnceLock<FxHashMap<ExportKey, Vec<ExportKey>>>,
     module_by_id: OnceLock<FxHashMap<FileId, &'a ModuleInfo>>,
-    declarations: PackageDeclarations,
+    declarations: PackageDeclarations<'a>,
     /// The scoped `usedClassMembers` rules with an interface name.
     interface_rules: Vec<(&'a str, &'a ScopedUsedClassMemberRule)>,
 }
@@ -119,6 +119,15 @@ impl<'a> PackageContracts<'a> {
             declarations: PackageDeclarations::new(root, ambient_files),
             interface_rules,
         }
+    }
+
+    /// Read the override text of a declaration file instead of the disk text.
+    pub(super) fn with_source_overrides(
+        mut self,
+        source_overrides: Option<&'a SourceOverrides>,
+    ) -> Self {
+        self.declarations.source_overrides = source_overrides;
+        self
     }
 
     /// The direct project base classes of each exported class.

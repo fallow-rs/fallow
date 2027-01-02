@@ -54,6 +54,7 @@ pub(in crate::programmatic) use audit::brief_exit_code;
 pub use audit::run_audit;
 pub use audit::{
     AuditComparisonRun, AuditFiles, AuditHost, AuditPass, AuditRequest, PreparedAudit,
+    compares_markdown_css, has_stylesheet,
 };
 #[cfg(any(test, feature = "testing"))]
 pub(crate) use audit::{analysis_options_for_audit, resolve_audit_run};

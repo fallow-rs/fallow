@@ -394,6 +394,7 @@ fn find_production_unused_members(
         entry_exports_config: Some(input.config),
         lit_active: lit_is_declared(input.declared_deps),
         report_unmatched_patterns: false,
+        source_overrides: input.source_overrides,
     })
 }
 

@@ -292,6 +292,58 @@ fn code_config_glob_and_workspace_changes_introduce_unused_type() {
 }
 
 #[test]
+fn a_change_to_a_text_file_that_the_code_config_reads_introduces_unused_type() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join("src")).unwrap();
+    for (path, text) in [
+        (".gitignore", ".fallow\nnode_modules\n"),
+        ("package.json", r#"{"name": "app", "private": true}"#),
+        ("entries.txt", "lib\n"),
+        (
+            "fallow.config.ts",
+            "export default async (ctx) => {\n  const text = await ctx.fs.readText('entries.txt');\n  const entry = ['src/index.ts'];\n  if (text.includes('lib')) entry.push('src/lib.ts');\n  return { entry, rules: { 'unused-type': 'error' } };\n};\n",
+        ),
+        (
+            "src/index.ts",
+            "import { used } from \"./lib\";\nconsole.log(used());\n",
+        ),
+        (
+            "src/lib.ts",
+            "export const used = () => 1;\nexport type Shape = { a: number };\n",
+        ),
+    ] {
+        fs::write(dir.join(path), text).unwrap();
+    }
+    init_repo(dir);
+    fs::write(dir.join("entries.txt"), "none\n").unwrap();
+    commit_all(dir, "edit entries");
+
+    for cache in ["cold", "warm"] {
+        let output = run_fallow_raw_with_env(
+            &[
+                "audit",
+                "--root",
+                dir.to_str().unwrap(),
+                "--base",
+                "main",
+                "--format",
+                "json",
+                "--quiet",
+                "--no-css",
+            ],
+            &[("FALLOW_CODE_CONFIG", "allow")],
+        );
+        assert_eq!(output.code, 1, "stderr: {}", output.stderr);
+        assert_eq!(
+            introduced_labels(&parse_json(&output)),
+            ["unused-type src/lib.ts Shape"],
+            "{cache} cache"
+        );
+    }
+}
+
+#[test]
 fn type_aware_config_change_introduces_constant_parameter() {
     let tmp = TempDir::new().unwrap();
     let dir = tmp.path();

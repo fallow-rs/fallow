@@ -1743,6 +1743,24 @@ directory has no parse cache yet.
   worktree has no untracked file of the checkout, so the save of the staged
   run drops the entries of those files.
 
+## In-memory audit base
+
+`fallow audit` computes the base findings in memory when the change touches
+only JS/TS sources and docs. All other changes use a base worktree. An
+in-memory base must give the keys of the worktree base:
+
+- A detector that reads source text again must take the base text from
+  `DeadCodeDetectorOptions::source_overrides`. The declaration file reader and
+  the build script reader do this. A new detector with such a read must do the
+  same, or the run must decline the in-memory base.
+- The run declines the in-memory base for `contractConsumers`, for a
+  type-aware run, and when the change touches an input of the code config.
+- A Markdown file is a source of CSS class names. When CSS analysis is on and
+  the project has a stylesheet, a Markdown edit blocks the reuse of the head
+  run as the base.
+- An uncached run skips a base rule that has no head finding. A dead-code
+  baseline hides head findings, so a run with a baseline keeps each rule.
+
 ## Audit cache maintenance
 
 `fallow config cache` maintains the reusable base-snapshot caches

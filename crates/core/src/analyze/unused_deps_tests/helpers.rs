@@ -37,6 +37,7 @@ pub(super) fn find_unused_dependencies(
         config,
         plugin_result,
         workspaces,
+        None,
     );
     (outcome.prod, outcome.dev, outcome.optional)
 }

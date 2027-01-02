@@ -91,7 +91,7 @@ use package_credits::{
 };
 use rayon::prelude::*;
 use results::AnalysisResults;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 type LoadedWorkspacePackage = (fallow_config::WorkspaceInfo, PackageJson);
 
@@ -403,6 +403,8 @@ pub struct DeadCodeDetectorOptions<'a> {
     pub collect_usages: bool,
     /// Raw policy findings emitted by code-config `customRules`.
     pub custom_findings: &'a [RawCustomPolicyFinding],
+    /// Source text by absolute path, which detectors read instead of the disk.
+    pub source_overrides: Option<&'a FxHashMap<std::path::PathBuf, String>>,
 }
 
 /// Run the dead-code detectors for an engine-owned pipeline. Raw `customRules`
@@ -608,10 +610,9 @@ fn analyze_dead_code_timed(
         Some(input.plugin_result),
         input.workspaces,
         modules,
-        options.collect_usages,
+        options,
         &excluded,
         input.source_diagnostics,
-        options.custom_findings,
         Some(&entry_points.contract_credits),
     );
     production_scope::hide_findings(&mut result, input.files, &excluded);

@@ -1224,7 +1224,9 @@ fn evaluate_base_code_text(
 
 /// Whether any module, file, or glob read during head code config evaluation
 /// is in `changed_files`.
-pub(super) fn head_code_touched_by(
+#[must_use]
+#[expect(clippy::implicit_hasher, reason = "internal engine API uses FxHashSet")]
+pub fn head_code_touched_by(
     head_code: Option<&fallow_config::CodeConfigState>,
     root: &Path,
     changed_files: &FxHashSet<PathBuf>,

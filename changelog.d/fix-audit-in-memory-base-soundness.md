@@ -1,0 +1,3 @@
+### Fixed
+
+- **`fallow audit` now reports the same introduced findings from an in-memory base as from a base checkout.** For some changes, the in-memory base used the changed text of a file instead of the base text. The audit then missed new findings or marked them as inherited. This affected edits to `.d.ts` files, build scripts that externalize workspace packages, and sources under `contractConsumers`. It also affected Markdown files with the last use of a CSS class, and files that a code config imports or reads. After a rename of a `--critical-entry` file, the audit no longer reuses the cached base of another entry file. The first audit after the upgrade computes the base snapshot again.

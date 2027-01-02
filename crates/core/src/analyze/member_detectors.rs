@@ -24,6 +24,7 @@ pub(super) fn run_member_detectors(input: MemberDetectorInput<'_>) -> AnalysisRe
         entry_exports_config: Some(input.config),
         lit_active: lit_is_declared(input.declared_deps),
         report_unmatched_patterns: true,
+        source_overrides: input.source_overrides,
     });
     populate_unused_enum_member_findings(&mut results, input.config, member_results.enum_members);
     populate_unused_class_member_findings(&mut results, input.config, member_results.class_members);
