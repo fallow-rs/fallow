@@ -485,3 +485,98 @@ fn component_contract_glimmer_arg_tag_keeps_attribute_escapes() {
         "{facts:?}"
     );
 }
+
+#[test]
+fn component_contract_vue_listeners_models_and_kebab_objects() {
+    let source = "<script setup>\n\
+        import Notice from './Notice.vue';\n\
+        const options = { 'show-detail': true, 'on-retry': fn };\n\
+        const handlers = { 'my-event': fn, 'update:model-value': fn };\n\
+        </script><template>\n\
+        <Notice @retry=\"fn\" v-on:save-all.stop=\"fn\" @retry.once=\"fn\" @retry.capture=\"fn\" @retry.passive=\"fn\" @retry.once.capture=\"fn\" />\n\
+        <Notice @click.right=\"fn\" @click.middle=\"fn\" @click.left=\"fn\" @click.right.once=\"fn\" />\n\
+        <Notice v-on=\"{ retry, 'my-event': fn }\" />\n\
+        <Notice v-on=\"handlers\" />\n\
+        <Notice v-on=\"opaque\" />\n\
+        <Notice v-model=\"text\" />\n\
+        <Notice v-model.trim=\"text\" />\n\
+        <Notice v-model:first-name=\"text\" />\n\
+        <Notice v-model:first-name.trim=\"text\" />\n\
+        <Notice v-model:model-value.trim=\"text\" />\n\
+        <Notice v-bind=\"{ 'show-detail': true }\" />\n\
+        <Notice v-bind=\"options\" />\n\
+        <Notice @[dyn]=\"fn\" />\n\
+        <Notice v-model:[dyn].trim=\"text\" />\n\
+        <Notice v-on:=\"opaque\" />\n\
+        <Notice v-bind:=\"opaque\" />\n\
+        <Notice v-model:.trim=\"text\" />\n\
+        </template>";
+    let info = parse_at_path("View.vue", source);
+    let facts = info.component_contracts.as_deref().expect("contracts");
+    assert_eq!(
+        facts.invocations[0].supplied,
+        [
+            "onRetry",
+            "onRetryCapture",
+            "onRetryOnce",
+            "onRetryOnceCapture",
+            "onRetryPassive",
+            "onSaveAll",
+        ]
+    );
+    assert!(!facts.invocations[0].unknown_props);
+    assert_eq!(
+        facts.invocations[1].supplied,
+        ["onClick", "onContextmenu", "onContextmenuOnce", "onMouseup"]
+    );
+    assert_eq!(
+        facts.invocations[1].listened_events.as_deref(),
+        Some(
+            &[
+                "click".to_string(),
+                "contextmenu".to_string(),
+                "mouseup".to_string()
+            ][..]
+        )
+    );
+    assert_eq!(facts.invocations[2].supplied, ["onMyEvent", "onRetry"]);
+    assert!(!facts.invocations[2].unknown_props);
+    assert_eq!(
+        facts.invocations[3].supplied,
+        ["onMyEvent", "onUpdate:modelValue"]
+    );
+    assert!(!facts.invocations[3].unknown_props);
+    assert!(facts.invocations[4].unknown_props);
+    assert_eq!(
+        facts.invocations[5].supplied,
+        ["modelValue", "onUpdate:modelValue"]
+    );
+    assert_eq!(
+        facts.invocations[6].supplied,
+        ["modelModifiers", "modelValue", "onUpdate:modelValue"]
+    );
+    assert_eq!(
+        facts.invocations[7].supplied,
+        ["firstName", "onUpdate:firstName"]
+    );
+    assert_eq!(
+        facts.invocations[8].supplied,
+        ["firstName", "firstNameModifiers", "onUpdate:firstName"]
+    );
+    assert_eq!(
+        facts.invocations[9].supplied,
+        ["modelValue", "modelValueModifiers", "onUpdate:modelValue"]
+    );
+    assert_eq!(facts.invocations[10].supplied, ["showDetail"]);
+    assert!(!facts.invocations[10].unknown_props);
+    assert_eq!(facts.invocations[11].supplied, ["onRetry", "showDetail"]);
+    assert!(!facts.invocations[11].unknown_props);
+    assert!(facts.invocations[12].unknown_props);
+    assert!(facts.invocations[13].unknown_props);
+    assert!(facts.invocations[14].unknown_props);
+    assert!(facts.invocations[15].unknown_props);
+    assert_eq!(
+        facts.invocations[16].supplied,
+        ["modelModifiers", "modelValue", "onUpdate:modelValue"]
+    );
+}
