@@ -19,6 +19,10 @@ vi.mock("node:fs", () => ({
   unlinkSync: (p: string) => {
     delete mockFiles[p];
   },
+  renameSync: (from: string, to: string) => {
+    mockFiles[to] = mockFiles[from];
+    delete mockFiles[from];
+  },
   mkdirSync: () => {},
   readdirSync: (dir: string) => {
     const prefix = `${dir}${path.sep}`;
@@ -47,6 +51,7 @@ vi.mock("node:child_process", () => ({
 }));
 
 vi.mock("node:crypto", () => ({
+  randomUUID: () => "00000000-0000-4000-8000-000000000001",
   createPublicKey: () => ({ type: "mock-public-key" }),
   createHash: () => ({
     update(data: string | Buffer) {

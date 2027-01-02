@@ -79,6 +79,7 @@ vi.mock("node:child_process", () => ({
 const MATCHING_DIGEST = "a".repeat(64);
 
 vi.mock("node:crypto", () => ({
+  randomUUID: () => "00000000-0000-4000-8000-000000000001",
   createPublicKey: () => ({ type: "mock-public-key" }),
   createHash: () => ({
     update() {

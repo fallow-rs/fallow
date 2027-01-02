@@ -11,8 +11,11 @@ type InspectValue<T> = {
 };
 
 let inspected: Record<string, InspectValue<unknown> | undefined> = {};
+let scopedInspected: Record<string, Record<string, InspectValue<unknown> | undefined>> = {};
 let configured: Record<string, unknown> = {};
 let scopedConfigured: Record<string, Record<string, unknown>> = {};
+let mockWorkspaceFolders: ReadonlyArray<{ readonly uri: { readonly fsPath: string } }> | undefined;
+let configurationResources: Array<string | undefined> = [];
 let mockWorkspaceTrusted = false;
 const showWarningMessage = vi.fn();
 
@@ -21,18 +24,25 @@ vi.mock("vscode", () => ({
     showWarningMessage: (...args: unknown[]) => showWarningMessage(...args),
   },
   workspace: {
-    workspaceFolders: undefined,
+    get workspaceFolders() {
+      return mockWorkspaceFolders;
+    },
     get isTrusted() {
       return mockWorkspaceTrusted;
     },
-    getConfiguration: (_section: string, resource?: { readonly fsPath: string }) => ({
-      get: <T>(key: string, fallback: T): T =>
-        ((resource ? scopedConfigured[resource.fsPath]?.[key] : undefined) as T | undefined) ??
-        (configured[key] as T | undefined) ??
-        fallback,
-      inspect: <T>(key: string): InspectValue<T> | undefined =>
-        inspected[key] as InspectValue<T> | undefined,
-    }),
+    getConfiguration: (_section: string, resource?: { readonly fsPath: string }) => {
+      configurationResources.push(resource?.fsPath);
+      return {
+        get: <T>(key: string, fallback: T): T =>
+          ((resource ? scopedConfigured[resource.fsPath]?.[key] : undefined) as T | undefined) ??
+          (configured[key] as T | undefined) ??
+          fallback,
+        inspect: <T>(key: string): InspectValue<T> | undefined =>
+          ((resource ? scopedInspected[resource.fsPath]?.[key] : undefined) as
+            | InspectValue<T>
+            | undefined) ?? (inspected[key] as InspectValue<T> | undefined),
+      };
+    },
   },
   Uri: {
     file: (fsPath: string) => ({ fsPath }),
@@ -42,9 +52,12 @@ vi.mock("vscode", () => ({
 import {
   getAllowRemoteExtends,
   getAllowRemoteExtendsSetting,
+  getChangedSince,
   getCodeConfigSetting,
   getCodeConfigTrust,
+  getCoveragePath,
   getLspPath,
+  getPackageBaselines,
   getDuplicationCrossLanguageOverride,
   getDuplicationIgnoreImportsOverride,
   getDuplicationIgnoreSymlinksOverride,
@@ -60,6 +73,9 @@ import {
   getMutedDiagnosticCategories,
   getResolvedConfigPath,
   getProductionOverride,
+  getTypeAwareSettings,
+  getTypeAwareTimeoutSeconds,
+  getWorkspaceScope,
 } from "../src/config.js";
 
 describe("duplication setting overrides", () => {
@@ -393,5 +409,100 @@ describe("code config trust setting", () => {
     mockWorkspaceTrusted = true;
     expect(getCodeConfigSetting()).toBe("deny");
     expect(getCodeConfigTrust()).toBe("deny");
+  });
+});
+
+describe("multi-root resource-scoped configuration", () => {
+  const folderA = { uri: { fsPath: "/workspace/app-a" } };
+  const folderB = { uri: { fsPath: "/workspace/app-b" } };
+
+  beforeEach(() => {
+    inspected = {};
+    scopedInspected = {};
+    configured = {};
+    scopedConfigured = {};
+    mockWorkspaceFolders = [folderA, folderB];
+    configurationResources = [];
+    mockWorkspaceTrusted = true;
+    showWarningMessage.mockReset();
+  });
+
+  it("defaults getConfig to folder 0 for resource-scoped settings", () => {
+    scopedInspected = {
+      "/workspace/app-a": {
+        production: { workspaceFolderValue: "on" },
+        "duplication.threshold": { workspaceFolderValue: 12 },
+      },
+    };
+    scopedConfigured = {
+      "/workspace/app-a": {
+        workspace: "pkg-a",
+        "coverage.capturePath": "coverage/v8",
+        "diagnostics.mutedCategories": ["code-duplication"],
+        rules: { "unused-export": false },
+        changedSince: "origin/main",
+        packageBaselines: false,
+        "typeAware.enabled": true,
+        "typeAware.projects": ["tsconfig.app.json"],
+        "typeAware.require": "complete",
+        "typeAware.timeoutSeconds": 180,
+      },
+    };
+
+    expect(getProductionOverride()).toBe(true);
+    expect(getDuplicationThresholdOverride()).toBe(12);
+    expect(getWorkspaceScope()).toBe("pkg-a");
+    expect(getCoveragePath()).toBe("/workspace/app-a/coverage/v8");
+    expect(Array.from(getMutedDiagnosticCategories())).toEqual(["code-duplication"]);
+    expect(getRules()["unused-export"]).toBe(false);
+    expect(getChangedSince()).toBe("origin/main");
+    expect(getPackageBaselines()).toBe(false);
+    expect(getTypeAwareSettings()).toEqual({
+      enabled: true,
+      projects: ["tsconfig.app.json"],
+      require: "complete",
+    });
+    expect(getTypeAwareTimeoutSeconds()).toBe(180);
+    expect(configurationResources.every((r) => r === "/workspace/app-a")).toBe(true);
+  });
+
+  it("accepts an explicit resource URI for secondary folders", () => {
+    scopedInspected = {
+      "/workspace/app-b": {
+        production: { workspaceFolderValue: "off" },
+      },
+    };
+    scopedConfigured = {
+      "/workspace/app-b": {
+        workspace: "pkg-b",
+        "typeAware.enabled": true,
+        "typeAware.projects": ["tsconfig.b.json"],
+        "typeAware.require": "complete",
+        "typeAware.timeoutSeconds": 240,
+      },
+    };
+
+    const resourceB = folderB.uri as never;
+    expect(getProductionOverride(resourceB)).toBe(false);
+    expect(getWorkspaceScope(resourceB)).toBe("pkg-b");
+    expect(getTypeAwareSettings(resourceB)).toEqual({
+      enabled: true,
+      projects: ["tsconfig.b.json"],
+      require: "complete",
+    });
+    expect(getTypeAwareTimeoutSeconds(resourceB)).toBe(240);
+  });
+
+  it("uses unscoped getConfiguration for machine-scoped getters", () => {
+    inspected = {
+      lspPath: { globalValue: "/usr/local/bin/fallow-lsp" },
+      allowRemoteExtends: { globalValue: true },
+      codeConfig: { globalValue: "allow" },
+    };
+
+    expect(getLspPath()).toBe("/usr/local/bin/fallow-lsp");
+    expect(getAllowRemoteExtendsSetting()).toBe(true);
+    expect(getCodeConfigSetting()).toBe("allow");
+    expect(configurationResources).toEqual([undefined, undefined, undefined]);
   });
 });

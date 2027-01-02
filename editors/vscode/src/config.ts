@@ -17,11 +17,15 @@ import { legacyRuleEntries, ruleEntries, warnLegacyIssueTypes } from "./legacyIs
 
 const SECTION = "fallow";
 
-const getConfig = (resource?: vscode.Uri): vscode.WorkspaceConfiguration =>
-  vscode.workspace.getConfiguration(SECTION, resource);
+const getMachineConfig = (): vscode.WorkspaceConfiguration =>
+  vscode.workspace.getConfiguration(SECTION);
 
-const getConfiguredValue = <T>(key: string): T | undefined => {
-  const inspected = getConfig().inspect<T>(key);
+const getConfig = (
+  resource: vscode.Uri | undefined = vscode.workspace.workspaceFolders?.[0]?.uri,
+): vscode.WorkspaceConfiguration => vscode.workspace.getConfiguration(SECTION, resource);
+
+const getConfiguredValue = <T>(key: string, resource?: vscode.Uri): T | undefined => {
+  const inspected = getConfig(resource).inspect<T>(key);
   return (
     inspected?.workspaceFolderLanguageValue ??
     inspected?.workspaceLanguageValue ??
@@ -33,12 +37,12 @@ const getConfiguredValue = <T>(key: string): T | undefined => {
 };
 
 export const getLspPath = (): string => {
-  const inspected = getConfig().inspect<string>("lspPath");
+  const inspected = getMachineConfig().inspect<string>("lspPath");
   return typeof inspected?.globalValue === "string" ? inspected.globalValue : "";
 };
 
 export const getAllowRemoteExtendsSetting = (): boolean =>
-  getConfig().inspect<boolean>("allowRemoteExtends")?.globalValue === true;
+  getMachineConfig().inspect<boolean>("allowRemoteExtends")?.globalValue === true;
 
 export const getAllowRemoteExtends = (): boolean =>
   vscode.workspace.isTrusted === true && getAllowRemoteExtendsSetting();
@@ -46,7 +50,7 @@ export const getAllowRemoteExtends = (): boolean =>
 export type CodeConfigTrust = "allow" | "deny";
 
 export const getCodeConfigSetting = (): CodeConfigTrust =>
-  getConfig().inspect<string>("codeConfig")?.globalValue === "allow" ? "allow" : "deny";
+  getMachineConfig().inspect<string>("codeConfig")?.globalValue === "allow" ? "allow" : "deny";
 
 export const getCodeConfigTrust = (): CodeConfigTrust =>
   vscode.workspace.isTrusted === true && getCodeConfigSetting() === "allow" ? "allow" : "deny";
@@ -59,13 +63,13 @@ export interface TypeAwareSettings {
   readonly require: TypeAwareRequireSetting;
 }
 
-export const getTypeAwareSettings = (): TypeAwareSettings => ({
-  enabled: getConfig().get<boolean>("typeAware.enabled", false),
-  projects: getConfig()
+export const getTypeAwareSettings = (resource?: vscode.Uri): TypeAwareSettings => ({
+  enabled: getConfig(resource).get<boolean>("typeAware.enabled", false),
+  projects: getConfig(resource)
     .get<readonly string[]>("typeAware.projects", [])
     .map((project) => project.trim())
     .filter((project) => project.length > 0),
-  require: getConfig().get<TypeAwareRequireSetting>("typeAware.require", "best-effort"),
+  require: getConfig(resource).get<TypeAwareRequireSetting>("typeAware.require", "best-effort"),
 });
 
 /**
@@ -75,8 +79,8 @@ export const getTypeAwareSettings = (): TypeAwareSettings => ({
  * than the default, and the editor is the surface where that is least
  * discoverable.
  */
-export const getTypeAwareTimeoutSeconds = (): number => {
-  const configured = getConfig().get<number>("typeAware.timeoutSeconds", 0);
+export const getTypeAwareTimeoutSeconds = (resource?: vscode.Uri): number => {
+  const configured = getConfig(resource).get<number>("typeAware.timeoutSeconds", 0);
   return Number.isInteger(configured) && configured > 0 ? configured : 0;
 };
 
@@ -200,8 +204,8 @@ export const getDuplicationIgnoreSymlinksOverride = (): boolean | undefined =>
  * unset editor value never overrides project config, and accepts a legacy
  * stored boolean (the pre-enum setting shape) as on/off (issue #1055).
  */
-export const getProductionOverride = (): boolean | undefined => {
-  const value = getConfiguredValue<string | boolean>("production");
+export const getProductionOverride = (resource?: vscode.Uri): boolean | undefined => {
+  const value = getConfiguredValue<string | boolean>("production", resource);
   if (value === "on" || value === true) {
     return true;
   }
@@ -334,7 +338,8 @@ export const getComplexityDecorationCap = (): number => {
  * whole project. A per-folder `workspaceState` override set via the picker
  * takes precedence over this; see `resolveWorkspaceScope`.
  */
-export const getWorkspaceScope = (): string => getConfig().get<string>("workspace", "").trim();
+export const getWorkspaceScope = (resource?: vscode.Uri): string =>
+  getConfig(resource).get<string>("workspace", "").trim();
 
 export const getTraceLevel = (): TraceLevel => getConfig().get<TraceLevel>("trace.server", "off");
 

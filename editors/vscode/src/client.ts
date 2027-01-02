@@ -68,12 +68,40 @@ const lensCommandsFeature: StaticFeature = {
 };
 
 let client: LanguageClient | null = null;
+let deactivated = false;
+let restartEpoch = 0;
+let activeStartInterrupt: (() => void) | null = null;
 
-// Serializes restarts. Two config changes firing in quick succession would
-// otherwise each pass `stopClient`'s `if (!current)` guard and each spawn a
-// `startClient`, racing two server processes (and double-stopping one client).
-// Chaining every restart onto this queue makes them strictly sequential.
+// Serializes starts and restarts. Two config changes (or a config change
+// arriving during initial activation) would otherwise race two server
+// processes or double-stop one client. Chaining every start and restart onto
+// this queue makes them strictly sequential.
 let restartQueue: Promise<LanguageClient | null> = Promise.resolve(null);
+
+const STARTING_STOP_TIMEOUT_MS = 10_000;
+
+/** Reset module lifecycle state on extension activation. */
+export const markActivated = (): void => {
+  deactivated = false;
+};
+
+/** Mark the extension deactivated so in-flight starts dispose and abort. */
+export const markDeactivated = (): void => {
+  deactivated = true;
+  activeStartInterrupt?.();
+};
+
+export const isDeactivated = (): boolean => deactivated;
+
+const teardownAbandonedClient = async (abandoned: LanguageClient): Promise<void> => {
+  if (abandoned.state === State.Running) {
+    await abandoned.stop().catch(() => {});
+  }
+  await abandoned.dispose().catch(() => {});
+  if (client === abandoned) {
+    client = null;
+  }
+};
 
 export const createInitializationOptions = (): LspInitializationOptions => {
   return {
@@ -189,15 +217,20 @@ export const requestServerDiagnosticRefresh = async (lspClient: LanguageClient):
   }
 };
 
-export const startClient = async (
+const startClientNow = async (
   context: vscode.ExtensionContext,
   outputChannel: vscode.LogOutputChannel,
   diagnosticFilter?: DiagnosticFilter,
   onAnalysisComplete?: (params: AnalysisCompleteParams) => void,
   selected?: ResolvedLspBinary,
 ): Promise<LanguageClient | null> => {
+  const myEpoch = restartEpoch;
+  if (deactivated) {
+    return null;
+  }
+
   const resolved = selected ?? (await selectBinaries(context, outputChannel));
-  if (!resolved) {
+  if (deactivated || restartEpoch !== myEpoch || !resolved) {
     return null;
   }
 
@@ -268,15 +301,68 @@ export const startClient = async (
   }
 
   try {
-    await nextClient.start();
-    if (client !== nextClient) {
-      if (nextClient.state === State.Running) {
-        await nextClient.stop();
+    const startPromise = nextClient.start();
+    // Attach a rejection handler immediately so abandoning a hung startup on a
+    // restart timeout or deactivation never emits an unhandled rejection when
+    // dispose() tears down the connection.
+    startPromise.catch(() => {});
+
+    let interruptTimer: ReturnType<typeof setTimeout> | undefined;
+    const outcome = await new Promise<"started" | "failed" | "timed-out">((resolve) => {
+      let done = false;
+      const finish = (result: "started" | "failed" | "timed-out"): void => {
+        if (done) {
+          return;
+        }
+        done = true;
+        if (interruptTimer) {
+          clearTimeout(interruptTimer);
+          interruptTimer = undefined;
+        }
+        activeStartInterrupt = null;
+        resolve(result);
+      };
+      const armTimeout = (): void => {
+        if (done || interruptTimer) {
+          return;
+        }
+        interruptTimer = setTimeout(() => finish("timed-out"), STARTING_STOP_TIMEOUT_MS);
+      };
+      activeStartInterrupt = armTimeout;
+      if (restartEpoch !== myEpoch || deactivated) {
+        armTimeout();
       }
+      startPromise.then(
+        () => finish("started"),
+        () => finish("failed"),
+      );
+    });
+
+    if (outcome === "failed") {
+      await startPromise;
+    }
+
+    if (outcome === "timed-out") {
+      outputChannel.appendLine(
+        "Fallow: timed out waiting for language server startup; disposing client.",
+      );
+      await nextClient.dispose().catch(() => {});
+      if (client === nextClient) {
+        client = null;
+      }
+      return null;
+    }
+
+    if (deactivated || client !== nextClient) {
+      await teardownAbandonedClient(nextClient);
       return null;
     }
     outputChannel.appendLine("Fallow language server started.");
     await loadDiagnosticCategories(nextClient, outputChannel);
+    if (deactivated || client !== nextClient) {
+      await teardownAbandonedClient(nextClient);
+      return null;
+    }
     diagnosticFilter?.updateBaselineMutedCategories(getMutedDiagnosticCategories());
     // Register the analysis-complete notification handler on THIS client, not
     // once in activate(). A restart builds a fresh client, so a handler bound to
@@ -289,9 +375,12 @@ export const startClient = async (
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     outputChannel.appendLine(`Failed to start language server: ${message}`);
-    void vscode.window.showErrorMessage(
-      `Fallow: failed to start language server. Check the output channel for details.`,
-    );
+    if (!deactivated) {
+      void vscode.window.showErrorMessage(
+        `Fallow: failed to start language server. Check the output channel for details.`,
+      );
+    }
+    await nextClient.dispose().catch(() => {});
     if (client === nextClient) {
       client = null;
     }
@@ -318,6 +407,19 @@ export const startClient = async (
   return nextClient;
 };
 
+export const startClient = (
+  context: vscode.ExtensionContext,
+  outputChannel: vscode.LogOutputChannel,
+  diagnosticFilter?: DiagnosticFilter,
+  onAnalysisComplete?: (params: AnalysisCompleteParams) => void,
+  selected?: ResolvedLspBinary,
+): Promise<LanguageClient | null> => {
+  const doStart = (): Promise<LanguageClient | null> =>
+    startClientNow(context, outputChannel, diagnosticFilter, onAnalysisComplete, selected);
+  restartQueue = restartQueue.then(doStart, doStart);
+  return restartQueue;
+};
+
 export const stopClient = async (outputChannel?: vscode.OutputChannel): Promise<void> => {
   const current = client;
   if (!current) {
@@ -328,9 +430,10 @@ export const stopClient = async (outputChannel?: vscode.OutputChannel): Promise<
     if (current.state === State.Starting) {
       // Wait for the in-flight start to settle before stopping: the library
       // throws "Client is not running" if stop() is called while Starting.
-      // 10s (raised from 2s) covers a slow first parse on a large monorepo; a
-      // start hung past that is a bigger problem than a leaked process.
+      // 10s covers a slow first parse on a large monorepo; if it still hangs,
+      // dispose the client below so fallow-lsp is not orphaned.
       let disposable: vscode.Disposable | undefined;
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         await Promise.race([
           new Promise<void>((resolve) => {
@@ -342,15 +445,25 @@ export const stopClient = async (outputChannel?: vscode.OutputChannel): Promise<
               }
             });
           }),
-          new Promise<void>((resolve) => setTimeout(resolve, 10_000)),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, STARTING_STOP_TIMEOUT_MS);
+          }),
         ]);
       } finally {
+        if (timer) {
+          clearTimeout(timer);
+        }
         disposable?.dispose();
       }
     }
 
     if (current.state === State.Running) {
       await current.stop();
+    } else if (current.state === State.Starting) {
+      outputChannel?.appendLine(
+        "Fallow: timed out waiting for language server startup; disposing client.",
+      );
+      await current.dispose().catch(() => {});
     }
   } catch (err) {
     // The library's own shutdown can reject (e.g. "Stopping the server timed
@@ -360,6 +473,7 @@ export const stopClient = async (outputChannel?: vscode.OutputChannel): Promise<
     // (LSP permanently dead, silently). The finally below always clears it.
     const message = err instanceof Error ? err.message : String(err);
     outputChannel?.appendLine(`Fallow: error stopping language server: ${message}`);
+    await current.dispose().catch(() => {});
   } finally {
     if (client === current) {
       client = null;
@@ -373,13 +487,21 @@ export const restartClient = (
   diagnosticFilter?: DiagnosticFilter,
   onAnalysisComplete?: (params: AnalysisCompleteParams) => void,
 ): Promise<LanguageClient | null> => {
+  // Release any hung in-flight start after the startup grace window so a
+  // restart command or config change cannot block behind a wedged initialize.
+  restartEpoch += 1;
+  activeStartInterrupt?.();
+
   const doRestart = async (): Promise<LanguageClient | null> => {
     // Detach BEFORE stop so a user toggle that fires during the gap can't
     // call refresh() against a disposed DiagnosticCollection. startClient
     // re-attaches once the new client is up.
     diagnosticFilter?.detachClient();
     await stopClient(outputChannel);
-    return startClient(context, outputChannel, diagnosticFilter, onAnalysisComplete);
+    if (deactivated) {
+      return null;
+    }
+    return startClientNow(context, outputChannel, diagnosticFilter, onAnalysisComplete);
   };
   // Chain onto the queue on BOTH the fulfilled and rejected paths so a prior
   // restart that somehow rejected cannot deadlock all future restarts.

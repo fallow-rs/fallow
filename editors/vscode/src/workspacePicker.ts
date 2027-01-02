@@ -33,11 +33,15 @@ const WORKSPACE_STATE_KEY = "fallow.workspaceScope";
 let lastWorkspacesOutput: WorkspacesOutput | null = null;
 
 /**
- * Per-session cache of `fallow project workspaces` output keyed by binary path. The
- * package list does not change within a session for a given binary, so probe
- * once on first picker open and reuse; a "Refresh" QuickPick entry busts it.
+ * Per-session cache of `fallow project workspaces` output keyed by binary path
+ * and workspace root. The package list does not change within a session for a
+ * given binary and root, so probe once on first picker open and reuse; a
+ * "Refresh" QuickPick entry or a workspace-folder change busts it.
  */
 const workspacesCache = new Map<string, WorkspacesOutput>();
+
+const workspacesCacheKey = (binaryPath: string, workspaceRoot: string): string =>
+  `${binaryPath}\0${workspaceRoot}`;
 
 /** Read the persisted per-folder override (empty string when unset). */
 const getWorkspaceStateOverride = (context: vscode.ExtensionContext): string =>
@@ -47,27 +51,45 @@ const getWorkspaceStateOverride = (context: vscode.ExtensionContext): string =>
  * Resolve the effective workspace scope: `workspaceState` override (picker)
  * wins, else the `fallow.workspace` setting, else whole-project.
  */
-export const resolveActiveWorkspaceScope = (context: vscode.ExtensionContext): string =>
-  resolveWorkspaceScope(getWorkspaceStateOverride(context), getWorkspaceScope());
+export const resolveActiveWorkspaceScope = (
+  context: vscode.ExtensionContext,
+  resource?: vscode.Uri,
+): string => resolveWorkspaceScope(getWorkspaceStateOverride(context), getWorkspaceScope(resource));
 
 /** The `fallow.workspace` setting still applies after the user clears the picker override. */
 const resolveResidualScope = (): string =>
   resolveWorkspaceScope(CLEAR_WORKSPACE_SCOPE, getWorkspaceScope());
 
-/** Cache the parsed `workspaces` output for a binary path; null clears it. */
+/** Cache the parsed `workspaces` output for a binary path and root; null clears it. */
 export const cacheWorkspacesOutput = (
   binaryPath: string,
+  workspaceRoot: string,
   output: WorkspacesOutput | null,
 ): void => {
+  const key = workspacesCacheKey(binaryPath, workspaceRoot);
   if (output) {
-    workspacesCache.set(binaryPath, output);
+    workspacesCache.set(key, output);
   } else {
-    workspacesCache.delete(binaryPath);
+    workspacesCache.delete(key);
   }
 };
 
-export const getCachedWorkspacesOutput = (binaryPath: string): WorkspacesOutput | undefined =>
-  workspacesCache.get(binaryPath);
+export const getCachedWorkspacesOutput = (
+  binaryPath: string,
+  workspaceRoot: string,
+): WorkspacesOutput | undefined =>
+  workspacesCache.get(workspacesCacheKey(binaryPath, workspaceRoot));
+
+/**
+ * Clear cached workspace lists. Pass `resetVisibility: true` when the primary
+ * workspace folder changed so the single-package visibility probe runs again.
+ */
+export const clearWorkspacesCache = (options?: { readonly resetVisibility?: boolean }): void => {
+  workspacesCache.clear();
+  if (options?.resetVisibility === true) {
+    lastWorkspacesOutput = null;
+  }
+};
 
 /**
  * Show the workspace state in the status bar item. A single-package repo (or

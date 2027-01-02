@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 let mockPathBinary: string | null = null;
 let mockConfigPathSetting = "";
 let mockResolvedConfigRoots: string[] = [];
+let mockConfigResourceRoots: Array<string | undefined> = [];
 let mockRules: Readonly<Record<string, boolean>> = {};
 let mockTypeAwareSettings: {
   enabled: boolean;
@@ -90,9 +91,24 @@ vi.mock("vscode", () => ({
 }));
 
 vi.mock("../src/config.js", () => ({
-  getProductionOverride: () => mockProductionOverride,
-  getTypeAwareSettings: () => mockTypeAwareSettings,
-  getTypeAwareTimeoutSeconds: () => mockTypeAwareTimeoutSeconds,
+  getProductionOverride: (resource?: { readonly fsPath: string }) => {
+    if (resource) {
+      mockConfigResourceRoots.push(`production:${resource.fsPath}`);
+    }
+    return mockProductionOverride;
+  },
+  getTypeAwareSettings: (resource?: { readonly fsPath: string }) => {
+    if (resource) {
+      mockConfigResourceRoots.push(`typeAware:${resource.fsPath}`);
+    }
+    return mockTypeAwareSettings;
+  },
+  getTypeAwareTimeoutSeconds: (resource?: { readonly fsPath: string }) => {
+    if (resource) {
+      mockConfigResourceRoots.push(`timeout:${resource.fsPath}`);
+    }
+    return mockTypeAwareTimeoutSeconds;
+  },
   getAuditGate: () => "new-only",
   getAuditWorsened: () => undefined,
   getDuplicationCrossLanguageOverride: () => undefined,
@@ -120,7 +136,12 @@ vi.mock("../src/config.js", () => ({
       ? join(workspaceRoot, mockConfigPathSetting)
       : mockConfigPathSetting;
   },
-  getWorkspaceScope: () => "",
+  getWorkspaceScope: (resource?: { readonly fsPath: string }) => {
+    if (resource) {
+      mockConfigResourceRoots.push(`workspace:${resource.fsPath}`);
+    }
+    return "";
+  },
 }));
 
 vi.mock("../src/binarySession.js", () => ({
@@ -157,6 +178,7 @@ const workspaceContext = {
 beforeEach(() => {
   mockConfigPathSetting = "";
   mockResolvedConfigRoots = [];
+  mockConfigResourceRoots = [];
   mockRules = {};
   mockTypeAwareSettings = { enabled: false, projects: [], require: "best-effort" };
   mockTypeAwareTimeoutSeconds = 0;
@@ -1327,6 +1349,9 @@ describe("runInspectActiveFile", () => {
       const calls = await readSpawnLog(logPath);
 
       expect(mockResolvedConfigRoots).toContain(secondRoot);
+      expect(mockConfigResourceRoots).toContain(`production:${secondRoot}`);
+      expect(mockConfigResourceRoots).toContain(`typeAware:${secondRoot}`);
+      expect(mockConfigResourceRoots).toContain(`workspace:${secondRoot}`);
       expect(calls[0]?.args).toContain(join(secondRoot, ".config/fallow.json"));
     } finally {
       setWorkspaceRoot(null);
