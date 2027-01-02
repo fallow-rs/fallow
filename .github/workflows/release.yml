@@ -29,6 +29,13 @@ permissions: {}
 env:
   CARGO_TERM_COLOR: always
   RELEASE_TAG: ${{ inputs.tag }}
+  # A background git repack after a fixture commit races the next git add.
+  # See scripts/workflow-policy.test.mjs.
+  GIT_CONFIG_COUNT: '2'
+  GIT_CONFIG_KEY_0: maintenance.auto
+  GIT_CONFIG_VALUE_0: 'false'
+  GIT_CONFIG_KEY_1: gc.auto
+  GIT_CONFIG_VALUE_1: '0'
 
 jobs:
   # One maintainer review approves the whole run. Every job in the `release`
@@ -1119,6 +1126,14 @@ jobs:
       contents: read
     strategy:
       fail-fast: false
+      # `smoke: true` marks a leg whose runner loads its own target: the same
+      # CPU and the same libc. That leg runs the smoke test on the addon that it
+      # uploads. These legs cross-compile, so their runner cannot load the
+      # addon:
+      # - x86_64-apple-darwin: the macOS runner is arm64.
+      # - aarch64-unknown-linux-gnu: the runner is x64.
+      # - x86_64-unknown-linux-musl: the runner uses glibc.
+      # - aarch64-unknown-linux-musl: the runner is x64 and uses glibc.
       matrix:
         include:
           - target: x86_64-apple-darwin
@@ -1127,10 +1142,12 @@ jobs:
           - target: aarch64-apple-darwin
             os: macos-latest
             npm_dir: darwin-arm64
+            smoke: true
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-26.04
             container: rust:1.97.1-bullseye@sha256:33e0cd779c556a248ac05acabb695c1da0cffaccc1796da507451482ac94d277
             npm_dir: linux-x64-gnu
+            smoke: true
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-26.04
             container: rust:1.97.1-bullseye@sha256:33e0cd779c556a248ac05acabb695c1da0cffaccc1796da507451482ac94d277
@@ -1144,9 +1161,11 @@ jobs:
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             npm_dir: win32-x64-msvc
+            smoke: true
           - target: aarch64-pc-windows-msvc
             os: windows-11-arm
             npm_dir: win32-arm64-msvc
+            smoke: true
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1248,6 +1267,22 @@ jobs:
               exit 1
             fi
           fi
+
+      # The container runs as root, and the runner user owns the checkout
+      # directory. Fallow does not read the config of a parent directory that
+      # another user owns, so the smoke test fails without this step.
+      - name: Own the checkout directory in the container
+        if: matrix.smoke && matrix.container
+        run: chown "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
+
+      # The loader reads `fallow-node.<npm_dir>.node` from `crates/napi`, which is
+      # the file that the next step uploads. The test also builds the CLI and the
+      # MCP server to compare their reports with the addon. It does not build the
+      # addon. `authenticode` signs the Windows addons later, so this test reads
+      # them before that signature.
+      - name: Run NAPI smoke test on the built addon
+        if: matrix.smoke
+        run: cd crates/napi && npm test
 
       - name: Upload NAPI addon
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

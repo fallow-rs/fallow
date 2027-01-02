@@ -9,11 +9,7 @@ const MIRI_SLOT_CREDITS = 150;
 const MIRI_LEGACY_BUDGET = 2400;
 // Full job timeouts at 2 credits/minute plus 30 credits of overhead per job. A
 // CI Check slot covers two 30-minute jobs: Check and Lint and contracts.
-const SLOT_CREDITS = new Map([
-  ["ci.yml/check", 180],
-  ["release-validation.yml/drift-full", 270],
-  ["release.yml/drift-full", 270],
-]);
+const SLOT_CREDITS = new Map([["ci.yml/check", 180]]);
 const HEAVY_KEYS = "allocations,budgetCredits,month,priorReservedCredits";
 const WINDOW_KEYS = "firstRunNumber,job,slots,workflow";
 const MIRI_LEGACY_KEYS = "firstRunNumber,month,slots";
@@ -105,27 +101,18 @@ const trustedWorkflow = (environment) => {
   )
     return null;
   const match = environment.GITHUB_WORKFLOW_REF?.match(
-    /^fallow-rs\/fallow\/\.github\/workflows\/(ci\.yml|release-validation\.yml|release\.yml)@(.+)$/,
+    /^fallow-rs\/fallow\/\.github\/workflows\/(ci\.yml)@(.+)$/,
   );
   if (!match || match[2] !== environment.GITHUB_REF) return null;
   const workflow = match[1];
   const event = environment.GITHUB_EVENT_NAME;
   const main = environment.GITHUB_REF === "refs/heads/main";
-  if (workflow === "ci.yml" && environment.HEAVY_JOB === "check") {
-    if (
-      (event === "push" && main) ||
+  if (
+    environment.HEAVY_JOB === "check" &&
+    ((event === "push" && main) ||
       (event === "pull_request" &&
         /^refs\/pull\/[1-9]\d*\/merge$/.test(environment.GITHUB_REF) &&
-        environment.HEAVY_HEAD_REPOSITORY === REPOSITORY)
-    )
-      return workflow;
-    return null;
-  }
-  if (
-    environment.HEAVY_JOB === "drift-full" &&
-    main &&
-    ((workflow === "release-validation.yml" && ["schedule", "workflow_dispatch"].includes(event)) ||
-      (workflow === "release.yml" && event === "workflow_dispatch"))
+        environment.HEAVY_HEAD_REPOSITORY === REPOSITORY))
   )
     return workflow;
   return null;

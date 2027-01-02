@@ -166,12 +166,18 @@ The steps below publish a stable release. A release candidate
    a completed successful result before changing versions or creating a tag.
    It includes the similar-code sidecar dependency audit, so a new upstream
    advisory fails here and not after the release dispatch. It also runs the
-   test suite and the NAPI smoke test natively on Linux arm64 and Apple
-   Silicon (`arm64-verify`). The release cross-compiles the Linux arm64
-   binaries and never runs them, and no other job tests on Apple Silicon.
-   The Windows checks are five jobs: `Windows tests (1/3)` to
-   `Windows tests (3/3)`, `Windows NAPI package` and
+   test suite (`arm64-verify`) and the NAPI smoke test (`arm64-napi`) natively
+   on Linux arm64 and Apple Silicon. The release cross-compiles the Linux
+   arm64 binaries and never runs the test suite on them, and no other job runs
+   the suite on Apple Silicon.
+   The Windows checks are six jobs: `Windows tests (1/4)` to
+   `Windows tests (4/4)`, `Windows NAPI package` and
    `Windows lint and contracts`.
+   The macOS and Windows NAPI jobs test the addon code with a fast build, and
+   `build-napi` tests the addon file that it uploads in the release run. It
+   tests the Windows addon before its Authenticode signature. The Linux arm64
+   NAPI job uses the shipped profile, because `build-napi` cannot load that
+   addon. See "Release validation jobs" in `ci-placement.md`.
 
 ## Prepare
 

@@ -403,10 +403,49 @@ The slowest `CI` jobs have parts that run in parallel:
   `.github/workflows/ci.yml`.
 
 `Check`, `Lint and contracts` and `NAPI package` have the same trigger. Only
-`Check (1/3)` and `Lint and contracts` may use the runner that the
+`Check (1/4)` and `Lint and contracts` may use the runner that the
 `heavy-runner` selector step picks, because the Blacksmith credit model
 reserves those two jobs. Each split job uses one more runner slot in a run. `scripts/workflow-policy.test.mjs` asserts that each moved step runs in
 exactly one of these jobs.
+
+## Release validation jobs
+
+`release-validation.yml` splits its slow checks into parallel jobs:
+
+- `Windows tests (1/4)` through `Windows tests (4/4)` each build every test
+  binary and run a quarter of the nextest suite.
+- `arm64 correctness (macos-15, 1/2)` and `arm64 correctness (macos-15, 2/2)`
+  each run half of the nextest suite on Apple Silicon.
+  `arm64 correctness (ubuntu-24.04-arm)` runs the complete suite in one job.
+- `arm64 NAPI package (macos-15)`, `arm64 NAPI package (ubuntu-24.04-arm)` and
+  `Windows NAPI package` build the NAPI addon and run its smoke test.
+- `Drift harness (full run, 1/4)` through `Drift harness (full run, 4/4)` each
+  run 128 cases for each invariant with their own random seed. The total is
+  512 cases.
+
+Each step outside the nextest suite runs in one partition of its runner.
+
+`arm64 NAPI package (macos-15)` and `Windows NAPI package` build the addon with
+thin LTO and 16 codegen units, because the shipped profile (fat LTO, one
+codegen unit) takes much longer. On these targets, validation tests the addon
+code with a fast build. The release run tests the release build: `build-napi`
+in `release.yml` runs the same smoke test on the addon file that it uploads.
+On macOS, that file has the shipped bytes. Windows gets its Authenticode
+signature later, in `authenticode`, so the test reads the Windows addon before
+that signature. The fast build is allowed only for a target that `build-napi`
+tests.
+
+`arm64 NAPI package (ubuntu-24.04-arm)` keeps the shipped profile. The release
+cross-compiles that addon and cannot load it, so this job is the only test of
+that target with fat LTO.
+
+`build-napi` runs the smoke test only where the runner can load its own target:
+macOS arm64, Linux x64 with glibc, Windows x64 and Windows arm64. The other
+four addons are cross-compiled, and no job loads the shipped file:
+macOS x64, Linux arm64 with glibc, and both musl addons.
+
+`scripts/workflow-policy.test.mjs` checks the partition counts, the drift
+total, the NAPI profile and the smoke test legs.
 
 ## Rule for new workflows
 
@@ -534,9 +573,9 @@ the trial. No Blacksmith API token, paid storage, or other add-on is required.
 
 ## Optional bounded Blacksmith heavy jobs
 
-`Check` and Release Validation's `drift-full` use GitHub by default. Set the
-repository variable `BLACKSMITH_HEAVY_ALLOCATION` only after confirming the
-current monthly allowance, usage and organization headroom:
+`Check` uses GitHub by default. Set the repository variable
+`BLACKSMITH_HEAVY_ALLOCATION` only after confirming the current monthly
+allowance, usage and organization headroom:
 
 ```json
 {"month":"2026-09","budgetCredits":2280,"priorReservedCredits":2100,"allocations":[{"workflow":"ci.yml","job":"check","firstRunNumber":12345,"slots":1}]}
@@ -544,28 +583,19 @@ current monthly allowance, usage and organization headroom:
 
 This example activates nothing. Each 4-vCPU Ubuntu 24.04 Check slot reserves
 180 credits, because one slot gives the runner to two parallel 30-minute jobs:
-`Check` and `Lint and contracts`. Each full drift slot reserves 270. Each job
-costs its timeout at 2 credits per minute plus 30 credits for its own runner
-start, checkout and cache overhead. A Check slot is 2 x (30 x 2 + 30) = 180,
-and a drift slot is 120 x 2 + 30 = 270.
+`Check` and `Lint and contracts`. Each job costs its timeout at 2 credits per
+minute plus 30 credits for its own runner start, checkout and cache overhead.
+A Check slot is 2 x (30 x 2 + 30) = 180.
 
 When a change raises a slot cost, update `BLACKSMITH_HEAVY_ALLOCATION` in the
-same step. Otherwise the selector rejects the complete record, and every heavy
-job falls back to GitHub-hosted runners, including the release `drift-full`
-jobs.
+same step. Otherwise the selector rejects the complete record, and both jobs
+fall back to GitHub-hosted runners.
 
-For the change from 90 to 180 credits per Check slot, halve the `slots` of each
-`ci.yml/check` window. The reservation in credits stays the same. Put the
-`drift-full` windows first in `allocations`, because the selector reserves
-credits in array order. The selector before this change also accepts the
-migrated record, so set the variable before the merge.
-
-The only supported pairs are `ci.yml/check`,
-`release-validation.yml/drift-full` and `release.yml/drift-full`. Reusable
-validation uses its caller's workflow identity and run number, so direct and
-called release windows are separate. Every window must fit the shared budget,
-including unmatched windows. Duplicate pairs, malformed fields, unsafe numbers,
-expired months and budgets above 8,000 fail closed. Confirm larger allowances before use.
+The only supported pair is `ci.yml/check`. A record with another pair, for
+example `release.yml/drift-full`, is invalid. Release validation uses only
+GitHub-hosted runners. The window must fit the budget. Duplicate pairs,
+malformed fields, unsafe numbers, expired months and budgets above 8,000 fail
+closed. Confirm larger allowances before use.
 
 The heavy prior must cover the live same-month Miri variable's full cumulative
 reservation. Invalid Miri accounting rejects heavy admission. Keep a manual
@@ -576,11 +606,9 @@ Miri windows expire, but already-running work still needs manual accounting.
 Avoid month-end admission when queue delay could cross billing months.
 
 Selectors use trusted `main` code with read-only permissions. CI publishes
-each selection as an output of `Detect changes`; Release Validation keeps its
-own `heavy-runner` job. Missing variables
+each selection as an output of `Detect changes`. Missing variables
 skip startup. Failed selection, unknown callers, forks, Dependabot and reruns
-use GitHub while substantive validation still runs. Only CI main pushes or
-internal PRs, direct main release dispatches or schedules, and Release main
-dispatches are eligible. Reusable validation still checks the caller's SHA.
+use GitHub while substantive validation still runs. Only CI main pushes and
+internal PRs are eligible.
 Verify actual runner placement and results before claiming an enabled trial or
 a speed improvement. Reservations estimate cost; they do not enforce billing.
