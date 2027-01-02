@@ -92,7 +92,13 @@ vi.mock("node:child_process", () => ({
   },
 }));
 
+let uuidCounter = 0;
+
 vi.mock("node:crypto", () => ({
+  randomUUID: () => {
+    uuidCounter += 1;
+    return `00000000-0000-4000-8000-${String(uuidCounter).padStart(12, "0")}`;
+  },
   createPublicKey: () => ({ type: "mock-public-key" }),
   createHash: () => {
     let input = "";
@@ -171,6 +177,7 @@ const reset = (): void => {
   mtimes = {};
   fdPaths = {};
   nextFd = 3;
+  uuidCounter = 0;
   denyLockDir = "";
   httpsGet.mockReset();
   showInformationMessage.mockReset();
@@ -238,6 +245,51 @@ describe("withInstallLock", () => {
     const result = await withInstallLock(binDir, async () => "after-steal");
 
     expect(result).toBe("after-steal");
+    expect(lockPath in files).toBe(false);
+  });
+
+  it("does not unlink a sibling's lock when a slow window finishes after its stale lock was stolen", async () => {
+    let releaseA = (): void => {};
+    const aBlocker = new Promise<void>((resolve) => {
+      releaseA = resolve;
+    });
+    let releaseB = (): void => {};
+    const bBlocker = new Promise<void>((resolve) => {
+      releaseB = resolve;
+    });
+    let bAcquired = (): void => {};
+    const bAcquiredPromise = new Promise<void>((resolve) => {
+      bAcquired = resolve;
+    });
+
+    const a = withInstallLock(binDir, async () => {
+      await aBlocker;
+      return "a";
+    });
+
+    await Promise.resolve();
+    const tokenA = String(files[lockPath]);
+    // Age A's lock so B treats it as stale and steals it.
+    mtimes[lockPath] = 0;
+
+    const b = withInstallLock(binDir, async () => {
+      bAcquired();
+      await bBlocker;
+      return "b";
+    });
+
+    await bAcquiredPromise;
+    const tokenB = String(files[lockPath]);
+    expect(tokenB).not.toBe(tokenA);
+
+    // Slow Window A finishes while Window B actively holds the lock.
+    releaseA();
+    await expect(a).resolves.toBe("a");
+    // Window A must not delete Window B's lock.
+    expect(files[lockPath]).toBe(tokenB);
+
+    releaseB();
+    await expect(b).resolves.toBe("b");
     expect(lockPath in files).toBe(false);
   });
 

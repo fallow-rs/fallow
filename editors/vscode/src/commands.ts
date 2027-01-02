@@ -31,6 +31,7 @@ import {
   getResolvedConfigPath,
   getTypeAwareSettings,
   getTypeAwareTimeoutSeconds,
+  getWorkspaceScope,
   type CodeConfigTrust,
   type TypeAwareSettings,
 } from "./config.js";
@@ -61,7 +62,7 @@ import {
   zeroAppliedAdvice,
 } from "./fix-utils.js";
 import { buildHealthArgs, type HealthArgsOptions } from "./health-utils.js";
-import { registerChild, unregisterChild } from "./process-registry.js";
+import { registerChild, terminateChild, unregisterChild } from "./process-registry.js";
 import { buildSecurityArgs, type SecurityArgsOptions } from "./security-utils.js";
 import { appendTypeAwareArgs } from "./type-aware-utils.js";
 import { fallowChildEnvironment } from "./typeAwareCompanion.js";
@@ -137,7 +138,9 @@ export const buildFallowSubprocessEnv = (
 ): NodeJS.ProcessEnv => {
   const baseEnv = options.baseEnv ?? process.env;
   const workspaceTrusted = options.workspaceTrusted ?? vscode.workspace.isTrusted === true;
-  const typeAwareTimeoutSeconds = options.typeAwareTimeoutSeconds ?? getTypeAwareTimeoutSeconds();
+  const resource = workspaceRoot ? vscode.Uri.file(workspaceRoot) : undefined;
+  const typeAwareTimeoutSeconds =
+    options.typeAwareTimeoutSeconds ?? getTypeAwareTimeoutSeconds(resource);
   const codeConfig = options.codeConfig ?? getCodeConfigTrust();
 
   const childEnv = fallowChildEnvironment(binary, workspaceRoot, baseEnv, workspaceTrusted);
@@ -181,12 +184,15 @@ export const execFallow = (
     if (options.environment) {
       setEnvCaseInsensitive(env, "FALLOW_CODE_CONFIG", options.codeConfig ?? getCodeConfigTrust());
     }
+    const detached = process.platform !== "win32";
     const child = child_process.spawn(binary, [...args], {
       cwd,
       env,
+      detached,
+      windowsHide: true,
       stdio: [options.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],
     });
-    registerChild(child);
+    registerChild(child, { detached });
     let inputError: Error | undefined;
     if (options.stdin !== undefined && child.stdin) {
       // A rejected plan can close stdin early. Prefer the CLI diagnostic on exit.
@@ -207,7 +213,7 @@ export const execFallow = (
 
     const rejectOnOverflow = (): void => {
       overflowed = true;
-      child.kill();
+      terminateChild(child, detached);
       reject(
         new Error(
           `fallow output exceeded ${MAX_STDOUT_BYTES / (1024 * 1024)} MB and was aborted. Add large generated files to ignorePatterns, or scope the analysis (e.g. --changed-since), then retry.`,
@@ -749,7 +755,7 @@ export const runWorkspaces = async (
   try {
     const binary = getActiveCli();
     if (!forceRefresh) {
-      const cached = getCachedWorkspacesOutput(binary);
+      const cached = getCachedWorkspacesOutput(binary, root);
       if (cached) {
         return cached;
       }
@@ -764,7 +770,7 @@ export const runWorkspaces = async (
       );
       return null;
     }
-    cacheWorkspacesOutput(binary, parsed);
+    cacheWorkspacesOutput(binary, root, parsed);
     return parsed;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -886,12 +892,17 @@ export const runInspectActiveFile = async (
       }
     }
 
-    const typeAware = getTypeAwareSettings();
+    const targetResource = vscode.Uri.file(target.root);
+    const typeAware = getTypeAwareSettings(targetResource);
+    const workspace =
+      target.root === getWorkspaceRoot()
+        ? resolveActiveWorkspaceScope(context, targetResource)
+        : getWorkspaceScope(targetResource);
     const args = buildInspectArgs({
       filePath: target.filePath,
       symbol,
-      production: getProductionOverride(),
-      workspace: resolveActiveWorkspaceScope(context),
+      production: getProductionOverride(targetResource),
+      workspace,
       configPath: getResolvedConfigPath(target.root),
       typeAware,
     });

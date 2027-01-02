@@ -7,8 +7,16 @@ import {
   countDuplicationGroups,
 } from "./analysis-utils.js";
 import { runBaselineCommand } from "./baselineCommand.js";
+import { findLocalBinary, findLocalLspBinary } from "./binary-utils.js";
 import { shouldAcceptLspAnalysisComplete } from "./analysisNotification.js";
-import { startClient, stopClient, restartClient } from "./client.js";
+import {
+  isDeactivated,
+  markActivated,
+  markDeactivated,
+  startClient,
+  stopClient,
+  restartClient,
+} from "./client.js";
 import { selectBinaries } from "./binarySession.js";
 import { cancelReleaseRetry } from "./download.js";
 import { enableFeature } from "./enableFeature.js";
@@ -93,10 +101,12 @@ import { DeadCodeTreeProvider, DuplicationTreeProvider } from "./treeView.js";
 import {
   applyWorkspaceVisibility,
   clearWorkspaceScope,
+  clearWorkspacesCache,
   refreshWorkspacePicker,
   resolveActiveWorkspaceScope,
   showWorkspacePicker,
 } from "./workspacePicker.js";
+import { getWorkspaceRoot } from "./workspaceRoot.js";
 import { RuntimeCoverageTreeProvider } from "./coverageView.js";
 import { runCoverageAnalysis } from "./coverageCommand.js";
 import { coverageWatermarkMessage } from "./coverage-utils.js";
@@ -169,6 +179,7 @@ export interface ExtensionApi {
 export const activate = async (
   context: vscode.ExtensionContext,
 ): Promise<ExtensionApi | undefined> => {
+  markActivated();
   configureBundledTypeAwareCompanion(context.extensionPath);
   outputChannel = vscode.window.createOutputChannel("Fallow", { log: true });
   context.subscriptions.push(outputChannel);
@@ -179,7 +190,25 @@ export const activate = async (
     }),
   );
 
+  // Register workspace-trust recovery before binary resolution so granting
+  // trust after a restricted-mode startup failure reloads the window instead
+  // of leaving the extension inert until a manual reload.
+  let trustGrantHandler: (() => Promise<void>) | null = null;
+  context.subscriptions.push(
+    vscode.workspace.onDidGrantWorkspaceTrust(async () => {
+      if (trustGrantHandler) {
+        await trustGrantHandler();
+        return;
+      }
+      outputChannel.appendLine("Workspace trusted, reloading window to initialize Fallow...");
+      await vscode.commands.executeCommand("workbench.action.reloadWindow");
+    }),
+  );
+
   const selected = await selectBinaries(context, outputChannel);
+  if (isDeactivated()) {
+    return undefined;
+  }
   if (!selected) {
     // A managed release retry can offer Restart even when activation stopped.
     context.subscriptions.push(
@@ -206,8 +235,8 @@ export const activate = async (
   const statusBar = createStatusBar();
   context.subscriptions.push(statusBar);
   const licenseIndicatorEnabled = initLicenseIndicator();
+  let activePrimaryRoot = getWorkspaceRoot();
   refreshWorkspacePicker(context);
-  context.subscriptions.push(vscode.workspace.onDidChangeWorkspaceFolders(refreshStatusBar));
 
   const diagnosticFilter = new DiagnosticFilter(
     context.workspaceState,
@@ -1196,23 +1225,55 @@ export const activate = async (
         void coverageLoader.reload();
       }
     }),
-    vscode.workspace.onDidGrantWorkspaceTrust(async () => {
-      if (
-        getCodeConfigSetting() !== "allow" &&
-        !getAllowRemoteExtendsSetting() &&
-        !hasRunExternalCodeEnv(process.env)
-      ) {
+    vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      clearWorkspacesCache();
+      refreshStatusBar();
+      const nextPrimaryRoot = getWorkspaceRoot();
+      if (nextPrimaryRoot === activePrimaryRoot) {
         return;
       }
+      activePrimaryRoot = nextPrimaryRoot;
+      workspaceVisibilityProbed = false;
+      lastCheckResult = null;
+      lastDuplicationResult = null;
+      lastAnalysisScope = null;
+      sidebarAnalysisCompleted = false;
+      sidebarStale = false;
+      cliAnalysisRan = false;
+      updateViews();
+      refreshWorkspacePicker(context);
       outputChannel.appendLine(
-        "Workspace trusted, restarting server to apply trusted environment settings...",
+        "Primary workspace folder changed, restarting server and invalidating views...",
       );
-      await restartClient(context, outputChannel, diagnosticFilter, onAnalysisComplete);
-      void triggerCliAnalysis({ force: true });
-      void healthLoader.invalidate();
-      void securityLoader.invalidate();
+      void (async (): Promise<void> => {
+        await restartClient(context, outputChannel, diagnosticFilter, onAnalysisComplete);
+        if (nextPrimaryRoot !== null && (deadCodeView.visible || duplicationView.visible)) {
+          cliAnalysisRan = await triggerCliAnalysis({ force: true });
+        }
+        void healthLoader.invalidate();
+        void securityLoader.invalidate();
+      })();
     }),
   );
+
+  trustGrantHandler = async (): Promise<void> => {
+    if (
+      getCodeConfigSetting() !== "allow" &&
+      !getAllowRemoteExtendsSetting() &&
+      !hasRunExternalCodeEnv(process.env) &&
+      findLocalLspBinary() === null &&
+      findLocalBinary("fallow") === null
+    ) {
+      return;
+    }
+    outputChannel.appendLine(
+      "Workspace trusted, restarting server to apply trusted environment settings...",
+    );
+    await restartClient(context, outputChannel, diagnosticFilter, onAnalysisComplete);
+    void triggerCliAnalysis({ force: true });
+    void healthLoader.invalidate();
+    void securityLoader.invalidate();
+  };
 
   // Start LSP client. The analysis-complete handler is passed INTO startClient
   // so it is registered on every client instance (including post-restart ones),
@@ -1256,6 +1317,7 @@ export const activate = async (
 };
 
 export const deactivate = async (): Promise<void> => {
+  markDeactivated();
   cancelReleaseRetry();
   disposeStatusBar();
   // Kill any in-flight CLI children (analysis, audit, health, security, fix,

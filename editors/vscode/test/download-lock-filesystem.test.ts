@@ -9,7 +9,9 @@ vi.mock("node:fs", async (importOriginal) => {
 });
 vi.mock("vscode", () => ({}));
 
-import { tryAcquireInstallLock, withInstallLock } from "../src/download.js";
+import { tryAcquireInstallLock, withInstallLock, writeVersionMarker } from "../src/download.js";
+
+const LOCK_TOKEN_RE = new RegExp(`^${process.pid}:[0-9a-f-]{36}$`);
 
 it("removes its own lock when writing its owner fails", ({ onTestFinished }) => {
   const directory = fs.mkdtempSync(join(tmpdir(), "fallow-install-lock-"));
@@ -24,7 +26,7 @@ it("removes its own lock when writing its owner fails", ({ onTestFinished }) => 
   expect(fs.existsSync(lock)).toBe(false);
   expect(tryAcquireInstallLock(lock)).toBe(true);
   expect(tryAcquireInstallLock(lock)).toBe(false);
-  expect(fs.readFileSync(lock, "utf8")).toBe(String(process.pid));
+  expect(fs.readFileSync(lock, "utf8")).toMatch(LOCK_TOKEN_RE);
 });
 
 it("cleans up before falling back to an unlocked install", async ({ onTestFinished }) => {
@@ -39,7 +41,24 @@ it("cleans up before falling back to an unlocked install", async ({ onTestFinish
     expect(fs.existsSync(lock)).toBe(false);
   });
   await withInstallLock(directory, async () => {
-    expect(fs.readFileSync(lock, "utf8")).toBe(String(process.pid));
+    expect(fs.readFileSync(lock, "utf8")).toMatch(LOCK_TOKEN_RE);
   });
   expect(fs.existsSync(lock)).toBe(false);
+});
+
+it("atomically replaces a symlinked version marker without overwriting its target", ({
+  onTestFinished,
+}) => {
+  const directory = fs.mkdtempSync(join(tmpdir(), "fallow-version-marker-"));
+  onTestFinished(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const target = join(directory, "outside-target.txt");
+  const marker = join(directory, ".fallow-version");
+  fs.writeFileSync(target, "untouched", "utf8");
+  fs.symlinkSync(target, marker);
+
+  writeVersionMarker(directory, "4.1.0");
+
+  expect(fs.lstatSync(marker).isSymbolicLink()).toBe(false);
+  expect(fs.readFileSync(marker, "utf8")).toBe("4.1.0");
+  expect(fs.readFileSync(target, "utf8")).toBe("untouched");
 });

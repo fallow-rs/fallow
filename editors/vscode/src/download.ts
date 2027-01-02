@@ -1,9 +1,9 @@
 import valid from "semver/functions/valid";
 import { execFile } from "node:child_process";
-import { createHash, createPublicKey, verify } from "node:crypto";
+import { createHash, createPublicKey, randomUUID, verify } from "node:crypto";
 import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
 import * as fs from "node:fs";
-import type { IncomingMessage } from "node:http";
+import type { ClientRequest, IncomingMessage } from "node:http";
 import * as https from "node:https";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -151,6 +151,8 @@ const REQUEST_TIMEOUT_MS = 30_000;
 // GitHub asset URLs redirect once to the CDN; anything deeper is a
 // misconfigured proxy or a loop, and unbounded recursion here never settles.
 const MAX_REDIRECTS = 5;
+const MAX_API_RESPONSE_BYTES = 5 * 1024 * 1024;
+const MAX_DOWNLOAD_BYTES = 256 * 1024 * 1024;
 
 /** Outcome of one locked LSP+CLI install attempt. */
 type LspCliInstall =
@@ -192,13 +194,19 @@ const getPlatformTarget = (): string | null => {
 
 const withRedirects = <T>(
   url: string,
-  handleResponse: (response: IncomingMessage) => Promise<T>,
+  handleResponse: (response: IncomingMessage, destroyRequest: () => void) => Promise<T>,
   signal?: AbortSignal,
   redirectDepth = 0,
 ): Promise<T> =>
   new Promise((resolve, reject) => {
     let activeResponse: IncomingMessage | null = null;
-    const request = https.get(url, { headers: REQUEST_HEADERS, signal }, (response) => {
+    let request: ClientRequest | null = null;
+    let requestAborted = false;
+    const destroyRequest = (): void => {
+      requestAborted = true;
+      request?.destroy();
+    };
+    request = https.get(url, { headers: REQUEST_HEADERS, signal }, (response) => {
       activeResponse = response;
       if (
         response.statusCode &&
@@ -228,8 +236,12 @@ const withRedirects = <T>(
         return;
       }
 
-      void handleResponse(response).then(resolve, reject);
+      void handleResponse(response, destroyRequest).then(resolve, reject);
     });
+
+    if (requestAborted) {
+      request.destroy();
+    }
 
     // Covers both a connection that never yields a response and a stall
     // mid-body. Destroying the *response* (when one exists) routes the failure
@@ -245,7 +257,7 @@ const withRedirects = <T>(
         }
         return;
       }
-      request.destroy(timeoutError);
+      request?.destroy(timeoutError);
     });
     request.on("error", reject);
   });
@@ -253,13 +265,58 @@ const withRedirects = <T>(
 const httpsGet = (url: string, signal?: AbortSignal): Promise<string> =>
   withRedirects(
     url,
-    async (response) => {
+    async (response, destroyRequest) => {
       const chunks: Buffer[] = [];
+      let totalBytes = 0;
+      let settled = false;
 
       return await new Promise<string>((resolve, reject) => {
-        response.on("data", (chunk: Buffer) => chunks.push(chunk));
-        response.on("end", () => resolve(Buffer.concat(chunks).toString()));
-        response.on("error", reject);
+        const fail = (err: Error): void => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          reject(err);
+        };
+        const succeed = (body: string): void => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          resolve(body);
+        };
+
+        response.on("error", fail);
+
+        const contentLength = Number(response.headers?.["content-length"]);
+        if (Number.isFinite(contentLength) && contentLength > MAX_API_RESPONSE_BYTES) {
+          const err = new Error(
+            `Release metadata response exceeded ${MAX_API_RESPONSE_BYTES / (1024 * 1024)} MB limit`,
+          );
+          fail(err);
+          response.destroy(err);
+          destroyRequest();
+          return;
+        }
+
+        response.on("data", (chunk: Buffer | string) => {
+          if (settled) {
+            return;
+          }
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          totalBytes += buf.length;
+          if (totalBytes > MAX_API_RESPONSE_BYTES) {
+            const err = new Error(
+              `Release metadata response exceeded ${MAX_API_RESPONSE_BYTES / (1024 * 1024)} MB limit`,
+            );
+            fail(err);
+            response.destroy(err);
+            destroyRequest();
+            return;
+          }
+          chunks.push(buf);
+        });
+        response.on("end", () => succeed(Buffer.concat(chunks).toString()));
       });
     },
     signal,
@@ -268,13 +325,40 @@ const httpsGet = (url: string, signal?: AbortSignal): Promise<string> =>
 export const httpsDownload = (url: string, dest: string, signal?: AbortSignal): Promise<void> =>
   withRedirects(
     url,
-    async (response) =>
+    async (response, destroyRequest) =>
       await new Promise<void>((resolve, reject) => {
         const file = fs.createWriteStream(dest);
         // Set once the whole body has reached disk, leaving only the descriptor
         // close outstanding. A socket error after that point describes a
         // connection this download is already done with.
         let bodyWritten = false;
+        // Single-settlement guard across response errors, byte-limit overflow,
+        // write-stream errors, and descriptor close completion.
+        let settled = false;
+        let totalBytes = 0;
+
+        const fail = (err: Error, destroyResponse = false): void => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          file.destroy();
+          if (destroyResponse) {
+            response.destroy(err);
+            destroyRequest();
+          }
+          fs.unlink(dest, () => {});
+          reject(err);
+        };
+
+        const succeed = (): void => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          resolve();
+        };
+
         // Guard the readable (response) stream as well: `pipe()` does not forward
         // a readable's errors to the writable, so a mid-download socket drop would
         // emit an unhandled `error` on `response` and crash the whole extension
@@ -287,11 +371,31 @@ export const httpsDownload = (url: string, dest: string, signal?: AbortSignal): 
           if (bodyWritten) {
             return;
           }
-          file.destroy();
-          fs.unlink(dest, () => {});
-          reject(err);
+          fail(err);
         });
+        file.on("error", (err) => {
+          fail(err);
+        });
+
+        const contentLength = Number(response.headers?.["content-length"]);
+        if (Number.isFinite(contentLength) && contentLength > MAX_DOWNLOAD_BYTES) {
+          fail(new Error(`Download exceeded ${MAX_DOWNLOAD_BYTES / (1024 * 1024)} MB limit`), true);
+          return;
+        }
+
         response.pipe(file);
+        response.on("data", (chunk: Buffer | string) => {
+          if (settled) {
+            return;
+          }
+          totalBytes += Buffer.isBuffer(chunk) ? chunk.length : Buffer.byteLength(chunk);
+          if (totalBytes > MAX_DOWNLOAD_BYTES) {
+            fail(
+              new Error(`Download exceeded ${MAX_DOWNLOAD_BYTES / (1024 * 1024)} MB limit`),
+              true,
+            );
+          }
+        });
         // 'finish' only means the bytes reached the OS; the descriptor is still
         // open, and `close()` merely queues fs.close(fd) on the libuv
         // threadpool. Unix refuses to exec a file that any process holds open
@@ -299,24 +403,23 @@ export const httpsDownload = (url: string, dest: string, signal?: AbortSignal): 
         // place and then spawned by the same extension host. Resolve from the
         // close callback so the descriptor is gone before the caller runs.
         file.on("finish", () => {
+          if (settled) {
+            return;
+          }
           bodyWritten = true;
           file.close((err) => {
             // Measured on Node 22: a failed `fs.close` emits 'error' on the
             // stream first and only then runs this callback, with no error
             // argument. So a close failure rejects through the 'error' handler
-            // below, which must stay for that reason, and this branch never
+            // above, which must stay for that reason, and this branch never
             // fires there. It remains as a guard for a runtime that reports the
             // failure here instead.
             if (err) {
-              reject(err);
+              fail(err);
               return;
             }
-            resolve();
+            succeed();
           });
-        });
-        file.on("error", (err) => {
-          fs.unlink(dest, () => {});
-          reject(err);
         });
       }),
     signal,
@@ -394,19 +497,40 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 
 const getLockPath = (dir: string): string => path.join(dir, INSTALL_LOCK_FILE);
 
+const createInstallLockToken = (): string => `${process.pid}:${randomUUID()}`;
+
+const readLockToken = (lockPath: string): string | null => {
+  try {
+    return fs.readFileSync(lockPath, "utf8").trim();
+  } catch {
+    return null;
+  }
+};
+
+const forceRemoveInstallLock = (lockPath: string): void => {
+  try {
+    fs.unlinkSync(lockPath);
+  } catch {
+    // Best-effort: the lock may already be gone (stolen as stale by a sibling).
+  }
+};
+
 /**
  * Atomically create the install lock. `wx` opens with O_CREAT|O_EXCL, so exactly
  * one process across all windows can create the file. Returns false when another
  * window already holds it (EEXIST); rethrows other errors so the caller can fall
  * back to a lock-free install.
  */
-export const tryAcquireInstallLock = (lockPath: string): boolean => {
+export const tryAcquireInstallLock = (
+  lockPath: string,
+  token: string = createInstallLockToken(),
+): boolean => {
   let created = false;
   try {
     const fd = fs.openSync(lockPath, "wx");
     created = true;
     try {
-      fs.writeSync(fd, `${process.pid}`);
+      fs.writeSync(fd, token);
     } finally {
       fs.closeSync(fd);
     }
@@ -415,7 +539,10 @@ export const tryAcquireInstallLock = (lockPath: string): boolean => {
     if (created) {
       // A failed owner write or close must not leave a fresh orphan lock that
       // makes later installs wait. Never remove a sibling's existing lock.
-      releaseInstallLock(lockPath);
+      const current = readLockToken(lockPath);
+      if (current === "" || current === token) {
+        forceRemoveInstallLock(lockPath);
+      }
     } else if ((err as NodeJS.ErrnoException).code === "EEXIST") {
       return false;
     }
@@ -423,8 +550,15 @@ export const tryAcquireInstallLock = (lockPath: string): boolean => {
   }
 };
 
-const releaseInstallLock = (lockPath: string): void => {
+/**
+ * Release the install lock only if the file still carries `token`, so a slow
+ * window whose stale lock was stolen cannot unlink the new holder's lock.
+ */
+export const releaseInstallLock = (lockPath: string, token: string): void => {
   try {
+    if (fs.readFileSync(lockPath, "utf8").trim() !== token) {
+      return;
+    }
     fs.unlinkSync(lockPath);
   } catch {
     // Best-effort: the lock may already be gone (stolen as stale by a sibling).
@@ -459,9 +593,10 @@ export const withInstallLock = async <T>(dir: string, fn: () => Promise<T>): Pro
   const deadline = Date.now() + LOCK_MAX_WAIT_MS;
 
   for (;;) {
+    const token = createInstallLockToken();
     let acquired = false;
     try {
-      acquired = tryAcquireInstallLock(lockPath);
+      acquired = tryAcquireInstallLock(lockPath, token);
     } catch {
       // The lock cannot be created here. The atomic temp+rename install still
       // prevents corruption, so proceed without serialization.
@@ -472,12 +607,17 @@ export const withInstallLock = async <T>(dir: string, fn: () => Promise<T>): Pro
       try {
         return await fn();
       } finally {
-        releaseInstallLock(lockPath);
+        releaseInstallLock(lockPath, token);
       }
     }
 
+    const observed = readLockToken(lockPath);
     if (isInstallLockStale(lockPath) || Date.now() >= deadline) {
-      releaseInstallLock(lockPath);
+      if (observed === "") {
+        forceRemoveInstallLock(lockPath);
+      } else if (observed !== null) {
+        releaseInstallLock(lockPath, observed);
+      }
       continue;
     }
 
@@ -592,9 +732,12 @@ const purgeManagedBinary = (binaryPath: string): void =>
   ]);
 
 export const writeVersionMarker = (dir: string, version: string): void => {
+  const tempPath = uniqueTempPath(dir, VERSION_FILE);
   try {
-    fs.writeFileSync(path.join(dir, VERSION_FILE), version, "utf-8");
+    fs.writeFileSync(tempPath, version, { encoding: "utf-8", flag: "wx" });
+    fs.renameSync(tempPath, path.join(dir, VERSION_FILE));
   } catch {
+    removeFiles([tempPath]);
     // Best-effort. Next activation falls back to --version.
   }
 };

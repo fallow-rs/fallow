@@ -91,6 +91,7 @@ vi.mock("node:child_process", () => ({
 
 // A signature is valid only for the binary whose bytes it names.
 vi.mock("node:crypto", () => ({
+  randomUUID: () => "00000000-0000-4000-8000-000000000001",
   createPublicKey: () => ({ type: "mock-public-key" }),
   createHash: () => {
     let input = "";

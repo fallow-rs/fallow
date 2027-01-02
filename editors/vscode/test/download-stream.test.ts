@@ -190,4 +190,42 @@ describe("httpsDownload stream-error handling", () => {
     expect((httpsState.response.destroy as ReturnType<typeof vi.fn>)).not.toHaveBeenCalled();
     expect(fsState.unlinked).not.toContain("/tmp/done");
   });
+
+  it("rejects once, tears down streams, and unlinks when streamed bytes exceed 256 MB", async () => {
+    const pending = httpsDownload("https://example.test/huge", "/tmp/huge");
+    const settled: string[] = [];
+    void pending.then(
+      () => settled.push("resolved"),
+      () => settled.push("rejected"),
+    );
+
+    const oneMb = Buffer.alloc(1024 * 1024);
+    for (let i = 0; i < 257; i += 1) {
+      httpsState.response.emit("data", oneMb);
+    }
+    // Cascading stream events after overflow must be ignored (single settlement).
+    fsState.writeStream.emit("error", new Error("late write error"));
+    fsState.writeStream.emit("finish");
+    releaseDescriptor();
+
+    await expect(pending).rejects.toThrow("exceeded 256 MB");
+    expect(settled).toEqual(["rejected"]);
+    expect(fsState.writeStream.destroy as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(1);
+    expect(httpsState.response.destroy as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(1);
+    expect(
+      (httpsState.request as unknown as { destroy: ReturnType<typeof vi.fn> }).destroy,
+    ).toHaveBeenCalledTimes(1);
+    expect(fsState.unlinked).toEqual(["/tmp/huge"]);
+  });
+
+  it("rejects immediately when content-length exceeds 256 MB without piping", async () => {
+    httpsState.response.headers = { "content-length": String(256 * 1024 * 1024 + 1) };
+
+    const pending = httpsDownload("https://example.test/huge-header", "/tmp/huge-header");
+
+    await expect(pending).rejects.toThrow("exceeded 256 MB");
+    expect(httpsState.response.pipe as ReturnType<typeof vi.fn>).not.toHaveBeenCalled();
+    expect(fsState.writeStream.destroy as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(1);
+    expect(fsState.unlinked).toEqual(["/tmp/huge-header"]);
+  });
 });

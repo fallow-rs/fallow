@@ -9,6 +9,7 @@ type FakeResponse = EventEmitter & {
   statusCode?: number;
   headers?: Record<string, string>;
   resume?: () => void;
+  destroy?: (err?: Error) => void;
 };
 
 // The body the mock https.get hands back, plus the response shape. A test sets
@@ -24,6 +25,8 @@ const httpsState = vi.hoisted(() => ({
     body?: string;
   }>,
   requestedUrls: [] as string[],
+  lastRequest: null as { setTimeout: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn> } | null,
+  lastResponse: null as FakeResponse | null,
 }));
 
 vi.mock("node:https", () => ({
@@ -37,7 +40,11 @@ vi.mock("node:https", () => ({
       statusCode,
       headers: { ...headers },
       resume: vi.fn(),
+      destroy: vi.fn(),
     });
+    const request = Object.assign(new EventEmitter(), { setTimeout: vi.fn(), destroy: vi.fn() });
+    httpsState.lastResponse = response;
+    httpsState.lastRequest = request;
     // Deliver the response on a microtask so listeners attached synchronously
     // inside withRedirects / httpsGet are registered before data flows.
     queueMicrotask(() => {
@@ -47,7 +54,7 @@ vi.mock("node:https", () => ({
         response.emit("end");
       }
     });
-    return Object.assign(new EventEmitter(), { setTimeout: vi.fn(), destroy: vi.fn() });
+    return request;
   },
 }));
 
@@ -205,6 +212,31 @@ describe("downloadCliBinary network error paths", () => {
     expect(result).toBeNull();
     expect(showErrorMessage).toHaveBeenCalledTimes(1);
     expect(showErrorMessage.mock.calls[0][0]).toContain("Invalid redirect location");
+  });
+
+  it("rejects release API responses larger than 5 MB", async () => {
+    httpsState.body = "x".repeat(5 * 1024 * 1024 + 1);
+
+    const result = await downloadCliBinary(fakeContext);
+
+    expect(result).toBeNull();
+    expect(showErrorMessage).toHaveBeenCalledTimes(1);
+    expect(showErrorMessage.mock.calls[0][0]).toContain("exceeded 5 MB");
+    expect(httpsState.lastResponse?.destroy).toHaveBeenCalled();
+    expect(httpsState.lastRequest?.destroy).toHaveBeenCalled();
+  });
+
+  it("rejects release API responses whose content-length exceeds 5 MB", async () => {
+    httpsState.headers = { "content-length": String(5 * 1024 * 1024 + 1) };
+    httpsState.body = "{}";
+
+    const result = await downloadCliBinary(fakeContext);
+
+    expect(result).toBeNull();
+    expect(showErrorMessage).toHaveBeenCalledTimes(1);
+    expect(showErrorMessage.mock.calls[0][0]).toContain("exceeded 5 MB");
+    expect(httpsState.lastResponse?.destroy).toHaveBeenCalled();
+    expect(httpsState.lastRequest?.destroy).toHaveBeenCalled();
   });
 });
 
