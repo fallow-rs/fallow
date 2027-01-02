@@ -20,7 +20,8 @@ name: PGO Validate
 #
 # A dependency version bump almost never changes the PGO result, and each run
 # holds two macOS runners for more than an hour. So Cargo.lock is not a
-# trigger path, and the train job skips Dependabot Cargo branches. The weekly
+# trigger path, and the train job skips a Cargo pull request when Dependabot
+# wrote it and caused the event. A branch name alone skips nothing. The weekly
 # schedule on main finds a dependency that breaks PGO before a release.
 on:
   pull_request:
@@ -82,7 +83,7 @@ jobs:
     name: Train PGO profile (${{ matrix.target }})
     needs: changes
     # A failed detector job leaves the output empty, so the comparison runs.
-    if: ${{ always() && !cancelled() && needs.changes.outputs.run != 'false' && !startsWith(github.head_ref, 'dependabot/cargo/') }}
+    if: ${{ always() && !cancelled() && needs.changes.outputs.run != 'false' && !(github.event_name == 'pull_request' && github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]' && startsWith(github.head_ref, 'dependabot/cargo/')) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     # The same runners and container as the pgo-profile job in release.yml.

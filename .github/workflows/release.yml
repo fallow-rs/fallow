@@ -262,12 +262,24 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-rust
+      # This job compiles nothing and can request a crates.io token, so it
+      # restores no cache. The setup-rust action restores one. The toolchain
+      # action does not read rust-toolchain.toml itself.
+      - name: Resolve Rust toolchain from rust-toolchain.toml
+        id: resolve_rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          channel=$(awk -F '"' '/^[[:space:]]*channel[[:space:]]*=/ {print $2; exit}' rust-toolchain.toml)
+          if [ -z "$channel" ]; then
+            echo "::error::Could not read channel from rust-toolchain.toml"
+            exit 1
+          fi
+          echo "toolchain=$channel" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@631a55b12751854ce901bb631d5902ceb48146f7
         with:
-          # Dedicated cache scope; do not share with main / PR builds. A poisoned
-          # workspace cache from another job could otherwise be restored here and
-          # influence the bundle that `cargo package` produces.
-          cache-key: release-publish-crates
+          toolchain: ${{ steps.resolve_rust.outputs.toolchain }}
 
       # --no-verify skips the post-package verify-build. Verifying again here
       # would compile every transitive dependency's build.rs with
