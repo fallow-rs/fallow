@@ -315,8 +315,9 @@ and [federated app credentials](https://learn.microsoft.com/en-us/entra/workload
   these jobs may start with `fallow-`, `npm-` or `unsigned-binaries-`,
   because later jobs download those patterns as release content. The `build` job fails when a
   release binary contains the LLVM profiler runtime.
-- Keep `.github/actions/pgo-train` free of credentials. A composite action
-  cannot read secrets, and the action gets no token input. `release.yml` and
+- Keep `.github/actions/pgo-train` and `.github/actions/pgo-fixtures` free of
+  credentials. A composite action cannot read secrets, and the actions get no
+  token input. `release.yml` and
   `pgo-release-profile.yml` both train with it, so the two workflows produce
   the same profile for the same tree.
 - Keep `pgo-release-profile.yml` without credentials: top-level
@@ -326,6 +327,11 @@ and [federated app credentials](https://learn.microsoft.com/en-us/entra/workload
   branch of this repository: a fork pull request with the same branch name
   does not train. It checks out the head commit of the pull request and
   never saves a cache, so it cannot change a cache that the release restores.
+- Keep `pgo-fixture-cache.yml` without credentials: top-level
+  `permissions: {}`, `contents: read` for the job, no environment, no OIDC,
+  and no secrets. It runs only on a schedule or by hand, never for a pull
+  request, and no other job depends on it. It saves only the public training
+  fixtures. Only the training jobs, which have no credentials, restore them.
 - Read an artifact of another run only in `pgo-plan`, and only the
   `pgo-profile-<target>` artifacts of the run that it selected. No
   `download-artifact` step reads another run. `scripts/workflow-policy.test.mjs`

@@ -1039,9 +1039,10 @@ The release workflow does these steps:
    of the local composite action `.github/actions/pgo-train`. Its `stage`
    input selects `build-and-train`, `build`, or `train`.
 2. The job builds an instrumented `fallow-multicall` and fetches the pinned
-   training fixtures: preact, fastify, zod, vue-core, and svelte. An
-   `actions/cache` entry keyed on the runner OS, the runner architecture, and
-   `benchmarks/download-fixtures.mjs` holds the fixtures. The instrumented
+   training fixtures: preact, fastify, zod, vue-core, and svelte. The local
+   composite action `.github/actions/pgo-fixtures` restores them from the
+   Actions cache, or downloads them after a miss. See "Training fixture
+   cache" below. The instrumented
    build skips LTO through `-Clto=off` and `-Clinker-plugin-lto=no` in its
    rustflags. Do not move this switch into `profile.release.lto`: Cargo hashes
    the profile LTO value into the crate symbol names, and the profile then
@@ -1089,6 +1090,28 @@ The release workflow does these steps:
    runtime.
 
 A failed `pgo-profile` job fails the release.
+
+### Training fixture cache
+
+`.github/actions/pgo-fixtures` holds the path, the key and the download
+command of the fixture cache. The key has the runner OS, the runner
+architecture, and the hash of `benchmarks/download-fixtures.mjs`. The release
+container has no `zstd`, so its entry uses gzip and is separate from the entry
+of the Linux x64 host runner.
+
+A release pull request can read the caches of `main`, but it saves none.
+`pgo-fixture-cache.yml` fills the cache on `main` every six hours for each
+runner and container that trains a profile. When the entry exists, the job
+downloads nothing. GitHub can evict the entry between two runs. So start the
+workflow before you open the release pull request, and wait for it:
+
+```bash
+gh workflow run pgo-fixture-cache.yml --ref main
+```
+
+After a miss, the training leg downloads the fixtures itself. A failed warm
+job does not stop a release. To see a hit, read the `Train PGO profile` step
+of a training leg for `Cache restored from key: pgo-train-fixtures-v1-`.
 
 ### Profile from the release pull request
 
@@ -1265,8 +1288,8 @@ query, vite, and astro, then run
 `.github/scripts/pgo-compare.mjs`, `.github/scripts/pgo-profile-match.mjs`,
 `.github/scripts/pgo-build-log.mjs`, `benchmarks/download-fixtures.mjs`,
 `.github/actions/setup-rust/**`, `.github/actions/pgo-train/**`,
-`.cargo/config.toml`, `release.yml`, `pgo-validate.yml`, `Cargo.toml`, or
-`rust-toolchain.toml`. It skips Dependabot Cargo branches, and it runs every
+`.github/actions/pgo-fixtures/**`, `.cargo/config.toml`, `release.yml`,
+`pgo-validate.yml`, `Cargo.toml`, or `rust-toolchain.toml`. It skips Dependabot Cargo branches, and it runs every
 Sunday on `main`. It trains a profile for the Linux x64 gnu and macOS arm64
 targets through `.github/actions/pgo-train`, with the same inputs, runners,
 and container as `release.yml`. So a broken training action fails this gate

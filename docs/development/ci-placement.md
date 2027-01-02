@@ -37,6 +37,7 @@ On pull requests:
   `.github/scripts/pgo-compare.mjs`, `.github/scripts/pgo-profile-match.mjs`,
   `.github/scripts/pgo-build-log.mjs`, `benchmarks/download-fixtures.mjs`,
   `.github/actions/setup-rust/**`, `.github/actions/pgo-train/**`,
+  `.github/actions/pgo-fixtures/**`,
   `.cargo/config.toml`, `release.yml`, `pgo-validate.yml`, `Cargo.toml`, or
   `rust-toolchain.toml` changes. It skips Dependabot Cargo branches. For
   `Cargo.toml`, it runs only when a `[profile.release]` or
@@ -114,8 +115,8 @@ job also loads the darwin-x64 extension before the publish jobs can start. On
 busy days, the macOS queue held a `CI` run on `main` for up to two hours.
 
 On a schedule only: `Branch Coverage`, `Ecosystem (Full)`, `Oracle Seeds`,
-and `Release Validation`. `Branch Coverage` runs every week and with
-`workflow_dispatch`. It runs `cargo llvm-cov --branch` on the pinned nightly of
+`PGO Fixture Cache`, and `Release Validation`. `Branch Coverage` runs every
+week and with `workflow_dispatch`. It runs `cargo llvm-cov --branch` on the pinned nightly of
 `Fuzz Smoke`, because `--branch` needs a nightly compiler. It writes line and
 branch coverage to the job summary. It has no floor and does not gate a
 release.
@@ -124,6 +125,13 @@ release.
 on the other days. A scheduled run fails when the CLI is above the budget in
 `benchmarks/ledger/binary-size.json`, with the same limits as a release. See
 [CLI binary size](../benchmarking.md#cli-binary-size).
+
+`PGO Fixture Cache` (`pgo-fixture-cache.yml`) runs every six hours and with
+`workflow_dispatch`. It keeps the public PGO training fixtures in the cache of
+`main`, so the training legs of a release pull request do not download them.
+It has a workflow of its own, because the other scheduled workflows also start
+builds and run too seldom. See "Rust cache retention" for the eviction. It is
+not a check, and the release gate does not read it.
 
 `Oracle Seeds` runs every day and with `workflow_dispatch`. It runs the
 ignored seed sweep of the cache model tests over a wide seed range. Pull
@@ -359,6 +367,11 @@ Its Windows test and lint jobs only restore the `windows-debug` entry, which
 `PGO Validate` and `PGO Release Profile` call `.github/actions/pgo-train`
 with `save-cache: 'false'`: they restore the caches of the release but never
 save one. `scripts/workflow-policy.test.mjs` checks this rule.
+
+`PGO Fixture Cache` saves the training fixtures, not a Rust cache, and only
+when the entry is gone. Two Rust cache entries that a daily `Release Validation`
+run restored were gone before the next daily run. So this workflow looks up
+its entries every six hours.
 
 The `Check` jobs used the target cache of mr-boxington (mbx) 2.0 from
 2026-12-04 to 2026-12-07. Each save on `main` made the entry larger: it grew

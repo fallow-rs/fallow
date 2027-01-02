@@ -3715,6 +3715,42 @@ test("one action holds the key, the path and the download of the PGO fixture cac
   }
 });
 
+test("a scheduled job keeps the PGO fixture cache warm for each training runner", () => {
+  const path = ".github/workflows/pgo-fixture-cache.yml";
+  const text = readWorkflow(path);
+  const workflow = parseWorkflow(text, path);
+  const training = readParsedWorkflow(".github/workflows/pgo-release-profile.yml").jobs;
+  // A pull request run cannot save a cache for main.
+  assert.deepEqual(Object.keys(workflow.on).toSorted(), ["schedule", "workflow_dispatch"]);
+  assert.deepEqual(Object.keys(workflow.jobs), ["warm"]);
+  const job = workflow.jobs.warm;
+
+  // The container selects the cache compression, and the compression is part
+  // of the cache version. So a container leg needs an entry of its own.
+  const runner = ({ os, container }) => `${os} ${container ?? "host"}`;
+  const trainingRunners = [
+    ...training["pgo-profile"].strategy.matrix.include.filter((leg) => !leg.train_os),
+    ...training["pgo-profile-cross"].strategy.matrix.include,
+  ].map(runner);
+  assert.deepEqual(
+    job.strategy.matrix.include.map(runner).toSorted(),
+    [...new Set(trainingRunners)].toSorted(),
+  );
+  assert.equal(job["runs-on"], "${{ matrix.os }}");
+  assert.equal(job.container, "${{ matrix.container }}");
+
+  const calls = job.steps.filter((step) => step.uses === "./.github/actions/pgo-fixtures");
+  assert.deepEqual(
+    calls.map((step) => step.with),
+    [{ mode: "warm" }],
+  );
+  assert.equal(job.steps.length, 2, "the job only checks out and warms the cache");
+
+  assert.deepEqual(workflow.permissions, {});
+  assert.deepEqual(job.permissions, { contents: "read" });
+  assert.doesNotMatch(text, /secrets\.|github\.token|environment:|id-token|: write$/mu);
+});
+
 /** Returns the `with` inputs of the one pgo-train call in a job. */
 const pgoTrainCall = (job) => {
   const calls = workflowSteps(job).filter((step) =>

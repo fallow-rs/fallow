@@ -1,0 +1,55 @@
+name: PGO Fixture Cache
+
+# Keeps the public PGO training fixtures in the Actions cache of main. A
+# pull request run can read a cache of main, but it cannot save one that
+# another pull request reads. So the training legs of a release pull request
+# (pgo-release-profile.yml) download the fixtures when main has no cache.
+#
+# The repository is often above its cache limit, and GitHub then evicts the
+# entries that no run used for the longest time. An entry can go within a day,
+# so this job runs every six hours. A run with the cache in place only reads
+# the cache entry and downloads nothing. Start a run by hand before a release
+# with `gh workflow run pgo-fixture-cache.yml --ref main`.
+#
+# The job has no credentials and only reads the repository.
+on:
+  schedule:
+    - cron: '25 */6 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: pgo-fixture-cache-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  warm:
+    name: Warm fixture cache (${{ matrix.os }}${{ matrix.container && ', container' || '' }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    container: ${{ matrix.container }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      # One leg for each runner and container that trains a profile in
+      # pgo-release-profile.yml. The release container has no zstd, so its
+      # cache uses gzip, and the host runner cannot read that entry.
+      matrix:
+        include:
+          - os: ubuntu-26.04
+            container: rust:1.97.1-bullseye@sha256:33e0cd779c556a248ac05acabb695c1da0cffaccc1796da507451482ac94d277
+          - os: ubuntu-26.04
+          - os: ubuntu-24.04-arm
+          - os: macos-latest
+          - os: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Warm training fixtures
+        uses: ./.github/actions/pgo-fixtures
+        with:
+          mode: warm
