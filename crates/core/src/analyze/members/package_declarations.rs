@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use fallow_graph::resolve::resolve_type_declaration;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::SourceOverrides;
 use super::declaration_file::{
     DeclarationFile, ExportTarget, ImportedType, KeyFilter, ParentTarget, ambient_module, qualified,
 };
@@ -147,10 +148,12 @@ fn importer(file: &Path) -> Importer {
 type DeclaredType = (PathBuf, String);
 
 /// Reads declaration files and keeps each parsed file for the run.
-pub(super) struct PackageDeclarations {
+pub(super) struct PackageDeclarations<'s> {
     root: PathBuf,
     /// The project files that can have a `declare module "x"` block.
     ambient_files: Vec<PathBuf>,
+    /// Source text that replaces the file on disk.
+    pub(super) source_overrides: Option<&'s SourceOverrides>,
     /// The blocks of `ambient_files` that add members to a package type.
     augmentations: OnceLock<FxHashMap<DeclaredType, Vec<DeclaredType>>>,
     /// The declaration file of a specifier.
@@ -159,11 +162,12 @@ pub(super) struct PackageDeclarations {
     members: OnceMap<(Importer, ImportedType), Arc<TypeMembers>>,
 }
 
-impl PackageDeclarations {
+impl PackageDeclarations<'_> {
     pub(super) fn new(root: &Path, ambient_files: Vec<PathBuf>) -> Self {
         Self {
             root: root.to_path_buf(),
             ambient_files,
+            source_overrides: None,
             augmentations: OnceLock::new(),
             resolved: OnceMap::default(),
             files: OnceMap::default(),
@@ -182,7 +186,7 @@ impl PackageDeclarations {
     /// The declarations of the file at `path`.
     pub(super) fn file(&self, path: &Path) -> Option<Arc<DeclarationFile>> {
         self.files.get_or_init(path.to_path_buf(), || {
-            DeclarationFile::read(path).map(Arc::new)
+            DeclarationFile::read_with_overrides(path, self.source_overrides).map(Arc::new)
         })
     }
 
@@ -250,7 +254,7 @@ impl PackageDeclarations {
 
 /// One walk over the declarations of a type.
 struct Lookup<'a> {
-    declarations: &'a PackageDeclarations,
+    declarations: &'a PackageDeclarations<'a>,
     /// The exports that the walk follows now. An export that is already in it
     /// is a cycle.
     open_exports: Vec<(PathBuf, Vec<String>)>,
@@ -258,7 +262,7 @@ struct Lookup<'a> {
 }
 
 impl<'a> Lookup<'a> {
-    fn new(declarations: &'a PackageDeclarations) -> Self {
+    fn new(declarations: &'a PackageDeclarations<'a>) -> Self {
         Self {
             declarations,
             open_exports: Vec::new(),

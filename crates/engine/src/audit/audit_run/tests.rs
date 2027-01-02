@@ -772,6 +772,23 @@ fn base_file_reader_distinguishes_missing_from_error() {
     );
 }
 
+/// The input of a `new-only` run that compares `changed` with `HEAD`.
+fn new_only_input(root: &Path, changed: FxHashSet<PathBuf>) -> AuditRunInput<'_> {
+    AuditRunInput {
+        root,
+        gate: AuditGate::NewOnly,
+        worsened: fallow_config::AuditWorsened::Warn,
+        fail_on_findings: false,
+        gate_test_files: false,
+        base_ref: "HEAD",
+        cache_dir: None,
+        changed_files: changed,
+        unscoped_changed_files: None,
+        inherited_base_refs: &[],
+        base_reuse: BaseReuseOptions::default(),
+    }
+}
+
 #[test]
 fn a_docs_only_change_reuses_the_head_run_as_the_base() {
     let tmp = tempfile::TempDir::new().expect("temp dir should be created");
@@ -1120,7 +1137,7 @@ fn a_declared_markdown_change_needs_a_base_snapshot() {
         changed_files,
         unscoped_changed_files: None,
         inherited_base_refs: &[],
-        compare_line_counts: false,
+        base_reuse: BaseReuseOptions::default(),
     };
     let result = run(&backend, input).unwrap().unwrap();
     assert!(!result.outcome.base_snapshot_skipped);
@@ -1155,24 +1172,9 @@ fn a_reused_head_run_keeps_the_head_keys_as_the_base_snapshot() {
         base_calls: std::sync::atomic::AtomicUsize::new(0),
     };
 
-    let run = run(
-        &backend,
-        AuditRunInput {
-            root: &repo,
-            gate: AuditGate::NewOnly,
-            worsened: fallow_config::AuditWorsened::Warn,
-            fail_on_findings: false,
-            gate_test_files: false,
-            base_ref: "HEAD",
-            cache_dir: None,
-            changed_files: changed,
-            unscoped_changed_files: None,
-            inherited_base_refs: &[],
-            compare_line_counts: false,
-        },
-    )
-    .expect("the stub backend does not fail")
-    .expect("the run has changed files");
+    let run = run(&backend, new_only_input(&repo, changed))
+        .expect("the stub backend does not fail")
+        .expect("the run has changed files");
 
     assert_eq!(
         backend.base_calls.load(std::sync::atomic::Ordering::SeqCst),
@@ -1248,19 +1250,7 @@ fn reused_head_scopes_dependency_findings_before_taking_base_snapshot() {
 
     let result = run(
         &DepBackend { root: repo.clone() },
-        AuditRunInput {
-            root: &repo,
-            gate: AuditGate::NewOnly,
-            worsened: fallow_config::AuditWorsened::Warn,
-            fail_on_findings: false,
-            gate_test_files: false,
-            base_ref: "HEAD",
-            cache_dir: None,
-            changed_files: changed,
-            unscoped_changed_files: None,
-            inherited_base_refs: &[],
-            compare_line_counts: false,
-        },
+        new_only_input(&repo, changed),
     )
     .expect("stub backend succeeds")
     .expect("changed files present");
@@ -1370,17 +1360,8 @@ fn gate_all_skips_prepare_and_inherited_base_waits_for_primary_checkout_drop() {
     run(
         &all_backend,
         AuditRunInput {
-            root: &repo,
             gate: AuditGate::All,
-            worsened: fallow_config::AuditWorsened::Warn,
-            fail_on_findings: false,
-            gate_test_files: false,
-            base_ref: "HEAD",
-            cache_dir: None,
-            changed_files: changed.clone(),
-            unscoped_changed_files: None,
-            inherited_base_refs: &[],
-            compare_line_counts: false,
+            ..new_only_input(&repo, changed.clone())
         },
     )
     .expect("gate all succeeds");
@@ -1391,17 +1372,8 @@ fn gate_all_skips_prepare_and_inherited_base_waits_for_primary_checkout_drop() {
     run(
         &inherited_backend,
         AuditRunInput {
-            root: &repo,
-            gate: AuditGate::NewOnly,
-            worsened: fallow_config::AuditWorsened::Warn,
-            fail_on_findings: false,
-            gate_test_files: false,
-            base_ref: "HEAD",
-            cache_dir: None,
-            changed_files: changed,
-            unscoped_changed_files: None,
             inherited_base_refs: &inherited,
-            compare_line_counts: false,
+            ..new_only_input(&repo, changed)
         },
     )
     .expect("inherited base run succeeds");
@@ -1504,7 +1476,7 @@ fn early_diff_risk_matches_deferred_diff_risk_on_all_gate_and_reused_head() {
             changed_files: changed.clone(),
             unscoped_changed_files: None,
             inherited_base_refs: &[],
-            compare_line_counts: false,
+            base_reuse: BaseReuseOptions::default(),
         };
         let early = run(&early_backend, make_input())
             .expect("early run succeeds")

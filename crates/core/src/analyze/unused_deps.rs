@@ -17,7 +17,7 @@ use super::predicates::{
     TestImporters, is_builtin_module, is_config_file, is_implicit_dependency, is_path_alias,
 };
 use super::public_packages::stays_in_repository;
-use super::{LineOffsetsMap, byte_offset_to_line_col, walked_workspaces};
+use super::{LineOffsetsMap, SourceOverrides, byte_offset_to_line_col, walked_workspaces};
 
 use crate::plugins::{CompiledPathRule, ProvidedDependencyRule};
 use crate::resolve::has_custom_scheme;
@@ -965,26 +965,9 @@ fn plugin_tooling_sets<'a>(
         .collect();
     PluginToolingSets {
         declared: plugin_tooling_set(Some(plugin_result)),
-        credited: credited_plugin_tooling(plugin_result),
+        credited: required::credited_plugin_tooling(plugin_result),
         declared_packages,
     }
-}
-
-/// The tooling dependencies of the plugins that found evidence that the
-/// project uses them.
-fn credited_plugin_tooling(
-    plugin_result: &crate::plugins::AggregatedPluginResult,
-) -> FxHashSet<&str> {
-    plugin_result
-        .plugin_tooling
-        .iter()
-        .filter(|entry| {
-            entry
-                .evidence(&plugin_result.script_used_packages)
-                .is_some()
-        })
-        .flat_map(|entry| entry.dependencies.iter().map(String::as_str))
-        .collect()
 }
 
 /// Find unused dependencies together with the manifest paths whose
@@ -995,11 +978,15 @@ pub(super) fn find_unused_dependencies_with_peers(
     config: &ResolvedConfig,
     plugin_result: Option<&crate::plugins::AggregatedPluginResult>,
     workspaces: &[fallow_config::WorkspaceInfo],
+    source_overrides: Option<&SourceOverrides>,
 ) -> UnusedDependencyScanResult {
     let root_declared = pkg.all_dependency_names();
     let override_references = override_references(config, workspaces);
     let scan = build_unused_dependency_scan(
-        graph,
+        GraphSources {
+            graph,
+            overrides: source_overrides,
+        },
         config,
         plugin_result,
         workspaces,
@@ -1081,8 +1068,15 @@ impl<'a> UnusedDependencyScan<'a> {
     }
 }
 
-fn build_unused_dependency_scan<'a>(
+/// The module graph, with the text that replaces a source file on disk.
+#[derive(Clone, Copy)]
+struct GraphSources<'a> {
     graph: &'a ModuleGraph,
+    overrides: Option<&'a SourceOverrides>,
+}
+
+fn build_unused_dependency_scan<'a>(
+    sources: GraphSources<'a>,
     config: &'a ResolvedConfig,
     plugin_result: Option<&'a crate::plugins::AggregatedPluginResult>,
     workspaces: &'a [fallow_config::WorkspaceInfo],
@@ -1095,14 +1089,8 @@ fn build_unused_dependency_scan<'a>(
         shared: &peer_extra_seeds,
         manifest: package_referenced.get(&config.root.join("package.json")),
     };
-    let usage = collect_dependency_usage_indices(
-        graph,
-        config,
-        workspaces,
-        root.name,
-        root.declared,
-        &root_peer_seeds,
-    );
+    let usage =
+        collect_dependency_usage_indices(sources, config, workspaces, root, &root_peer_seeds);
     UnusedDependencyScan {
         plugin_referenced: required::plugin_referenced_set(plugin_result),
         plugin_tooling: plugin_tooling_sets(plugin_result, root.declared),
@@ -1155,34 +1143,35 @@ struct DependencyUsageIndices<'a> {
 }
 
 fn collect_dependency_usage_indices<'a>(
-    graph: &'a ModuleGraph,
+    sources: GraphSources<'a>,
     config: &ResolvedConfig,
     workspaces: &'a [fallow_config::WorkspaceInfo],
-    root_name: Option<&str>,
-    root_declared: &[String],
+    root: RootManifest<'_>,
     root_peer_seeds: &PeerSeedInput<'_, 'a>,
 ) -> DependencyUsageIndices<'a> {
+    let graph = sources.graph;
     let used_packages: FxHashSet<&str> = graph.package_usage.keys().map(String::as_str).collect();
     let manifests = read_workspace_manifests(workspaces, config);
     let closure_listed = closure_listed_names(
-        root_declared,
+        root.declared,
         manifests
             .iter()
             .flat_map(|manifest| manifest.declared.iter()),
     );
-    let peer_resolver = PeerDependencyResolver::for_project(&config.root, root_name, workspaces);
+    let peer_resolver = PeerDependencyResolver::for_project(&config.root, root.name, workspaces);
     let root_peer_used = peer_resolver.peer_dependency_closure_checked(
         &config.root,
         &used_packages,
         root_peer_seeds.iter(),
-        root_declared,
+        root.declared,
         &closure_listed,
     );
     let workspace_roots = dependency_owning_workspace_roots(&manifests);
     let ownership = WorkspaceOwnershipIndex::new(graph, &workspace_roots, &config.markdown_sources);
     let workspace_used_packages =
         collect_workspace_used_packages(graph, &workspace_roots, &ownership);
-    let externalizing = collect_externalizing_workspaces(graph, &manifests, &ownership);
+    let externalizing =
+        collect_externalizing_workspaces(graph, &manifests, &ownership, sources.overrides);
     let bundled_workspace_usage = collect_bundled_workspace_usage(
         graph,
         config,

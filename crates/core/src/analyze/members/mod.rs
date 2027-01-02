@@ -16,7 +16,7 @@ use fallow_types::extract::{
     PlaywrightTestBindingFact, SemanticFactView, ordinary_whole_object_uses,
 };
 
-use super::{LineOffsetsMap, byte_offset_to_line_col};
+use super::{LineOffsetsMap, SourceOverrides, byte_offset_to_line_col};
 
 mod ancestor_heritage;
 mod class_member_allowlist;
@@ -700,6 +700,8 @@ pub(super) struct UnusedMemberScanInput<'a> {
     /// that match nothing. A second scan of the same run sets it to `false`,
     /// so each warning appears once.
     pub(super) report_unmatched_patterns: bool,
+    /// Source text that replaces the file on disk.
+    pub(super) source_overrides: Option<&'a SourceOverrides>,
 }
 
 struct PreparedMemberScan<'a> {
@@ -1133,7 +1135,8 @@ fn prepare_member_scan(input: UnusedMemberScanInput<'_>) -> PreparedMemberScan<'
             .user_class_member_allowlist
             .iter()
             .chain(input.semantic_framework_candidates),
-    );
+    )
+    .with_source_overrides(input.source_overrides);
     let mut public_classes = public_class_exports.clone();
     if !public_classes.is_empty() {
         entry_surface::add_base_classes(&mut public_classes, package_contracts.parents());

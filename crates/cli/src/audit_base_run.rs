@@ -125,4 +125,4 @@ impl AuditArtifacts<'_> {
 
 #[cfg(test)]
 #[path = "audit_base_run_tests.rs"]
-mod tests;
+pub(super) mod tests;

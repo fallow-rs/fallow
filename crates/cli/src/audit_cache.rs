@@ -151,7 +151,11 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// caused.
 /// Version 4020 reads the packages of a linked Bun global store (#8156). A
 /// version-4019 snapshot holds findings that an unread package caused.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4020;
+/// Version 4021 reads the base text of declaration files and build scripts in
+/// an in-memory base run, and holds the base path of a renamed
+/// `--critical-entry` selector in the key. A version-4020 snapshot can hold
+/// findings of the head text or the closure of another entry file.
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4021;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a
@@ -1144,13 +1148,7 @@ fn type_aware_fingerprint(
     section: &fallow_config::TypeAwareConfig,
     root: &Path,
 ) -> Result<Option<AuditTypeAwareFingerprint>, String> {
-    let request = crate::check::TypeAwareRequest {
-        enabled: type_aware.enabled,
-        config_override: type_aware.config_default,
-        projects: type_aware.projects,
-        require: type_aware.require,
-        finding_filters_active: false,
-    };
+    let request = type_aware.request();
     let values = crate::check::type_aware_values(Some(head), &request, section, root)?;
     Ok(values.enabled.then(|| AuditTypeAwareFingerprint {
         projects: values
@@ -1229,6 +1227,16 @@ pub(super) struct BaseKeyRequest<'a> {
     pub(super) type_aware: AuditTypeAwareOptions<'a>,
 }
 
+/// The `--critical-entry` selectors that the base pass uses. The base pass
+/// reads the base path of a renamed entry, so the key holds that path.
+/// `base_selectors` starts git, so a run without selectors does not call it.
+fn base_critical_entries(opts: &AuditOptions<'_>, base_ref: &str) -> Vec<String> {
+    if !opts.flags.contains(AuditFlags::BRIEF) || opts.critical_entries.is_empty() {
+        return Vec::new();
+    }
+    super::critical_entries::base_selectors(opts.critical_entries, opts.root, Some(base_ref))
+}
+
 pub(super) fn audit_base_snapshot_cache_key(
     request: &BaseKeyRequest<'_>,
 ) -> Result<Option<AuditBaseSnapshotCacheKey>, ExitCode> {
@@ -1285,11 +1293,7 @@ pub(super) fn audit_base_snapshot_cache_key(
     // base pass computes the public-export set of the snapshot, and the
     // workspace scope of the head run reaches the base run.
     .brief(opts.flags.contains(AuditFlags::BRIEF))
-    .critical_entries(if opts.flags.contains(AuditFlags::BRIEF) {
-        opts.critical_entries.to_vec()
-    } else {
-        Vec::new()
-    })
+    .critical_entries(base_critical_entries(opts, base_ref))
     .scope(
         base.workspace.map(<[String]>::to_vec),
         opts.changed_workspaces.map(str::to_string),

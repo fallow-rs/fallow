@@ -26,7 +26,7 @@
 
 pub mod clones;
 mod config_chain;
-pub use config_chain::any_glob_touched;
+pub use config_chain::{any_glob_touched, head_code_touched_by};
 mod config_change;
 mod dependency_scope;
 mod dropped_columns;
@@ -627,7 +627,7 @@ fn detect_config_changes(
     };
     let sides = ConfigSides { base, head };
     if !sides.touched_by(input.changed_files)
-        && !config_chain::head_code_touched_by(head_code, &root, input.changed_files)
+        && !head_code_touched_by(head_code, &root, input.changed_files)
     {
         return changes;
     }

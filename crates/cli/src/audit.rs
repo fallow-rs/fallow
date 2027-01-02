@@ -288,7 +288,19 @@ pub struct AuditTypeAwareOptions<'a> {
     pub require: Option<fallow_config::TypeAwareRequire>,
 }
 
-impl AuditTypeAwareOptions<'_> {
+impl<'a> AuditTypeAwareOptions<'a> {
+    /// The type-aware settings of an audit side. An audit has no finding
+    /// filters.
+    const fn request(self) -> crate::check::TypeAwareRequest<'a> {
+        crate::check::TypeAwareRequest {
+            enabled: self.enabled,
+            config_override: self.config_default,
+            projects: self.projects,
+            require: self.require,
+            finding_filters_active: false,
+        }
+    }
+
     /// Whether `--type-aware` is on the command line. Such a run does not
     /// read or write the base-snapshot cache.
     const fn cli_enabled(&self) -> bool {

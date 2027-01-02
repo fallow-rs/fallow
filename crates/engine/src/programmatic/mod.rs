@@ -56,6 +56,7 @@ pub use runtime::gates::{
 pub use runtime::run_audit_brief;
 pub use runtime::{
     AuditComparisonRun, AuditFiles, AuditHost, AuditPass, AuditRequest, PreparedAudit,
+    compares_markdown_css, has_stylesheet,
 };
 pub use runtime::{CONFIG_BASELINE_MISSING, layers_turn_on_type_aware};
 pub use runtime::{

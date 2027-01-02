@@ -582,6 +582,10 @@ fn run_boundary_aux_detectors(
 }
 
 /// Re-export cycles and package cycles, computed on one worker.
+/// Source text by absolute path, see
+/// [`crate::DeadCodeDetectorOptions::source_overrides`].
+type SourceOverrides = FxHashMap<std::path::PathBuf, String>;
+
 type StructuralCycleResults = (Vec<ReExportCycleFinding>, Vec<PackageCycleFinding>);
 
 /// Collect export usage counts for Code Lens (LSP feature). Skipped in CLI
@@ -610,13 +614,17 @@ pub(crate) fn find_dead_code_full(
     plugin_result: Option<&crate::plugins::AggregatedPluginResult>,
     workspaces: &[fallow_config::WorkspaceInfo],
     modules: &[ModuleInfo],
-    collect_usages: bool,
+    options: crate::DeadCodeDetectorOptions<'_>,
     excluded: &FxHashSet<FileId>,
     source_diagnostics: &[fallow_config::WorkspaceDiagnostic],
-    custom_findings: &[crate::RawCustomPolicyFinding],
     contract_credits: Option<&contract_consumers::ContractConsumerCredits>,
 ) -> AnalysisResults {
     let _span = tracing::info_span!("find_dead_code").entered();
+    let crate::DeadCodeDetectorOptions {
+        collect_usages,
+        custom_findings,
+        source_overrides,
+    } = options;
     // The detectors read each workspace manifest many times. The guard keeps
     // the text of each manifest for this pass, so each one is read once.
     let _manifest_reads = fallow_config::begin_manifest_read_pass();
@@ -658,6 +666,7 @@ pub(crate) fn find_dead_code_full(
         collect_usages,
         excluded,
         custom_findings,
+        source_overrides,
         contract_credits,
     };
     // The override read and ignore-list checks can walk disk or parse a
@@ -695,6 +704,7 @@ pub(crate) fn find_dead_code_full(
         collect_usages,
         excluded,
         override_read,
+        source_overrides,
         results: &mut results,
     });
     public_packages::record_candidate_diagnostics(config, post_diags.public_packages);
@@ -742,6 +752,7 @@ struct PostDetectionInput<'a, 'm> {
     collect_usages: bool,
     excluded: &'a FxHashSet<FileId>,
     override_read: Option<unused_overrides::OverrideStateRead>,
+    source_overrides: Option<&'a SourceOverrides>,
     results: &'a mut AnalysisResults,
 }
 
@@ -1353,6 +1364,7 @@ struct DeadCodeDetectorInput<'a> {
     declared_deps: &'a FxHashSet<String>,
     collect_usages: bool,
     custom_findings: &'a [crate::RawCustomPolicyFinding],
+    source_overrides: Option<&'a SourceOverrides>,
     contract_credits: Option<&'a contract_consumers::ContractConsumerCredits>,
 }
 
@@ -1481,6 +1493,7 @@ fn run_member_and_dependency_detectors(
                 semantic_framework_candidates: input.semantic_framework_candidates,
                 public_api_entry_points: input.public_api_entry_points,
                 declared_deps: input.declared_deps,
+                source_overrides: input.source_overrides,
             })
         },
         || {
@@ -1493,6 +1506,7 @@ fn run_member_and_dependency_detectors(
                 resolved_modules: input.resolved_modules,
                 modules: input.modules,
                 line_offsets_by_file: input.line_offsets_by_file,
+                source_overrides: input.source_overrides,
             })
         },
     )
@@ -1850,6 +1864,7 @@ struct MemberDetectorInput<'a> {
     semantic_framework_candidates: &'a [fallow_config::UsedClassMemberRule],
     public_api_entry_points: &'a FxHashSet<FileId>,
     declared_deps: &'a FxHashSet<String>,
+    source_overrides: Option<&'a SourceOverrides>,
 }
 
 fn lit_is_declared(declared_deps: &FxHashSet<String>) -> bool {

@@ -17,7 +17,7 @@ use rustc_hash::FxHashSet;
 
 use crate::audit::audit_run::{
     AuditAnalyses, AuditAnalysesView, AuditBackend, AuditManifestDeltas, AuditRun, AuditRunInput,
-    DeadCodeView, DuplicationView, HealthView,
+    BaseReuseOptions, DeadCodeView, DuplicationView, HealthView,
 };
 use crate::programmatic::AnalysisOptions;
 use crate::programmatic::analysis_context::{
@@ -80,7 +80,9 @@ impl AuditRequest for &AuditOptions {
 
 #[path = "audit_backend.rs"]
 mod backend;
-pub use backend::{AuditFiles, AuditHost, AuditPass, PreparedAudit};
+pub use backend::{
+    AuditFiles, AuditHost, AuditPass, PreparedAudit, compares_markdown_css, has_stylesheet,
+};
 
 /// Comparison and revision identifiers for host rendering.
 pub struct AuditComparisonRun<A> {
@@ -182,6 +184,7 @@ fn audit_in_context(
         config,
     };
     let compare_commit = resolved_base.compare_commit(resolved.root());
+    let base_reuse = host.base_reuse(&changed_files);
     let audit = run_audit(PreparedAudit {
         options,
         head: &run,
@@ -194,7 +197,7 @@ fn audit_in_context(
         unscoped_changed_files: None,
         include_base_sha: false,
         retain_modules: false,
-        compare_line_counts: compares_line_counts(config, resolved),
+        base_reuse,
     })?;
     let Some(AuditRun {
         analyses, outcome, ..
@@ -263,6 +266,17 @@ fn recount_dead_code(
     super::dead_code::recount_narrowed_findings(&section, host.config, dead_code);
     dead_code.output.next_steps = audit_next_steps(Some(&*dead_code), None);
     Ok(())
+}
+
+impl ReportHost<'_> {
+    /// The changes that block the reuse of the head run as the base.
+    fn base_reuse(&self, changed_files: &FxHashSet<PathBuf>) -> BaseReuseOptions {
+        let css = self.options.health != Some(false) && self.options.css.unwrap_or(true);
+        BaseReuseOptions {
+            compare_line_counts: compares_line_counts(self.config, self.resolved),
+            compare_markdown_css: compares_markdown_css(css, changed_files),
+        }
+    }
 }
 
 /// The base needs its line counts for the file-size check and for a health

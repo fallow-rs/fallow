@@ -1,10 +1,13 @@
 //! The type declarations of one TypeScript file, by dotted name.
 
+use std::borrow::Cow;
 use std::path::Path;
 
 use fallow_extract::JsText;
 use oxc_ast::ast::*;
 use rustc_hash::{FxHashMap, FxHashSet};
+
+use super::SourceOverrides;
 
 /// A type that a file imports: the specifier, and the path of names below the
 /// module. The first name is the export name, for example `["default"]`, or
@@ -166,13 +169,35 @@ pub(super) fn ambient_module(source: &str) -> String {
     format!("\"{}\"", source.replace('.', "\u{0}"))
 }
 
+/// The text that replaces the file at `path`. Package resolution can give a
+/// path through a symlink, and the keys of `sources` are canonical.
+fn override_text<'s>(path: &Path, sources: &'s SourceOverrides) -> Option<&'s str> {
+    if sources.is_empty() {
+        return None;
+    }
+    sources
+        .get(path)
+        .or_else(|| sources.get(&dunce::canonicalize(path).ok()?))
+        .map(String::as_str)
+}
+
 impl DeclarationFile {
-    pub(super) fn read(path: &Path) -> Option<Self> {
-        let source = fallow_io::read_guard::read_to_string_bounded(
-            path,
-            fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
-        )
-        .ok()?;
+    /// Parse the file at `path`. The text in `overrides` replaces the file on
+    /// disk.
+    pub(super) fn read_with_overrides(
+        path: &Path,
+        overrides: Option<&SourceOverrides>,
+    ) -> Option<Self> {
+        let source = match overrides.and_then(|sources| override_text(path, sources)) {
+            Some(text) => Cow::Borrowed(text),
+            None => Cow::Owned(
+                fallow_io::read_guard::read_to_string_bounded(
+                    path,
+                    fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+                )
+                .ok()?,
+            ),
+        };
         let source_type = oxc_span::SourceType::from_path(path).ok()?;
         let file = fallow_extract::parse_bounded(&source, || {
             let allocator = oxc_allocator::Allocator::default();

@@ -19,8 +19,8 @@ use fallow_config::{IgnoreExportsUsedInFileConfig, PlannedAnalysis};
 use fallow_engine::audit::audit_run::{
     AuditAnalysesView, AuditKeySnapshot, AuditRunInput, DeadCodeView, DuplicationView,
     InMemoryBaseFiles, InMemoryBaseOutcome, InMemoryBaseResult, base_focus_files,
-    inspect_base_files_for_in_memory, is_git_ancestor, is_in_memory_base_path_candidate,
-    renamed_files,
+    inspect_base_files_for_in_memory_with_options, is_git_ancestor,
+    is_in_memory_base_path_candidate, renamed_files,
 };
 use fallow_engine::audit_delta::{AuditDeadCodeDeltaSlot, AuditDeadCodeDeltaState};
 use fallow_engine::changed_files::RenamedFile;
@@ -280,6 +280,19 @@ enum PreparedBaseGit {
     NeedBase(Box<PreparedNeedBase>),
 }
 
+/// Whether the run uses the type-aware companion, by the precedence of the
+/// command: the flags, `FALLOW_TYPE_AWARE`, `audit.typeAware`, then
+/// `typeAware.enabled`. Settings that the command cannot use count as
+/// type-aware, so the normal path reports them.
+fn is_type_aware_run(
+    backend: &AuditArtifacts<'_>,
+    section: &fallow_config::TypeAwareConfig,
+) -> bool {
+    let request = backend.type_aware.request();
+    crate::check::type_aware_values(Some(backend.head), &request, section, backend.opts.root)
+        .map_or(true, |values| values.enabled)
+}
+
 fn is_pre_head_eligible(backend: &AuditArtifacts<'_>, input: &AuditRunInput<'_>) -> bool {
     let opts = backend.opts;
     let Some(dead_code) = super::runs::sub_analysis(backend.head, PlannedAnalysis::DeadCode, true)
@@ -298,22 +311,16 @@ fn is_pre_head_eligible(backend: &AuditArtifacts<'_>, input: &AuditRunInput<'_>)
             .contains(AuditAnalysisSelectionFlags::HEALTH)
             || opts.flags.contains(AuditFlags::BRIEF))
         && backend.head.production_modes().all_match()
-        && !backend.type_aware.cli_enabled()
-        && !head_cfg.type_aware.enabled
+        && !is_type_aware_run(backend, &head_cfg.type_aware)
         && !head_cfg.production()
+        && head_cfg.contract_consumers.is_empty()
         && head_cfg.ignore_exports_used_in_file == IgnoreExportsUsedInFileConfig::default()
         && !head_cfg.reads_security_facts()
         && !config_file_in_changed(
             backend.base_run().config_path.as_deref(),
             &input.changed_files,
         )
-        && !head_cfg.code.as_ref().is_some_and(|code| {
-            fallow_engine::diff_risk::any_glob_touched(
-                &code.inputs.globs,
-                opts.root,
-                &input.changed_files,
-            )
-        })
+        && !code_config_inputs_in_changed(head_cfg, &input.changed_files)
         && opts.coverage.is_none()
         && opts.scope.is_none()
         && opts.walkthrough_file.is_none()
@@ -329,19 +336,31 @@ struct BaseGitInputs {
     inspected: InMemoryBaseFiles,
 }
 
-fn inspect_base_git_inputs(input: &AuditRunInput<'_>) -> Option<BaseGitInputs> {
+fn inspect_base_git_inputs(
+    backend: &AuditArtifacts<'_>,
+    input: &AuditRunInput<'_>,
+) -> Option<BaseGitInputs> {
     // A branch can move between reading its files and keying the snapshot.
     let base_sha = git_rev_parse(input.root, &format!("{}^{{commit}}", input.base_ref))?;
     let (renames, base_is_ancestor, inspected) = std::thread::scope(|scope| {
         let renames_handle = scope.spawn(|| renamed_files(input.root, &base_sha));
         let ancestor_handle = scope.spawn(|| is_git_ancestor(input.root, &base_sha));
-        let inspected = inspect_base_files_for_in_memory(
-            input.root,
-            input.cache_dir,
-            &base_sha,
-            &input.changed_files,
-            input.compare_line_counts,
-        );
+        let inspect = |options| {
+            inspect_base_files_for_in_memory_with_options(
+                input.root,
+                input.cache_dir,
+                &base_sha,
+                &input.changed_files,
+                options,
+            )
+        };
+        let mut inspected = inspect(input.base_reuse.without_markdown());
+        if matches!(inspected, InMemoryBaseFiles::ReuseHead)
+            && input.base_reuse.compare_markdown_css
+            && fallow_engine::programmatic::has_stylesheet(backend.head)
+        {
+            inspected = inspect(input.base_reuse);
+        }
         let renames = renames_handle.join().unwrap_or_default();
         let base_is_ancestor = ancestor_handle.join().unwrap_or(false);
         (renames, base_is_ancestor, inspected)
@@ -400,23 +419,17 @@ fn config_file_in_changed(config_path: Option<&Path>, changed_files: &FxHashSet<
     dunce::canonicalize(path).is_ok_and(|canonical| changed_files.contains(&canonical))
 }
 
-fn code_config_helpers_in_changed(
+/// Whether the change touches a file that the code config imports, reads or
+/// matches with a glob. Such an edit can change the resolved config.
+fn code_config_inputs_in_changed(
     config: &fallow_config::ResolvedConfig,
     changed_files: &FxHashSet<PathBuf>,
 ) -> bool {
-    config.code.as_ref().is_some_and(|code| {
-        fallow_engine::diff_risk::any_glob_touched(&code.inputs.globs, &config.root, changed_files)
-            || code
-                .inputs
-                .modules
-                .iter()
-                .chain(code.inputs.files.iter())
-                .any(|module| {
-                    changed_files.contains(&module.path)
-                        || dunce::canonicalize(&module.path)
-                            .is_ok_and(|canonical| changed_files.contains(&canonical))
-                })
-    })
+    fallow_engine::diff_risk::head_code_touched_by(
+        config.code.as_ref(),
+        &config.root,
+        changed_files,
+    )
 }
 
 fn head_config_allows_in_memory(
@@ -430,10 +443,11 @@ fn head_config_allows_in_memory(
     check.type_aware_meta.is_none()
         && !check.config.type_aware.enabled
         && !check.config.production()
+        && check.config.contract_consumers.is_empty()
         && check.config.ignore_exports_used_in_file == IgnoreExportsUsedInFileConfig::default()
         && !check.config.reads_security_facts()
         && !config_file_in_changed(backend.base_run().config_path.as_deref(), changed_files)
-        && !code_config_helpers_in_changed(&check.config, changed_files)
+        && !code_config_inputs_in_changed(&check.config, changed_files)
 }
 
 /// Attempt to run HEAD and compute the base snapshot in memory without
@@ -447,7 +461,7 @@ pub(super) fn run_head_with_in_memory_base(
     if !is_pre_head_eligible(backend, input) {
         return Ok(None);
     }
-    let Some(git) = inspect_base_git_inputs(input) else {
+    let Some(git) = inspect_base_git_inputs(backend, input) else {
         return Ok(None);
     };
     match prepare_base_git_inputs(backend, &input.changed_files, git)? {
@@ -633,8 +647,13 @@ fn try_compute_in_memory_base(
     };
     // `--brief` compares base `boundary_edges` and `cycles` in
     // `compute_review_deltas`, so keep full base rules when brief is active.
-    let head_results_for_pruning = (uncached && !backend.opts.flags.contains(AuditFlags::BRIEF))
-        .then_some(&head_check.results);
+    // A dead-code baseline hides findings from `head_check.results`, so an
+    // empty collection there does not show that a base rule has no work.
+    let head_results_for_pruning = (uncached
+        && !backend.opts.flags.contains(AuditFlags::BRIEF)
+        && head_check.hidden_findings.is_none()
+        && backend.opts.dead_code_baseline.is_none())
+    .then_some(&head_check.results);
     compute_in_memory_base_snapshot(
         backend,
         &head_check.config,

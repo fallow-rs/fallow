@@ -1,7 +1,9 @@
 //! Comparison policy for typed reports and hosts that retain analysis artifacts.
 
 use super::*;
-use crate::audit::audit_run::{AuditKeySnapshot, BaseCheckout, InMemoryBaseResult, SharedDiff};
+use crate::audit::audit_run::{
+    AuditKeySnapshot, BaseCheckout, BaseReuseOptions, InMemoryBaseResult, SharedDiff,
+};
 use crate::resolved_run::{BaseSide, ResolveError, resolve_base_run_with_head_decisions};
 
 /// Changed paths spelled under the checkout that owns them. Every head
@@ -174,8 +176,41 @@ pub struct PreparedAudit<'a, H> {
     pub retain_modules: bool,
     /// Include the merge base SHA in the rendered report.
     pub include_base_sha: bool,
-    /// A line count change can affect the verdict even for unchanged tokens.
-    pub compare_line_counts: bool,
+    /// The changes that block the reuse of the head run as the base. See
+    /// [`compares_markdown_css`] for the Markdown check.
+    pub base_reuse: BaseReuseOptions,
+}
+
+/// Whether the base comparison must read each changed `.md` file as a source
+/// of CSS class names, when the project has a stylesheet.
+#[must_use]
+pub fn compares_markdown_css<'p>(
+    css_enabled: bool,
+    changed_files: impl IntoIterator<Item = &'p PathBuf>,
+) -> bool {
+    css_enabled
+        && changed_files
+            .into_iter()
+            .any(|path| has_extension(path, &["md"]))
+}
+
+/// Whether the health run discovers a file that can hold CSS classes. This
+/// walks the project.
+#[must_use]
+pub fn has_stylesheet(head: &ResolvedRun) -> bool {
+    matches!(head.analysis(PlannedAnalysis::Health), AnalysisSlot::Runs(run)
+    if run.walk_files().files().iter().any(|file| {
+        has_extension(
+            &file.path,
+            &["css", "scss", "sass", "less", "vue", "svelte", "astro"],
+        )
+    }))
+}
+
+fn has_extension(path: &Path, wanted: &[&str]) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| wanted.contains(&extension))
 }
 
 impl<H: AuditHost> AuditRequest for PreparedAudit<'_, H> {
@@ -195,7 +230,7 @@ impl<H: AuditHost> AuditRequest for PreparedAudit<'_, H> {
             changed_files: std::mem::take(&mut self.changed_files),
             unscoped_changed_files: self.unscoped_changed_files.take(),
             inherited_base_refs: self.inherited_base_refs,
-            compare_line_counts: self.compare_line_counts,
+            base_reuse: self.base_reuse,
         };
         std::thread::scope(|scope| {
             let head = scope.spawn(|| repo_refs::short_head_sha(root));
@@ -276,13 +311,15 @@ impl<H: AuditHost> AuditBackend for PreparedAudit<'_, H> {
     }
 
     fn has_changed_code_config_glob(&self, changed: &FxHashSet<PathBuf>) -> bool {
-        self.head.config().code.as_ref().is_some_and(|code| {
-            crate::diff_risk::any_glob_touched(
-                &code.inputs.globs,
-                self.head.root().value(),
-                changed,
-            )
-        })
+        crate::diff_risk::head_code_touched_by(
+            self.head.config().code.as_ref(),
+            self.head.root().value(),
+            changed,
+        )
+    }
+
+    fn has_stylesheet(&self) -> bool {
+        has_stylesheet(self.head)
     }
 
     fn early_diff_risk_rules(&self) -> Option<crate::diff_risk::DiffRiskRules<'_>> {

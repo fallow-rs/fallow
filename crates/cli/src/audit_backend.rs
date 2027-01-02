@@ -1,5 +1,6 @@
 //! CLI storage and retained reports for the programmatic audit.
 use super::*;
+use fallow_engine::audit::audit_run::BaseReuseOptions;
 use fallow_engine::programmatic::{self, AuditFiles, AuditHost, AuditPass, PreparedAudit};
 
 impl AuditOptions<'_> {
@@ -33,6 +34,14 @@ impl AuditArtifacts<'_> {
         base_commit: &'a str,
         inherited_base_refs: &'a [String],
     ) -> PreparedAudit<'a, Self> {
+        let compare_markdown_css = programmatic::compares_markdown_css(
+            self.opts
+                .analyses
+                .flags
+                .contains(AuditAnalysisSelectionFlags::HEALTH)
+                && self.opts.flags.contains(AuditFlags::CSS),
+            unscoped_changed_files.as_ref().unwrap_or(&changed_files),
+        );
         PreparedAudit {
             options,
             head: self.head,
@@ -45,8 +54,11 @@ impl AuditArtifacts<'_> {
             unscoped_changed_files,
             include_base_sha: true,
             retain_modules: self.opts.flags.contains(AuditFlags::BRIEF),
-            compare_line_counts: self.opts.flags.contains(AuditFlags::FILE_LINES_CHECK)
-                || self.opts.health_baseline.is_some(),
+            base_reuse: BaseReuseOptions {
+                compare_line_counts: self.opts.flags.contains(AuditFlags::FILE_LINES_CHECK)
+                    || self.opts.health_baseline.is_some(),
+                compare_markdown_css,
+            },
         }
     }
 }

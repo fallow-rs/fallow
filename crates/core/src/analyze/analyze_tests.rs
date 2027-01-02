@@ -138,9 +138,8 @@ mod orchestration {
             None,
             &[],
             &[],
-            false,
+            crate::DeadCodeDetectorOptions::default(),
             &FxHashSet::default(),
-            &[],
             &[],
             None,
         )
@@ -414,9 +413,8 @@ mod orchestration {
             None,
             &[],
             &[],
-            false, // collect_usages = false
+            crate::DeadCodeDetectorOptions::default(),
             &FxHashSet::default(),
-            &[],
             &[],
             None,
         );
@@ -432,9 +430,11 @@ mod orchestration {
             None,
             &[],
             &[],
-            true, // collect_usages = true
+            crate::DeadCodeDetectorOptions {
+                collect_usages: true,
+                ..Default::default()
+            },
             &FxHashSet::default(),
-            &[],
             &[],
             None,
         );
@@ -520,9 +520,8 @@ mod orchestration {
             None,
             &[],
             &modules,
-            false,
+            crate::DeadCodeDetectorOptions::default(),
             &FxHashSet::default(),
-            &[],
             &[],
             None,
         );
@@ -640,9 +639,8 @@ mod orchestration {
             None,
             &[],
             &modules,
-            false,
+            crate::DeadCodeDetectorOptions::default(),
             &FxHashSet::default(),
-            &[],
             &[],
             None,
         );

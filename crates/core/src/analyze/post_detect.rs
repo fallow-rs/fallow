@@ -39,6 +39,7 @@ struct SharedPostDetectContext<'a, 'm> {
     plugin_result: Option<&'a crate::plugins::AggregatedPluginResult>,
     collect_usages: bool,
     excluded: &'a rustc_hash::FxHashSet<crate::discover::FileId>,
+    source_overrides: Option<&'a super::SourceOverrides>,
 }
 
 impl<'a, 'm> SharedPostDetectContext<'a, 'm> {
@@ -57,6 +58,7 @@ impl<'a, 'm> SharedPostDetectContext<'a, 'm> {
             plugin_result: input.plugin_result,
             collect_usages: input.collect_usages,
             excluded: input.excluded,
+            source_overrides: input.source_overrides,
         }
     }
 
@@ -251,6 +253,7 @@ fn run_sec_and_package_passes(
         collect_usages: ctx.collect_usages,
         excluded: ctx.excluded,
         override_read,
+        source_overrides: ctx.source_overrides,
         results: out,
     };
     populate_configured_security_findings_into(&mut sec_pkg_input, base_results);

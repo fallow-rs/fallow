@@ -47,8 +47,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 pub use crate::audit::audit_moved::take_outside_moves;
 pub use base_files::{
-    BaseFileReader, BaseRead, InMemoryBaseFiles, can_reuse_current_as_base, export_names_at_base,
-    inspect_base_files_for_in_memory, is_git_ancestor, is_in_memory_base_path_candidate,
+    BaseFileReader, BaseRead, BaseReuseOptions, InMemoryBaseFiles, can_reuse_current_as_base,
+    can_reuse_current_as_base_with_options, export_names_at_base, inspect_base_files_for_in_memory,
+    inspect_base_files_for_in_memory_with_options, is_git_ancestor,
+    is_in_memory_base_path_candidate,
 };
 pub use clone_regions::{CloneChange, CloneRegion, CloneRegions, edits_base_clone};
 pub use finding_scope::prefer_unlisted_callers;
@@ -289,10 +291,18 @@ pub trait AuditBackend: Sync {
         false
     }
 
-    /// A changed file matched by a code config `ctx.fs.glob(...)` can change
-    /// the resolved config even if it is a non-behavioral file such as a doc.
+    /// A changed file that a code config imports, reads or matches with
+    /// `ctx.fs.glob(...)` can change the resolved config even if it is a
+    /// non-behavioral file such as a doc.
     fn has_changed_code_config_glob(&self, _changed: &FxHashSet<PathBuf>) -> bool {
         false
+    }
+
+    /// Whether the project has a stylesheet. Without one, a Markdown edit
+    /// cannot leave a CSS class unreferenced. The answer can cost a file walk,
+    /// so the audit asks only when a Markdown edit decides the base path.
+    fn has_stylesheet(&self) -> bool {
+        true
     }
 
     /// The analyses of one side.
@@ -475,9 +485,8 @@ pub struct AuditRunInput<'a> {
     /// Commits whose findings are inherited in addition to the base, see
     /// [`crate::repo_refs::merged_default_branch_refs`].
     pub inherited_base_refs: &'a [String],
-    /// The file-length check (`health.maxFileLines`) is on, so a change that
-    /// keeps the tokens but changes the line count still needs a real base.
-    pub compare_line_counts: bool,
+    /// The changes that block the reuse of the head run as the base.
+    pub base_reuse: BaseReuseOptions,
 }
 
 impl AuditRunInput<'_> {
@@ -621,15 +630,20 @@ pub struct AuditRun<A> {
 
 /// Whether the `new-only` gate needs a base pass, because a changed file can
 /// change a finding (see [`can_reuse_current_as_base`]).
-fn needs_real_base(input: &AuditRunInput<'_>) -> bool {
-    matches!(input.gate, AuditGate::NewOnly)
-        && !can_reuse_current_as_base(
+fn needs_real_base<B: AuditBackend>(backend: &B, input: &AuditRunInput<'_>) -> bool {
+    let reuses_head = |options| {
+        can_reuse_current_as_base_with_options(
             input.root,
             input.cache_dir,
             input.base_ref,
             input.compared_files(),
-            input.compare_line_counts,
+            options,
         )
+    };
+    let compares_markdown = || input.base_reuse.compare_markdown_css && backend.has_stylesheet();
+    matches!(input.gate, AuditGate::NewOnly)
+        && (!reuses_head(input.base_reuse.without_markdown())
+            || (compares_markdown() && !reuses_head(input.base_reuse)))
 }
 
 enum ResolvedBasePass<B: AuditBackend> {
@@ -695,7 +709,7 @@ fn resolve_and_run_base<B: AuditBackend>(
         });
     }
     let (needs_base, renames) = rayon::join(
-        || changed_page || needs_real_base(input),
+        || changed_page || needs_real_base(backend, input),
         || renamed_files(input.root, input.base_ref),
     );
     if !needs_base {
@@ -928,7 +942,7 @@ pub fn run<B: AuditBackend>(
         changed_files,
         unscoped_changed_files,
         inherited_base_refs,
-        compare_line_counts: _,
+        base_reuse: _,
     } = input;
 
     // A reused head has no introduced finding. Narrow it before it stands in

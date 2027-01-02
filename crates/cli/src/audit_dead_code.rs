@@ -70,13 +70,7 @@ pub(super) fn validate_audit_type_aware_options(
     };
     crate::check::type_aware_values(
         Some(dead_code.run()),
-        &crate::check::TypeAwareRequest {
-            enabled: type_aware.enabled,
-            config_override: type_aware.config_default,
-            projects: type_aware.projects,
-            require: type_aware.require,
-            finding_filters_active: false,
-        },
+        &type_aware.request(),
         &dead_code.config().type_aware,
         opts.root,
     )

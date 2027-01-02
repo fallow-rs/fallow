@@ -32,9 +32,52 @@ pub fn can_reuse_current_as_base(
     changed_files: &FxHashSet<PathBuf>,
     compare_line_counts: bool,
 ) -> bool {
+    let options = BaseReuseOptions {
+        compare_line_counts,
+        compare_markdown_css: false,
+    };
+    can_reuse_current_as_base_with_options(root, cache_dir, base_ref, changed_files, options)
+}
+
+/// The text changes that block the reuse of the head run as the base.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BaseReuseOptions {
+    /// A JS/TS source must keep its line count, see
+    /// [`can_reuse_current_as_base`].
+    pub compare_line_counts: bool,
+    /// A `.md` file must keep its text. The CSS analysis reads class names
+    /// from Markdown, so an edit can make a CSS class unreferenced.
+    pub compare_markdown_css: bool,
+}
+
+impl BaseReuseOptions {
+    /// Every check except the Markdown text.
+    #[must_use]
+    pub const fn without_markdown(self) -> Self {
+        Self {
+            compare_markdown_css: false,
+            ..self
+        }
+    }
+}
+
+/// [`can_reuse_current_as_base`] with each [`BaseReuseOptions`] check.
+#[must_use]
+#[expect(
+    clippy::implicit_hasher,
+    reason = "fallow standardizes on FxHashSet across the workspace"
+)]
+pub fn can_reuse_current_as_base_with_options(
+    root: &Path,
+    cache_dir: Option<&Path>,
+    base_ref: &str,
+    changed_files: &FxHashSet<PathBuf>,
+    options: BaseReuseOptions,
+) -> bool {
     let Ok(git_root) = crate::changed_files::resolve_git_toplevel(root) else {
         return false;
     };
+    let canonical_git_root = dunce::canonicalize(&git_root).unwrap_or_else(|_| git_root.clone());
     let canonical_cache_dir = cache_dir.and_then(|dir| dunce::canonicalize(dir).ok());
     // Spawn the batched base-file reader lazily: a changeset of only cache
     // artifacts or docs never touches git, so it spawns zero processes.
@@ -45,7 +88,8 @@ pub fn can_reuse_current_as_base(
         {
             continue;
         }
-        if !is_analysis_input(path) {
+        let compares_markdown = options.compare_markdown_css && is_markdown_doc(path);
+        if !compares_markdown && !is_analysis_input(path) {
             if is_non_behavioral_doc(path) {
                 continue;
             }
@@ -59,7 +103,7 @@ pub fn can_reuse_current_as_base(
         ) else {
             return false;
         };
-        let Ok(relative) = path.strip_prefix(&git_root) else {
+        let Some(relative) = strip_git_root(path, &canonical_git_root, &git_root) else {
             return false;
         };
         let Some(reader) = base_reader(&mut reader, root) else {
@@ -69,17 +113,17 @@ pub fn can_reuse_current_as_base(
             BaseRead::Content(base) => base,
             BaseRead::Missing | BaseRead::Error => return false,
         };
-        if current == base {
-            continue;
-        }
-        if compare_line_counts && current.lines().count() != base.lines().count() {
-            return false;
-        }
-        if !js_ts_tokens_equivalent(path, &current, &base) {
+        if !is_equivalent_text(path, &current, &base, options) {
             return false;
         }
     }
     true
+}
+
+fn is_equivalent_text(path: &Path, current: &str, base: &str, options: BaseReuseOptions) -> bool {
+    current == base
+        || ((!options.compare_line_counts || current.lines().count() == base.lines().count())
+            && js_ts_tokens_equivalent(path, current, base))
 }
 
 fn base_reader<'a>(
@@ -164,6 +208,26 @@ pub fn inspect_base_files_for_in_memory(
     changed_files: &FxHashSet<PathBuf>,
     compare_line_counts: bool,
 ) -> InMemoryBaseFiles {
+    let options = BaseReuseOptions {
+        compare_line_counts,
+        compare_markdown_css: false,
+    };
+    inspect_base_files_for_in_memory_with_options(root, cache_dir, base_ref, changed_files, options)
+}
+
+/// [`inspect_base_files_for_in_memory`] with each [`BaseReuseOptions`] check.
+#[must_use]
+#[expect(
+    clippy::implicit_hasher,
+    reason = "fallow standardizes on FxHashSet across the workspace"
+)]
+pub fn inspect_base_files_for_in_memory_with_options(
+    root: &Path,
+    cache_dir: Option<&Path>,
+    base_ref: &str,
+    changed_files: &FxHashSet<PathBuf>,
+    options: BaseReuseOptions,
+) -> InMemoryBaseFiles {
     let Ok(git_root) = crate::changed_files::resolve_git_toplevel(root) else {
         return InMemoryBaseFiles::Ineligible;
     };
@@ -174,7 +238,7 @@ pub fn inspect_base_files_for_in_memory(
         canonical_cache_dir: cache_dir.and_then(|dir| dunce::canonicalize(dir).ok()),
         canonical_git_root: dunce::canonicalize(&git_root).unwrap_or_else(|_| git_root.clone()),
         git_root,
-        compare_line_counts,
+        options,
     };
     if !changed_files.is_empty() && crate::churn::prefetch::repo_has_promisor_pack(&ctx.git_root) {
         prefetch_base_blobs_for_partial_clone(&ctx, changed_files);
@@ -208,7 +272,7 @@ struct BaseInspectContext<'a> {
     canonical_cache_dir: Option<PathBuf>,
     git_root: PathBuf,
     canonical_git_root: PathBuf,
-    compare_line_counts: bool,
+    options: BaseReuseOptions,
 }
 
 struct BaseInspectState {
@@ -273,9 +337,7 @@ fn inspect_one_base_file(
     if current == base {
         return true;
     }
-    if (ctx.compare_line_counts && current.lines().count() != base.lines().count())
-        || !js_ts_tokens_equivalent(path, &current, &base)
-    {
+    if !is_equivalent_text(path, &current, &base, ctx.options) {
         state.all_reusable = false;
     }
     state.sources.insert(path.to_path_buf(), base);
@@ -297,6 +359,16 @@ fn inspect_non_behavioral_doc(
         BaseRead::Content(text) => {
             state.base_paths_to_verify.push(relative.to_path_buf());
             if is_markdown_doc(path) {
+                if ctx.options.compare_markdown_css && state.all_reusable {
+                    let Ok(current) = read_project_text(
+                        ctx.root,
+                        path,
+                        Some(fallow_io::read_guard::DEFAULT_MAX_READ_BYTES),
+                    ) else {
+                        return false;
+                    };
+                    state.all_reusable = current == text;
+                }
                 state.markdown_sources.insert(path.to_path_buf(), text);
             }
             true
@@ -716,6 +788,20 @@ pub(super) fn js_ts_tokens_equivalent(path: &Path, current: &str, base: &str) ->
 mod tests {
     use super::*;
 
+    fn run_git(root: &Path, args: &[&str]) {
+        let status = crate::changed_files::git_command_in(root)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .expect("git command should run");
+        assert!(status.success(), "git {args:?} failed");
+    }
+
     /// A severed request pipe is an error, never a missing object or empty
     /// content, so a caller stops its scan instead of reading every later
     /// file as empty at base.
@@ -764,19 +850,7 @@ mod tests {
     fn inspect_base_files_classifies_reuse_eligible_and_added_source() {
         let tmp = tempfile::TempDir::new().expect("temp dir should be created");
         let root = dunce::canonicalize(tmp.path()).expect("temp dir should canonicalize");
-        let git = |args: &[&str]| {
-            let status = crate::changed_files::git_command_in(&root)
-                .args(args)
-                .env("GIT_AUTHOR_NAME", "Test")
-                .env("GIT_AUTHOR_EMAIL", "test@example.com")
-                .env("GIT_COMMITTER_NAME", "Test")
-                .env("GIT_COMMITTER_EMAIL", "test@example.com")
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()
-                .expect("git command should run");
-            assert!(status.success(), "git {args:?} failed");
-        };
+        let git = |args: &[&str]| run_git(&root, args);
         git(&["init", "-q", "-b", "main"]);
         std::fs::create_dir_all(root.join("src")).expect("src dir should be created");
         let src_a = root.join("src/a.ts");
@@ -846,5 +920,52 @@ mod tests {
             inspect_base_files_for_in_memory(&root, None, "HEAD", &changed, false),
             InMemoryBaseFiles::Ineligible
         ));
+    }
+
+    /// The CSS analysis reads class names from Markdown, so the head run does
+    /// not stand in for the base after a Markdown edit or deletion.
+    #[test]
+    fn a_markdown_change_blocks_head_reuse_only_for_css() {
+        let tmp = tempfile::TempDir::new().expect("temp dir should be created");
+        let root = dunce::canonicalize(tmp.path()).expect("temp dir should canonicalize");
+        let readme = root.join("README.md");
+        run_git(&root, &["init", "-q", "-b", "main"]);
+        std::fs::write(&readme, "Base\n").expect("README.md should write");
+        run_git(&root, &["add", "."]);
+        run_git(
+            &root,
+            &["-c", "commit.gpgsign=false", "commit", "-q", "-m", "base"],
+        );
+        let changed: FxHashSet<PathBuf> = std::iter::once(readme.clone()).collect();
+        let options = |compare_markdown_css| BaseReuseOptions {
+            compare_line_counts: false,
+            compare_markdown_css,
+        };
+        let reuses = |css| {
+            can_reuse_current_as_base_with_options(&root, None, "HEAD", &changed, options(css))
+        };
+        let inspect = |css| {
+            inspect_base_files_for_in_memory_with_options(
+                &root,
+                None,
+                "HEAD",
+                &changed,
+                options(css),
+            )
+        };
+
+        assert!(reuses(true), "equal text keeps the head run");
+        assert!(matches!(inspect(true), InMemoryBaseFiles::ReuseHead));
+
+        std::fs::write(&readme, "Head\n").expect("README.md edit should write");
+        assert!(reuses(false));
+        assert!(!reuses(true));
+        assert!(matches!(inspect(false), InMemoryBaseFiles::ReuseHead));
+        assert!(matches!(inspect(true), InMemoryBaseFiles::Eligible { .. }));
+
+        std::fs::remove_file(&readme).expect("README.md should be removed");
+        assert!(reuses(false));
+        assert!(!reuses(true));
+        assert!(matches!(inspect(true), InMemoryBaseFiles::Ineligible));
     }
 }

@@ -13,8 +13,8 @@ use fallow_types::trace::PeerClosureSeeds;
 use crate::graph::ModuleGraph;
 
 use super::{
-    WorkspaceOwnershipIndex, collect_workspace_used_packages, credited_plugin_tooling,
-    is_package_json_ignored_under,
+    WorkspaceOwnershipIndex, collect_workspace_used_packages, is_package_json_ignored_under,
+    required::credited_plugin_tooling,
 };
 
 /// Looks up the peers of installed packages for peer closures.
