@@ -196,12 +196,14 @@ export const withReadScope = (scope, fs = {}) => {
 };
 
 /**
- * Drop the path cache of `scope` before each snapshot update of `api`, and
- * give `refusedFiles` and `startRevision` of `scope` on the API.
+ * Drop the path cache of `scope` before each snapshot update of `api`. An
+ * update that invalidates all files also drops the files that `scope` knows.
+ * The API gives `scope` as `readScope`, and some of its functions directly.
  */
 const scopedApi = (api, scope) =>
   new Proxy(api, {
     get(target, property) {
+      if (property === "readScope") return scope;
       if (
         property === "refusedFiles" ||
         property === "oversizedFiles" ||
@@ -212,7 +214,8 @@ const scopedApi = (api, scope) =>
       const value = Reflect.get(target, property, target);
       if (property === "updateSnapshot") {
         return (...args) => {
-          scope.reset();
+          if (args[0]?.fileChanges?.invalidateAll) scope.resetAll();
+          else scope.reset();
           return value.apply(target, args);
         };
       }

@@ -1,6 +1,3 @@
-import { existsSync } from "node:fs";
-import path from "node:path";
-
 import { accessorPairExists, countsAsAccessorUse } from "./accessor-direction.mjs";
 import { hasAttachedComment } from "./attached-comment.mjs";
 import { declarationEditGuard } from "./edit-guard.mjs";
@@ -12,6 +9,7 @@ import {
 } from "./heritage-provenance.mjs";
 
 import { canonicalFileIdentity, resetFileIdentityCache } from "./file-identity.mjs";
+import { createLexicalModules } from "./lexical-modules.mjs";
 import { frameworkContractRelationsFor } from "./framework-contract-relations.mjs";
 import {
   combineOmissions,
@@ -95,7 +93,6 @@ import {
   ownedEntrySources,
 } from "./api-surface-entry-points.mjs";
 import {
-  MODULE_SOURCE_EXTENSIONS,
   isSupportedSemanticQuery,
   openSemanticSnapshot,
   semanticOpenFiles,
@@ -368,32 +365,9 @@ const importTypeSpecifier = (node) => {
   return literal && isStringLiteralLikeNode(literal) ? literal : undefined;
 };
 
-const lexicalModuleIdentityForText = (project, sourceFile, specifierText) => {
-  if (!specifierText?.startsWith(".")) return undefined;
-  const resolved = path.resolve(path.dirname(sourceFile.fileName), specifierText);
-  const extension = path.extname(resolved);
-  const stem = extension ? resolved.slice(0, -extension.length) : resolved;
-  const candidates = [
-    resolved,
-    ...MODULE_SOURCE_EXTENSIONS.map((candidate) => `${stem}${candidate}`),
-    ...MODULE_SOURCE_EXTENSIONS.map((candidate) => path.join(resolved, `index${candidate}`)),
-  ];
-  for (const candidate of candidates) {
-    const matched = project.program.getSourceFile(candidate);
-    if (matched) return sourceFileIdentity(matched);
-    if (existsSync(candidate)) return canonicalFileIdentity(candidate);
-  }
-  return undefined;
-};
-
-const lexicalModuleIdentity = (project, specifier) =>
-  specifier
-    ? lexicalModuleIdentityForText(project, specifier.getSourceFile(), specifier.text)
-    : undefined;
-
-const moduleIdentityForSpecifier = (project, specifier) => {
+const moduleIdentityForSpecifier = (lexicalModule, project, specifier) => {
   if (!specifier) return undefined;
-  const lexicalIdentity = lexicalModuleIdentity(project, specifier);
+  const lexicalIdentity = lexicalModule(project, specifier.getSourceFile(), specifier.text);
   if (lexicalIdentity) return lexicalIdentity;
   const moduleSymbol = project.checker.getSymbolAtLocation(specifier);
   const moduleDeclaration = declarationsForSymbol(project, moduleSymbol)[0];
@@ -416,16 +390,12 @@ const localAliasModuleEdgeDeclaration = (project, node) => {
     .find(Boolean);
 };
 
-const referencedModuleIdentity = (project, node) => {
+const referencedModuleIdentity = ({ lexicalModule }, project, node) => {
   const importType = ancestorImportType(node);
   const lexicalImportType = importType
     ?.getText(importType.getSourceFile())
     .match(/import\s*\(\s*["']([^"']+)["']/u)?.[1];
-  const lexicalIdentity = lexicalModuleIdentityForText(
-    project,
-    node.getSourceFile(),
-    lexicalImportType,
-  );
+  const lexicalIdentity = lexicalModule(project, node.getSourceFile(), lexicalImportType);
   if (lexicalIdentity) return lexicalIdentity;
   const declaration =
     moduleEdgeDeclaration(node) ??
@@ -436,13 +406,13 @@ const referencedModuleIdentity = (project, node) => {
     declarationSpecifier && isStringLiteralLikeNode(declarationSpecifier)
       ? declarationSpecifier
       : importTypeSpecifier(node);
-  return moduleIdentityForSpecifier(project, specifier);
+  return moduleIdentityForSpecifier(lexicalModule, project, specifier);
 };
 
-const isExactExportReference = (project, entry, node) => {
+const isExactExportReference = (state, project, entry, node) => {
   if (entry.query.symbol.declarationKind !== "export") return true;
   const referencedModule =
-    referencedModuleIdentity(project, node) ?? namespaceSourceIdentity(project, node);
+    referencedModuleIdentity(state, project, node) ?? namespaceSourceIdentity(project, node);
   if (!referencedModule) return false;
   const queryModule = canonicalFileIdentity(entry.query.symbol.absolutePath);
   return (
@@ -456,7 +426,7 @@ const recordSymbolUse = (root, state, project, entry, node, namespace, viaContra
   if (isDeclaration(node.parent) && node.parent.name === node) return;
   const moduleEdge = moduleEdgeDeclaration(node);
   if (moduleEdge) return;
-  if (!isExactExportReference(project, entry, node)) return;
+  if (!isExactExportReference(state, project, entry, node)) return;
   if (viaContract && (isSuperAccess(node) || isInTypeQuery(node))) return;
   if (!countsAsAccessorUse(entry.resolved.declaration, node, { viaContract })) return;
   const evidence = state.evidenceByQuery.get(entry.query.id);
@@ -515,7 +485,7 @@ const surfaceEntriesForNode = (state, project, node, namespace) => {
   // Resolving the referenced module costs checker round trips, so skip every
   // identifier that cannot name an export query.
   if (!state.exportedNames.has(node.text) || moduleEdgeDeclaration(node)) return new Set();
-  const moduleIdentity = referencedModuleIdentity(project, node);
+  const moduleIdentity = referencedModuleIdentity(state, project, node);
   if (!moduleIdentity) return new Set();
   const direct = [...(state.exportEntriesByModule.get(moduleIdentity) ?? [])].filter(
     (entry) =>
@@ -538,7 +508,7 @@ const scanSymbolUseFile = (root, state, project, sourceFile, names, inScope) => 
   const fileNames = isJavaScriptFile(sourceFile) ? undefined : names;
   const nodes = [];
   visit(sourceFile, (node) => {
-    recordDynamicImportUncertainty(state, project, node, moduleIdentityForSpecifier, inScope);
+    recordDynamicImportUncertainty(state, project, node, state.moduleIdentityOf, inScope);
     if (projectEntries.size > 0) {
       recordStringDispatchedMemberAccess(state, projectEntries, node, inScope);
       recordComputedMemberAccess(state, project, projectEntries, node, inScope);
@@ -588,7 +558,7 @@ const replaySharedFileUncertainties = (state, project, sourceFile, names, inScop
   const nodes = [];
   visit(sourceFile, (node) => {
     if (hasExportWork) {
-      recordDynamicImportUncertainty(state, project, node, moduleIdentityForSpecifier, inScope);
+      recordDynamicImportUncertainty(state, project, node, state.moduleIdentityOf, inScope);
     }
     if (projectEntries.size > 0) {
       recordStringDispatchedMemberAccess(state, projectEntries, node, inScope);
@@ -643,10 +613,14 @@ const batchSymbolUseEvidence = (
   evidenceLimit,
   scopeFileIdentities,
   hiddenUses,
+  lexicalModule,
 ) => {
   const state = {
     ...symbolUseBatchState(resolvedQueries, evidenceLimit, scopeFileIdentities),
     hiddenUses,
+    lexicalModule,
+    moduleIdentityOf: (project, specifier) =>
+      moduleIdentityForSpecifier(lexicalModule, project, specifier),
   };
   resolvedQueries.forEach((entry) => registerSymbolTargets(root, state, entry));
   const names = referenceNames(scanProjects, [...state.candidateNames, ...state.targetNames]);
@@ -1343,6 +1317,7 @@ const runSymbolUseBatch = (
   evidenceLimit,
   scopeFileIdentities,
   hiddenUses,
+  lexicalModule,
 ) => {
   const resolvedSymbolUses = queries
     .filter((query) => query.symbol)
@@ -1369,6 +1344,7 @@ const runSymbolUseBatch = (
     evidenceLimit,
     scopeFileIdentities,
     hiddenUses,
+    lexicalModule,
   );
 };
 
@@ -1495,6 +1471,9 @@ const semanticSetup = (root, projects, queries, api, sessionState) => {
     : [];
   const allowDefaultFallback = !projectsNamed(projects);
   api.startRevision?.();
+  // A failure can leave some changes applied, so the checker and the session
+  // state can differ until this update completes.
+  if (sessionState) sessionState.tainted = true;
   const { snapshot, openProjects, openProjectSet, warnings } = openSemanticSnapshot({
     root,
     projects,
@@ -1509,6 +1488,7 @@ const semanticSetup = (root, projects, queries, api, sessionState) => {
     sessionState.snapshot = snapshot;
     sessionState.openFiles = openFileSet;
     sessionState.openProjects = openProjectSet;
+    sessionState.tainted = false;
     previousSnapshot?.dispose();
   }
   return {
@@ -1518,6 +1498,7 @@ const semanticSetup = (root, projects, queries, api, sessionState) => {
     warnings,
     refusedFiles: () => api.refusedFiles?.() ?? [],
     oversizedFiles: () => api.oversizedFiles?.() ?? [],
+    readScope: api.readScope,
     ...semanticProjectSelection(snapshot, openProjects, openFiles, allowDefaultFallback),
   };
 };
@@ -1527,6 +1508,7 @@ const semanticStates = (root, projects, setup) => {
   const options = {
     refusedFiles: setup.refusedFiles(),
     oversizedFiles: setup.oversizedFiles(),
+    readScope: setup.readScope,
   };
   return setup.selectedProjects.map((project) => projectState(root, project, source, options));
 };
@@ -1581,6 +1563,7 @@ const executeSemanticAnalysis = ({
     evidenceLimit,
     scopeFileIdentities,
     createHiddenUses(root, states),
+    createLexicalModules(setup.readScope),
   );
   const context = {
     root,
@@ -1645,7 +1628,7 @@ export const createSemanticSession = (
   root,
   { createApi = (cwd) => createBackendApi({ cwd }) } = {},
 ) => {
-  const api = createApi(root);
+  let api = createApi(root);
   const state = {
     openFiles: new Set(),
     openProjects: new Set(),
@@ -1653,15 +1636,43 @@ export const createSemanticSession = (
     revision: 0,
     analyzed: false,
     closed: false,
+    tainted: false,
     snapshot: undefined,
   };
+  const closeApi = () => {
+    try {
+      state.snapshot?.dispose();
+    } finally {
+      state.snapshot = undefined;
+      api.close();
+    }
+  };
+  // A new checker reads each file again, so it needs no changes of earlier
+  // revisions.
+  const restart = () => {
+    try {
+      closeApi();
+    } catch {
+      // The checker that failed an update can also fail to close.
+    }
+    api = createApi(root);
+    Object.assign(state, {
+      openFiles: new Set(),
+      openProjects: new Set(),
+      analyzed: false,
+      tainted: false,
+    });
+  };
   return {
-    analyze(request, { revision, fileChanges } = {}) {
+    analyze(request, { revision, fileChanges: requestedChanges } = {}) {
       if (state.closed) throw new Error("semantic session is closed");
       if (request.root !== root) throw new Error("semantic session root mismatch");
       if (!Number.isSafeInteger(revision) || revision <= state.revision) {
         throw new Error("semantic session revision must increase");
       }
+      const isRestart = state.tainted;
+      if (isRestart) restart();
+      const fileChanges = isRestart ? undefined : requestedChanges;
       state.fileChanges = fileChanges;
       resetFileIdentityCache();
       const setupStartedAt = performance.now();
@@ -1695,8 +1706,7 @@ export const createSemanticSession = (
     close() {
       if (state.closed) return;
       state.closed = true;
-      state.snapshot?.dispose();
-      api.close();
+      closeApi();
     },
   };
 };

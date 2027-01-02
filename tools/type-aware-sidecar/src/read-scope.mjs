@@ -45,7 +45,7 @@ export const isWithin = (dir, file, platform = process.platform) => {
 
 const lstatOrNull = (file) => {
   try {
-    return lstatSync(file);
+    return lstatSync(file, { throwIfNoEntry: false }) ?? null;
   } catch {
     return null;
   }
@@ -90,7 +90,8 @@ const createResolver = () => {
   return resolve;
 };
 
-const realOrResolved = (file) => {
+/** The real path of `file`, or its absolute path when it does not resolve. */
+export const realOrResolved = (file) => {
   try {
     return realpathSync(file);
   } catch {
@@ -318,6 +319,19 @@ const globalStoreLinksDir = (real, storeCache, fold) => {
 };
 
 /**
+ * True when `holder` is the `node_modules` directory of one package entry in
+ * a pnpm or Bun global store. Such a directory holds only that package and the
+ * links to its dependencies.
+ */
+export const isGlobalStorePackageHolder = (holder) => {
+  const dir = withSeparator(holder);
+  return GLOBAL_STORES.some(({ layout, isRoot }) => {
+    const match = layout.exec(dir);
+    return match?.[0] === dir && Boolean(match[1]) && isRoot(match[1]);
+  });
+};
+
+/**
  * The package that holds `file`, from its last `node_modules` directory:
  * `name`, and `holder`, the directory that has that `node_modules`.
  */
@@ -376,8 +390,9 @@ const withPackages = (files) => {
  * `refusedFiles` gives each existing file that the checker asked for and that
  * is outside the scope, with its package. The scope keeps each such file
  * across `reset`, because a checker session does not ask again for a file that
- * it knows. `startRevision` marks the files so far as carried. The list leaves
- * out these files:
+ * it knows. `resetAll` also drops these files, for an update that makes the
+ * checker read each file again. `startRevision` marks the files so far as
+ * carried. The list leaves out these files, and the scope forgets them:
  *
  * - a file that is in scope now;
  * - a `package.json` outside a package, because the compiler looks for one in
@@ -390,7 +405,7 @@ const withPackages = (files) => {
  * @param {string} [scopeRoot]
  * @param {ReturnType<typeof parseBaseSnapshot>} [baseSnapshot] the checkout relation of a base snapshot
  * @param {NodeJS.Platform} [platform] the platform whose path case rule applies to a global store
- * @returns {{ inScope: (fileName: string) => boolean, readable: (fileName: string) => boolean, realpath: ((fileName: string) => string | undefined) | null, refusedFiles: () => import("./refused-packages.mjs").RefusedFile[], startRevision: () => void, reset: () => void }}
+ * @returns {{ inScope: (fileName: string) => boolean, readable: (fileName: string) => boolean, realpath: ((fileName: string) => string | undefined) | null, refusedFiles: () => import("./refused-packages.mjs").RefusedFile[], startRevision: () => void, reset: () => void, resetAll: () => void }}
  */
 export const createReadScope = (
   root,
@@ -473,13 +488,22 @@ export const createReadScope = (
     }
     return stats.size;
   };
+  const reset = () => {
+    results.clear();
+    globalStoreCache.clear();
+    verifiedStores.clear();
+    resolve.reset();
+    realpath?.reset();
+  };
   return {
-    refusedFiles: () =>
-      withPackages(
-        [...refused]
-          .filter(([file]) => isRefusedFile(file))
-          .map(([file, carried]) => ({ file, real: check(file).real, carried })),
-      ),
+    refusedFiles: () => {
+      for (const file of refused.keys()) {
+        if (!isRefusedFile(file)) refused.delete(file);
+      }
+      return withPackages(
+        [...refused].map(([file, carried]) => ({ file, real: check(file).real, carried })),
+      );
+    },
     oversizedFiles: () => {
       const active = [];
       for (const file of oversized.keys()) {
@@ -496,12 +520,11 @@ export const createReadScope = (
     startRevision: () => {
       for (const file of refused.keys()) refused.set(file, true);
     },
-    reset: () => {
-      results.clear();
-      globalStoreCache.clear();
-      verifiedStores.clear();
-      resolve.reset();
-      realpath?.reset();
+    reset,
+    resetAll: () => {
+      reset();
+      refused.clear();
+      storeLinks.clear();
     },
     realpath,
     inScope: (fileName) => check(fileName).inScope,
@@ -538,6 +561,20 @@ export const createReadScope = (
  */
 export const resolvesInside = (root, file) =>
   isWithin(readScopeBase(root), createResolver()(file).real);
+
+/**
+ * Returns the check of {@link resolvesInside} as a predicate, with one
+ * directory cache for all its calls. The base can be above `root`, so a config
+ * that a workspace package shares with its repository is in scope.
+ *
+ * @param {string} root
+ * @param {string} [scopeRoot]
+ */
+export const createScopeConfinementCheck = (root, scopeRoot = undefined) => {
+  const base = readScopeBase(root, scopeRoot);
+  const resolve = createResolver();
+  return (file) => isWithin(base, resolve(file).real);
+};
 
 /**
  * Returns a predicate that checks whether a path resolves physically inside

@@ -388,17 +388,27 @@ const parseEvidenceLimit = (value) => {
   return limit;
 };
 
-const parseScopeFiles = (value, root) => {
-  if (value === undefined || value === null) return null;
+/**
+ * Returns {@link parseCandidatePath} for `root`, with one more rule: the path
+ * must also resolve inside `root` through its links.
+ */
+const confinedPathParser = (root) => {
   const resolvesWithinRoot = createRootConfinementCheck(root);
-  return requireBoundedArray(value, "scope_files", MAX_PROJECT_FILES).map((file, index) => {
-    const field = `scope_files[${index}]`;
-    const { absolutePath } = parseCandidatePath(file, field, root);
-    if (!resolvesWithinRoot(absolutePath)) {
+  return (value, field) => {
+    const parsed = parseCandidatePath(value, field, root);
+    if (!resolvesWithinRoot(parsed.absolutePath)) {
       throw new Error(`${field} must resolve within root`);
     }
-    return absolutePath;
-  });
+    return parsed;
+  };
+};
+
+const parseScopeFiles = (value, root) => {
+  if (value === undefined || value === null) return null;
+  const parsePath = confinedPathParser(root);
+  return requireBoundedArray(value, "scope_files", MAX_PROJECT_FILES).map(
+    (file, index) => parsePath(file, `scope_files[${index}]`).absolutePath,
+  );
 };
 
 const parseBatchRequest = (value) => {
@@ -448,10 +458,10 @@ const parseMutant = (value, field, ids) => {
   return { id, start, end, replacement: requireText(value.replacement, `${field}.replacement`) };
 };
 
-const parseMutantFile = (value, field, root, ids) => {
+const parseMutantFile = (value, field, parsePath, ids) => {
   requireObject(value, field);
   requireExactKeys(value, MUTANT_FILE_KEYS, field);
-  const { candidatePath, absolutePath } = parseCandidatePath(value.path, `${field}.path`, root);
+  const { candidatePath, absolutePath } = parsePath(value.path, `${field}.path`);
   const sourceSha256 =
     value.source_sha256 === undefined
       ? null
@@ -472,9 +482,10 @@ const parseMutantFile = (value, field, root, ids) => {
 const parseMutantTypecheckRequest = (value) => {
   requireExactKeys(value, MUTANT_TYPECHECK_REQUEST_KEYS, "request");
   const root = parseRoot(value.root);
+  const parsePath = confinedPathParser(root);
   const ids = new Set();
   const files = requireBoundedArray(value.files, "files", MAX_MUTANTS).map((file, index) =>
-    parseMutantFile(file, `files[${index}]`, root, ids),
+    parseMutantFile(file, `files[${index}]`, parsePath, ids),
   );
   if (ids.size > MAX_MUTANTS) throw new Error(`mutants exceed the ${MAX_MUTANTS} item limit`);
   return { operation: MUTANT_TYPECHECK_OPERATION, root, files };
@@ -496,10 +507,10 @@ const MAX_CANDIDATE_ARGUMENTS = 200_000;
 const MAX_CLASS_CANDIDATES = 20_000;
 const MAX_CLASS_METHODS = 2_000;
 
-const parseArgument = (value, field, root) => {
+const parseArgument = (value, field, parsePath) => {
   requireObject(value, field);
   requireExactKeys(value, ARGUMENT_KEYS, field);
-  const { candidatePath } = parseCandidatePath(value.path, `${field}.path`, root);
+  const { candidatePath } = parsePath(value.path, `${field}.path`);
   return {
     path: candidatePath,
     call_start: requireInteger(value.call_start, `${field}.call_start`, 0),
@@ -516,6 +527,7 @@ const requireUniqueId = (ids, id, field) => {
 const parseCallEvidenceRequest = (value) => {
   requireExactKeys(value, CALL_EVIDENCE_REQUEST_KEYS, "request");
   const root = parseRoot(value.root);
+  const parsePath = confinedPathParser(root);
   const defaultIds = new Set();
   let argumentCount = 0;
   const defaults = requireBoundedArray(value.defaults, "defaults", MAX_DEFAULT_CANDIDATES).map(
@@ -535,7 +547,7 @@ const parseCallEvidenceRequest = (value) => {
       return {
         id: requireUniqueId(defaultIds, requireInteger(candidate.id, `${field}.id`, 0), "default"),
         arguments: args.map((argument, at) =>
-          parseArgument(argument, `${field}.arguments[${at}]`, root),
+          parseArgument(argument, `${field}.arguments[${at}]`, parsePath),
         ),
       };
     },
@@ -546,7 +558,7 @@ const parseCallEvidenceRequest = (value) => {
       const field = `classes[${index}]`;
       requireObject(candidate, field);
       requireExactKeys(candidate, CLASS_CANDIDATE_KEYS, field);
-      const { candidatePath } = parseCandidatePath(candidate.path, `${field}.path`, root);
+      const { candidatePath } = parsePath(candidate.path, `${field}.path`);
       return {
         id: requireUniqueId(classIds, requireInteger(candidate.id, `${field}.id`, 0), "class"),
         path: candidatePath,
@@ -562,7 +574,7 @@ const parseCallEvidenceRequest = (value) => {
     },
   );
   const files = requireBoundedArray(value.files, "files", MAX_PROJECT_FILES).map(
-    (file, index) => parseCandidatePath(file, `files[${index}]`, root).candidatePath,
+    (file, index) => parsePath(file, `files[${index}]`).candidatePath,
   );
   return { operation: CALL_EVIDENCE_OPERATION, root, defaults, classes, files };
 };

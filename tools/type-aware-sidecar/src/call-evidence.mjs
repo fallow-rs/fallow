@@ -33,6 +33,7 @@ import {
 import { targetDirection } from "./accessor-direction.mjs";
 import { hasToken, isAmbient } from "./declaration-facts.mjs";
 import { canonicalFileIdentity } from "./file-identity.mjs";
+import { createRootConfinementCheck, MAX_CHECKER_READ_BYTES } from "./read-scope.mjs";
 import { readRegularFile } from "./regular-file.mjs";
 import { declarationsForSymbol } from "./semantic-identity.mjs";
 
@@ -540,13 +541,24 @@ const callsByStart = (sourceFile, starts) => {
 // the separators of the platform. The identities make both forms comparable.
 const programEntry = (project) => {
   const files = new Set(project.program.getSourceFileNames());
-  return { project, files, identities: new Set([...files].map(canonicalFileIdentity)) };
+  const identities = new Map([...files].map((file) => [canonicalFileIdentity(file), file]));
+  return { project, files, identities };
+};
+
+// The source file of a program for a request path. The program can hold the
+// file under another name, for example the target of a link.
+const sourceFileFor = ({ project, identities }, absolutePath) => {
+  const sourceFile = project.program.getSourceFile(absolutePath);
+  if (sourceFile) return sourceFile;
+  const fileName = identities.get(canonicalFileIdentity(absolutePath));
+  return fileName === undefined ? undefined : project.program.getSourceFile(fileName);
 };
 
 // The programs of the request. A project object belongs to the snapshot that
-// made it, so each snapshot stays open until the request ends.
+// made it, so each snapshot of an open project stays until the request ends.
 class Programs {
   constructor(root, createApi) {
+    this.isWithinRoot = createRootConfinementCheck(root);
     this.api = createApi({ cwd: root });
     this.snapshots = [];
     this.projects = new Map();
@@ -560,11 +572,17 @@ class Programs {
 
   defaultConfig(absolutePath) {
     this.probes = (this.probes ?? 0) + 1;
-    const probe = this.track(this.api.updateSnapshot({ openFiles: [absolutePath] }));
-    const project = probe.getDefaultProjectForFile(absolutePath);
-    const config = project && !isInferredProject(project) ? project.configFileName : null;
-    this.track(this.api.updateSnapshot({ closeFiles: [absolutePath] }));
-    return config;
+    const probe = this.api.updateSnapshot({ openFiles: [absolutePath] });
+    try {
+      const project = probe.getDefaultProjectForFile(absolutePath);
+      return project && !isInferredProject(project) ? project.configFileName : null;
+    } finally {
+      try {
+        this.api.updateSnapshot({ closeFiles: [absolutePath] }).dispose();
+      } finally {
+        probe.dispose();
+      }
+    }
   }
 
   open(config) {
@@ -600,8 +618,9 @@ class Programs {
     return found;
   }
 
-  project(absolutePath) {
-    return this.entry(absolutePath)?.project ?? null;
+  /** The bytes of a file that the request names, or null. */
+  readRequestFile(absolutePath) {
+    return this.isWithinRoot(absolutePath) ? readBytes(absolutePath) : null;
   }
 
   close() {
@@ -610,9 +629,12 @@ class Programs {
   }
 }
 
+// A declaration file of a program can be outside the root, for example in a
+// hoisted `node_modules` directory. The read scope of the checker already
+// admitted it, so this read has only the size limit.
 const readBytes = (absolutePath) => {
   try {
-    return readRegularFile(absolutePath);
+    return readRegularFile(absolutePath, undefined, MAX_CHECKER_READ_BYTES);
   } catch {
     return null;
   }
@@ -622,11 +644,12 @@ const unchecked = (request, reason) => ({ id: request.id, outcome: "unchecked", 
 
 // The evidence of each requested argument of one file.
 const fileArgumentEvidence = (programs, absolutePath, requests) => {
-  const project = programs.project(absolutePath);
-  if (!project) return requests.map((request) => unchecked(request, "no-project"));
-  const bytes = readBytes(absolutePath);
+  const entry = programs.entry(absolutePath);
+  const sourceFile = entry && sourceFileFor(entry, absolutePath);
+  if (!sourceFile) return requests.map((request) => unchecked(request, "no-project"));
+  const { project } = entry;
+  const bytes = programs.readRequestFile(absolutePath);
   if (!bytes) return requests.map((request) => unchecked(request, "file-missing"));
-  const sourceFile = project.program.getSourceFile(absolutePath);
   const starts = new Map(
     requests.map((request) => [request, utf16Offset(bytes, request.call_start)]),
   );
@@ -1239,7 +1262,7 @@ const nameRisks = (programs, root, files, classes) => {
   for (const file of files) {
     const absolutePath = path.resolve(root, file);
     if (/\.d\.[cm]?ts$/u.test(absolutePath)) continue;
-    const bytes = readBytes(absolutePath);
+    const bytes = programs.readRequestFile(absolutePath);
     if (bytes) scanRiskFile(scan, risks, allNames, absolutePath, bytes.toString("utf8"));
   }
   return risks;
@@ -1410,7 +1433,8 @@ const methodEvidence = (programs, root, classRequest, method, risks) => {
   if (risk) return abstained(risk);
   if (state.prototypes.has(classRequest.class)) return abstained("prototype-access");
   const { project } = entry;
-  const sourceFile = project.program.getSourceFile(absolutePath);
+  const sourceFile = sourceFileFor(entry, absolutePath);
+  if (!sourceFile) return abstained("no-project");
   const found = methodDeclaration(project, sourceFile, classRequest, method.name);
   if (found.reason) return abstained(found.reason);
   const { classNode, declaration } = found;

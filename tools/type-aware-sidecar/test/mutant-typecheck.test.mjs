@@ -1,14 +1,24 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { createApi } from "../src/backend.mjs";
 import { checkMutants } from "../src/mutant-typecheck.mjs";
 import { parseRequest } from "../src/protocol.mjs";
+import { MAX_CHECKER_READ_BYTES } from "../src/read-scope.mjs";
 import { MUTANT_TYPECHECK_OPERATION, WIRE_PROTOCOL_VERSION } from "../src/generated-protocol.mjs";
 
 const sidecarRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -637,6 +647,70 @@ test("whole-declaration overlay replacements over 4096 characters parse and type
     assert.deepEqual(checkMutants(parsed), [
       { id: "long-valid", outcome: "compiles" },
       { id: "long-invalid", outcome: "compile-error", codes: [2322] },
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+const firstOutcome = (root, file, options) => {
+  const [result] = checkMutants({ root, files: [file] }, options);
+  return [result.outcome, result.reason];
+};
+
+test("a mutant file that leads outside the root is refused, and its text is not read", () => {
+  const root = makeProject({ "src/a.ts": SOURCE });
+  const outside = mkdtempSync(path.join(tmpdir(), "fallow-mutant-outside-"));
+  try {
+    write(outside, "secret.ts", SOURCE);
+    symlinkSync(outside, path.join(root, "src", "linked"), "junction");
+    const mutants = sourceMutants();
+    assert.throws(
+      () => parseRequest(request(root, [{ path: "src/linked/secret.ts", mutants }])),
+      /files\[0\]\.path must resolve within root/u,
+    );
+    const absolutePath = path.join(root, "src", "linked", "secret.ts");
+    assert.deepEqual(firstOutcome(root, { absolutePath, sourceSha256: null, mutants }), [
+      "unchecked",
+      "file-missing",
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("a mutant file above the size limit stays unchecked", () => {
+  const root = makeProject({ "src/a.ts": SOURCE });
+  try {
+    const absolutePath = path.join(root, "src", "a.ts");
+    truncateSync(absolutePath, MAX_CHECKER_READ_BYTES + 1);
+    const file = { absolutePath, sourceSha256: null, mutants: sourceMutants() };
+    assert.deepEqual(firstOutcome(root, file), ["unchecked", "file-missing"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a mutant whose update loses the project stays unchecked", () => {
+  const root = makeProject({ "src/a.ts": SOURCE });
+  try {
+    const { files } = parseRequest(request(root, [{ path: "src/a.ts", mutants: sourceMutants() }]));
+    const createLossyApi = (options) => {
+      const api = createApi(options);
+      return {
+        close: () => api.close(),
+        updateSnapshot: (changes) => {
+          const snapshot = api.updateSnapshot(changes);
+          // Only the update for one mutant has no other change.
+          if (Object.keys(changes).join(",") !== "fileChanges") return snapshot;
+          return { getProject: () => undefined, dispose: () => snapshot.dispose() };
+        },
+      };
+    };
+    assert.deepEqual(firstOutcome(root, files[0], { createApi: createLossyApi }), [
+      "unchecked",
+      "no-project",
     ]);
   } finally {
     rmSync(root, { recursive: true, force: true });

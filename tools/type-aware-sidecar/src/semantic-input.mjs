@@ -112,13 +112,18 @@ export const openSemanticSnapshot = ({
     return hasFiles;
   };
 
-  const { openProjects, warnings } = semanticOpenProjects(root, projects, inspectBatch);
-  const openProjectSet = new Set(openProjects);
-  const closeProjects = [...currentlyOpenProjects].filter(
-    (project) => !openProjectSet.has(project),
-  );
-  const snapshot = updateExplicitSnapshot(openProjects, closeProjects);
-  return { snapshot, openProjects, openProjectSet, warnings };
+  try {
+    const { openProjects, warnings } = semanticOpenProjects(root, projects, inspectBatch);
+    const openProjectSet = new Set(openProjects);
+    const closeProjects = [...currentlyOpenProjects].filter(
+      (project) => !openProjectSet.has(project),
+    );
+    const snapshot = updateExplicitSnapshot(openProjects, closeProjects);
+    return { snapshot, openProjects, openProjectSet, warnings };
+  } catch (error) {
+    currentSnapshot?.dispose();
+    throw error;
+  }
 };
 
 /** The projects of the graph queries: the explicit ones, else each project with files. */
