@@ -81,45 +81,95 @@ pub fn parse_source_map_cache(raw: &serde_json::Value) -> FxHashMap<String, Sour
 }
 
 /// The path of a `file://` URL or of an absolute path. `None` for each other
-/// URL and for a relative path.
+/// URL, for a `file://` URL with a non-local host, for a raw UNC path, and for
+/// a relative path.
 pub fn file_url_to_path(value: &str) -> Option<PathBuf> {
+    if value.starts_with(r"\\") || value.starts_with("//") {
+        return None;
+    }
+    // A Windows drive path such as `C:/repo/a.ts` also parses as a URL with a
+    // single-letter scheme.
+    if looks_like_windows_absolute_path(value) {
+        return Some(PathBuf::from(value));
+    }
     if let Ok(url) = Url::parse(value) {
-        return if url.scheme() == "file" {
-            url.to_file_path().ok()
-        } else {
-            None
+        if url.scheme() != "file" {
+            return None;
+        }
+        // Reject remote UNC hosts (`file://attacker/share/...`) so local path
+        // probes never trigger outbound network lookups.
+        let local_host = url
+            .host_str()
+            .is_none_or(|host| host.is_empty() || host.eq_ignore_ascii_case("localhost"));
+        if !local_host {
+            return None;
+        }
+        // Preserve native separators on Windows; fall back to manual decoding
+        // for cross-OS POSIX `file:///...` URLs.
+        #[cfg(windows)]
+        if let Ok(native) = url.to_file_path() {
+            return Some(native);
+        }
+        let decoded = crate::url_path::decode_path(url.path())?;
+        let stripped = match decoded.as_bytes() {
+            [b'/', drive, b':', b'/', ..] | [b'/', drive, b':'] if drive.is_ascii_alphabetic() => {
+                &decoded[1..]
+            }
+            _ => decoded.as_str(),
         };
+        return (!stripped.is_empty()).then(|| PathBuf::from(stripped));
     }
     let path = PathBuf::from(value);
-    (is_absolute_path_any_platform(&path) || looks_like_windows_absolute_path(value))
-        .then_some(path)
+    is_absolute_path_any_platform(&path).then_some(path)
+}
+
+fn parent_dir(path: &Path) -> Option<PathBuf> {
+    #[cfg(not(windows))]
+    if let Some(raw) = path.to_str()
+        && looks_like_windows_absolute_path(raw)
+        && raw.contains('\\')
+    {
+        let normalized = PathBuf::from(raw.replace('\\', "/"));
+        return normalized.parent().map(Path::to_path_buf);
+    }
+    path.parent().map(Path::to_path_buf)
 }
 
 /// The directory that relative and virtual sources resolve from: the
 /// directory of the external map when the entry names one, else the
-/// directory of the generated script. `None` when the script is not a local
-/// file or the map is remote.
+/// directory of the generated script. Inline `data:` maps resolve against
+/// the directory of the generated script. `None` when the script is not a
+/// local file or the map is remote.
 pub fn source_map_base_dir(generated_url: &str, source_map_url: Option<&str>) -> Option<PathBuf> {
     let generated_path = file_url_to_path(generated_url)?;
-    let generated_dir = generated_path.parent()?.to_path_buf();
+    let generated_dir = parent_dir(&generated_path)?;
     let Some(source_map_url) = source_map_url.filter(|url| !url.is_empty()) else {
         return Some(generated_dir);
     };
     if let Some(path) = file_url_to_path(source_map_url) {
-        return path.parent().map(Path::to_path_buf);
+        return parent_dir(&path);
     }
-    let candidate = PathBuf::from(source_map_url);
-    if is_absolute_path_any_platform(&candidate) || looks_like_windows_absolute_path(source_map_url)
+    if let Ok(url) = Url::parse(source_map_url) {
+        return (url.scheme() == "data").then_some(generated_dir);
+    }
+    let candidate = if cfg!(not(windows))
+        && generated_dir
+            .to_str()
+            .is_some_and(looks_like_windows_absolute_path)
+        && source_map_url.contains('\\')
     {
-        return candidate.parent().map(Path::to_path_buf);
-    }
-    if Url::parse(source_map_url).is_ok() {
-        return None;
-    }
-    generated_dir
-        .join(candidate)
-        .parent()
-        .map(Path::to_path_buf)
+        PathBuf::from(source_map_url.replace('\\', "/"))
+    } else {
+        PathBuf::from(source_map_url)
+    };
+    parent_dir(&generated_dir.join(candidate))
+}
+
+/// Whether `raw_source` uses a virtual bundler scheme (`webpack://` or `vite://`)
+/// that resolves against the local project root.
+pub(crate) fn is_virtual_source(raw_source: &str) -> bool {
+    !looks_like_windows_absolute_path(raw_source)
+        && Url::parse(raw_source).is_ok_and(|url| matches!(url.scheme(), "webpack" | "vite"))
 }
 
 /// The file path of one source of a map. A `file://` URL and an absolute
@@ -139,11 +189,6 @@ pub fn resolve_original_source(
     if let Some(path) = file_url_to_path(raw_source) {
         return Some(path);
     }
-    let source_path = PathBuf::from(raw_source);
-    // `C:/repo/a.ts` also parses as a URL with the scheme `c`.
-    if is_absolute_path_any_platform(&source_path) || looks_like_windows_absolute_path(raw_source) {
-        return Some(source_path);
-    }
     if let Ok(url) = Url::parse(raw_source) {
         return match url.scheme() {
             "webpack" | "vite" => {
@@ -152,7 +197,7 @@ pub fn resolve_original_source(
             _ => None,
         };
     }
-    Some(base_dir?.join(source_path))
+    Some(base_dir?.join(raw_source))
 }
 
 /// The relative paths that a virtual source can name, in lookup order: the
@@ -279,8 +324,49 @@ mod tests {
             Some(dir.path().to_path_buf())
         );
         assert_eq!(
+            source_map_base_dir(
+                &generated,
+                Some("data:application/json;base64,eyJ2ZXJzaW9uIjozfQ=="),
+            ),
+            Some(dir.path().to_path_buf())
+        );
+        assert_eq!(
             source_map_base_dir(&generated, Some("https://cdn.example.com/app.js.map")),
             None
+        );
+    }
+
+    #[test]
+    fn file_url_to_path_handles_cross_os_urls_and_rejects_unc_hosts() {
+        assert_eq!(
+            file_url_to_path("file://attacker/share/secret.js"),
+            None,
+            "remote UNC host must be rejected"
+        );
+        assert_eq!(
+            file_url_to_path(r"\\attacker\share\secret.js"),
+            None,
+            "raw backslash UNC path must be rejected"
+        );
+        assert_eq!(
+            file_url_to_path("//attacker/share/secret.js"),
+            None,
+            "raw slash UNC path must be rejected"
+        );
+        assert_eq!(
+            file_url_to_path("file://localhost/repo/src/app.js"),
+            Some(PathBuf::from("/repo/src/app.js"))
+        );
+        let win = file_url_to_path("file:///C:/repo/dist/bundle.js").unwrap();
+        assert!(
+            win == Path::new("C:/repo/dist/bundle.js")
+                || win == Path::new(r"C:\repo\dist\bundle.js"),
+            "unexpected Windows path: {win:?}"
+        );
+        let win_base = source_map_base_dir(r"C:\repo\dist\bundle.js", None).unwrap();
+        assert!(
+            win_base == Path::new("C:/repo/dist") || win_base == Path::new(r"C:\repo\dist"),
+            "unexpected Windows base dir: {win_base:?}"
         );
     }
 

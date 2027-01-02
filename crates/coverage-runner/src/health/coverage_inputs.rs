@@ -90,15 +90,19 @@ pub(super) type PreparedDump = (Option<PathBuf>, Option<PathBuf>);
 
 /// The scripts of a V8 dump that the companion may read, and the count of
 /// the other scripts. A script with a local path (a `file://` URL or an
-/// absolute path) must resolve inside `root`. A missing file must lie below
-/// `root` by its path. A script with another URL, such as `node:fs`, stays.
+/// absolute path) must resolve inside `root`. A `file:` URL or UNC path that
+/// cannot be decoded safely is dropped instead of forwarded. A missing file
+/// must lie below `root` by its path. A script with another URL, such as
+/// `node:fs`, stays.
 pub(super) fn scripts_inside_root(
     root: &Path,
     scripts: Vec<ScriptCoverage>,
 ) -> (Vec<ScriptCoverage>, usize) {
-    let (kept, dropped): (Vec<ScriptCoverage>, Vec<ScriptCoverage>) =
-        scripts.into_iter().partition(|script| {
-            file_url_to_path(&script.url).is_none_or(|path| script_inside_root(root, &path))
+    let (kept, dropped): (Vec<ScriptCoverage>, Vec<ScriptCoverage>) = scripts
+        .into_iter()
+        .partition(|script| match file_url_to_path(&script.url) {
+            Some(path) => script_inside_root(root, &path),
+            None => !is_untrusted_local_url(&script.url),
         });
     if !dropped.is_empty() {
         tracing::debug!(
@@ -107,6 +111,16 @@ pub(super) fn scripts_inside_root(
         );
     }
     (kept, dropped.len())
+}
+
+fn is_untrusted_local_url(url: &str) -> bool {
+    let trimmed = url.trim_start();
+    trimmed
+        .as_bytes()
+        .get(..5)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"file:"))
+        || trimmed.starts_with(r"\\")
+        || trimmed.starts_with("//")
 }
 
 fn script_inside_root(root: &Path, path: &Path) -> bool {
@@ -266,11 +280,15 @@ mod tests {
                 script("file:///project/../elsewhere/a.js"),
                 script("/elsewhere/b.js"),
                 script("/project/dist/../c.js"),
+                script("file:///etc%2Fpasswd"),
+                script("file:///etc/%5Cpasswd"),
+                script("file://attacker/share/x.js"),
+                script(r"\\attacker\share\x.js"),
             ],
         );
         let urls: Vec<&str> = kept.iter().map(|script| script.url.as_str()).collect();
         assert_eq!(urls, ["file:///project/dist/missing.js", "node:fs"]);
-        assert_eq!(dropped, 3);
+        assert_eq!(dropped, 7);
         assert_eq!(
             file_url_to_path("/project/dist/../c.js"),
             Some(PathBuf::from("/project/dist/../c.js")),
