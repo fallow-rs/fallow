@@ -1,6 +1,6 @@
 {
   "notes": [
-    "Only stripped sizes hold a release. Allow one 4,096 B page above each budget. Scheduled runs warn on any growth above budget. Each accepted cut lowers the affected budgets.",
+    "Only stripped sizes hold a release. Allow one 4,096 B page above each budget. A scheduled run fails above the same limit as a release. Each accepted cut lowers the affected budgets.",
     "Two devbox links at 8ea251b0a99 each measured 44,573,512 B. The mimalloc time and ELF build ID differed. The hosted file was 4,096 B smaller. All group totals and .text matched. Host layout differences can affect the stripped size.",
     "macOS arm64 has no measurement yet. Use a native runner to set its first budgets.",
     "The gate strips release-debug without PGO. The release uses fat LTO, one codegen unit, opt-level 3 with package overrides, panic abort, symbol stripping and PGO by default.",

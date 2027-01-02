@@ -120,6 +120,11 @@ and `Release Validation`. `Branch Coverage` runs every week and with
 branch coverage to the job summary. It has no floor and does not gate a
 release.
 
+`Release Validation` runs all its jobs every Monday and only the CLI size jobs
+on the other days. A scheduled run fails when the CLI is above the budget in
+`benchmarks/ledger/binary-size.json`, with the same limits as a release. See
+[CLI binary size](../benchmarking.md#cli-binary-size).
+
 `Oracle Seeds` runs every day and with `workflow_dispatch`. It runs the
 ignored seed sweep of the cache model tests over a wide seed range. Pull
 request CI runs the same tests with the fixed `PR_SEEDS` only. Each scheduled

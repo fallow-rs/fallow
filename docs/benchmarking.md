@@ -17,11 +17,15 @@ and group totals. Allow one page for that difference. Group growth appears
 in the log and job summary and does not hold a release.
 
 The default branch schedules a check of `main` at 05:00 UTC each
-day. Scheduled runs use `--report-only`. They warn for each stripped file
-above budget and show all group changes in the job summary. Growth does
-not fail a scheduled run. An invalid measurement fails every run. Monday
-includes all validation jobs. The other days run only the size job. The
-schedule takes effect when the workflow reaches the default branch.
+day. A scheduled run uses `--check` with the same limits as a release. It
+shows all group changes in the job summary. It then fails if a stripped
+file exceeds its budget by more than 4,096 bytes. The error names the
+budget file and the command that refreshes the budget. Repair the budget
+or the size on that day, because the same growth holds the next release.
+Group growth does not fail a scheduled run. An invalid measurement fails
+every run. Monday includes all validation jobs. The other days run only
+the size job. The schedule takes effect when the workflow reaches the
+default branch.
 
 To measure a branch, run
 `gh workflow run release-validation.yml --ref <branch> -f ledger=true`.
