@@ -368,7 +368,9 @@ if grep -q '^Error: ' "$STDERR_FILE"; then RUN_ERROR=true; fi
 if jq -e '.error == true' "$RESULTS_FILE" >/dev/null; then
   MESSAGE=$(jq -r '.message // "Fallow failed"' "$RESULTS_FILE")
   echo "::error::$(escape_command_data "$MESSAGE")"
-  exit "$REPORT_EXIT"
+  if [ "$REPORT_EXIT" != 0 ]; then exit "$REPORT_EXIT"; fi
+  if [ "$ANALYSIS_STATUS" != 0 ]; then exit "$ANALYSIS_STATUS"; fi
+  exit 2
 fi
 FINDINGS=$(jq -r '.summary.total_findings' "$RESULTS_FILE")
 echo "Fallow reported $FINDINGS finding(s)."
@@ -523,6 +525,7 @@ if [ "$INPUT_COMMAND" = "audit" ]; then
     if [ "$ANALYSIS_STATUS" = 2 ] && [ "$REPORT_EXIT" = 2 ] && [ "${GITHUB_REF_TYPE:-}" != tag ] && \
        [ "$GATE_SKIPPED_NAMES" = audit-verdict ] && [ -z "$GATE_FAILED_NAMES" ] && [ "$RUN_ERROR" = false ]; then
       REPORT_EXIT=0
+      ANALYSIS_STATUS=0
     fi
   elif [ "$AUDIT_CHANGED" = 0 ]; then
     AUDIT_BASE_REF=$(jq -r '.base_ref // "its base" | tostring' "$RESULTS_FILE")
@@ -555,12 +558,18 @@ fi
   if [ "$SARIF_WRITTEN" = true ] && [ -f "$SARIF_FILE" ]; then printf 'sarif=%s\n' "$SARIF_FILE"; fi
 } >> "$GITHUB_OUTPUT"
 
+STEP_EXIT="$REPORT_EXIT"
+if [ "$STEP_EXIT" = 0 ] && [ "$ANALYSIS_STATUS" != 0 ]; then
+  STEP_EXIT="$ANALYSIS_STATUS"
+fi
+
 # Exit code 2 means that the run did not do all that it was asked. No gate
-# states the reason, so show the messages of the CLI.
-if [ "$REPORT_EXIT" = 2 ]; then
+# states the reason, so show the messages of the CLI. Also show stderr when
+# the process exited nonzero after writing a passing report.
+if [ "$STEP_EXIT" = 2 ] || { [ "$REPORT_EXIT" = 0 ] && [ "$ANALYSIS_STATUS" != 0 ]; }; then
   replay_without_commands "$STDERR_FILE"
 fi
-if [ "$REPORT_EXIT" != 0 ]; then
-  echo "::error::Fallow exited with code $REPORT_EXIT. Failed gates: ${GATE_FAILED_NAMES:-none}."
+if [ "$STEP_EXIT" != 0 ]; then
+  echo "::error::Fallow exited with code $STEP_EXIT. Failed gates: ${GATE_FAILED_NAMES:-none}."
 fi
-exit "$REPORT_EXIT"
+exit "$STEP_EXIT"

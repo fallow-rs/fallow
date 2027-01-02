@@ -652,7 +652,8 @@ case "$1" in
     printf 'coverage=%s\ncoverage-root=%s\n' "$FALLOW_COVERAGE" "$FALLOW_COVERAGE_ROOT" > "$PWD/coverage-env"
     cat "$MOCK_GATE_ENVELOPE"
     if [ -n "${MOCK_STDERR:-}" ]; then printf '%s\n' "$MOCK_STDERR" >&2; fi
-    exit 1 ;;
+    if [ -n "${MOCK_EXIT_CODE:-}" ]; then exit "$MOCK_EXIT_CODE"; fi
+    exit "$(jq -r '.exit_code // 0' "$MOCK_GATE_ENVELOPE" 2>/dev/null || echo 1)" ;;
 esac
 SH
 chmod +x "$RUNNER_TMP/bin/fallow"
@@ -699,6 +700,36 @@ for code in 0 1 2 8 invalid; do
     assert_contains "$(cat "$RUNNER_TMP/output")" "findings=$(jq .summary.total_findings "$file")" "report total"
   fi
 done
+
+# Preserve a nonzero CLI process exit even when the report carries exit_code 0,
+# and keep failing when the report carries a nonzero exit_code while the process exits 0.
+sec_ok="$RUNNER_TMP/security-ok.json"
+jq '.kind = "security" | .exit_code = 0 | .summary.total_findings = 0 | .findings = [] | .gate = {"mode":"error"} | .gate_outcomes = {}' "$FIXTURES/duplication.json" > "$sec_ok"
+out=$(cd "$RUNNER_TMP" && PATH="$RUNNER_TMP/bin:$PATH" MOCK_GATE_ENVELOPE="$sec_ok" \
+  MOCK_EXIT_CODE=2 MOCK_STDERR="Error: post-report failure" \
+  INPUT_COMMAND=security INPUT_ROOT=. INPUT_AUTO_CHANGED_SINCE=false INPUT_ARTIFACTS_DIR="sec-after-2" \
+  GITHUB_ENV="$RUNNER_TMP/env" GITHUB_OUTPUT="$RUNNER_TMP/output" \
+  bash "$DIR/../scripts/analyze.sh" 2>&1)
+status=$?
+if [ "$status" = 2 ] && [ -s "$RUNNER_TMP/sec-after-2/fallow-results.json" ]; then
+  pass "security step fails with exit 2 and retains report when process exits 2 after exit_code 0"
+else
+  fail "security step fails with exit 2 and retains report when process exits 2 after exit_code 0" "exit $status: $out"
+fi
+assert_contains "$out" "fallow: Error: post-report failure" "process exit 2 after passing report replays stderr"
+assert_contains "$out" "::error::Fallow exited with code 2." "process exit 2 after passing report emits error"
+
+out=$(cd "$RUNNER_TMP" && PATH="$RUNNER_TMP/bin:$PATH" MOCK_GATE_ENVELOPE="$RUNNER_TMP/1.json" \
+  MOCK_EXIT_CODE=0 \
+  INPUT_COMMAND=architecture INPUT_ROOT=. INPUT_ARTIFACTS_DIR="report-fail-proc-0" \
+  GITHUB_ENV="$RUNNER_TMP/env" GITHUB_OUTPUT="$RUNNER_TMP/output" \
+  bash "$DIR/../scripts/analyze.sh" 2>&1)
+status=$?
+if [ "$status" = 1 ]; then
+  pass "failing report still fails step when process exits 0"
+else
+  fail "failing report still fails step when process exits 0" "exit $status: $out"
+fi
 
 run_health_gate() {
   local report=$1 command=$2
