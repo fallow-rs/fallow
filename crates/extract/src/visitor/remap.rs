@@ -21,12 +21,25 @@ fn object_key_starts(arg: &mut ArgFact) -> impl Iterator<Item = &mut u32> {
 
 impl ModuleInfoExtractor {
     pub(crate) fn remap_spans_with(&mut self, mut remap: impl FnMut(Span) -> Span) {
-        self.remap_graph_spans(&mut remap);
-        self.remap_type_and_signature_spans(&mut remap);
-        self.remap_handled_spans(&mut remap);
+        self.remap_non_security_spans_with(&mut remap);
         self.remap_security_spans(&mut remap);
-        self.remap_site_offsets(&mut remap);
-        self.remap_shared_state(&mut remap);
+    }
+
+    pub(crate) fn remap_spans_and_security_with(
+        &mut self,
+        mut remap: impl FnMut(Span) -> Span,
+        mut security_remap: impl FnMut(Span) -> Span,
+    ) {
+        self.remap_non_security_spans_with(&mut remap);
+        self.remap_security_spans(&mut security_remap);
+    }
+
+    fn remap_non_security_spans_with(&mut self, remap: &mut impl FnMut(Span) -> Span) {
+        self.remap_graph_spans(remap);
+        self.remap_type_and_signature_spans(remap);
+        self.remap_handled_spans(remap);
+        self.remap_site_offsets(remap);
+        self.remap_shared_state(remap);
     }
 
     /// Remap the facts that store only the start offset of a site.

@@ -171,6 +171,7 @@ pub struct MarkupFactSink {
     context: std::sync::Arc<ScriptBindingContext>,
     module: Box<ModuleInfo>,
     anchor: u32,
+    snippet_anchor: Option<u32>,
     /// The snippets that merged, by anchor and text. The Svelte scanner reads
     /// the `{...}` of an attribute both as a brace section of the tag and as
     /// the attribute value. The usage fields are sets, so a second read
@@ -199,10 +200,24 @@ impl MarkupFactSink {
         self.absorbed.insert((self.anchor, text.to_string()))
     }
 
-    fn absorb(&mut self, mut extractor: ModuleInfoExtractor) {
+    fn absorb(
+        &mut self,
+        mut extractor: ModuleInfoExtractor,
+        prefix_len: usize,
+        snippet_len: usize,
+        leading_ws: usize,
+    ) {
         extractor.clear_script_only_facts();
         let anchor = self.anchor;
-        extractor.remap_spans_with(|_| oxc_span::Span::new(anchor, anchor));
+        let security_anchor = self.snippet_anchor.map_or(anchor, |base| {
+            base.saturating_add(u32::try_from(leading_ws).unwrap_or(u32::MAX))
+        });
+        let prefix_len = u32::try_from(prefix_len).unwrap_or(u32::MAX);
+        let snippet_len = u32::try_from(snippet_len).unwrap_or(u32::MAX);
+        extractor.remap_spans_and_security_with(
+            |_| oxc_span::Span::new(anchor, anchor),
+            |span| remap_wrapped_span(span, prefix_len, snippet_len, security_anchor),
+        );
         let dispatch_base = self.module.svelte_dispatched_events().len();
         self.html_template_assets
             .append(&mut extractor.take_html_template_assets());
@@ -244,6 +259,7 @@ impl TemplateUsage {
                 context: std::sync::Arc::new(context),
                 module: Box::new(module),
                 anchor: 0,
+                snippet_anchor: None,
                 absorbed: FxHashSet::default(),
                 html_template_assets: Vec::new(),
             })),
@@ -263,6 +279,14 @@ impl TemplateUsage {
     pub(crate) fn set_markup_anchor(&mut self, offset: usize) {
         if let Some(sink) = self.markup.as_mut() {
             sink.anchor = u32::try_from(offset).unwrap_or(u32::MAX);
+            sink.snippet_anchor = None;
+        }
+    }
+
+    /// Set the source offset of the next markup snippet for security spans.
+    pub(crate) fn set_markup_snippet_anchor(&mut self, offset: Option<usize>) {
+        if let Some(sink) = self.markup.as_mut() {
+            sink.snippet_anchor = offset.map(|off| u32::try_from(off).unwrap_or(u32::MAX));
         }
     }
 
@@ -397,6 +421,7 @@ pub fn analyze_template_snippet_into(
     usage: &mut TemplateUsage,
     input: &TemplateSnippet<'_>,
 ) -> Vec<String> {
+    let leading_ws = input.source.len() - input.source.trim_start().len();
     let snippet = input.source.trim();
     let has_sink = usage.markup.is_some();
     let declares_locals = matches!(
@@ -409,12 +434,18 @@ pub fn analyze_template_snippet_into(
             && input.imported_bindings.is_empty()
             && input.bound_targets.is_empty())
     {
+        if let Some(sink) = usage.markup.as_mut() {
+            sink.snippet_anchor = None;
+        }
         return Vec::new();
     }
 
     let locals = named_locals(snippet, input.locals);
-    let wrapped = wrap_snippet(snippet, input.kind, &locals);
+    let (wrapped, prefix_len) = wrap_snippet(snippet, input.kind, &locals);
     if !crate::nesting::fragment_within_limits(&wrapped) {
+        if let Some(sink) = usage.markup.as_mut() {
+            sink.snippet_anchor = None;
+        }
         return Vec::new();
     }
     let allocator = Allocator::default();
@@ -451,10 +482,11 @@ pub fn analyze_template_snippet_into(
     extractor.flush_pending_namespace_whole_object_uses();
     let member_accesses = std::mem::take(&mut extractor.member_accesses);
     let whole_object_uses = std::mem::take(&mut extractor.whole_object_uses);
-    if let Some(sink) = usage.markup.as_mut()
-        && sink.first_absorb(snippet)
-    {
-        sink.absorb(extractor);
+    if let Some(sink) = usage.markup.as_mut() {
+        if sink.first_absorb(snippet) {
+            sink.absorb(extractor, prefix_len, snippet.len(), leading_ws);
+        }
+        sink.snippet_anchor = None;
     }
     usage.merge(build_template_usage(
         used_bindings,
@@ -613,7 +645,7 @@ pub fn collect_unresolved_refs_and_accesses(
         return (FxHashSet::default(), Vec::new());
     }
 
-    let wrapped = wrap_snippet(snippet, kind, locals);
+    let (wrapped, _) = wrap_snippet(snippet, kind, locals);
     if !crate::nesting::fragment_within_limits(&wrapped) {
         return (FxHashSet::default(), Vec::new());
     }
@@ -933,7 +965,25 @@ pub fn named_locals<'l>(snippet: &str, locals: &'l [String]) -> Vec<&'l str> {
         .collect()
 }
 
-fn wrap_snippet(snippet: &str, kind: TemplateSnippetKind, locals: &[&str]) -> String {
+pub(crate) fn remap_wrapped_span(
+    span: oxc_span::Span,
+    prefix_len: u32,
+    snippet_len: u32,
+    snippet_anchor: u32,
+) -> oxc_span::Span {
+    let rel_start = span.start.saturating_sub(prefix_len).min(snippet_len);
+    let rel_end = span
+        .end
+        .saturating_sub(prefix_len)
+        .min(snippet_len)
+        .max(rel_start);
+    oxc_span::Span::new(
+        snippet_anchor.saturating_add(rel_start),
+        snippet_anchor.saturating_add(rel_end),
+    )
+}
+
+fn wrap_snippet(snippet: &str, kind: TemplateSnippetKind, locals: &[&str]) -> (String, usize) {
     let mut wrapped = String::new();
     if !locals.is_empty() {
         wrapped.push_str("const __f_tpl_local = undefined;\n");
@@ -944,32 +994,36 @@ fn wrap_snippet(snippet: &str, kind: TemplateSnippetKind, locals: &[&str]) -> St
         }
     }
 
+    let prefix_len;
     match kind {
         TemplateSnippetKind::Expression => {
             wrapped.push_str("void (");
+            prefix_len = wrapped.len();
             wrapped.push_str(snippet);
             wrapped.push_str(");\n");
         }
         TemplateSnippetKind::Statement | TemplateSnippetKind::Declaration => {
             wrapped.push_str("(() => {\n");
+            prefix_len = wrapped.len();
             wrapped.push_str(snippet);
             wrapped.push_str("\n})();\n");
         }
         TemplateSnippetKind::Parameters => {
             // A list with type parameters brings its own parentheses. The
             // newline ends a line comment after the last parameter.
-            if snippet.starts_with('<') {
-                wrapped.push_str(snippet);
-            } else {
+            if !snippet.starts_with('<') {
                 wrapped.push('(');
-                wrapped.push_str(snippet);
+            }
+            prefix_len = wrapped.len();
+            wrapped.push_str(snippet);
+            if !snippet.starts_with('<') {
                 wrapped.push_str("\n)");
             }
             wrapped.push_str(" => {};\n");
         }
     }
 
-    wrapped
+    (wrapped, prefix_len)
 }
 
 fn dedup_member_accesses(accesses: Vec<MemberAccess>) -> Vec<MemberAccess> {

@@ -358,10 +358,11 @@ fn extend_template_expression_usage(
     let mut region_extractors = Vec::new();
     let mut allocator = Allocator::default();
     for &(start, end) in regions {
-        let Some(region) = template.get(start..end) else {
+        let Some(region_raw) = template.get(start..end) else {
             continue;
         };
-        let region = region.trim();
+        let trimmed_leading = region_raw.len() - region_raw.trim_start().len();
+        let region = region_raw.trim();
         if region.is_empty() {
             continue;
         }
@@ -394,7 +395,13 @@ fn extend_template_expression_usage(
         whole_object_uses.extend(visited_whole_object_uses);
         extractor.clear_script_only_facts();
         let anchor = u32::try_from(template_offset + start).unwrap_or(u32::MAX);
-        extractor.remap_spans_with(|_| Span::new(anchor, anchor));
+        let snippet_anchor =
+            u32::try_from(template_offset + start + trimmed_leading).unwrap_or(u32::MAX);
+        let snippet_len = u32::try_from(region.len()).unwrap_or(u32::MAX);
+        extractor.remap_spans_and_security_with(
+            |_| Span::new(anchor, anchor),
+            |span| crate::template_usage::remap_wrapped_span(span, 1, snippet_len, snippet_anchor),
+        );
         region_extractors.push(extractor);
         parsed_regions.push((start, end));
     }

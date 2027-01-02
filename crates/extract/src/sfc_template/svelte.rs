@@ -167,6 +167,7 @@ impl<'a> SvelteTemplateUsageScanner<'a> {
             return self.markup.len();
         };
         self.usage.set_markup_anchor(index);
+        self.usage.set_markup_snippet_anchor(Some(index + 1));
         apply_tag(&mut SvelteTagInput {
             tag: tag.trim(),
             tag_start: index,
@@ -188,6 +189,7 @@ impl<'a> SvelteTemplateUsageScanner<'a> {
         collect_srcdoc_sink(tag, index, next_index, &mut self.usage);
         apply_markup_tag(
             tag,
+            index,
             self.imported_bindings,
             self.bound_targets,
             &mut self.scopes,
@@ -727,6 +729,7 @@ fn svelte_attr_value_expression(value: &str) -> Option<String> {
 
 fn apply_markup_tag(
     tag: &str,
+    tag_start: usize,
     imported_bindings: &FxHashSet<String>,
     bound_targets: &FxHashMap<String, String>,
     scopes: &mut ScopeStack<SvelteBlockKind>,
@@ -744,13 +747,21 @@ fn apply_markup_tag(
         return;
     }
 
+    let trimmed_offset = tag_start + (trimmed.as_ptr() as usize - tag.as_ptr() as usize);
     let parsed = parse_tag_attrs(trimmed, true);
     if parsed.name.is_empty() {
         return;
     }
 
     let current = scopes.locals();
-    merge_markup_brace_usage(trimmed, usage, imported_bindings, bound_targets, current);
+    merge_markup_brace_usage(
+        trimmed,
+        trimmed_offset,
+        usage,
+        imported_bindings,
+        bound_targets,
+        current,
+    );
     if parsed.name.contains('.')
         || parsed
             .name
@@ -763,6 +774,7 @@ fn apply_markup_tag(
 
     let element_locals = merge_markup_attr_usage(
         &parsed.attrs,
+        trimmed_offset,
         imported_bindings,
         bound_targets,
         current,
@@ -779,6 +791,7 @@ fn apply_markup_tag(
 /// introduces.
 fn merge_markup_attr_usage(
     attrs: &[ParsedAttr],
+    tag_start: usize,
     imported_bindings: &FxHashSet<String>,
     bound_targets: &FxHashMap<String, String>,
     current: &[String],
@@ -833,6 +846,7 @@ fn merge_markup_attr_usage(
             );
         }
         if let Some(value) = attr.value.as_deref() {
+            usage.set_markup_snippet_anchor(attr.value_offset.map(|offset| tag_start + offset));
             merge_attribute_value_usage(usage, value, imported_bindings, bound_targets, current);
         }
     }
@@ -841,6 +855,7 @@ fn merge_markup_attr_usage(
 
 fn merge_markup_brace_usage(
     tag: &str,
+    tag_start: usize,
     usage: &mut TemplateUsage,
     imported_bindings: &FxHashSet<String>,
     bound_targets: &FxHashMap<String, String>,
@@ -853,11 +868,11 @@ fn merge_markup_brace_usage(
             let Some((section, next_index)) = scan_curly_section(tag, index, 1, 1) else {
                 break;
             };
-            let section = section.trim();
-            let expr = section
+            let section_trimmed = section.trim();
+            let expr = section_trimmed
                 .strip_prefix("@attach")
-                .or_else(|| section.strip_prefix("..."))
-                .map_or(section, str::trim);
+                .or_else(|| section_trimmed.strip_prefix("..."))
+                .map_or(section_trimmed, str::trim);
             // The attribute parser handles the binding in `let:item={alias}`.
             let is_slot_binding = tag[..index]
                 .trim_end()
@@ -865,6 +880,8 @@ fn merge_markup_brace_usage(
                 .and_then(|lhs| lhs.split_whitespace().next_back())
                 .is_some_and(|name| name.starts_with("let:"));
             if !expr.is_empty() && !is_slot_binding {
+                let expr_offset = expr.as_ptr() as usize - tag.as_ptr() as usize;
+                usage.set_markup_snippet_anchor(Some(tag_start + expr_offset));
                 merge_expression_usage_allow_dollar_refs_with_bound_targets(
                     usage,
                     expr,

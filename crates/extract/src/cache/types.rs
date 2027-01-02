@@ -94,7 +94,9 @@ use crate::MemberKind;
 /// 4118: record Vue listener, model modifier, and normalized v-bind object
 /// prop supplies, remap click.right and click.middle listeners, and keep
 /// literal dots in normalized event names.
-pub const CACHE_VERSION: u32 = 4118;
+/// 4119: preserve per-expression source positions for security spans in
+/// template markup snippets and Astro expressions.
+pub const CACHE_VERSION: u32 = 4119;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the

@@ -497,9 +497,10 @@ fn scan_template_body(
                 break;
             };
             usage.set_markup_anchor(body_offset + index);
+            usage.set_markup_snippet_anchor(Some(body_offset + index + 2));
             merge_expression_usage_with_bound_targets(
                 &mut usage,
-                expr.trim(),
+                expr,
                 imported_bindings,
                 bound_targets,
                 scopes.locals(),
@@ -587,6 +588,7 @@ fn apply_tag(input: VueTagInput<'_>) {
     let attr_locals = scopes.locals();
     scan_vue_attrs(
         &parsed,
+        input.tag_start,
         imported_bindings,
         bound_targets,
         &attr_locals[..attr_locals.len() - slot_count],
@@ -680,6 +682,7 @@ fn collect_slot_locals(
 
 fn scan_vue_attrs(
     parsed: &ParsedTag,
+    tag_start: usize,
     imported_bindings: &FxHashSet<String>,
     bound_targets: &FxHashMap<String, String>,
     arg_locals: &[String],
@@ -708,12 +711,20 @@ fn scan_vue_attrs(
                 attr_locals,
             );
         }
-        scan_vue_attr_value(attr, imported_bindings, bound_targets, attr_locals, usage);
+        scan_vue_attr_value(
+            attr,
+            tag_start,
+            imported_bindings,
+            bound_targets,
+            attr_locals,
+            usage,
+        );
     }
 }
 
 fn scan_vue_attr_value(
     attr: &ParsedAttr,
+    tag_start: usize,
     imported_bindings: &FxHashSet<String>,
     bound_targets: &FxHashMap<String, String>,
     attr_locals: &[String],
@@ -730,6 +741,7 @@ fn scan_vue_attr_value(
         return;
     }
 
+    usage.set_markup_snippet_anchor(attr.value_offset.map(|offset| tag_start + offset));
     if is_statement_attr(&attr.name) {
         merge_statement_usage_with_bound_targets(
             usage,

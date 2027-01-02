@@ -2523,3 +2523,52 @@ fn sfc_catch_parameter_does_not_use_namespace_import_as_whole() {
         );
     }
 }
+
+/// Issue #8244: two hard-coded secrets in one template expression must keep
+/// distinct source positions so `security survivors` does not hit duplicate
+/// `finding_id` values.
+#[test]
+fn template_expressions_keep_distinct_secret_positions() {
+    let first = "A9xK2mP7qL4zR8wN3vB6yT1cD5eF0gH";
+    let second = "Z1qW8eR4tY6uI2oP9aS3dF7gH5jK0lM";
+    let cases = [
+        (
+            "App.vue",
+            format!(
+                "<template><div :a=\"{{ apiKey: '{first}', secretKey: '{second}' }}\"></div></template>\n"
+            ),
+        ),
+        (
+            "App.svelte",
+            format!("<div data={{{{ apiKey: '{first}', secretKey: '{second}' }}}} />\n"),
+        ),
+        (
+            "App.astro",
+            format!("---\n---\n<div>{{({{ apiKey: '{first}', secretKey: '{second}' }})}}</div>\n"),
+        ),
+    ];
+
+    for (filename, source) in cases {
+        let info = parse_sfc(&source, filename);
+        let sinks = info.security_sinks();
+        assert_eq!(
+            sinks.len(),
+            2,
+            "{filename}: expected two secret sinks, got {sinks:?}"
+        );
+        assert_ne!(
+            sinks[0].span_start, sinks[1].span_start,
+            "{filename}: secret sinks must have distinct span_start"
+        );
+        assert!(
+            source[sinks[0].span_start as usize..sinks[0].span_end as usize].contains(first),
+            "{filename}: first sink span should point at first secret, got {:?}",
+            &source[sinks[0].span_start as usize..sinks[0].span_end as usize]
+        );
+        assert!(
+            source[sinks[1].span_start as usize..sinks[1].span_end as usize].contains(second),
+            "{filename}: second sink span should point at second secret, got {:?}",
+            &source[sinks[1].span_start as usize..sinks[1].span_end as usize]
+        );
+    }
+}
