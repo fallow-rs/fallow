@@ -167,8 +167,22 @@ impl TypeAwareSession {
                 root.display()
             )));
         }
+        let response = self.request_with_retry(request, changes);
+        drop(self.process.take_if(|process| !process.healthy));
+        response
+    }
+
+    fn request_with_retry<Request, Response>(
+        &mut self,
+        request: &Request,
+        changes: Option<&TypeAwareFileChanges>,
+    ) -> Result<Response, TypeAwareError>
+    where
+        Request: Serialize + ?Sized,
+        Response: DeserializeOwned,
+    {
         let everything = TypeAwareFileChanges::everything();
-        let changes = if self.needs_new_process() {
+        let changes = if self.process.is_none() || self.scope_root_changed() {
             self.restart()?;
             Some(&everything)
         } else {
@@ -233,17 +247,11 @@ impl TypeAwareSession {
         })
     }
 
-    /// Whether the session has no process that can take a request.
-    ///
-    /// The process reads its scope root from the environment at its start, so
-    /// a checkout that appears or goes away needs a new process
-    /// (fallow-rs/fallow#6990).
-    fn needs_new_process(&self) -> bool {
-        self.process.as_ref().is_none_or(|process| !process.healthy) || self.scope_root_changed()
-    }
-
     /// Whether the read scope base of the root differs from the one that the
     /// running process got.
+    ///
+    /// The process reads it from the environment at its start, so a checkout
+    /// that appears or goes away needs a new process (fallow-rs/fallow#6990).
     fn scope_root_changed(&self) -> bool {
         self.process.as_ref().is_some_and(|process| {
             process.scope_root != fallow_config::project_scope_base(&self.root)

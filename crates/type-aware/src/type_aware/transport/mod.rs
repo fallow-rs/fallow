@@ -39,9 +39,7 @@ pub use discovery::protocol_mismatch_hint;
 use discovery::{canonicalize_root, discover_type_aware_sidecar, non_empty_env};
 #[cfg(all(test, windows))]
 use process::sidecar_command_with_script;
-use process::{
-    SidecarTarget, SidecarTimeout, bounded_text_tail, run_sidecar_json, sidecar_command,
-};
+use process::{SidecarTarget, bounded_text_tail, run_sidecar_json, sidecar_command, timeout_error};
 #[cfg(test)]
 use process::{bounded_text, read_bounded_stream, sanitize_search_path};
 pub use session::{TypeAwareFileChanges, TypeAwareSession};
@@ -537,7 +535,9 @@ mod tests {
 
     static SIDECAR_LIFECYCLE_TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
-    fn lock_sidecar_lifecycle_tests() -> std::sync::MutexGuard<'static, ()> {
+    /// A test that starts a companion takes this lock, because one test ends
+    /// all companions of the process.
+    pub(super) fn lock_sidecar_lifecycle_tests() -> std::sync::MutexGuard<'static, ()> {
         SIDECAR_LIFECYCLE_TEST_LOCK
             .get_or_init(|| Mutex::new(()))
             .lock()

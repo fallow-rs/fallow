@@ -30,11 +30,19 @@ fn fixture(script: &str) -> Fixture {
 }
 
 impl Fixture {
+    /// A session with a companion that already runs, so `timeout` does not
+    /// include the start of the shell.
     fn session(&self, timeout: Duration) -> TypeAwareSession {
         let mut session =
             TypeAwareSession::new_with_sidecar(&self.root, sibling(&self.sidecar), false)
                 .expect("start the session");
         session.timeout = timeout;
+        let launches = self.sidecar.with_file_name("launches");
+        let started = Instant::now();
+        while std::fs::read(&launches).map_or(true, |text| text.is_empty()) {
+            assert!(started.elapsed() < Duration::from_mins(2), "no start");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         session
     }
 
@@ -75,6 +83,7 @@ done
 #[test]
 fn stderr_warnings_do_not_end_a_persistent_session() {
     // Each request writes more than half of the stderr limit.
+    let _lifecycle_lock = tests::lock_sidecar_lifecycle_tests();
     let fixture = fixture(&answering("head -c 10000 /dev/zero | tr '\\0' w >&2"));
     let mut session = fixture.session(HANG_LIMIT);
 
@@ -87,6 +96,7 @@ fn stderr_warnings_do_not_end_a_persistent_session() {
 
 #[test]
 fn the_error_of_a_session_has_the_end_of_stderr() {
+    let _lifecycle_lock = tests::lock_sidecar_lifecycle_tests();
     let fixture = fixture(
         "read -r line\nhead -c 40000 /dev/zero | tr '\\0' w >&2\necho 'the cause' >&2\nexit 1\n",
     );
@@ -100,6 +110,7 @@ fn the_error_of_a_session_has_the_end_of_stderr() {
 /// cover it, and a second attempt would only double the wait.
 #[test]
 fn a_blocked_session_write_times_out_without_a_retry() {
+    let _lifecycle_lock = tests::lock_sidecar_lifecycle_tests();
     let fixture = fixture("exec sleep 30\n");
     let mut session = fixture.session(Duration::from_secs(1));
 
@@ -114,6 +125,7 @@ fn a_blocked_session_write_times_out_without_a_retry() {
 
 #[test]
 fn a_session_starts_a_new_process_after_a_timeout() {
+    let _lifecycle_lock = tests::lock_sidecar_lifecycle_tests();
     let fixture = fixture(&format!(
         "if [ \"$(wc -l < launches)\" -eq 1 ]; then exec sleep 30; fi\n{}",
         answering(":")
@@ -126,8 +138,24 @@ fn a_session_starts_a_new_process_after_a_timeout() {
     assert_eq!(fixture.launches(), 2);
 }
 
+/// The companion exits while a background process holds its stdout open.
+#[test]
+fn a_session_sees_the_exit_of_a_companion_whose_stdout_stays_open() {
+    let _lifecycle_lock = tests::lock_sidecar_lifecycle_tests();
+    let fixture = fixture("read -r line\nsleep 30 &\necho 'the cause' >&2\nexit 1\n");
+    let mut session = fixture.session(Duration::from_secs(25));
+
+    let started = Instant::now();
+    let error = send(&mut session, "1", None).expect_err("the companion exits");
+
+    assert!(error.contains("the cause"), "{error}");
+    assert!(started.elapsed() < HANG_LIMIT);
+    assert_eq!(fixture.launches(), 2);
+}
+
 #[test]
 fn an_oversized_request_keeps_the_process_and_the_revision() {
+    let _lifecycle_lock = tests::lock_sidecar_lifecycle_tests();
     let fixture = fixture(&answering(":"));
     let mut session = fixture.session(HANG_LIMIT);
     let first = send(&mut session, "1", None).expect("first answer");
@@ -144,11 +172,13 @@ fn an_oversized_request_keeps_the_process_and_the_revision() {
         ..TypeAwareFileChanges::default()
     };
     send(&mut session, &oversized, Some(&changes)).expect_err("oversized");
-    assert_ne!(send(&mut session, "3", None), Ok(first));
+    let last = send(&mut session, "3", None).expect("answer of a new process");
+    assert_ne!(last, first);
 }
 
 #[test]
 fn a_change_list_that_is_too_long_becomes_a_full_invalidation() {
+    let _lifecycle_lock = tests::lock_sidecar_lifecycle_tests();
     let fixture = fixture(&answering(
         "case \"$line\" in *invalidate_all*) ;; *) exit 1;; esac",
     ));
@@ -167,6 +197,7 @@ fn a_change_list_that_is_too_long_becomes_a_full_invalidation() {
 /// timeout.
 #[test]
 fn a_descendant_that_holds_the_pipes_does_not_block_a_finished_request() {
+    let _lifecycle_lock = tests::lock_sidecar_lifecycle_tests();
     let fixture = fixture("cat >/dev/null\nsleep 30 &\necho 7\n");
 
     let started = Instant::now();
@@ -185,6 +216,7 @@ fn a_descendant_that_holds_the_pipes_does_not_block_a_finished_request() {
 
 #[test]
 fn an_oversized_response_ends_the_companion_early() {
+    let _lifecycle_lock = tests::lock_sidecar_lifecycle_tests();
     let fixture = fixture("cat >/dev/null\nhead -c 1000 /dev/zero\nexec sleep 30\n");
 
     let started = Instant::now();

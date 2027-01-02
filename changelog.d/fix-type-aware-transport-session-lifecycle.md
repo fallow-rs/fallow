@@ -1,8 +1,8 @@
 ### Fixed
 
-- **Warnings from the type-aware companion no longer end a long editor or MCP session.** Before, a session stopped its companion after 16 KB of warnings in total. Fallow now reads all warnings and keeps the last part for error messages.
-- **The type-aware time limit now includes the time to send the request.** Before, a companion that did not read its input could block an editor or MCP session without a limit. Fallow also no longer repeats a request that timed out or that is too large.
-- **A type-aware run no longer waits for the full time limit when a leftover background process keeps the companion output open.**
-- **Fallow no longer sends a stop signal to the process ID of a companion that already ended.** The system can give that ID to another program.
-- **The type-aware companion ignores `node` in the `node_modules/.bin` directory of the workspace root.** It also ignores that directory when the project path contains a symbolic link, such as `/tmp` on macOS.
-- **On Windows, Fallow uses `FALLOW_TYPE_AWARE_SCRIPT` only together with `FALLOW_TYPE_AWARE_BIN`.**
+- **Type-aware warnings no longer end a long editor or MCP session.** Before, a persistent session stopped its companion after 16 KB of `stderr` output in total. Fallow now drains `stderr` and saves the last part for error messages.
+- **The type-aware timeout now includes the time to send the request.** Before, a companion that did not read `stdin` could block an editor or MCP session without a limit. Fallow also skips retries after a timeout, an oversized response, or an oversized request payload.
+- **Leftover background processes no longer stall a finished type-aware run until the timeout.** When a companion exits while a child leaves `stdout` or `stderr` open, Fallow ends the leftover tree after a short grace period.
+- **Fallow stops sending signals to a type-aware companion after that process exits.** The operating system can assign the old process ID to another program once the companion ends.
+- **The type-aware companion excludes workspace-root directories from its `PATH`.** A `node` binary in `node_modules/.bin` at the workspace root, or under a symbolic link such as `/tmp` on macOS, no longer runs.
+- **On Windows, Fallow uses `FALLOW_TYPE_AWARE_SCRIPT` only when you set `FALLOW_TYPE_AWARE_BIN`.**

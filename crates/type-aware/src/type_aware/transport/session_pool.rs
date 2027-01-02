@@ -1104,7 +1104,7 @@ fn diff_snapshots(prev: &WorkspaceSnapshot, fresh: &WorkspaceSnapshot) -> Snapsh
 mod tests {
     use super::*;
     #[cfg(unix)]
-    use crate::type_aware::transport::sibling;
+    use crate::type_aware::transport::{sibling, tests::lock_sidecar_lifecycle_tests};
     #[cfg(unix)]
     use serde::Deserialize;
 
@@ -1426,6 +1426,7 @@ rl.on("line", (line) => {
     #[cfg(unix)]
     #[test]
     fn pool_reuses_persistent_session_respawns_on_tsconfig_evicts_lru_and_shuts_down() {
+        let _lifecycle_lock = lock_sidecar_lifecycle_tests();
         let sidecar_dir = tempfile::tempdir().expect("sidecar dir");
         let sidecar = write_fake_session_sidecar(sidecar_dir.path());
 
@@ -1525,6 +1526,7 @@ rl.on("line", (line) => {
     #[cfg(unix)]
     #[test]
     fn run_semantic_request_bypasses_installed_pool_for_call_evidence() {
+        let _lifecycle_lock = lock_sidecar_lifecycle_tests();
         use std::os::unix::fs::PermissionsExt;
 
         let _guard = INSTALLED_POOL_TEST_LOCK
@@ -1598,6 +1600,7 @@ process.stdin.on("end", () => {
     #[cfg(unix)]
     #[test]
     fn warm_pool_isolates_sessions_by_run_external_code() {
+        let _lifecycle_lock = lock_sidecar_lifecycle_tests();
         use std::os::unix::fs::PermissionsExt;
 
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1667,6 +1670,7 @@ for await (const line of rl) {
     #[cfg(unix)]
     #[test]
     fn run_external_code_bypasses_installed_warm_pool() {
+        let _lifecycle_lock = lock_sidecar_lifecycle_tests();
         use std::os::unix::fs::PermissionsExt;
 
         let _guard = INSTALLED_POOL_TEST_LOCK

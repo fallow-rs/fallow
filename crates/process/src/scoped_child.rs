@@ -286,8 +286,8 @@ impl ScopedChild {
         let Some(child) = self.inner.as_mut() else {
             return Ok(None);
         };
-        // A reap frees the PID and the PGID of the child, so on Unix the wait
-        // only observes the exit. A terminator of another thread then cannot
+        // The wait only observes the exit, because a reap frees the PID and
+        // the PGID of the child. A terminator of another thread then cannot
         // hit a new process with the same ID.
         #[cfg(unix)]
         {
@@ -302,16 +302,9 @@ impl ScopedChild {
         }
         #[cfg(not(unix))]
         {
-            let Some(status) = child.try_wait()? else {
-                return Ok(None);
-            };
-            self.inner.take();
-            // Another process can get the PID of a reaped child, so the signal
-            // cleanup must not kill it. A Job Object stays valid.
-            if self.process_tree.is_none() {
-                self.deregister();
-            }
-            Ok(Some(TreeWaitOutcome::Exited(Some(status))))
+            // `child` stays in place: its open handle reserves the PID.
+            let status = child.try_wait()?;
+            Ok(status.map(|status| TreeWaitOutcome::Exited(Some(status))))
         }
     }
 

@@ -69,15 +69,15 @@ where
         Instant::now().checked_add(timeout),
     )
     .map_err(|err| format!("failed to wait for type-aware sidecar: {err}"))?;
-    // The reap below frees the process group ID. From here on no other thread
-    // can send a signal to it.
+    // The child is not reaped yet, so its IDs are still reserved. From here on
+    // no other thread can send a signal to them.
     drop(active_sidecar);
-    let fallow_process::TreeWaitOutcome::Exited(reaped) = outcome else {
+    let fallow_process::TreeWaitOutcome::Exited(status) = outcome else {
         child.terminate_tree();
         let _ = streams.writer.finish(fallow_process::POST_KILL_DRAIN_GRACE);
         return Err(timeout_error(timeout));
     };
-    let output = collect_sidecar_streams(child, streams, reaped)?;
+    let output = collect_sidecar_streams(child, streams, status)?;
     serde_json::from_slice(&output)
         .map_err(|err| format!("failed to parse type-aware sidecar response: {err}"))
 }
@@ -106,12 +106,12 @@ fn wait_for_exit(
     }
 }
 
-/// Reap the exited companion and return its response. `reaped` is the status
-/// when the wait already reaped it.
+/// Reap the exited companion and return its response. `status` is the exit
+/// status when the wait already read it.
 fn collect_sidecar_streams(
     mut child: fallow_process::ScopedChild,
     mut streams: SidecarStreams,
-    reaped: Option<std::process::ExitStatus>,
+    status: Option<std::process::ExitStatus>,
 ) -> Result<Vec<u8>, String> {
     if !streams.ended_within(fallow_process::POST_EXIT_DRAIN_GRACE) {
         // A descendant holds a pipe open. The leader is not reaped yet, so
@@ -119,7 +119,7 @@ fn collect_sidecar_streams(
         child.terminate_registered_tree();
     }
     let status = child
-        .finish_tree(reaped)
+        .finish_tree(status)
         .map_err(|err| format!("failed to wait for type-aware sidecar: {err}"));
     let grace = fallow_process::POST_KILL_DRAIN_GRACE;
     let written = streams.writer.finish(grace);
@@ -413,47 +413,7 @@ pub(super) fn read_bounded_stream(
     Ok(bytes)
 }
 
-pub(super) struct SidecarTimeout {
-    done: mpsc::Sender<()>,
-    timed_out: Arc<AtomicBool>,
-    watcher: std::thread::JoinHandle<()>,
-    duration: Duration,
-}
-
-impl SidecarTimeout {
-    pub(super) fn start(
-        terminator: fallow_process::ProcessTreeTerminator,
-        duration: Duration,
-    ) -> Self {
-        let timed_out = Arc::new(AtomicBool::new(false));
-        let watcher_timed_out = Arc::clone(&timed_out);
-        let (done, done_rx) = mpsc::channel();
-        let watcher = std::thread::spawn(move || match done_rx.recv_timeout(duration) {
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                watcher_timed_out.store(true, Ordering::Release);
-                let _ = terminator.terminate();
-            }
-            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {}
-        });
-        Self {
-            done,
-            timed_out,
-            watcher,
-            duration,
-        }
-    }
-
-    pub(super) fn finish(self) -> Result<(), String> {
-        let _ = self.done.send(());
-        let _ = self.watcher.join();
-        if self.timed_out.load(Ordering::Acquire) {
-            return Err(timeout_error(self.duration));
-        }
-        Ok(())
-    }
-}
-
-fn timeout_error(timeout: Duration) -> String {
+pub(super) fn timeout_error(timeout: Duration) -> String {
     format!(
         "type-aware sidecar timed out after {} seconds",
         timeout.as_secs_f64()

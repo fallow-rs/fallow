@@ -15,6 +15,9 @@ const DROP_STDERR_GRACE: Duration = Duration::from_millis(50);
 const POST_EXIT_ACK_GRACE: Duration = Duration::from_millis(500);
 /// How long a session waits until the shutdown message is written.
 const SHUTDOWN_ACK_GRACE: Duration = Duration::from_millis(75);
+/// How often a session that waits for a response checks that the process
+/// still runs.
+const EXIT_CHECK_INTERVAL: Duration = Duration::from_millis(200);
 const SHUTDOWN_LINE: &[u8] = b"{\"type\":\"shutdown\"}\n";
 const READ_BUFFER_BYTES: usize = 8192;
 
@@ -37,6 +40,11 @@ impl SessionExchangeError {
 }
 
 type WriteAck = mpsc::Receiver<std::io::Result<()>>;
+
+/// The result of a write, or `None` when the write did not start or end.
+fn finished_write(ack: Option<WriteAck>) -> Option<std::io::Result<()>> {
+    ack?.recv_timeout(POST_EXIT_ACK_GRACE).ok()
+}
 
 enum StdinCommand {
     Write {
@@ -67,6 +75,38 @@ fn spawn_stdin_writer(
     sender
 }
 
+/// Send each line of `stdout` to the session. The channel holds one line, so
+/// a companion that writes without a request blocks on its pipe.
+///
+/// The sender goes away at the end of stdout and after an oversized line.
+fn spawn_stdout_reader(
+    stdout: std::process::ChildStdout,
+) -> mpsc::Receiver<std::io::Result<Vec<u8>>> {
+    let (sender, lines) = mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let mut stdout = BufReader::new(stdout);
+        loop {
+            let mut line = Vec::new();
+            let read = stdout
+                .by_ref()
+                .take((MAX_SEMANTIC_RESPONSE_BYTES + 1) as u64)
+                .read_until(b'\n', &mut line);
+            let last = read.is_err() || line.len() > MAX_SEMANTIC_RESPONSE_BYTES;
+            if matches!(read, Ok(0)) || sender.send(read.map(|_| line)).is_err() || last {
+                return;
+            }
+        }
+    });
+    lines
+}
+
+/// Why a session got no response line.
+enum NoResponse {
+    TimedOut,
+    Closed,
+    Unreadable(std::io::Error),
+}
+
 /// Reads stderr for the whole life of a session and keeps its last bytes.
 /// The total of all warnings has no limit, so it must not end the process.
 struct RollingStderrReader {
@@ -89,7 +129,7 @@ impl RollingStderrReader {
 }
 
 /// Read `reader` to its end and return its last `limit` bytes.
-pub(super) fn read_tail(mut reader: impl Read, limit: usize) -> Vec<u8> {
+fn read_tail(mut reader: impl Read, limit: usize) -> Vec<u8> {
     let mut tail = VecDeque::new();
     let mut buffer = [0_u8; READ_BUFFER_BYTES];
     loop {
@@ -112,14 +152,14 @@ pub(super) struct TypeAwareSessionProcess {
     /// False when the process cannot take another request.
     pub(super) healthy: bool,
     stdin_tx: Option<mpsc::SyncSender<StdinCommand>>,
-    stdout: BufReader<std::process::ChildStdout>,
+    stdout: mpsc::Receiver<std::io::Result<Vec<u8>>>,
     stderr: Option<RollingStderrReader>,
     terminator: fallow_process::ProcessTreeTerminator,
-    // Fields drop in this order. `_active` must go before `_child`, which
+    // Fields drop in this order. `_active` must go before `child`, which
     // reaps the process: after that the system can reuse its process group,
     // and a signal through the registry would hit another program.
     _active: ActiveSidecarGuard,
-    _child: fallow_process::ScopedChild,
+    child: fallow_process::ScopedChild,
 }
 
 impl TypeAwareSessionProcess {
@@ -164,71 +204,102 @@ impl TypeAwareSessionProcess {
             scope_root,
             healthy: true,
             stdin_tx: Some(spawn_stdin_writer(stdin, active.id)),
-            stdout: BufReader::new(stdout),
+            stdout: spawn_stdout_reader(stdout),
             stderr: Some(RollingStderrReader::spawn(stderr)),
             terminator,
             _active: active,
-            _child: child,
+            child,
         })
     }
 
     /// Write one request line and read the response line within `limit`.
     ///
-    /// After a failure the process ends and takes no other request.
+    /// The limit covers the write too: a companion that does not read blocks
+    /// a request larger than the pipe buffer. After a failure the process
+    /// ends and takes no other request.
     pub(super) fn exchange_line(
         &mut self,
         line: Vec<u8>,
         limit: Duration,
     ) -> Result<Vec<u8>, SessionExchangeError> {
-        // The limit covers the write too: a companion that does not read
-        // blocks a request larger than the pipe buffer.
-        let timeout = SidecarTimeout::start(self.terminator.clone(), limit);
+        let deadline = Instant::now().checked_add(limit);
         let ack = self.queue_write(line);
-        let mut response = Vec::new();
-        let read = if ack.is_some() {
-            self.stdout
-                .by_ref()
-                .take((MAX_SEMANTIC_RESPONSE_BYTES + 1) as u64)
-                .read_until(b'\n', &mut response)
+        let response = if ack.is_some() {
+            self.next_line(deadline)
         } else {
-            Ok(0)
+            Err(NoResponse::Closed)
         };
-        if let Err(error) = timeout.finish() {
-            self.healthy = false;
-            return Err(SessionExchangeError::NonRetryable(error.into()));
-        }
-        let written = ack.and_then(|ack| ack.recv_timeout(POST_EXIT_ACK_GRACE).ok());
-        let oversized = response.len() > MAX_SEMANTIC_RESPONSE_BYTES;
-        let answered = read.is_ok() && !response.is_empty() && !oversized;
-        if !answered || !matches!(written, Some(Ok(()))) {
-            self.healthy = false;
-            let _ = self.terminator.terminate();
-        }
-        if oversized {
-            return Err(SessionExchangeError::NonRetryable(
+        let error = match response {
+            Ok(response) if response.len() <= MAX_SEMANTIC_RESPONSE_BYTES => {
+                if !matches!(finished_write(ack), Some(Ok(()))) {
+                    self.end();
+                }
+                return Ok(response);
+            }
+            Ok(_) => SessionExchangeError::NonRetryable(
                 format!(
                     "persistent type-aware response exceeded the {MAX_SEMANTIC_RESPONSE_BYTES} byte limit"
                 )
                 .into(),
-            ));
-        }
-        if answered {
-            return Ok(response);
-        }
-        let cause = match (read, written) {
-            (Err(error), _) => format!("failed to read persistent type-aware response: {error}"),
-            // A companion that exits at startup breaks the pipe. Its stderr
-            // names the cause (fallow-rs/fallow#6343).
-            (_, Some(Err(error))) => {
-                format!("failed to write persistent type-aware request: {error}")
+            ),
+            Err(NoResponse::TimedOut) => {
+                SessionExchangeError::NonRetryable(timeout_error(limit).into())
             }
+            Err(NoResponse::Unreadable(error)) => SessionExchangeError::Retryable(
+                format!("failed to read persistent type-aware response: {error}").into(),
+            ),
+            Err(NoResponse::Closed) => SessionExchangeError::Retryable(self.closed_error(ack)),
+        };
+        self.end();
+        Err(error)
+    }
+
+    /// The next line of stdout. A process that outlives the companion can
+    /// hold stdout open, so the wait also ends when the companion exited.
+    fn next_line(&mut self, deadline: Option<Instant>) -> Result<Vec<u8>, NoResponse> {
+        loop {
+            let remaining = deadline.map_or(EXIT_CHECK_INTERVAL, |deadline| {
+                deadline.saturating_duration_since(Instant::now())
+            });
+            match self.stdout.recv_timeout(remaining.min(EXIT_CHECK_INTERVAL)) {
+                Ok(line) => return line.map_err(NoResponse::Unreadable),
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Err(NoResponse::Closed),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            if remaining.is_zero() {
+                return Err(NoResponse::TimedOut);
+            }
+            let exit = self.child.wait_tree_timeout(Some(Instant::now()));
+            if !matches!(exit, Ok(fallow_process::TreeWaitOutcome::TimedOut)) {
+                // The reader can still hold a line that the companion wrote
+                // before the exit.
+                return match self
+                    .stdout
+                    .recv_timeout(fallow_process::POST_EXIT_DRAIN_GRACE)
+                {
+                    Ok(line) => line.map_err(NoResponse::Unreadable),
+                    Err(_) => Err(NoResponse::Closed),
+                };
+            }
+        }
+    }
+
+    /// The error of a companion that gave no response. One that exits at
+    /// startup breaks the pipe. Its stderr names the cause
+    /// (fallow-rs/fallow#6343).
+    fn closed_error(&mut self, ack: Option<WriteAck>) -> TypeAwareError {
+        let cause = match finished_write(ack) {
+            Some(Err(error)) => format!("failed to write persistent type-aware request: {error}"),
             _ => "persistent type-aware sidecar closed without a response".to_string(),
         };
         let stderr = self.terminate_and_read_stderr();
         let separator = if stderr.is_empty() { "" } else { ": " };
-        Err(SessionExchangeError::Retryable(
-            format!("{cause}{separator}{stderr}").into(),
-        ))
+        format!("{cause}{separator}{stderr}").into()
+    }
+
+    fn end(&mut self) {
+        self.healthy = false;
+        let _ = self.terminator.terminate();
     }
 
     /// Give `bytes` to the writer thread without a wait. `None` when the
