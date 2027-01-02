@@ -14,6 +14,19 @@ link_jobs=()
 case "$TARGET" in *-apple-darwin | aarch64-unknown-linux-musl) link_jobs=(-j 1) ;; esac
 if [ "$VARIANT" = j3 ]; then link_jobs=(-j 2); fi
 
+# The option goes in the rustflags of every rustc call, as a release leg would
+# set it. Both cargo calls then have the same flags.
+if [ "$VARIANT" = outliner-leg ]; then
+  option="'-Cllvm-args=-enable-machine-outliner=never'"
+  if grep -q '^rustflags' target/pgo-profile/pgo.toml; then
+    sed "s|^rustflags = \\[|&$option, |" target/pgo-profile/pgo.toml > target/pgo-profile/new.toml
+  else
+    printf '[target.%s]\nrustflags = [%s]\n' "$TARGET" "$option" > target/pgo-profile/new.toml
+  fi
+  mv target/pgo-profile/new.toml target/pgo-profile/pgo.toml
+  cat target/pgo-profile/pgo.toml
+fi
+
 provider() {
   "${CARGO[@]}" --locked --manifest-path tools/similar-code-sidecar/Cargo.toml --target-dir "$1" --release --target "$TARGET"
 }
