@@ -104,34 +104,37 @@ impl PrefixGlobIndex {
         drop(cache.ids);
         drop(globs);
         let dispatch = tracing::dispatcher::get_default(Clone::clone);
-        let groups = sets
-            .into_par_iter()
-            .flat_map_iter(|(members, prefixes)| {
-                let numbered: Vec<_> = members
-                    .into_iter()
-                    .map(|id| compiled[id].clone())
-                    .enumerate()
-                    .collect();
-                let mut chunks = Vec::new();
-                tracing::dispatcher::with_default(&dispatch, || {
-                    build_glob_chunks(&numbered, rule_kind, &mut chunks);
-                });
-                let chunks: Arc<[GlobChunk]> = chunks.into();
-                prefixes
-                    .into_iter()
-                    .filter_map(move |(prefix, rule_indexes)| {
-                        (!chunks.is_empty()).then(|| {
-                            (
-                                prefix,
-                                PrefixGroup {
-                                    chunks: Arc::clone(&chunks),
-                                    rule_indexes,
-                                },
-                            )
-                        })
+        let compile = |(members, prefixes): (Vec<usize>, Vec<(String, Vec<usize>)>)| {
+            let numbered: Vec<_> = members
+                .into_iter()
+                .map(|id| compiled[id].clone())
+                .enumerate()
+                .collect();
+            let mut chunks = Vec::new();
+            tracing::dispatcher::with_default(&dispatch, || {
+                build_glob_chunks(&numbered, rule_kind, &mut chunks);
+            });
+            let chunks: Arc<[GlobChunk]> = chunks.into();
+            prefixes
+                .into_iter()
+                .filter_map(move |(prefix, rule_indexes)| {
+                    (!chunks.is_empty()).then(|| {
+                        (
+                            prefix,
+                            PrefixGroup {
+                                chunks: Arc::clone(&chunks),
+                                rule_indexes,
+                            },
+                        )
                     })
-            })
-            .collect();
+                })
+        };
+        // A plugin can build an index while a pool worker waits for its thread.
+        let groups = if fallow_extract::holds_pool_worker() {
+            sets.into_iter().flat_map(compile).collect()
+        } else {
+            sets.into_par_iter().flat_map_iter(compile).collect()
+        };
         Self { groups }
     }
 
