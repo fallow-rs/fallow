@@ -13,6 +13,9 @@ const fail = (sourceLabel, message) => {
   throw new Error(`${sourceLabel}: ${message}`);
 };
 
+const hasIgnoredVulnsVariant = (segments) =>
+  segments.some((segment) => segment.toLowerCase() === "ignoredvulns");
+
 const isHorizontalSpace = (ch) => ch === " " || ch === "\t";
 
 const skipHorizontal = (src, pos) => {
@@ -207,6 +210,12 @@ const skipInlineTableValue = (src, pos, sourceLabel) => {
   if (src[i] === "}") return i + 1;
   for (;;) {
     const key = parseKeyPath(src, i, sourceLabel);
+    if (hasIgnoredVulnsVariant(key.segments)) {
+      fail(
+        sourceLabel,
+        `unsupported nested IgnoredVulns key "${key.segments.join(".")}" in inline table`,
+      );
+    }
     i = skipHorizontal(src, key.nextPos);
     if (src[i] !== "=")
       fail(sourceLabel, `expected "=" in inline table near "${src.slice(i, i + 20)}"`);
@@ -240,17 +249,23 @@ const skipValue = (src, pos, sourceLabel) => {
 };
 
 const assignIgnoredField = (entry, segments, src, valuePos, sourceLabel) => {
-  if (segments.length === 1 && (segments[0] === "id" || segments[0] === "reason")) {
-    const field = segments[0];
-    if (entry[field] !== null) {
-      fail(sourceLabel, `duplicate "${field}" key inside IgnoredVulns entry`);
+  if (segments.length === 1) {
+    const rawKey = segments[0];
+    const lowerKey = rawKey.toLowerCase();
+    if ((lowerKey === "id" || lowerKey === "reason") && rawKey !== lowerKey) {
+      fail(sourceLabel, `unsupported case variant "${rawKey}" inside IgnoredVulns entry`);
     }
-    if (!isStringStart(src, valuePos)) {
-      fail(sourceLabel, `IgnoredVulns "${field}" must be a string`);
+    if (rawKey === "id" || rawKey === "reason") {
+      if (entry[rawKey] !== null) {
+        fail(sourceLabel, `duplicate "${rawKey}" key inside IgnoredVulns entry`);
+      }
+      if (!isStringStart(src, valuePos)) {
+        fail(sourceLabel, `IgnoredVulns "${rawKey}" must be a string`);
+      }
+      const parsed = parseString(src, valuePos, sourceLabel);
+      entry[rawKey] = parsed.value;
+      return parsed.nextPos;
     }
-    const parsed = parseString(src, valuePos, sourceLabel);
-    entry[field] = parsed.value;
-    return parsed.nextPos;
   }
   return skipValue(src, valuePos, sourceLabel);
 };
@@ -350,7 +365,7 @@ export const parseIgnoredVulns = (toml, sourceLabel = "osv-scanner.toml") => {
       if (header.isArray && header.segments.length === 1 && header.segments[0] === "IgnoredVulns") {
         currentIgnored = { id: null, reason: null };
         entries.push(currentIgnored);
-      } else if (header.segments.includes("IgnoredVulns")) {
+      } else if (hasIgnoredVulnsVariant(header.segments)) {
         fail(sourceLabel, `unsupported IgnoredVulns table header "${header.segments.join(".")}"`);
       } else {
         currentIgnored = null;
@@ -372,7 +387,7 @@ export const parseIgnoredVulns = (toml, sourceLabel = "osv-scanner.toml") => {
       continue;
     }
 
-    if (key.segments.includes("IgnoredVulns")) {
+    if (hasIgnoredVulnsVariant(key.segments)) {
       fail(sourceLabel, `unsupported IgnoredVulns assignment "${key.segments.join(".")}"`);
     }
 

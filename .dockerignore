@@ -5,11 +5,14 @@
 .codex/
 .env
 .env.*
+**/.env
+**/.env.*
 .fallow/
 .git/
 .github/**/*.log
 .internal
 .npmrc
+**/.npmrc
 .plans
 .playwright-mcp/
 .vscode/
@@ -26,7 +29,9 @@ summary.md
 target/
 *.codeclimate.json
 *.key
+**/*.key
 *.pem
+**/*.pem
 *.sarif
 *.tgz
 *.vsix

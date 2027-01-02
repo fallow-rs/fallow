@@ -345,11 +345,12 @@ export const prepareGeminiRun = (runDir, baseEnv = process.env) => {
 };
 
 /**
- * Prepare isolated Claude Code directories inside `runDir` while symlinking
- * only the host OAuth credential file (`~/.claude/.credentials.json` on Linux),
- * so subscription auth keeps working without exposing host secrets or configs.
+ * Prepare isolated Claude Code directories inside `runDir` while linking only
+ * the host OAuth credentials (`~/.claude/.credentials.json` on Linux and
+ * `~/Library/Keychains` on macOS) and forwarding `CLAUDE_CODE_OAUTH_TOKEN`, so
+ * subscription auth keeps working without exposing host secrets or configs.
  */
-export const prepareClaudeRun = (runDir, baseEnv = process.env) => {
+export const prepareClaudeRun = (runDir, baseEnv = process.env, platform = process.platform) => {
   const homeDir = join(runDir, "claude-home");
   const claudeDir = join(homeDir, ".claude");
   const xdgConfig = join(runDir, "claude-xdg", "config");
@@ -359,15 +360,25 @@ export const prepareClaudeRun = (runDir, baseEnv = process.env) => {
   for (const dir of [claudeDir, xdgConfig, xdgData, xdgState, xdgCache]) {
     mkdirSync(dir, { recursive: true });
   }
-  const hostClaudeDir = baseEnv.CLAUDE_CONFIG_DIR || join(baseEnv.HOME || homedir(), ".claude");
+  const hostHome = baseEnv.HOME || homedir();
+  const hostClaudeDir = baseEnv.CLAUDE_CONFIG_DIR || join(hostHome, ".claude");
   symlinkIfPresent(join(hostClaudeDir, ".credentials.json"), join(claudeDir, ".credentials.json"));
-  return buildIsolatedEnv(baseEnv, {
+  if (platform === "darwin") {
+    const libraryDir = join(homeDir, "Library");
+    mkdirSync(libraryDir, { recursive: true });
+    symlinkIfPresent(join(hostHome, "Library", "Keychains"), join(libraryDir, "Keychains"));
+  }
+  const overrides = {
     HOME: homeDir,
     XDG_CONFIG_HOME: xdgConfig,
     XDG_DATA_HOME: xdgData,
     XDG_STATE_HOME: xdgState,
     XDG_CACHE_HOME: xdgCache,
-  });
+  };
+  if (baseEnv.CLAUDE_CODE_OAUTH_TOKEN !== undefined) {
+    overrides.CLAUDE_CODE_OAUTH_TOKEN = baseEnv.CLAUDE_CODE_OAUTH_TOKEN;
+  }
+  return buildIsolatedEnv(baseEnv, overrides);
 };
 
 /**

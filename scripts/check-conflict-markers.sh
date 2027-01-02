@@ -10,8 +10,8 @@
 pattern='^(<{7}|>{7}|\|{7})([[:space:]]|$)'
 
 if [ "${1:-}" = "--staged" ]; then
-  git rev-parse --is-inside-work-tree >/dev/null || exit 2
-  hits=$(git diff --cached -U0 --no-color --no-ext-diff --diff-filter=ACMR \
+  diff_out=$(git diff --cached -U0 --no-color --no-ext-diff --diff-filter=ACMR) || exit "$?"
+  hits=$(printf '%s\n' "$diff_out" \
     | grep -E '^(\+\+\+ |\+)' \
     | awk '/^\+\+\+ /{file=substr($0, 7); next} {print file ": " substr($0, 2)}' \
     | grep -E ": (<{7}|>{7}|\|{7})([[:space:]]|$)")

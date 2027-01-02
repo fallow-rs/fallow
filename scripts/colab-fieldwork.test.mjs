@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { generateKeyPairSync, sign } from "node:crypto";
 import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -495,28 +496,29 @@ test("colab-fieldwork verifies Ed25519 signatures, embeds the release key, and c
     .map(Number);
 
   const dir = makeTempDir("fallow-colab-fieldwork-sec-");
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const rawPub = publicKey.export({ format: "der", type: "spki" }).subarray(-32);
+  const payloadPath = join(dir, "fallow-linux-x64-gnu");
+  const sigPath = join(dir, "fallow-linux-x64-gnu.sig");
+  const payloadBytes = Buffer.from("binary-content");
+  writeFileSync(payloadPath, payloadBytes);
+  writeFileSync(sigPath, sign(null, payloadBytes, privateKey));
+
   const probe = spawnSync(
     "python3",
     [
       "-c",
-      `import importlib.util, json, pathlib, subprocess, sys
+      `import importlib.util, json, pathlib, sys
 spec = importlib.util.spec_from_file_location("colab_fieldwork", sys.argv[1])
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 work = pathlib.Path(sys.argv[2])
 expected_key = bytes(json.loads(sys.argv[3]))
+raw_pub = bytes(json.loads(sys.argv[4]))
 assert mod.FALLOW_ED25519_PUBLIC_KEY == expected_key, "embedded key mismatch"
 
-# Generate an ephemeral Ed25519 keypair and test signature verification.
-priv = work / "priv.pem"
-pub_der = work / "pub.der"
 payload = work / "fallow-linux-x64-gnu"
 sig = work / "fallow-linux-x64-gnu.sig"
-payload.write_bytes(b"binary-content")
-subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", str(priv)], check=True)
-subprocess.run(["openssl", "pkey", "-in", str(priv), "-pubout", "-outform", "DER", "-out", str(pub_der)], check=True)
-raw_pub = pub_der.read_bytes()[-32:]
-subprocess.run(["openssl", "pkeyutl", "-sign", "-inkey", str(priv), "-rawin", "-in", str(payload), "-out", str(sig)], check=True)
 mod.verify_ed25519_signature(payload, sig, raw_pub)
 
 # Tampered binary must fail closed.
@@ -548,6 +550,7 @@ assert not ok and "escapes work root" in err
       SCRIPT,
       dir,
       JSON.stringify(npmKeyBytes),
+      JSON.stringify([...rawPub]),
     ],
     { cwd: REPO_ROOT, encoding: "utf8", timeout: 30_000 },
   );

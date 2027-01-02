@@ -32,12 +32,16 @@ mention. Read the `answer` field when a count looks wrong.
    recommendation only.
 4. The CLI flags block tool execution and file writes:
    - `claude -p` gets only the read-only `Read`, `Glob` and `Grep` tools. It
-     also gets `--safe-mode` and `--strict-mcp-config`, so local plugins,
-     skills, memory and MCP servers do not change the answer.
-   - `codex exec` runs in the `read-only` sandbox with `--ephemeral`. It also
-     gets `--ignore-user-config`, `--ignore-rules` and `--disable` for the
-     `plugins`, `remote_plugin`, `apps`, `memories` and `hooks` features, so
-     the local config and extensions do not change the answer.
+     runs with an isolated `HOME` and XDG directories, linking only host OAuth
+     credentials (`~/.claude/.credentials.json` on Linux, `~/Library/Keychains`
+     on macOS). It also gets `--safe-mode` and `--strict-mcp-config`, so local
+     plugins, skills, memory and MCP servers do not change the answer.
+   - `codex exec` runs in the `read-only` sandbox with `--ephemeral` and an
+     isolated `HOME` and XDG directories that link only host `auth.json` (read
+     from `CODEX_HOME` or `~/.codex`). The child process does not receive host
+     `CODEX_HOME`, global `AGENTS.md`, or user skills. It also gets
+     `--ignore-user-config`, `--ignore-rules` and `--disable` for the
+     `plugins`, `remote_plugin`, `apps`, `memories` and `hooks` features.
    - `opencode run --format json --archived --standalone` runs with an isolated
      `HOME`, XDG directories and `OPENCODE_CONFIG_DIR` holding a read-only
      `opencode.json` that denies `edit`, `bash`, `webfetch` and `websearch` and
@@ -47,11 +51,6 @@ mention. Read the `answer` field when a count looks wrong.
      with an isolated `HOME` and `GEMINI_CLI_HOME` holding a read-only
      `.gemini/settings.json` with no MCP servers. Only host credential files
      are linked.
-
-   `codex` has no flag that skips the global `AGENTS.md` file or the user
-   skills. A run on a machine with fallow instructions in those files can
-   still push `codex` toward fallow. For a fair `codex` run, use a user
-   account or a `CODEX_HOME` without these files.
 
 ## How to run it
 

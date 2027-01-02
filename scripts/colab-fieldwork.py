@@ -441,6 +441,25 @@ def verify_ed25519_signature(
         )
     spki_b64 = base64.b64encode(ED25519_SPKI_HEADER + raw_public_key).decode("ascii")
 
+    if shutil.which("node"):
+        verify_script = (
+            'const fs = require("node:fs"), crypto = require("node:crypto");'
+            'const key = crypto.createPublicKey({ key: Buffer.from(process.argv[1], "base64"), format: "der", type: "spki" });'
+            "const data = fs.readFileSync(process.argv[2]);"
+            "const sig = fs.readFileSync(process.argv[3]);"
+            "if (sig.length !== 64 || !crypto.verify(null, data, key, sig)) process.exit(1);"
+        )
+        res = subprocess.run(
+            ["node", "-e", verify_script, spki_b64, str(binary_path), str(sig_path)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if res.returncode != 0:
+            detail = (res.stderr or res.stdout).strip()[:300]
+            raise RuntimeError(f"Ed25519 signature verification failed for {binary_path}: {detail}")
+        return
+
     if shutil.which("openssl"):
         with tempfile.TemporaryDirectory(prefix="fallow-ed25519-") as tmp_dir:
             pub_pem = Path(tmp_dir) / "release-pub.pem"
@@ -469,25 +488,6 @@ def verify_ed25519_signature(
             if res.returncode != 0:
                 detail = (res.stderr or res.stdout).strip()[:300]
                 raise RuntimeError(f"Ed25519 signature verification failed for {binary_path}: {detail}")
-        return
-
-    if shutil.which("node"):
-        verify_script = (
-            'const fs = require("node:fs"), crypto = require("node:crypto");'
-            'const key = crypto.createPublicKey({ key: Buffer.from(process.argv[1], "base64"), format: "der", type: "spki" });'
-            "const data = fs.readFileSync(process.argv[2]);"
-            "const sig = fs.readFileSync(process.argv[3]);"
-            "if (sig.length !== 64 || !crypto.verify(null, data, key, sig)) process.exit(1);"
-        )
-        res = subprocess.run(
-            ["node", "-e", verify_script, spki_b64, str(binary_path), str(sig_path)],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        if res.returncode != 0:
-            detail = (res.stderr or res.stdout).strip()[:300]
-            raise RuntimeError(f"Ed25519 signature verification failed for {binary_path}: {detail}")
         return
 
     raise RuntimeError("Cannot verify Ed25519 signature: neither openssl nor node is available")

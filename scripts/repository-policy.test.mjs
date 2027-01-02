@@ -1451,7 +1451,18 @@ test("Docker build context, base toolchain pin, and Dependabot stay aligned", ()
     false,
     ".dockerignore must not exclude npm/fallow/skills (embedded at compile time)",
   );
-  for (const required of [".plans", ".internal", ".cargo/*", "!.cargo/config.toml", ".env"]) {
+  for (const required of [
+    ".plans",
+    ".internal",
+    ".cargo/*",
+    "!.cargo/config.toml",
+    ".env",
+    "**/.env",
+    "**/.env.*",
+    "**/.npmrc",
+    "**/*.key",
+    "**/*.pem",
+  ]) {
     assert.ok(dockerignoreLines.includes(required), `.dockerignore must contain ${required}`);
   }
   assert.equal(

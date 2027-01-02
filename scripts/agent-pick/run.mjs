@@ -121,7 +121,7 @@ const resolveWithRealAncestor = (target) => {
     tail.unshift(basename(current));
     current = parent;
   }
-  const realBase = existsSync(current) ? realpathSync(current) : current;
+  const realBase = existsSync(current) ? realpathSync.native(current) : current;
   return tail.length > 0 ? join(realBase, ...tail) : realBase;
 };
 

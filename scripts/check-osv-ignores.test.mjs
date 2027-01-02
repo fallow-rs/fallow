@@ -105,6 +105,18 @@ test("parseIgnoredVulns fails closed on missing id or unsupported IgnoredVulns s
     () => parseIgnoredVulns('IgnoredVulns = "not-an-array"\n', "bad.toml"),
     /must be an array of inline tables/u,
   );
+  assert.throws(
+    () => parseIgnoredVulns('[[ignoredvulns]]\nid = "GHSA-1"\n', "bad.toml"),
+    /unsupported IgnoredVulns table header/u,
+  );
+  assert.throws(
+    () => parseIgnoredVulns('x = { IgnoredVulns = [{ id = "GHSA-1" }] }\n', "bad.toml"),
+    /unsupported nested IgnoredVulns key/u,
+  );
+  assert.throws(
+    () => parseIgnoredVulns('[[IgnoredVulns]]\nID = "GHSA-1"\n', "bad.toml"),
+    /unsupported case variant "ID"/u,
+  );
 });
 
 test("collectVexEntries requires reasons, merges identical duplicates, and rejects conflicting reasons", () => {

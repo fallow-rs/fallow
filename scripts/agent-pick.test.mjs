@@ -333,6 +333,7 @@ test("claude and codex runners strip host secrets and symlink only OAuth credent
     const fakeHome = join(root, "host-home");
     mkdirSync(join(fakeHome, ".claude"), { recursive: true });
     mkdirSync(join(fakeHome, ".codex"), { recursive: true });
+    mkdirSync(join(fakeHome, "Library", "Keychains"), { recursive: true });
     writeFileSync(join(fakeHome, ".claude", ".credentials.json"), '{"oauth":"ok"}');
     writeFileSync(join(fakeHome, ".claude", "settings.json"), '{"hooks":"secret"}');
     writeFileSync(join(fakeHome, ".codex", "auth.json"), '{"token":"ok"}');
@@ -342,6 +343,7 @@ test("claude and codex runners strip host secrets and symlink only OAuth credent
       PATH: "/usr/bin",
       HOME: fakeHome,
       ANTHROPIC_API_KEY: "anthropic-test",
+      CLAUDE_CODE_OAUTH_TOKEN: "oauth-test-token",
       OPENAI_API_KEY: "openai-test",
       GITHUB_TOKEN: "ghp_secret",
       GH_TOKEN: "gho_secret",
@@ -352,23 +354,34 @@ test("claude and codex runners strip host secrets and symlink only OAuth credent
       FALLOW_LICENSE: "license_secret",
     };
 
-    const claudeEnv = prepareClaudeRun(join(root, "run-claude"), hostEnv);
-    assert.equal(claudeEnv.ANTHROPIC_API_KEY, "anthropic-test");
-    assert.equal(claudeEnv.GITHUB_TOKEN, undefined);
-    assert.equal(claudeEnv.GH_TOKEN, undefined);
-    assert.equal(claudeEnv.NPM_TOKEN, undefined);
-    assert.equal(claudeEnv.AWS_SECRET_ACCESS_KEY, undefined);
-    assert.equal(claudeEnv.CLAUDE_CONFIG_DIR, undefined);
-    assert.equal(claudeEnv.CODEX_HOME, undefined);
-    assert.equal(claudeEnv.FALLOW_LICENSE, undefined);
+    const claudeLinuxEnv = prepareClaudeRun(join(root, "run-claude-linux"), hostEnv, "linux");
+    assert.equal(claudeLinuxEnv.ANTHROPIC_API_KEY, "anthropic-test");
+    assert.equal(claudeLinuxEnv.CLAUDE_CODE_OAUTH_TOKEN, "oauth-test-token");
+    assert.equal(claudeLinuxEnv.GITHUB_TOKEN, undefined);
+    assert.equal(claudeLinuxEnv.GH_TOKEN, undefined);
+    assert.equal(claudeLinuxEnv.NPM_TOKEN, undefined);
+    assert.equal(claudeLinuxEnv.AWS_SECRET_ACCESS_KEY, undefined);
+    assert.equal(claudeLinuxEnv.CLAUDE_CONFIG_DIR, undefined);
+    assert.equal(claudeLinuxEnv.CODEX_HOME, undefined);
+    assert.equal(claudeLinuxEnv.FALLOW_LICENSE, undefined);
     assert.equal(
-      lstatSync(join(claudeEnv.HOME, ".claude", ".credentials.json")).isSymbolicLink(),
+      lstatSync(join(claudeLinuxEnv.HOME, ".claude", ".credentials.json")).isSymbolicLink(),
       true,
     );
-    assert.equal(existsSync(join(claudeEnv.HOME, ".claude", "settings.json")), false);
+    assert.equal(existsSync(join(claudeLinuxEnv.HOME, ".claude", "settings.json")), false);
+    assert.equal(existsSync(join(claudeLinuxEnv.HOME, "Library", "Keychains")), false);
+
+    const claudeDarwinEnv = prepareClaudeRun(join(root, "run-claude-darwin"), hostEnv, "darwin");
+    assert.equal(claudeDarwinEnv.CLAUDE_CODE_OAUTH_TOKEN, "oauth-test-token");
+    assert.equal(
+      lstatSync(join(claudeDarwinEnv.HOME, "Library", "Keychains")).isSymbolicLink(),
+      true,
+    );
+    assert.equal(existsSync(join(claudeDarwinEnv.HOME, ".claude", "settings.json")), false);
 
     const codexEnv = prepareCodexRun(join(root, "run-codex"), hostEnv);
     assert.equal(codexEnv.OPENAI_API_KEY, "openai-test");
+    assert.equal(codexEnv.CLAUDE_CODE_OAUTH_TOKEN, undefined);
     assert.equal(codexEnv.GITHUB_TOKEN, undefined);
     assert.equal(codexEnv.GH_TOKEN, undefined);
     assert.equal(codexEnv.NPM_TOKEN, undefined);
@@ -428,6 +441,13 @@ test("an output directory under a symlinked .plans folder counts as ignored", ()
     assert.match(checkOutDir(join(root, "outside-link", "out"), repo).error, /does not ignore/u);
     // A dash-prefixed folder name cannot be parsed as a git check-ignore option.
     assert.match(checkOutDir(join(repo, "-v", "out"), repo).error, /does not ignore/u);
+    if (process.platform === "darwin") {
+      // On case-insensitive macOS APFS, an uppercase spelling of the repo path is still inside.
+      assert.match(
+        checkOutDir(join(repo.toUpperCase(), "tracked", "out"), repo).error,
+        /does not ignore/u,
+      );
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
