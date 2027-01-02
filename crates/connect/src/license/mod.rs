@@ -17,7 +17,7 @@ use std::process::ExitCode;
 use ed25519_dalek::VerifyingKey;
 use fallow_config::OutputFormat;
 use fallow_license::{
-    DEFAULT_HARD_FAIL_DAYS, Feature, LicenseClaims, LicenseError, LicenseStatus,
+    DEFAULT_HARD_FAIL_DAYS, Feature, LicenseClaims, LicenseError, LicenseStatus, MAX_RAW_JWT_BYTES,
     current_unix_seconds, default_license_path, normalize_jwt, skew_tolerance_seconds_from_env,
     verify_jwt_with_skew,
 };
@@ -185,7 +185,20 @@ fn emit_error_json(message: &str, exit_code: u8, json_style: JsonStyle) {
         "exit_code": exit_code,
     });
     if let Ok(json) = json_style.serialize(&error_obj) {
-        fallow_output::host::sink::outln!("{json}");
+        fallow_output::stdoutln!("{json}");
+    }
+}
+
+/// Refuse to store a license past its grace window. It gives no paid feature,
+/// and it would replace a license that still works.
+fn refuse_hard_fail(status: &LicenseStatus) -> Result<(), String> {
+    match status {
+        LicenseStatus::HardFail {
+            days_since_expiry, ..
+        } => Err(format!(
+            "the license expired {days_since_expiry} days ago, so fallow did not store it. Run: fallow license refresh, or fallow license activate --trial --email <addr>"
+        )),
+        _ => Ok(()),
     }
 }
 
@@ -237,6 +250,9 @@ fn run_activate(args: &ActivateArgs, json: bool, json_style: JsonStyle) -> ExitC
         skew_tolerance_seconds_from_env(),
     ) {
         Ok(status) => {
+            if let Err(msg) = refuse_hard_fail(&status) {
+                return fail(&msg, RESOURCE_UNAVAILABLE, json, json_style);
+            }
             if let Err(msg) = persist_jwt(&jwt, json) {
                 return fail(&msg, INVALID_INPUT, json, json_style);
             }
@@ -338,20 +354,33 @@ fn read_jwt(args: &ActivateArgs) -> Result<String, String> {
         return Ok(normalize_jwt(jwt));
     }
     if let Some(path) = args.from_file.as_deref() {
-        let raw = std::fs::read_to_string(path)
+        let raw = fallow_io::read_guard::read_to_string_bounded(path, MAX_RAW_JWT_BYTES as u64)
             .map_err(|err| format!("failed to read {}: {err}", path.display()))?;
         return Ok(normalize_jwt(&raw));
     }
     if args.from_stdin {
-        let mut buf = String::new();
-        std::io::stdin()
-            .read_to_string(&mut buf)
-            .map_err(|err| format!("failed to read stdin: {err}"))?;
-        return Ok(normalize_jwt(&buf));
+        return read_piped_jwt(std::io::stdin());
     }
     Err(
         "no JWT provided. Pass it as a positional argument, --from-file <path>, or pipe it to `fallow license activate --stdin`.".to_owned(),
     )
+}
+
+/// Read a JWT from `input`. The limit applies before the decode, so the error
+/// names the size and not a character that the limit cut in two.
+fn read_piped_jwt(input: impl Read) -> Result<String, String> {
+    let mut bytes = Vec::new();
+    input
+        .take(MAX_RAW_JWT_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|err| format!("failed to read stdin: {err}"))?;
+    if bytes.len() > MAX_RAW_JWT_BYTES {
+        return Err(format!(
+            "failed to read stdin: it is larger than {MAX_RAW_JWT_BYTES} bytes"
+        ));
+    }
+    let text = String::from_utf8(bytes).map_err(|err| format!("failed to read stdin: {err}"))?;
+    Ok(normalize_jwt(&text))
 }
 
 fn persist_jwt(jwt: &str, json: bool) -> Result<(), String> {
@@ -363,26 +392,42 @@ fn persist_jwt(jwt: &str, json: bool) -> Result<(), String> {
 }
 
 fn write_jwt(jwt: &str) -> Result<PathBuf, String> {
-    let path = default_license_path();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|err| format!("failed to create {}: {err}", parent.display()))?;
-    }
+    let Some(home) = fallow_license::user_home_dir() else {
+        return Err(
+            "cannot store the license, because no home directory is set. Set HOME, or pass the license in $FALLOW_LICENSE.".to_owned(),
+        );
+    };
+    let dir = home.join(".fallow");
+    std::fs::create_dir_all(&dir)
+        .map_err(|err| format!("failed to create {}: {err}", dir.display()))?;
+    let path = dir.join("license.jwt");
     write_jwt_to_path(&path, jwt)?;
     Ok(path)
 }
 
+/// Write the license to `path`. A link at the file or at its directory is
+/// refused, so the token does not go to a place that the link chooses.
 fn write_jwt_to_path(path: &Path, jwt: &str) -> Result<(), String> {
-    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let parent = target.parent().unwrap_or_else(|| Path::new("."));
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    for entry in [parent, path] {
+        if entry
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.file_type().is_symlink())
+        {
+            return Err(format!(
+                "refusing to write the license through the link {}",
+                entry.display()
+            ));
+        }
+    }
     let mut temp = tempfile::NamedTempFile::new_in(parent)
         .map_err(|err| format!("failed to create private license file: {err}"))?;
     restrict_license_permissions(temp.path())?;
     temp.write_all(jwt.as_bytes())
         .and_then(|()| temp.as_file().sync_all())
-        .map_err(|err| format!("failed to write {}: {err}", target.display()))?;
-    temp.persist(&target)
-        .map_err(|err| format!("failed to replace {}: {}", target.display(), err.error))?;
+        .map_err(|err| format!("failed to write {}: {err}", path.display()))?;
+    temp.persist(path)
+        .map_err(|err| format!("failed to replace {}: {}", path.display(), err.error))?;
     Ok(())
 }
 
@@ -600,6 +645,7 @@ fn store_verified_jwt(
 
     let jwt = normalize_jwt(&payload.jwt);
     let status = verify_downloaded_jwt(&jwt)?;
+    refuse_hard_fail(&status)?;
     let path = write_jwt(&jwt)?;
     if !json {
         fallow_output::host::sink::outln!("fallow license: stored at {}", path.display());
@@ -1468,5 +1514,67 @@ mod tests {
         };
         let err = read_jwt(&args).expect_err("conflicting sources must fail");
         assert!(err.contains("only one JWT source"), "got: {err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_license_write_through_a_link_is_refused() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, "keep").expect("victim");
+        let link = dir.path().join("license.jwt");
+        symlink(&victim, &link).expect("link");
+        assert!(write_jwt_to_path(&link, "token").is_err());
+        assert_eq!(std::fs::read_to_string(&victim).expect("victim"), "keep");
+
+        let other = dir.path().join("other");
+        std::fs::create_dir(&other).expect("directory");
+        let linked_dir = dir.path().join(".fallow");
+        symlink(&other, &linked_dir).expect("link");
+        assert!(write_jwt_to_path(&linked_dir.join("license.jwt"), "token").is_err());
+        assert!(!other.join("license.jwt").exists());
+    }
+
+    #[test]
+    fn only_a_license_past_its_grace_window_is_not_stored() {
+        let claims = sample_claims(&["runtime_coverage"]);
+        let days_since_expiry = 20;
+        assert!(
+            refuse_hard_fail(&LicenseStatus::HardFail {
+                claims: claims.clone(),
+                days_since_expiry,
+            })
+            .is_err()
+        );
+        assert!(
+            refuse_hard_fail(&LicenseStatus::ExpiredWatermark {
+                claims,
+                days_since_expiry,
+            })
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_piped_license_is_bounded_before_the_decode() {
+        assert_eq!(read_piped_jwt(&b" a.b\n.c "[..]).as_deref(), Ok("a.b.c"));
+        // The limit cuts the last character in two.
+        let long = format!(" {}", "\u{e9}".repeat(MAX_RAW_JWT_BYTES / 2));
+        let error = read_piped_jwt(long.as_bytes()).unwrap_err();
+        assert!(error.contains("larger than"), "{error}");
+    }
+
+    #[test]
+    fn a_license_file_over_the_limit_is_refused() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("license.jwt");
+        std::fs::write(&path, " ".repeat(65 * 1024)).expect("write");
+        let error = read_jwt(&ActivateArgs {
+            from_file: Some(path),
+            ..ActivateArgs::default()
+        })
+        .unwrap_err();
+        assert!(error.contains("larger than"), "{error}");
     }
 }

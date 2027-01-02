@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use fallow_config::{OutputFormat, PackageJson, WorkspaceInfo, atomic_write};
-use fallow_license::{DEFAULT_HARD_FAIL_DAYS, LicenseStatus};
+use fallow_license::{DEFAULT_HARD_FAIL_DAYS, LicenseError, LicenseStatus};
 use fallow_types::serde_path;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -493,9 +493,7 @@ fn mark_setup_completed(state: &mut CoverageSetupState) {
     state.completed_at = Some(fallow_license::current_unix_seconds());
 }
 
-fn license_status_is_setup_acceptable(
-    status: &Result<LicenseStatus, fallow_license::LicenseError>,
-) -> bool {
+fn license_status_is_setup_acceptable(status: &Result<LicenseStatus, LicenseError>) -> bool {
     matches!(
         status,
         Ok(LicenseStatus::Valid { .. }
@@ -504,17 +502,20 @@ fn license_status_is_setup_acceptable(
     )
 }
 
-fn active_license_fingerprint() -> Option<String> {
-    let jwt = fallow_license::load_raw_jwt().ok().flatten()?;
-    if jwt.is_empty() {
-        return None;
+/// The state of the active license, and the fingerprint of the JWT it is for.
+fn active_license(
+    key: &ed25519_dalek::VerifyingKey,
+) -> (Result<LicenseStatus, LicenseError>, Option<String>) {
+    match fallow_license::load_and_verify_with_raw(key, DEFAULT_HARD_FAIL_DAYS) {
+        Ok((jwt, status)) => (Ok(status), jwt.map(|jwt| hash_bytes(jwt.as_bytes()))),
+        Err(error) => (Err(error), None),
     }
-    Some(hash_bytes(jwt.as_bytes()))
 }
 
 fn license_state_is_current(
     state: &CoverageSetupState,
-    status: &Result<LicenseStatus, fallow_license::LicenseError>,
+    status: &Result<LicenseStatus, LicenseError>,
+    fingerprint: Option<&str>,
 ) -> bool {
     if !license_status_is_setup_acceptable(status) {
         return false;
@@ -522,18 +523,14 @@ fn license_state_is_current(
     let Some(recorded) = state.license.as_ref() else {
         return false;
     };
-    active_license_fingerprint().as_deref() == Some(recorded.fingerprint.as_str())
+    fingerprint == Some(recorded.fingerprint.as_str())
 }
 
-fn record_current_license_state(state: &mut CoverageSetupState) {
-    if let Some(fingerprint) = active_license_fingerprint() {
-        state.license = Some(SetupLicenseState {
-            fingerprint,
-            updated_at: fallow_license::current_unix_seconds(),
-        });
-    } else {
-        state.license = None;
-    }
+fn record_current_license_state(state: &mut CoverageSetupState, fingerprint: Option<String>) {
+    state.license = fingerprint.map(|fingerprint| SetupLicenseState {
+        fingerprint,
+        updated_at: fallow_license::current_unix_seconds(),
+    });
 }
 
 fn sidecar_state_is_current(
@@ -703,8 +700,8 @@ fn run_setup_license_step(
 ) -> Result<(), ExitCode> {
     let key =
         license::verifying_key().map_err(|message| setup_error_exit(&message, INVALID_INPUT))?;
-    let license_state = fallow_license::load_and_verify(&key, DEFAULT_HARD_FAIL_DAYS);
-    if license_state_is_current(setup_state, &license_state) {
+    let (license_state, fingerprint) = active_license(&key);
+    if license_state_is_current(setup_state, &license_state, fingerprint.as_deref()) {
         fallow_output::stdoutln!("Step 1/4: License check... ok (resumed).");
         return Ok(());
     }
@@ -712,9 +709,9 @@ fn run_setup_license_step(
     if let Some(exit) = handle_license_step(root, args, &license_state) {
         return Err(exit);
     }
-    let license_state = fallow_license::load_and_verify(&key, DEFAULT_HARD_FAIL_DAYS);
+    let (license_state, fingerprint) = active_license(&key);
     if license_status_is_setup_acceptable(&license_state) {
-        record_current_license_state(setup_state);
+        record_current_license_state(setup_state, fingerprint);
         save_setup_state(root, setup_state)
             .map_err(|message| setup_error_exit(&message, INVALID_INPUT))?;
     } else {
@@ -1237,7 +1234,7 @@ fn upload_inventory_hint_lines() -> Vec<String> {
 fn handle_license_step(
     root: &Path,
     args: SetupArgs,
-    license_state: &Result<LicenseStatus, fallow_license::LicenseError>,
+    license_state: &Result<LicenseStatus, LicenseError>,
 ) -> Option<ExitCode> {
     match license_state {
         Ok(

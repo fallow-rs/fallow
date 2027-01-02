@@ -60,6 +60,13 @@ fn relation_of(root: &Path) -> Option<Arc<SnapshotCheckout>> {
         .find_map(|dir| checkouts.get(dir).cloned())
 }
 
+/// Whether the resolved root `canonical_root` is in a registered audit
+/// snapshot, so that [`checkout_path`] can accept a path outside the root.
+/// Without one, a reader does not resolve a path that leaves its root.
+pub(crate) fn has_checkout_for(canonical_root: &Path) -> bool {
+    CHECKOUTS.get().is_some() && relation_of(dunce::simplified(canonical_root)).is_some()
+}
+
 /// Record the checkout relation of the directory `dir` of an audit snapshot.
 /// A later call for the same directory replaces the relation. A directory
 /// outside every audit snapshot is not recorded. The owner of the snapshot
@@ -256,6 +263,24 @@ pub fn is_inside_or_shared(canonical_root: &Path, target: &Path) -> bool {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use std::os::unix::fs::DirBuilderExt as _;
+
+    /// A new audit snapshot. Only a directory in the temp dir is one.
+    fn snapshot_fixture() -> (tempfile::TempDir, PathBuf) {
+        let parent = std::env::temp_dir().join(crate::audit_snapshot::snapshot_dir_name());
+        // An audit refuses this directory when other users have access to it.
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&parent)
+            .expect("snapshot directory of the user");
+        let snapshot = tempfile::Builder::new()
+            .prefix(crate::audit_snapshot::SNAPSHOT_NAME_PREFIX)
+            .tempdir_in(parent)
+            .expect("snapshot");
+        let path = dunce::canonicalize(snapshot.path()).expect("resolved snapshot");
+        (snapshot, path)
+    }
 
     fn relation(checkout: &Path) -> SnapshotCheckout {
         SnapshotCheckout {
@@ -278,21 +303,10 @@ mod tests {
     #[test]
     #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
     fn a_snapshot_directory_gives_its_relation_until_it_is_forgotten() {
-        let temp = tempfile::tempdir().expect("temp dir");
-        let snapshot = temp
-            .path()
-            .join(crate::audit_snapshot::snapshot_dir_name())
-            .join(format!(
-                "{}relation-test",
-                crate::audit_snapshot::SNAPSHOT_NAME_PREFIX
-            ));
+        let (_snapshot, snapshot) = snapshot_fixture();
         let package = snapshot.join("packages").join("app");
         std::fs::create_dir_all(&package).expect("snapshot");
-        let other = snapshot.with_file_name(format!(
-            "{}other",
-            crate::audit_snapshot::SNAPSHOT_NAME_PREFIX
-        ));
-        std::fs::create_dir_all(&other).expect("other snapshot");
+        let (_other, other) = snapshot_fixture();
         let expected = relation(Path::new("/checkout"));
 
         register_snapshot_checkout(&snapshot, expected.clone());
@@ -311,12 +325,7 @@ mod tests {
         let temp = tempfile::tempdir().expect("temp dir");
         let temp = dunce::canonicalize(temp.path()).expect("resolved temp dir");
         let checkout = temp.join("checkout");
-        let snapshot = temp
-            .join(crate::audit_snapshot::snapshot_dir_name())
-            .join(format!(
-                "{}checkout-path-test",
-                crate::audit_snapshot::SNAPSHOT_NAME_PREFIX
-            ));
+        let (_snapshot, snapshot) = snapshot_fixture();
         for dir in ["node_modules/pkg", "packages/lib", "packages/new"] {
             std::fs::create_dir_all(checkout.join(dir)).expect("checkout");
         }
@@ -372,12 +381,7 @@ mod tests {
         let temp = tempfile::tempdir().expect("temp dir");
         let temp = dunce::canonicalize(temp.path()).expect("resolved temp dir");
         let checkout = temp.join("checkout");
-        let snapshot = temp
-            .join(crate::audit_snapshot::snapshot_dir_name())
-            .join(format!(
-                "{}map-checkout-test",
-                crate::audit_snapshot::SNAPSHOT_NAME_PREFIX
-            ));
+        let (_snapshot, snapshot) = snapshot_fixture();
         std::fs::create_dir_all(checkout.join("packages/types/dist/src")).expect("checkout dist");
         std::fs::create_dir_all(checkout.join("packages/types/src")).expect("checkout src");
         std::fs::create_dir_all(checkout.join("packages/head-only/src")).expect("head-only");

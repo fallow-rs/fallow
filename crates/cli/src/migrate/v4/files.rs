@@ -1,5 +1,4 @@
 use std::fmt::Write as _;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use fallow_io::path_guard::{is_protected_link_target, outside_link};
@@ -349,16 +348,11 @@ impl Plan {
         edit.check(&self.root)?;
         let path = self.root.join(&edit.path);
         if edit.before.is_none() {
-            let mut file =
-                tempfile::NamedTempFile::new_in(&self.root).map_err(|e| e.to_string())?;
-            file.write_all(edit.after.as_bytes())
-                .map_err(|e| e.to_string())?;
-            file.persist_noclobber(path).map_err(|e| e.to_string())?;
+            fallow_io::atomic_file::create_new_user_file(&path, edit.after.as_bytes())
         } else {
             fallow_io::atomic_file::replace_user_file(&path, edit.after.as_bytes())
-                .map_err(|e| e.to_string())?;
         }
-        Ok(())
+        .map_err(|e| e.to_string())
     }
 
     fn restore(&self, edit: &Edit) -> Result<(), String> {

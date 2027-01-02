@@ -10,7 +10,9 @@
 use std::path::Path;
 
 use fallow_engine::saved_file::lies_below;
-use fallow_io::read_guard::{DEFAULT_MAX_READ_BYTES, is_inside_root, read_to_string_bounded};
+use fallow_io::read_guard::{
+    DEFAULT_MAX_READ_BYTES, ReadRefusal, read_to_string_bounded, read_to_string_inside,
+};
 
 /// Read the `ci` input file at `path`, with `label` in each error.
 pub fn read_text_file(path: &Path, label: &str) -> Result<String, String> {
@@ -25,17 +27,18 @@ pub fn read_text_file(path: &Path, label: &str) -> Result<String, String> {
 
 fn read_text_file_from(cwd: &Path, path: &Path, label: &str) -> Result<String, String> {
     let absolute = cwd.join(path);
-    if lies_below(cwd, &absolute) && !is_inside_root(cwd, &absolute) {
-        // A missing file below the working directory reads as missing.
-        if absolute.symlink_metadata().is_ok() {
-            return Err(format!(
-                "refusing to read {label} '{}': it resolves to a location outside the working directory",
-                path.display()
-            ));
-        }
-    }
-    read_to_string_bounded(&absolute, DEFAULT_MAX_READ_BYTES)
-        .map_err(|e| format!("failed to read {label} '{}': {e}", path.display()))
+    let read = if lies_below(cwd, &absolute) {
+        read_to_string_inside(cwd, &absolute, DEFAULT_MAX_READ_BYTES)
+    } else {
+        read_to_string_bounded(&absolute, DEFAULT_MAX_READ_BYTES)
+    };
+    read.map_err(|refusal| match refusal {
+        ReadRefusal::OutsideRoot { .. } => format!(
+            "refusing to read {label} '{}': it resolves to a location outside the working directory",
+            path.display()
+        ),
+        refusal => format!("failed to read {label} '{}': {refusal}", path.display()),
+    })
 }
 
 /// Read the review envelope of `post-review` and `reconcile-review`. A parse

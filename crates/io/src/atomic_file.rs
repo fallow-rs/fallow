@@ -72,6 +72,18 @@ pub fn replace_user_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
     write_through_temp(path, &[data], TempWrite::UserFile)
 }
 
+/// Create the file at `path` that the user owns, and never replace an entry
+/// that exists, also when it appears during the write. On Unix the file gets
+/// the mode that `File::create` gives.
+///
+/// # Errors
+///
+/// Returns [`std::io::ErrorKind::AlreadyExists`] when `path` exists, and the
+/// errors of [`replace_user_file`].
+pub fn create_new_user_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    write_through_temp(path, &[data], TempWrite::NewUserFile)
+}
+
 /// What a write through a temp file guarantees.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TempWrite {
@@ -81,6 +93,8 @@ enum TempWrite {
     Synced,
     /// An `fsync` that must succeed, and the permission bits of the old file.
     UserFile,
+    /// An `fsync` that must succeed, and no replacement of an entry.
+    NewUserFile,
 }
 
 /// Whether a filesystem without `fsync` support gave this error.
@@ -113,6 +127,8 @@ fn write_through_temp(path: &Path, parts: &[&[u8]], write: TempWrite) -> std::io
         name.to_os_string()
     };
     prefix.push(".");
+    #[cfg(unix)]
+    let old_mode = old_mode(path, write);
     let mut builder = tempfile::Builder::new();
     builder.prefix(&prefix).suffix(".tmp");
     // A temp file is private (0600) by default. Ask for the mode that
@@ -122,13 +138,13 @@ fn write_through_temp(path: &Path, parts: &[&[u8]], write: TempWrite) -> std::io
     {
         use std::os::unix::fs::PermissionsExt as _;
         builder.permissions(std::fs::Permissions::from_mode(
-            old_mode(path, write).unwrap_or(DEFAULT_FILE_MODE),
+            old_mode.unwrap_or(DEFAULT_FILE_MODE),
         ));
     }
     let mut tmp = builder.tempfile_in(dir)?;
     // The umask applies to the mode of a new file, so set the old mode again.
     #[cfg(unix)]
-    if let Some(mode) = old_mode(path, write) {
+    if let Some(mode) = old_mode {
         use std::os::unix::fs::PermissionsExt as _;
         tmp.as_file()
             .set_permissions(std::fs::Permissions::from_mode(mode))?;
@@ -142,22 +158,39 @@ fn write_through_temp(path: &Path, parts: &[&[u8]], write: TempWrite) -> std::io
         TempWrite::Synced => {
             let _ = tmp.as_file().sync_all();
         }
-        TempWrite::UserFile => match tmp.as_file().sync_all() {
+        TempWrite::UserFile | TempWrite::NewUserFile => match tmp.as_file().sync_all() {
             Err(error) if !is_unsupported_sync(&error) => return Err(error),
             _ => {}
         },
     }
-    persist(tmp, path)
+    persist(tmp, path, write)
 }
 
-/// The permission bits that a rewrite of the user file at `path` keeps.
+/// The access bits that a rewrite of the user file at `path` keeps. The
+/// set-id and sticky bits belong to the old content. A link gives no mode,
+/// because the rename replaces the link and not its target.
 #[cfg(unix)]
 fn old_mode(path: &Path, write: TempWrite) -> Option<u32> {
     use std::os::unix::fs::PermissionsExt as _;
-    (write == TempWrite::UserFile)
-        .then(|| std::fs::metadata(path).ok())
-        .flatten()
-        .map(|metadata| metadata.permissions().mode() & 0o7777)
+    if write != TempWrite::UserFile {
+        return None;
+    }
+    let metadata = std::fs::symlink_metadata(path).ok()?;
+    (!metadata.file_type().is_symlink()).then(|| metadata.permissions().mode() & 0o777)
+}
+
+/// Move the temp file to `path`. A [`TempWrite::NewUserFile`] fails when
+/// `path` exists.
+fn persist_once(
+    tmp: tempfile::NamedTempFile,
+    path: &Path,
+    write: TempWrite,
+) -> Result<std::fs::File, tempfile::PersistError> {
+    if write == TempWrite::NewUserFile {
+        tmp.persist_noclobber(path)
+    } else {
+        tmp.persist(path)
+    }
 }
 
 /// How often a rename over `path` is tried when another writer holds it.
@@ -169,8 +202,8 @@ const PERSIST_ATTEMPTS: u32 = 20;
 const PERSIST_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(5);
 
 #[cfg(not(windows))]
-fn persist(tmp: tempfile::NamedTempFile, path: &Path) -> std::io::Result<()> {
-    tmp.persist(path).map_err(|error| error.error)?;
+fn persist(tmp: tempfile::NamedTempFile, path: &Path, write: TempWrite) -> std::io::Result<()> {
+    persist_once(tmp, path, write).map_err(|error| error.error)?;
     Ok(())
 }
 
@@ -198,10 +231,10 @@ fn is_transient_rename_error(error: &std::io::Error) -> bool {
 /// holds open. Those conflicts end within milliseconds, so a short bounded
 /// retry lets each writer move its payload into place.
 #[cfg(windows)]
-fn persist(mut tmp: tempfile::NamedTempFile, path: &Path) -> std::io::Result<()> {
+fn persist(mut tmp: tempfile::NamedTempFile, path: &Path, write: TempWrite) -> std::io::Result<()> {
     let mut attempt = 1;
     loop {
-        match tmp.persist(path) {
+        match persist_once(tmp, path, write) {
             Ok(_) => return Ok(()),
             Err(error) if is_transient_rename_error(&error.error) && attempt < PERSIST_ATTEMPTS => {
                 tmp = error.file;
@@ -291,5 +324,60 @@ mod tests {
     fn a_path_without_a_file_name_is_refused() {
         let error = write_atomic(Path::new("/"), b"data").unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    }
+
+    #[cfg(unix)]
+    fn mode(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::symlink_metadata(path)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o7777
+    }
+
+    #[cfg_attr(miri, ignore = "the filesystem is blocked by Miri isolation")]
+    #[test]
+    fn a_new_user_file_never_replaces_an_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        create_new_user_file(&path, b"first").unwrap();
+        #[cfg(unix)]
+        {
+            let reference = dir.path().join("reference");
+            std::fs::File::create(&reference).unwrap();
+            assert_eq!(mode(&path), mode(&reference));
+            std::fs::remove_file(&reference).unwrap();
+        }
+        let error = create_new_user_file(&path, b"second").unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&path).unwrap(), b"first");
+        assert_eq!(dir_names(dir.path()), ["config.json"]);
+    }
+
+    /// The set-id and sticky bits belong to the old content, and a link gives
+    /// the new file no mode.
+    #[cfg(unix)]
+    #[cfg_attr(miri, ignore = "the filesystem is blocked by Miri isolation")]
+    #[test]
+    fn a_rewrite_keeps_only_the_access_bits_of_a_regular_file() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        std::fs::write(&path, "old").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o6640)).unwrap();
+        assert_eq!(mode(&path), 0o6640);
+        replace_user_file(&path, b"new").unwrap();
+        assert_eq!(mode(&path), 0o640);
+
+        let target = dir.path().join("script");
+        std::fs::write(&target, "").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let reference = dir.path().join("reference");
+        std::fs::File::create(&reference).unwrap();
+        replace_user_file(&link, b"new").unwrap();
+        assert_eq!(mode(&link), mode(&reference));
     }
 }

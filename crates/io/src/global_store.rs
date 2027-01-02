@@ -19,7 +19,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::canonical_cache::{canonicalize, canonicalize_dir};
 use crate::path_guard::lexically_normalized;
-use crate::read_guard::read_bytes_bounded;
 
 const NODE_MODULES: &str = "node_modules";
 
@@ -209,15 +208,18 @@ pub fn linked_package_file(resolved_base: &Path, path: &Path) -> Option<PathBuf>
 }
 
 /// The content of the store file that [`linked_package_file`] accepts for
-/// `path`, or `None` when it accepts no file or the bounded read fails.
+/// `path`, or `None` when it accepts no file or the bounded read fails. The
+/// open follows no link below the store, so a link that changes after the
+/// check cannot move the read to another file.
 #[must_use]
 pub fn read_linked_package_file(
     resolved_base: &Path,
     path: &Path,
     max_bytes: u64,
 ) -> Option<Vec<u8>> {
-    linked_package_file(resolved_base, path)?;
-    read_bytes_bounded(path, max_bytes).ok()
+    let target = linked_package_file(resolved_base, path)?;
+    let links = links_dir(&target)?;
+    crate::read_guard::read_resolved_inside(path, path, &links, &target, max_bytes).ok()
 }
 
 /// True when `target`, the resolved form of `path`, is a file or directory of

@@ -172,8 +172,12 @@ impl AuditMutationReport {
         let Some(expected) = self.digests.get(file) else {
             return false;
         };
-        fallow_io::read_guard::read_regular_file(root.join(file))
-            .is_ok_and(|bytes| sha256_hex(&bytes) == *expected)
+        fallow_io::read_guard::read_bytes_inside(
+            root,
+            Path::new(file),
+            fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+        )
+        .is_ok_and(|bytes| sha256_hex(&bytes) == *expected)
     }
 }
 

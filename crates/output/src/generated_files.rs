@@ -1,9 +1,8 @@
 //! Shared detail rows and per-file totals for human and Markdown reports.
 
-use std::io::Read;
 use std::path::Path;
 
-use fallow_io::read_guard::{open_file_inside_resolved, resolve_root};
+use fallow_io::read_guard::{read_prefix_inside_resolved, resolve_root};
 use fallow_types::finding_meta::rule_for_result_key;
 use fallow_types::generated_file::{has_report_header, is_generated_file};
 use fallow_types::output_dead_code::ConfidenceReason;
@@ -53,7 +52,7 @@ impl<'a> ReportFindings<'a> {
                         Some(paths) => paths.contains(path),
                         None => canonical
                             .as_deref()
-                            .is_some_and(|base| marked_file(base, relative)),
+                            .is_some_and(|base| marked_file(root, base, relative)),
                     }
             })
         });
@@ -117,16 +116,9 @@ fn generated_paths(results: &AnalysisResults) -> FxHashMap<&Path, bool> {
 
 /// Some findings, such as unused members, carry no header facts. Read
 /// only the header of a regular file below the report root.
-fn marked_file(root: &Path, relative: &Path) -> bool {
-    let Ok(file) = open_file_inside_resolved(root, &root.join(relative)) else {
-        return false;
-    };
-    if !file.metadata().is_ok_and(|meta| meta.is_file()) {
-        return false;
-    }
-    let mut bytes = Vec::new();
-    file.take(8192).read_to_end(&mut bytes).is_ok()
-        && has_report_header(&String::from_utf8_lossy(&bytes))
+fn marked_file(root: &Path, canonical_root: &Path, relative: &Path) -> bool {
+    read_prefix_inside_resolved(root, canonical_root, relative, 8192)
+        .is_ok_and(|bytes| has_report_header(&String::from_utf8_lossy(&bytes)))
 }
 
 #[cfg(test)]
@@ -146,5 +138,16 @@ mod tests {
             }));
         let view = ReportFindings::new(&results, Path::new("other-project"));
         assert!(view.generated.is_empty());
+    }
+
+    #[test]
+    fn a_large_file_is_marked_by_its_header() {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let root = std::fs::canonicalize(dir.path()).expect("canonical root");
+        let body = "x;".repeat(8192);
+        std::fs::write(root.join("a.ts"), format!("// @generated\n{body}")).expect("marked file");
+        std::fs::write(root.join("b.ts"), body).expect("plain file");
+        assert!(marked_file(&root, &root, Path::new("a.ts")));
+        assert!(!marked_file(&root, &root, Path::new("b.ts")));
     }
 }

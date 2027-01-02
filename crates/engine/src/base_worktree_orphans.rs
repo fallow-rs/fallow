@@ -140,13 +140,19 @@ fn worktrees_admin_dir(dir: &Path) -> Option<PathBuf> {
         if metadata.is_dir() {
             return Some(dotgit.join("worktrees"));
         }
-        let contents = fallow_io::read_guard::read_regular_text(&dotgit).ok()?;
+        let contents = read_git_file(&dotgit)?;
         let gitdir = candidate.join(crate::repo_refs::parse_worktree_gitdir(&contents)?);
-        let common = fallow_io::read_guard::read_regular_text(gitdir.join("commondir"))
-            .map_or_else(|_| gitdir.clone(), |common| gitdir.join(common.trim()));
+        let common = read_git_file(&gitdir.join("commondir"))
+            .map_or_else(|| gitdir.clone(), |common| gitdir.join(common.trim()));
         return Some(common.join("worktrees"));
     }
     None
+}
+
+/// The text of a `.git` file or a `commondir` file. Git writes one short line.
+fn read_git_file(path: &Path) -> Option<String> {
+    const MAX_BYTES: u64 = 64 * 1024;
+    fallow_io::read_guard::read_to_string_bounded(path, MAX_BYTES).ok()
 }
 
 /// Return whether `path` was last modified at least `min_age` ago. An

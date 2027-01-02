@@ -118,6 +118,61 @@ impl Location {
         self.end_col = Some(end_col);
         self
     }
+
+    /// Check the path and the range. A consumer calls this before it uses a
+    /// location of a report that it did not write. The path `"."` stands for
+    /// the whole project.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason when the path can leave the project root, a line
+    /// number is zero, or the range ends before it starts.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.path != "." {
+            validate_relative_path(&self.path)?;
+        }
+        if self.line == Some(0) || self.end_line == Some(0) {
+            return Err("line numbers start at 1".to_owned());
+        }
+        let (Some(line), Some(end_line)) = (self.line, self.end_line) else {
+            return Ok(());
+        };
+        let columns = self.col.zip(self.end_col).unwrap_or_default();
+        validate_range((line, columns.0), (end_line, columns.1))
+    }
+}
+
+/// Refuse a path that is not relative to the project root with `/`
+/// separators, or that can leave the root on any platform.
+fn validate_relative_path(path: &str) -> Result<(), String> {
+    let has_drive = matches!(path.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic());
+    let reason = if path.is_empty() {
+        "is empty"
+    } else if path.contains('\0') {
+        "contains a NUL byte"
+    } else if path.contains('\\') {
+        "contains a backslash"
+    } else if path.starts_with('/') || has_drive {
+        "is absolute"
+    } else if path == "." {
+        "names no file"
+    } else if path.split('/').any(|segment| segment == "..") {
+        "contains a `..` segment"
+    } else {
+        return Ok(());
+    };
+    Err(format!("path {path:?} {reason}"))
+}
+
+/// Refuse a range whose end is before its start. An empty range is valid.
+fn validate_range(start: (u32, u32), end: (u32, u32)) -> Result<(), String> {
+    if end < start {
+        return Err(format!(
+            "range ends at {}:{}, before its start at {}:{}",
+            end.0, end.1, start.0, start.1
+        ));
+    }
+    Ok(())
 }
 
 /// A line-and-column text replacement in a single file.
@@ -163,6 +218,25 @@ impl TextEdit {
             end_col,
             replacement: replacement.into(),
         }
+    }
+
+    /// Check the path and the range. A consumer calls this before it applies
+    /// an edit of a report that it did not write. An insertion with an empty
+    /// range is valid.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason when the path can leave the project root or names no
+    /// file, a line number is zero, or the range ends before it starts.
+    pub fn validate(&self) -> Result<(), String> {
+        validate_relative_path(&self.path)?;
+        if self.start_line == 0 || self.end_line == 0 {
+            return Err("line numbers start at 1".to_owned());
+        }
+        validate_range(
+            (self.start_line, self.start_col),
+            (self.end_line, self.end_col),
+        )
     }
 }
 
@@ -301,5 +375,55 @@ impl Finding {
     pub const fn with_introduced(mut self, introduced: bool) -> Self {
         self.introduced = Some(introduced);
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_that_can_leave_the_root_is_not_valid() {
+        for path in [
+            "",
+            "/etc/a",
+            "C:/a",
+            "c:a",
+            "src\\a.ts",
+            "../a",
+            "src/../a",
+            "a/..",
+            "a\0b",
+        ] {
+            assert!(Location::file(path).validate().is_err(), "{path:?}");
+            assert!(
+                TextEdit::new(path, 1, 0, 1, 0, "").validate().is_err(),
+                "{path:?}"
+            );
+        }
+        for path in ["src/a.ts", "a..b/...c", ".github/a.yml", "src/[id].ts"] {
+            assert_eq!(Location::file(path).validate(), Ok(()), "{path}");
+        }
+        assert_eq!(Location::file(".").validate(), Ok(()));
+        assert!(TextEdit::new(".", 1, 0, 1, 0, "").validate().is_err());
+    }
+
+    #[test]
+    fn a_range_starts_at_line_one_and_does_not_end_before_its_start() {
+        for (range, valid) in [
+            ((1, 0, 1, 0), true),
+            ((1, 4, 2, 0), true),
+            ((0, 0, 1, 0), false),
+            ((1, 0, 0, 0), false),
+            ((2, 0, 1, 9), false),
+            ((2, 5, 2, 4), false),
+        ] {
+            let (line, col, end_line, end_col) = range;
+            let edit = TextEdit::new("a.ts", line, col, end_line, end_col, "x");
+            assert_eq!(edit.validate().is_ok(), valid, "{range:?}");
+            let location = Location::line_col("a.ts", line, col).with_end(end_line, end_col);
+            assert_eq!(location.validate().is_ok(), valid, "{range:?}");
+        }
+        assert_eq!(Location::line_col("a.ts", 3, 7).validate(), Ok(()));
     }
 }

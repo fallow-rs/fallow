@@ -52,9 +52,12 @@ pub fn begin_canonical_dir_pass() -> CanonicalDirPass {
 
 /// Use the canonical directory cache of the active analysis in one of its
 /// stages, until the returned guard drops. Without an active analysis, the
-/// cache is empty.
+/// cache starts empty: a lookup that overlaps the drop of the last guard can
+/// store an entry after the clear, so the first guard starts a new epoch.
 pub fn join_canonical_dir_pass() -> CanonicalDirPass {
-    ACTIVE_PASSES.fetch_add(1, Ordering::SeqCst);
+    if ACTIVE_PASSES.fetch_add(1, Ordering::SeqCst) == 0 {
+        PASS_CACHE.start_epoch();
+    }
     CanonicalDirPass(())
 }
 

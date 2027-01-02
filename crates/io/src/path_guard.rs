@@ -231,6 +231,9 @@ pub fn is_protected_link_target(within: &Path, resolved: &Path) -> bool {
 
 /// The refusal of [`is_protected_link_target`], or `None`.
 fn protected_kind(within: &Path, resolved: &Path) -> Option<Refusal> {
+    // `std::fs::canonicalize` gives verbatim paths on Windows, and a caller
+    // can hold the simplified form of the same directory.
+    let (within, resolved) = (dunce::simplified(within), dunce::simplified(resolved));
     let below = resolved.strip_prefix(within).unwrap_or(resolved);
     let names = || {
         below.components().filter_map(|component| match component {
@@ -275,7 +278,7 @@ impl GitDirs {
             return Self::default();
         };
         let mut git_dirs = Self {
-            work_tree: std::fs::canonicalize(top).ok(),
+            work_tree: dunce::canonicalize(top).ok(),
             ..Self::default()
         };
         let mut next = Some(top);
@@ -298,16 +301,17 @@ impl GitDirs {
             }
         };
         let common = common_dir_of(&git_dir);
-        self.add(git_dir);
+        self.add(&git_dir);
         match common {
-            Some(common) => self.add(common),
+            Some(common) => self.add(&common),
             None => self.unknown = true,
         }
     }
 
-    fn add(&mut self, dir: PathBuf) {
-        if !self.dirs.contains(&dir) {
-            self.dirs.push(dir);
+    fn add(&mut self, dir: &Path) {
+        let dir = dunce::simplified(dir);
+        if !self.dirs.iter().any(|known| known == dir) {
+            self.dirs.push(dir.to_path_buf());
         }
     }
 
@@ -320,6 +324,7 @@ impl GitDirs {
         if self.unknown {
             return true;
         }
+        let path = dunce::simplified(path);
         let in_work_tree_of = |dir: &Path| {
             self.work_tree
                 .as_deref()
@@ -409,13 +414,61 @@ fn common_dir_of(git_dir: &Path) -> Option<PathBuf> {
 ///
 /// A `..` in the cache directory is resolved by text first, so
 /// `FALLOW_CACHE_DIR=../shared` counts as a directory outside the root.
+///
+/// The result is always an ancestor of `cache_dir` in the spelling of
+/// `cache_dir`, or `cache_dir` itself. So a root `/tmp/app` and a cache
+/// directory `/private/tmp/app/.fallow` give `/private/tmp/app`.
 #[must_use]
 pub fn cache_write_base(root: &Path, cache_dir: &Path) -> PathBuf {
     let normalized = lexically_normalized(cache_dir);
-    if normalized.starts_with(root) {
-        return root.to_path_buf();
+    if let Some(base) = root_in_cache_spelling(root, cache_dir, &normalized) {
+        return base;
     }
-    same_repository_top(root, &normalized).unwrap_or_else(|| cache_dir.to_path_buf())
+    let Some(top) = same_repository_top(root, &normalized) else {
+        return cache_dir.to_path_buf();
+    };
+    strict_ancestors_from_the_top(cache_dir)
+        .into_iter()
+        .find(|ancestor| lexically_normalized(ancestor) == top)
+        .map_or(top, Path::to_path_buf)
+}
+
+/// The ancestors of `path` without `path` itself, the shortest one first. A
+/// check from the shortest ancestor that matches covers the most links.
+fn strict_ancestors_from_the_top(path: &Path) -> Vec<&Path> {
+    let mut ancestors: Vec<&Path> = path.ancestors().skip(1).collect();
+    ancestors.reverse();
+    ancestors
+}
+
+/// The ancestor of `cache_dir` that is the directory `root`, when the cache
+/// directory is below the root. `normalized` is `cache_dir` without `..`.
+///
+/// `cache_dir` itself never counts, because a committed `.fallow` link could
+/// resolve to the root.
+fn root_in_cache_spelling(root: &Path, cache_dir: &Path, normalized: &Path) -> Option<PathBuf> {
+    let normalized_root = lexically_normalized(root);
+    if normalized.starts_with(&normalized_root) && cache_dir.starts_with(root) {
+        return Some(root.to_path_buf());
+    }
+    let holders: Vec<(&Path, PathBuf)> = strict_ancestors_from_the_top(cache_dir)
+        .into_iter()
+        .map(|ancestor| (ancestor, lexically_normalized(ancestor)))
+        .filter(|(_, ancestor)| normalized.starts_with(ancestor))
+        .collect();
+    let by_text = holders
+        .iter()
+        .find(|(_, ancestor)| *ancestor == normalized_root);
+    if let Some((ancestor, _)) = by_text {
+        return Some(ancestor.to_path_buf());
+    }
+    let canonical_root = dunce::canonicalize(root).ok()?;
+    holders
+        .iter()
+        .find(|(ancestor, _)| {
+            dunce::canonicalize(ancestor).is_ok_and(|ancestor| ancestor == canonical_root)
+        })
+        .map(|(ancestor, _)| ancestor.to_path_buf())
 }
 
 /// The top of a work tree of the repository that contains `root`, as an
@@ -510,16 +563,21 @@ fn common_dir_of_work_tree(top: &Path) -> Option<PathBuf> {
 }
 
 /// `path` with each `..` applied to the component before it, and each `.`
-/// dropped, without a file system read.
+/// dropped, without a file system read. A `..` at the start of a relative
+/// path stays, and a `..` directly below the file system root has no effect.
 #[must_use]
 pub fn lexically_normalized(path: &Path) -> PathBuf {
     let mut normalized = PathBuf::new();
     for component in path.components() {
         match component {
             Component::CurDir => {}
-            Component::ParentDir => {
-                normalized.pop();
-            }
+            Component::ParentDir => match normalized.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    normalized.pop();
+                }
+                Some(Component::RootDir) => {}
+                _ => normalized.push(component),
+            },
             other => normalized.push(other),
         }
     }
@@ -531,7 +589,7 @@ pub fn lexically_normalized(path: &Path) -> PathBuf {
 /// Call this before each create, write, rename or delete under a cache
 /// directory, with the base from [`cache_write_base`]. A base that does not
 /// exist yet has no link below it, so the first save into a new cache
-/// directory passes. A dangling link at the base itself exists, so it is
+/// directory passes when `path` stays below the base by text. A dangling link at the base itself exists, so it is
 /// still checked. A `..` in `path` is applied to the resolved path, as the
 /// file system does, so `FALLOW_CACHE_DIR=../shared` from a subdirectory
 /// root works and a link before the `..` is still checked.
@@ -541,10 +599,20 @@ pub fn lexically_normalized(path: &Path) -> PathBuf {
 /// Returns a `PermissionDenied` error that names the refused entry and the
 /// reason.
 pub fn ensure_no_outside_link(base: &Path, path: &Path) -> std::io::Result<()> {
-    if base.symlink_metadata().is_err() {
-        return Ok(());
-    }
-    match find_refusal(base, path, ParentSteps::Resolve) {
+    let refused = match base.symlink_metadata() {
+        Ok(_) => find_refusal(base, path, ParentSteps::Resolve),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            (!stays_below_by_text(base, path)).then(|| Refused {
+                entry: path.to_path_buf(),
+                reason: Refusal::NotBelowBase,
+            })
+        }
+        Err(_) => Some(Refused {
+            entry: base.to_path_buf(),
+            reason: Refusal::Unreadable,
+        }),
+    };
+    match refused {
         None => Ok(()),
         Some(refused) => Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
@@ -555,6 +623,22 @@ pub fn ensure_no_outside_link(base: &Path, path: &Path) -> std::io::Result<()> {
             ),
         )),
     }
+}
+
+/// Whether no step of `path` leaves `base`, also when a later step would come
+/// back. The check reads no file.
+fn stays_below_by_text(base: &Path, path: &Path) -> bool {
+    path.strip_prefix(base).is_ok_and(|relative| {
+        relative
+            .components()
+            .try_fold(0_usize, |depth, component| match component {
+                Component::Normal(_) => Some(depth + 1),
+                Component::CurDir => Some(depth),
+                Component::ParentDir => depth.checked_sub(1),
+                Component::Prefix(_) | Component::RootDir => None,
+            })
+            .is_some()
+    })
 }
 
 /// A cache directory and the directory that its writes must stay in.
@@ -1681,5 +1765,75 @@ mod tests {
         )
         .expect("gitdir");
         assert_eq!(repository_common_dir(&forged), None);
+    }
+
+    #[test]
+    fn a_parent_step_above_a_relative_start_stays_in_the_path() {
+        for (path, expected) in [
+            ("../shared", "../shared"),
+            ("a/../../b", "../b"),
+            ("../../a/./b", "../../a/b"),
+            ("a/../b", "b"),
+            ("/../a", "/a"),
+        ] {
+            assert_eq!(
+                lexically_normalized(Path::new(path)),
+                Path::new(expected),
+                "{path}"
+            );
+        }
+    }
+
+    /// A base that does not exist yet has no link below it, but a path can
+    /// still leave it by text.
+    #[test]
+    fn a_path_out_of_a_missing_base_is_refused() {
+        let f = fixture();
+        let base = f.outside.join("new");
+        for path in ["../victim", "a/../../victim", "../new/cache.bin"] {
+            let error = ensure_no_outside_link(&base, &base.join(path)).expect_err(path);
+            assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied, "{path}");
+        }
+        assert!(ensure_no_outside_link(&base, &f.outside.join("other")).is_err());
+        assert!(ensure_no_outside_link(&base, &base.join("a/../cache.bin")).is_ok());
+    }
+
+    #[test]
+    fn a_base_that_cannot_be_inspected_is_refused() {
+        let f = fixture();
+        std::fs::write(f.outside.join("file"), "").expect("file");
+        let base = f.outside.join("file/cache");
+        assert!(ensure_no_outside_link(&base, &base.join("cache.bin")).is_err());
+    }
+
+    /// The root and the cache directory can spell one project in two ways,
+    /// such as `/tmp` and `/private/tmp`. A committed `.fallow` link must be
+    /// refused in both.
+    #[test]
+    fn a_linked_cache_dir_in_another_spelling_of_the_root_is_refused() {
+        let f = fixture();
+        let alias = f.outside.join("alias");
+        symlink(&f.root, &alias).expect("alias");
+        let victim = f.outside.join("victim");
+        std::fs::create_dir(&victim).expect("victim");
+        symlink(&victim, f.root.join(".fallow")).expect("link");
+        for (root, project) in [(&alias, &f.root), (&f.root, &alias)] {
+            let dir = project.join(".fallow");
+            assert_eq!(cache_write_base(root, &dir), **project);
+            assert!(CacheTarget::new(root, &dir).write_gitignore().is_err());
+        }
+        assert!(!victim.join(".gitignore").exists());
+    }
+
+    #[test]
+    fn a_cache_dir_in_another_spelling_of_the_root_writes() {
+        let f = fixture();
+        let alias = f.outside.join("alias");
+        symlink(&f.root, &alias).expect("alias");
+        let dir = alias.join(".fallow");
+        CacheTarget::new(&f.root, &dir)
+            .write_gitignore()
+            .expect("gitignore");
+        assert!(f.root.join(".fallow/.gitignore").exists());
     }
 }

@@ -1462,9 +1462,11 @@ version = "4.3.0"
 dependencies = [
  "base64",
  "ed25519-dalek",
+ "fallow-io",
  "fallow-process",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

@@ -160,6 +160,9 @@ fn broken_pipe_child_entry() {
     let Ok(case) = std::env::var(CHILD_ENV) else {
         return;
     };
+    // With one test thread, libtest prints the test name and does not end the
+    // line. The parent reads whole lines, so the output starts on a new one.
+    writeln!(std::io::stdout()).expect("end the line of the test name");
     if std::env::var_os(CHILD_WAIT_ENV).is_some() {
         let mut out = std::io::stdout().lock();
         writeln!(out, "{READY_MARKER}").expect("write ready marker");

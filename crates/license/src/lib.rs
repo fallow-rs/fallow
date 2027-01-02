@@ -41,6 +41,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ed25519_dalek::{Signature, VerifyingKey};
+use fallow_io::read_guard::{ReadRefusal, read_to_string_bounded};
 use serde::{Deserialize, Serialize};
 
 /// Default cap on the grace window before hard-fail in the public CLI.
@@ -63,6 +64,25 @@ pub const DEFAULT_SKEW_TOLERANCE_SECONDS: i64 = 86_400;
 
 /// Env var name for overriding [`DEFAULT_SKEW_TOLERANCE_SECONDS`].
 pub const SKEW_TOLERANCE_ENV: &str = "FALLOW_LICENSE_SKEW_TOLERANCE_SECONDS";
+
+/// The longest license text that fallow reads, in bytes, before it removes
+/// whitespace.
+pub const MAX_RAW_JWT_BYTES: usize = 64 * 1024;
+
+/// The longest token without whitespace, in bytes. An issued token has less
+/// than 2 KiB.
+const MAX_NORMALIZED_JWT_BYTES: usize = 16 * 1024;
+
+/// The longest encoded JWT header, in bytes.
+const MAX_HEADER_B64_BYTES: usize = 2048;
+
+/// The members of the JWT header that the verification reads.
+#[derive(Deserialize)]
+struct JwtHeader {
+    alg: Option<String>,
+    typ: Option<String>,
+    crit: Option<Vec<String>>,
+}
 
 /// JWT claims emitted by `api.fallow.cloud` for fallow CLI licenses.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -297,7 +317,13 @@ pub fn verify_jwt(
 /// JWTs and systems whose clocks are behind reality (since
 /// `now < iat - tolerance` is equivalent to `iat > now + tolerance`).
 /// Tolerance is applied only to `iat`; `exp` continues to flow through the
-/// grace ladder unchanged.
+/// grace ladder unchanged. A negative tolerance counts as zero.
+///
+/// # Errors
+///
+/// Returns a [`LicenseError`] when the token is too long or too short, is not
+/// a JWT with the algorithm `EdDSA`, names a critical extension, has a
+/// signature of another key, or was issued in the future.
 pub fn verify_jwt_with_skew(
     raw_jwt: &str,
     public_key: &VerifyingKey,
@@ -305,7 +331,10 @@ pub fn verify_jwt_with_skew(
     hard_fail_days: u64,
     skew_tolerance_seconds: i64,
 ) -> Result<LicenseStatus, LicenseError> {
+    let tolerance_seconds = skew_tolerance_seconds.max(0);
+    check_length("JWT", raw_jwt, MAX_RAW_JWT_BYTES)?;
     let trimmed = normalize_jwt(raw_jwt);
+    check_length("JWT", &trimmed, MAX_NORMALIZED_JWT_BYTES)?;
 
     if trimmed.len() < 200 {
         return Err(LicenseError::Truncated {
@@ -322,20 +351,7 @@ pub fn verify_jwt_with_skew(
     }
     let (header_b64, payload_b64, signature_b64) = (parts[0], parts[1], parts[2]);
 
-    let header_bytes = URL_SAFE_NO_PAD
-        .decode(header_b64)
-        .map_err(|err| LicenseError::BadHeader(format!("base64 decode: {err}")))?;
-    let header: serde_json::Value = serde_json::from_slice(&header_bytes)
-        .map_err(|err| LicenseError::BadHeader(format!("json parse: {err}")))?;
-    let alg = header
-        .get("alg")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| LicenseError::BadHeader("missing alg claim".to_owned()))?;
-    if alg != "EdDSA" {
-        return Err(LicenseError::BadHeader(format!(
-            "expected alg=EdDSA, got alg={alg}"
-        )));
-    }
+    check_header(header_b64)?;
 
     let signature_bytes = URL_SAFE_NO_PAD
         .decode(signature_b64)
@@ -356,24 +372,63 @@ pub fn verify_jwt_with_skew(
     let claims: LicenseClaims = serde_json::from_slice(&payload_bytes)
         .map_err(|err| LicenseError::BadPayload(format!("json parse: {err}")))?;
 
-    let earliest_iat = now.saturating_add(skew_tolerance_seconds);
+    let earliest_iat = now.saturating_add(tolerance_seconds);
     if claims.iat > earliest_iat {
         return Err(LicenseError::ClockSkew {
             iat_seconds: claims.iat,
             now_seconds: now,
-            tolerance_seconds: skew_tolerance_seconds,
+            tolerance_seconds,
         });
     }
 
     Ok(grace_state(claims, now, hard_fail_days))
 }
 
+/// Refuse a license text of more than `max_bytes` bytes. `source` names it.
+fn check_length(source: &str, text: &str, max_bytes: usize) -> Result<(), LicenseError> {
+    if text.len() > max_bytes {
+        return Err(LicenseError::MalformedJwt(format!(
+            "{source} exceeds {max_bytes} bytes"
+        )));
+    }
+    Ok(())
+}
+
+/// Accept only a JWT header with the algorithm `EdDSA`, the type `JWT` or no
+/// type, and no critical extension.
+fn check_header(header_b64: &str) -> Result<(), LicenseError> {
+    check_length("JWT header", header_b64, MAX_HEADER_B64_BYTES)?;
+    let header_bytes = URL_SAFE_NO_PAD
+        .decode(header_b64)
+        .map_err(|err| LicenseError::BadHeader(format!("base64 decode: {err}")))?;
+    let header: JwtHeader = serde_json::from_slice(&header_bytes)
+        .map_err(|err| LicenseError::BadHeader(format!("json parse: {err}")))?;
+    let alg = header
+        .alg
+        .ok_or_else(|| LicenseError::BadHeader("missing alg claim".to_owned()))?;
+    if alg != "EdDSA" {
+        return Err(LicenseError::BadHeader(format!(
+            "expected alg=EdDSA, got alg={alg}"
+        )));
+    }
+    if let Some(typ) = header.typ.filter(|typ| !typ.eq_ignore_ascii_case("JWT")) {
+        return Err(LicenseError::BadHeader(format!(
+            "expected typ=JWT, got typ={typ}"
+        )));
+    }
+    if header.crit.is_some_and(|crit| !crit.is_empty()) {
+        return Err(LicenseError::BadHeader(
+            "unsupported crit header".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 /// Map a verified [`LicenseClaims`] to a [`LicenseStatus`] using the 7/cap/hard-fail
 /// ladder.
 ///
-/// `exp == 0` is a special case: the `i64::from(claims.exp != 0)` factor forces
-/// `delta_seconds` to 0, so the status is `Valid { days_until_expiry: 0 }` at
-/// any `now`, and [`LicenseStatus::permits`] therefore keeps returning true
+/// `exp == 0` is a special case: `delta_seconds` is 0 then, so the status is
+/// `Valid { days_until_expiry: 0 }` at any `now`, and [`LicenseStatus::permits`] therefore keeps returning true
 /// indefinitely. That branch has been here since the crate was scaffolded and
 /// nothing in this repository states whether the issuer ever signs `exp = 0`,
 /// so it is documented as-is rather than reinterpreted. Whether `exp == 0`
@@ -381,7 +436,11 @@ pub fn verify_jwt_with_skew(
 /// issuer; this function does not decide it.
 #[must_use]
 pub fn grace_state(claims: LicenseClaims, now: i64, hard_fail_days: u64) -> LicenseStatus {
-    let delta_seconds = i64::from(claims.exp != 0) * (claims.exp - now);
+    let delta_seconds = if claims.exp == 0 {
+        0
+    } else {
+        claims.exp.saturating_sub(now)
+    };
     if delta_seconds >= 0 {
         return LicenseStatus::Valid {
             days_until_expiry: delta_seconds / SECONDS_PER_DAY,
@@ -416,12 +475,33 @@ pub fn load_and_verify(
     public_key: &VerifyingKey,
     hard_fail_days: u64,
 ) -> Result<LicenseStatus, LicenseError> {
-    let now = current_unix_seconds();
-    let skew = skew_tolerance_seconds_from_env();
-    match load_raw_jwt()? {
-        Some(jwt) => verify_jwt_with_skew(&jwt, public_key, now, hard_fail_days, skew),
-        None => Ok(LicenseStatus::Missing),
-    }
+    load_and_verify_with_raw(public_key, hard_fail_days).map(|(_, status)| status)
+}
+
+/// [`load_and_verify`] that also returns the JWT that it verified. The JWT is
+/// `None` for [`LicenseStatus::Missing`].
+///
+/// A caller that uses both must call this function. A second load can read
+/// another JWT, which nobody verified.
+///
+/// # Errors
+///
+/// Returns the errors of [`load_and_verify`].
+pub fn load_and_verify_with_raw(
+    public_key: &VerifyingKey,
+    hard_fail_days: u64,
+) -> Result<(Option<String>, LicenseStatus), LicenseError> {
+    let Some(jwt) = load_raw_jwt()? else {
+        return Ok((None, LicenseStatus::Missing));
+    };
+    let status = verify_jwt_with_skew(
+        &jwt,
+        public_key,
+        current_unix_seconds(),
+        hard_fail_days,
+        skew_tolerance_seconds_from_env(),
+    )?;
+    Ok((Some(jwt), status))
 }
 
 /// Resolve the JWT source according to [storage precedence](crate#storage-precedence).
@@ -429,6 +509,7 @@ pub fn load_and_verify(
 /// Returns `Ok(None)` when no source provides material.
 pub fn load_raw_jwt() -> Result<Option<String>, LicenseError> {
     if let Ok(jwt) = std::env::var("FALLOW_LICENSE") {
+        check_length("FALLOW_LICENSE", &jwt, MAX_RAW_JWT_BYTES)?;
         let trimmed = normalize_jwt(&jwt);
         if !trimmed.is_empty() {
             return Ok(Some(trimmed));
@@ -437,11 +518,33 @@ pub fn load_raw_jwt() -> Result<Option<String>, LicenseError> {
     if let Some(path) = resolve_license_path_env(std::env::var("FALLOW_LICENSE_PATH").ok()) {
         return Ok(Some(read_jwt_file(&path)?));
     }
-    let default = default_license_path();
-    if default.exists() {
-        return Ok(Some(read_jwt_file(&default)?));
+    read_default_jwt_file(&default_license_path(), user_home_dir().is_some())
+}
+
+/// Read the license at the default path `path`, or `Ok(None)` when no file
+/// exists there.
+///
+/// Without a home directory, `path` is below the working directory, which can
+/// be a cloned repository. A link there is refused, because the repository
+/// chooses where it points.
+fn read_default_jwt_file(path: &Path, in_home: bool) -> Result<Option<String>, LicenseError> {
+    if !in_home {
+        let is_link = |path: &Path| {
+            path.symlink_metadata()
+                .is_ok_and(|meta| meta.file_type().is_symlink())
+        };
+        if is_link(path) || path.parent().is_some_and(is_link) {
+            return Err(LicenseError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("{} is a link", path.display()),
+            )));
+        }
     }
-    Ok(None)
+    match read_jwt_file(path) {
+        Ok(jwt) => Ok(Some(jwt)),
+        Err(LicenseError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// Normalize a raw `$FALLOW_LICENSE_PATH` env value. Returns `None` when the
@@ -462,7 +565,19 @@ fn resolve_license_path_env(raw: Option<String>) -> Option<PathBuf> {
 }
 
 fn read_jwt_file(path: &Path) -> Result<String, LicenseError> {
-    let raw = std::fs::read_to_string(path)?;
+    let raw =
+        read_to_string_bounded(path, MAX_RAW_JWT_BYTES as u64).map_err(
+            |refusal| match refusal {
+                ReadRefusal::Io { source, .. } => LicenseError::Io(source),
+                ReadRefusal::TooLarge { max_bytes, .. } => {
+                    LicenseError::MalformedJwt(format!("license file exceeds {max_bytes} bytes"))
+                }
+                refusal => LicenseError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    refusal.to_string(),
+                )),
+            },
+        )?;
     Ok(normalize_jwt(&raw))
 }
 
@@ -964,5 +1079,110 @@ mod tests {
         assert_eq!(format_duration_seconds(90_000), "1 day 1 hour");
         assert_eq!(format_duration_seconds(172_800), "2 days");
         assert_eq!(format_duration_seconds(180_000), "2 days 2 hours");
+    }
+
+    fn sign_with_header(signing: &SigningKey, header: &serde_json::Value) -> String {
+        let header_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(header).unwrap());
+        let claims = make_claims(2_000_000_000);
+        let payload_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims).unwrap());
+        let signing_input = format!("{header_b64}.{payload_b64}");
+        let sig_b64 = URL_SAFE_NO_PAD.encode(signing.sign(signing_input.as_bytes()).to_bytes());
+        format!("{signing_input}.{sig_b64}")
+    }
+
+    /// RFC 7515 requires a verifier to refuse a critical extension that it
+    /// does not know.
+    #[test]
+    fn a_header_with_an_unknown_critical_extension_or_type_is_rejected() {
+        let (signing, verifying) = fixed_keypair();
+        let verify = |header: serde_json::Value| {
+            verify_jwt(
+                &sign_with_header(&signing, &header),
+                &verifying,
+                1_900_000_000,
+                DEFAULT_HARD_FAIL_DAYS,
+            )
+        };
+        for header in [
+            serde_json::json!({"alg": "EdDSA", "crit": ["exp2"]}),
+            serde_json::json!({"alg": "EdDSA", "typ": "JWE"}),
+        ] {
+            assert!(
+                matches!(verify(header.clone()), Err(LicenseError::BadHeader(_))),
+                "{header}"
+            );
+        }
+        for header in [
+            serde_json::json!({"alg": "EdDSA"}),
+            serde_json::json!({"alg": "EdDSA", "typ": "jwt", "kid": "k1"}),
+        ] {
+            assert!(verify(header.clone()).is_ok(), "{header}");
+        }
+    }
+
+    #[test]
+    fn an_oversized_token_is_malformed() {
+        let (_, verifying) = fixed_keypair();
+        for token in ["a".repeat(20 * 1024), " ".repeat(65 * 1024)] {
+            let result = verify_jwt(&token, &verifying, 0, DEFAULT_HARD_FAIL_DAYS);
+            assert!(
+                matches!(&result, Err(LicenseError::MalformedJwt(message)) if message.contains("exceeds")),
+                "{result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_license_file_over_the_limit_is_malformed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("license.jwt");
+        std::fs::write(&path, "a".repeat(65 * 1024)).unwrap();
+        assert!(matches!(
+            read_jwt_file(&path),
+            Err(LicenseError::MalformedJwt(_))
+        ));
+        assert!(matches!(
+            read_jwt_file(&dir.path().join("none")),
+            Err(LicenseError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_default_license_link_is_read_only_in_the_home_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target");
+        std::fs::write(&target, "token").unwrap();
+        let link = dir.path().join("license.jwt");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(read_default_jwt_file(&link, false).is_err());
+        assert_eq!(
+            read_default_jwt_file(&link, true).unwrap().as_deref(),
+            Some("token")
+        );
+        let none = dir.path().join("none/license.jwt");
+        assert!(read_default_jwt_file(&none, false).unwrap().is_none());
+    }
+
+    #[test]
+    fn an_expiry_at_the_integer_limit_is_past_the_grace_window() {
+        let status = grace_state(make_claims(i64::MIN), 1_900_000_000, DEFAULT_HARD_FAIL_DAYS);
+        assert!(matches!(status, LicenseStatus::HardFail { .. }));
+    }
+
+    #[test]
+    fn a_negative_skew_tolerance_counts_as_zero() {
+        let (signing, verifying) = fixed_keypair();
+        let claims = make_claims(2_000_000_000);
+        let jwt = sign_jwt(&signing, &claims);
+        let verify = |now| verify_jwt_with_skew(&jwt, &verifying, now, DEFAULT_HARD_FAIL_DAYS, -60);
+        assert!(verify(claims.iat).is_ok());
+        assert!(matches!(
+            verify(claims.iat - 1),
+            Err(LicenseError::ClockSkew {
+                tolerance_seconds: 0,
+                ..
+            })
+        ));
     }
 }

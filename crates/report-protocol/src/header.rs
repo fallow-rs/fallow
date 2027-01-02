@@ -40,4 +40,41 @@ impl ReportHeader {
             elapsed_ms,
         }
     }
+
+    /// Check that this version of the crate can read the report.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason when the protocol version is not
+    /// [`crate::REPORT_PROTOCOL_VERSION`] or the schema version is zero.
+    pub fn validate_protocol(&self) -> Result<(), String> {
+        if self.protocol_version != crate::REPORT_PROTOCOL_VERSION {
+            return Err(format!(
+                "unsupported protocol_version {}, expected {}",
+                self.protocol_version,
+                crate::REPORT_PROTOCOL_VERSION
+            ));
+        }
+        if self.schema_version == 0 {
+            return Err("schema_version must not be 0".to_owned());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_header_of_another_protocol_or_without_a_schema_is_not_valid() {
+        let header = ReportHeader::new("dead-code", 7, "4.3.0", 12);
+        assert_eq!(header.validate_protocol(), Ok(()));
+        let mut other = header.clone();
+        other.protocol_version += 1;
+        assert!(other.validate_protocol().is_err());
+        let mut unversioned = header;
+        unversioned.schema_version = 0;
+        assert!(unversioned.validate_protocol().is_err());
+    }
 }

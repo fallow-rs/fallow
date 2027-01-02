@@ -417,14 +417,14 @@ impl Plan {
 fn auto_detect(root: &Path, mode: Mode) -> (bool, bool, bool) {
     let has_grok = root.join(".grok").is_dir() || root.join(GROK_GATE_DIR).is_dir();
     let has_claude = root.join(".claude").is_dir();
-    // `AGENTS.md` is not a Codex signal: Grok Build and fallow also write it, the
-    // same rule as `agent_install::hosts`.
-    // Uninstall still finds a block that an older fallow wrote without a
-    // `.codex/` directory.
+    // `AGENTS.md` is no Codex signal (see `agent_install::hosts`), but uninstall
+    // finds a block that an older fallow wrote without a `.codex/` directory.
     let has_codex = root.join(".codex").is_dir()
         || (mode == Mode::Uninstall
-            && fallow_io::read_guard::read_regular_text(root.join("AGENTS.md"))
-                .is_ok_and(|text| find_managed_block_bounds(&text).is_some()));
+            && read_in_root(root, &root.join("AGENTS.md"))
+                .ok()
+                .flatten()
+                .is_some_and(|text| find_managed_block_bounds(&text).is_some()));
     match mode {
         Mode::Install if !has_claude && !has_codex && !has_grok => (true, false, false),
         _ => (has_claude, has_codex, has_grok),
