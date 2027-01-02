@@ -510,19 +510,38 @@ struct ConfigChanges {
 fn unresolved_chain_config_changes(
     err: &config_chain::ChainResolveError,
     root: &Path,
+    source: &mut BaseSource,
 ) -> ConfigChanges {
     let mut policy_changes = err
         .head
         .as_ref()
-        .map_or_default(|head| policy_change::unresolved_base(head, root));
+        .map_or_default(|head| policy_change::unresolved_base(head, &err.file, root));
     policy_changes.extend(policy_witness::unresolved(
         err.head.as_ref(),
         err.side,
         &err.file,
         root,
     ));
+    let lost_proof_rule = if err.side == "base" && config_chain::is_code_config_path(&err.file) {
+        match source.read(&err.file) {
+            BaseRead::Content(text)
+                if text.contains(proof_config::PROOF_PRODUCER_KIND)
+                    || text.contains("rulePacks") =>
+            {
+                Some(fallow_output::WeakeningSignal {
+                    kind: fallow_output::WeakeningKind::TrustedFileEdited,
+                    file: rel_path(&err.file, root),
+                    evidence: "Fallow code config that cannot be compared and may define a proof producer rule".to_owned(),
+                })
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
     ConfigChanges {
         policy_changes,
+        lost_proof_rule,
         ..ConfigChanges::default()
     }
 }
@@ -554,11 +573,6 @@ fn detect_config_changes(
     let base_commit = source.commit.clone();
     let list_base_files =
         |dir: &Path| config_chain::list_base_tree_files(&git_root, &base_commit, dir);
-    let mut read_base = |abs: &Path| match source.read(abs) {
-        BaseRead::Content(text) => ConfigRead::Content(text),
-        BaseRead::Missing => ConfigRead::Missing,
-        BaseRead::Error => ConfigRead::Unreadable,
-    };
     let chain_input = config_chain::ChainResolveInput {
         root: &root,
         stop: &git_root,
@@ -567,13 +581,17 @@ fn detect_config_changes(
         changed_files: input.changed_files,
         list_base_files: Some(&list_base_files),
     };
-    let (head, base) = match config_chain::resolve_head_and_base_chains(
-        &chain_input,
-        &mut read_head,
-        &mut read_base,
-    ) {
+    let chain_result = {
+        let mut read_base = |abs: &Path| match source.read(abs) {
+            BaseRead::Content(text) => ConfigRead::Content(text),
+            BaseRead::Missing => ConfigRead::Missing,
+            BaseRead::Error => ConfigRead::Unreadable,
+        };
+        config_chain::resolve_head_and_base_chains(&chain_input, &mut read_head, &mut read_base)
+    };
+    let (head, base) = match chain_result {
         Ok(pair) => pair,
-        Err(err) => return unresolved_chain_config_changes(&err, &root),
+        Err(err) => return unresolved_chain_config_changes(&err, &root, source),
     };
     let packages: Vec<&str> = base
         .opaque_entries()
@@ -1037,9 +1055,9 @@ fn stricter(severity: Severity, min_severity: Option<Severity>) -> Severity {
     }
 }
 
-/// Whether a head suppression covers the finding. An `added-suppression`
-/// finding honors only a suppression that names its rule: a new blanket
-/// `fallow-ignore` comment must not hide itself.
+/// Whether a head suppression covers the finding. `added-suppression` and
+/// `weakened-test` honor only a suppression that names their rule: a blanket
+/// `fallow-ignore` comment must not hide a suppression or a weakened check.
 fn is_suppressed(suppressions: &[Suppression], rule: DiffRiskRule, line: Option<u32>) -> bool {
     let kind = finding_kind(rule);
     suppressions.iter().any(|suppression| {
@@ -1047,7 +1065,11 @@ fn is_suppressed(suppressions: &[Suppression], rule: DiffRiskRule, line: Option<
             &suppression.target,
             Some(SuppressionTarget::Finding(target)) if *target == kind
         );
-        if rule == DiffRiskRule::AddedSuppression && !names_rule {
+        if matches!(
+            rule,
+            DiffRiskRule::AddedSuppression | DiffRiskRule::WeakenedTest
+        ) && !names_rule
+        {
             return false;
         }
         let line = line.unwrap_or(0);
@@ -1590,6 +1612,7 @@ mod tests {
             DiffRiskRule::AddedSuppression,
             Some(1)
         ));
+        assert!(!is_suppressed(&list, DiffRiskRule::WeakenedTest, Some(2)));
         assert!(is_suppressed(&list, DiffRiskRule::TestOnlyBranch, Some(2)));
     }
 

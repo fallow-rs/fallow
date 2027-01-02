@@ -342,8 +342,51 @@ fn overrides_lookup(
     }
 }
 
-/// Override entries compare with the base entry that has the same `files`
-/// globs, else with the base top level.
+/// Whether every glob in `needle` is matched or covered by `haystack`.
+fn files_covered_by(needle: &[String], haystack: &[String]) -> bool {
+    if needle == haystack {
+        return true;
+    }
+    if needle.is_empty() || haystack.is_empty() {
+        return false;
+    }
+    let refs: Vec<&str> = haystack.iter().map(String::as_str).collect();
+    let matchers = super::config_change::compile_matchers(&refs);
+    needle.iter().all(|glob| {
+        haystack.contains(glob) || super::config_change::glob_is_covered(glob, &matchers)
+    })
+}
+
+/// Effective severity of `key` for `target_files` from the last covering entry.
+fn effective_override_severity(
+    overrides: &[OverrideRules],
+    target_files: &[String],
+    key: &str,
+    lookup: impl Fn(&OverrideRules, &str) -> Option<Severity>,
+) -> Option<Severity> {
+    overrides
+        .iter()
+        .rev()
+        .filter(|entry| files_covered_by(target_files, &entry.files))
+        .find_map(|entry| lookup(entry, key))
+}
+
+/// Whether a later override in `later` covers `glob` and sets `key`.
+fn is_override_glob_shadowed(
+    later: &[OverrideRules],
+    glob: &String,
+    key: &str,
+    lookup: impl Fn(&OverrideRules, &str) -> Option<Severity>,
+) -> bool {
+    let single = std::slice::from_ref(glob);
+    later
+        .iter()
+        .any(|entry| files_covered_by(single, &entry.files) && lookup(entry, key).is_some())
+}
+
+/// Compare `overrides` in both directions per glob: weaker effective head globs
+/// against their covering base override (or base top level), and removed or
+/// narrowed stricter base globs against head overrides and head top level.
 fn override_changes(base: &Base<'_>, head: &ConfigChain) -> Vec<Weakening> {
     let (Some((base_overrides, base_file)), Some((head_overrides, head_file))) = (
         overrides_lookup(base.chain, base.v3),
@@ -352,38 +395,55 @@ fn override_changes(base: &Base<'_>, head: &ConfigChain) -> Vec<Weakening> {
         return Vec::new();
     };
     let mut changes = Vec::new();
-    for entry in &head_overrides {
+    let mut forward_reported: Vec<(String, String)> = Vec::new();
+    append_forward_override_weakenings(
+        base,
+        (&base_overrides, base_file.as_ref()),
+        (&head_overrides, head_file.as_ref()),
+        &mut forward_reported,
+        &mut changes,
+    );
+    append_removed_override_weakenings(
+        base,
+        head,
+        (&base_overrides, base_file.as_ref()),
+        (&head_overrides, head_file.as_ref()),
+        &forward_reported,
+        &mut changes,
+    );
+    changes
+}
+
+fn append_forward_override_weakenings(
+    base: &Base<'_>,
+    (base_overrides, base_file): (&[OverrideRules], Option<&PathBuf>),
+    (head_overrides, head_file): (&[OverrideRules], Option<&PathBuf>),
+    forward_reported: &mut Vec<(String, String)>,
+    changes: &mut Vec<Weakening>,
+) {
+    for (head_idx, entry) in head_overrides.iter().enumerate() {
+        let later_head = &head_overrides[head_idx + 1..];
         for (key, head_severity) in &entry.rules {
-            let base_severity_of = |rule: &str| {
-                base_overrides
-                    .iter()
-                    .rev()
-                    .filter(|base_entry| base_entry.files == entry.files)
-                    .find_map(|base_entry| base.override_severity(base_entry, rule))
-            };
-            if base.one_boundary_rule
-                && is_boundary_split(key, base_severity_of, |rule| entry.severity(rule))
-            {
-                continue;
-            }
-            let base_entry = base_severity_of(key);
-            let (base_severity, from) = match base_entry {
-                Some(severity) => (severity, base_file.clone()),
-                None => match base.rule(key).0 {
-                    Resolved::Known(severity, file) => (severity, file),
-                    Resolved::Unknown => continue,
-                },
-            };
-            if strictness(*head_severity) < strictness(base_severity) {
+            let weakened_groups = forward_weakened_globs(
+                base,
+                base_overrides,
+                base_file,
+                entry,
+                later_head,
+                key,
+                *head_severity,
+                forward_reported,
+            );
+            for (base_severity, from, globs) in weakened_groups {
                 let evidence = format!(
                     "{key}: {base_severity} -> {head_severity} for {}",
-                    entry.files.join(", ")
+                    globs.join(", ")
                 );
                 changes.push(Weakening {
                     kind: WeakenedTestKind::RuleSeverity,
                     message: rule_message(&evidence),
                     evidence,
-                    head_file: head_file.clone(),
+                    head_file: head_file.cloned(),
                     base_file: from,
                     line_match: LineMatch::Rule {
                         key: key.clone(),
@@ -393,7 +453,149 @@ fn override_changes(base: &Base<'_>, head: &ConfigChain) -> Vec<Weakening> {
             }
         }
     }
-    changes
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Per-glob forward override check needs both sides and the report tracker."
+)]
+fn forward_weakened_globs(
+    base: &Base<'_>,
+    base_overrides: &[OverrideRules],
+    base_file: Option<&PathBuf>,
+    entry: &OverrideRules,
+    later_head: &[OverrideRules],
+    key: &str,
+    head_severity: Severity,
+    forward_reported: &mut Vec<(String, String)>,
+) -> Vec<(Severity, Option<PathBuf>, Vec<String>)> {
+    let mut grouped: Vec<(Severity, Option<PathBuf>, Vec<String>)> = Vec::new();
+    for glob in &entry.files {
+        if is_override_glob_shadowed(later_head, glob, key, OverrideRules::severity) {
+            continue;
+        }
+        let single = std::slice::from_ref(glob);
+        let base_severity_of = |rule: &str| {
+            effective_override_severity(base_overrides, single, rule, |base_entry, r| {
+                base.override_severity(base_entry, r)
+            })
+        };
+        if base.one_boundary_rule
+            && is_boundary_split(key, base_severity_of, |rule| entry.severity(rule))
+        {
+            continue;
+        }
+        let (base_severity, from) = match base_severity_of(key) {
+            Some(severity) => (severity, base_file.cloned()),
+            None => match base.rule(key).0 {
+                Resolved::Known(severity, file) => (severity, file),
+                Resolved::Unknown => continue,
+            },
+        };
+        if strictness(head_severity) >= strictness(base_severity) {
+            continue;
+        }
+        forward_reported.push((key.to_owned(), glob.clone()));
+        if let Some((_, _, globs)) = grouped
+            .iter_mut()
+            .find(|(sev, file, _)| *sev == base_severity && *file == from)
+        {
+            globs.push(glob.clone());
+        } else {
+            grouped.push((base_severity, from, vec![glob.clone()]));
+        }
+    }
+    grouped
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Per-glob reverse override check needs base context, head overrides, and forward tracker."
+)]
+fn uncovered_override_globs(
+    base: &Base<'_>,
+    base_files: &[String],
+    later_base: &[OverrideRules],
+    base_sev: Severity,
+    key: &str,
+    head_top: Severity,
+    head_overrides: &[OverrideRules],
+    forward_reported: &[(String, String)],
+) -> Vec<(Severity, Vec<String>)> {
+    let mut uncovered_by_sev: Vec<(Severity, Vec<String>)> = Vec::new();
+    for glob in base_files {
+        if is_override_glob_shadowed(later_base, glob, key, |entry, r| {
+            base.override_severity(entry, r)
+        }) {
+            continue;
+        }
+        let single = std::slice::from_ref(glob);
+        let head_sev =
+            effective_override_severity(head_overrides, single, key, OverrideRules::severity)
+                .unwrap_or(head_top);
+        if strictness(head_sev) >= strictness(base_sev) {
+            continue;
+        }
+        let already_reported = forward_reported
+            .iter()
+            .any(|(reported_key, reported_glob)| {
+                reported_key == key && files_covered_by(single, std::slice::from_ref(reported_glob))
+            });
+        if already_reported {
+            continue;
+        }
+        if let Some((_, globs)) = uncovered_by_sev
+            .iter_mut()
+            .find(|(sev, _)| *sev == head_sev)
+        {
+            globs.push(glob.clone());
+        } else {
+            uncovered_by_sev.push((head_sev, vec![glob.clone()]));
+        }
+    }
+    uncovered_by_sev
+}
+
+fn append_removed_override_weakenings(
+    base: &Base<'_>,
+    head: &ConfigChain,
+    (base_overrides, base_file): (&[OverrideRules], Option<&PathBuf>),
+    (head_overrides, head_file): (&[OverrideRules], Option<&PathBuf>),
+    forward_reported: &[(String, String)],
+    changes: &mut Vec<Weakening>,
+) {
+    for (base_idx, base_entry) in base_overrides.iter().enumerate() {
+        let later_base = &base_overrides[base_idx + 1..];
+        for (key, _) in &base_entry.rules {
+            let Some(base_sev) = base.override_severity(base_entry, key) else {
+                continue;
+            };
+            let (Resolved::Known(head_top, head_top_file), _) = rule_lookup(head, key, false)
+            else {
+                continue;
+            };
+            for (head_sev, globs) in uncovered_override_globs(
+                base,
+                &base_entry.files,
+                later_base,
+                base_sev,
+                key,
+                head_top,
+                head_overrides,
+                forward_reported,
+            ) {
+                let evidence = format!("{key}: {base_sev} -> {head_sev} for {}", globs.join(", "));
+                changes.push(Weakening {
+                    kind: WeakenedTestKind::RuleSeverity,
+                    message: rule_message(&evidence),
+                    evidence,
+                    head_file: head_file.cloned().or_else(|| head_top_file.clone()),
+                    base_file: base_file.cloned(),
+                    line_match: LineMatch::None,
+                });
+            }
+        }
+    }
 }
 
 fn rule_message(evidence: &str) -> String {
@@ -810,5 +1012,54 @@ mod tests {
     #[test]
     fn a_config_that_does_not_parse_gives_no_hit() {
         assert!(evidence(r#"{"rules": {}}"#, "{ not json").is_empty());
+    }
+
+    #[test]
+    fn deleting_or_narrowing_a_stricter_override_reports() {
+        let base = r#"{"rules": {"unused-export": "warn"}, "overrides": [{"files": ["src/core/**"], "rules": {"unused-export": "error"}}]}"#;
+        assert_eq!(
+            evidence(base, r#"{"rules": {"unused-export": "warn"}}"#),
+            vec![(0, "unused-export: error -> warn for src/core/**".to_owned())]
+        );
+        assert_eq!(
+            evidence(
+                base,
+                r#"{"rules": {"unused-export": "warn"}, "overrides": [{"files": ["src/core/auth/**"], "rules": {"unused-export": "error"}}]}"#
+            ),
+            vec![(0, "unused-export: error -> warn for src/core/**".to_owned())]
+        );
+        assert!(
+            evidence(
+                base,
+                r#"{"rules": {"unused-export": "warn"}, "overrides": [{"files": ["src/**"], "rules": {"unused-export": "error"}}]}"#
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_weaker_sub_override_under_a_broader_base_override_reports() {
+        let base = r#"{"rules": {"unused-export": "warn"}, "overrides": [{"files": ["src/**"], "rules": {"unused-export": "error"}}]}"#;
+        let head = r#"{"rules": {"unused-export": "warn"}, "overrides": [{"files": ["src/**"], "rules": {"unused-export": "error"}}, {"files": ["src/legacy/**"], "rules": {"unused-export": "off"}}]}"#;
+        assert_eq!(
+            evidence(base, head),
+            vec![(
+                1,
+                "unused-export: error -> off for src/legacy/**".to_owned()
+            )]
+        );
+    }
+
+    #[test]
+    fn unchanged_shadowed_or_merged_overrides_do_not_report() {
+        let multi = r#"{"rules": {"unused-export": "warn"}, "overrides": [{"files": ["src/**", "packages/**"], "rules": {"unused-export": "error"}}, {"files": ["packages/**"], "rules": {"unused-export": "warn"}}]}"#;
+        assert!(evidence(multi, multi).is_empty());
+
+        let shadowed = r#"{"rules": {"unused-export": "warn"}, "overrides": [{"files": ["src/gen/**"], "rules": {"unused-export": "off"}}, {"files": ["src/**"], "rules": {"unused-export": "error"}}]}"#;
+        assert!(evidence(shadowed, shadowed).is_empty());
+
+        let split = r#"{"rules": {"unused-export": "error"}, "overrides": [{"files": ["a/**"], "rules": {"unused-export": "off"}}, {"files": ["b/**"], "rules": {"unused-export": "off"}}]}"#;
+        let merged = r#"{"rules": {"unused-export": "error"}, "overrides": [{"files": ["a/**", "b/**"], "rules": {"unused-export": "off"}}]}"#;
+        assert!(evidence(split, merged).is_empty());
     }
 }

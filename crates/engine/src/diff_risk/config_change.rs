@@ -55,6 +55,11 @@ pub enum LineMatch {
         key: &'static str,
         texts: Vec<String>,
     },
+    /// A line that names a config key, preferably with the given scalar text.
+    Key {
+        key: &'static str,
+        value: Option<String>,
+    },
     /// No added line shows a removal.
     None,
 }
@@ -94,6 +99,10 @@ impl ConfigSides {
     ) -> Vec<ConfigHit> {
         let mut weakenings = super::rule_severity::rule_weakenings(&self.base, &self.head);
         weakenings.extend(ignore_weakenings(root, &self.base, &self.head));
+        weakenings.extend(ignore_exports_used_in_file_weakenings(
+            &self.base, &self.head,
+        ));
+        weakenings.extend(threshold_weakenings(&self.base, &self.head));
         let mut used: FxHashMap<PathBuf, FxHashSet<u32>> = FxHashMap::default();
         weakenings
             .into_iter()
@@ -236,6 +245,33 @@ fn find_line(added: &[(u32, &str)], line_match: &LineMatch, used: &FxHashSet<u32
                 })
             })
         }
+        LineMatch::Key { key, value } => {
+            let segments: Vec<&str> = key.split('.').collect();
+            let last = segments.last().copied().unwrap_or(key);
+            let names: [&[&str]; 2] = [&segments, &[last]];
+            if let Some(value) = value
+                && let Some(line) = names.iter().find_map(|names| {
+                    added
+                        .iter()
+                        .find(|(line, text)| {
+                            free(line)
+                                && names.iter().all(|name| names_key(text, name))
+                                && text.contains(value.as_str())
+                        })
+                        .map(|(line, _)| *line)
+                })
+            {
+                return Some(line);
+            }
+            names.iter().find_map(|names| {
+                added
+                    .iter()
+                    .find(|(line, text)| {
+                        free(line) && names.iter().all(|name| names_key(text, name))
+                    })
+                    .map(|(line, _)| *line)
+            })
+        }
         LineMatch::None => None,
     }
 }
@@ -366,6 +402,12 @@ const LIST_KEYS: &[ListKey] = &[
     key(
         "boundaries.coverage.allowUnmatched",
         &["boundaries", "coverage", "allowUnmatched"],
+        Effect::Hide,
+        false,
+    ),
+    key(
+        "audit.approvedDependencies",
+        &["audit", "approvedDependencies"],
         Effect::Hide,
         false,
     ),
@@ -715,12 +757,15 @@ fn object_is_covered(
 
 /// Whether the base object hides every path or name of the head object. Each
 /// base field must be in the head object with a value that the base value
-/// covers. A field that only the head object has narrows it.
+/// covers. A field that only the head object has narrows it. Metadata-only
+/// `reason` fields are ignored so editing a review note never trips a gate.
 fn object_covers(base: &Map<String, Value>, head: &Map<String, Value>) -> bool {
-    base.iter().all(|(field, value)| {
-        head.get(field)
-            .is_some_and(|head| value_covers(field, value, head))
-    })
+    base.iter()
+        .filter(|(field, _)| field.as_str() != "reason")
+        .all(|(field, value)| {
+            head.get(field)
+                .is_some_and(|head| value_covers(field, value, head))
+        })
 }
 
 /// The object fields that the loader matches as globs. The loader matches
@@ -764,6 +809,14 @@ fn object_strings(object: &Map<String, Value>) -> Vec<String> {
     strings
 }
 
+pub(super) fn compile_matchers(globs: &[&str]) -> Vec<PathMatcher> {
+    matchers(globs, &[])
+}
+
+pub(super) fn glob_is_covered(entry: &str, globs: &[PathMatcher]) -> bool {
+    is_covered(entry, globs)
+}
+
 fn matchers(globs: &[&str], defaults: &[&str]) -> Vec<PathMatcher> {
     globs
         .iter()
@@ -794,6 +847,527 @@ fn is_covered(entry: &str, globs: &[PathMatcher]) -> bool {
     globs
         .iter()
         .any(|glob| samples.iter().all(|sample| glob.is_match(sample)))
+}
+
+const fn same_file_ignore_flags(cfg: fallow_config::IgnoreExportsUsedInFileConfig) -> [bool; 4] {
+    let test_only = cfg.for_test_only_exports();
+    [
+        cfg.suppresses(false),
+        cfg.suppresses(true),
+        test_only.suppresses(false),
+        test_only.suppresses(true),
+    ]
+}
+
+/// Resolve `ignoreExportsUsedInFile` across a chain in merge order, returning
+/// `None` when an opaque source can affect the value or the value is invalid.
+fn resolve_ignore_exports_used_in_file(
+    chain: &ConfigChain,
+) -> Option<(
+    fallow_config::IgnoreExportsUsedInFileConfig,
+    Option<PathBuf>,
+)> {
+    let mut known = true;
+    let mut merged: Option<Value> = None;
+    let mut last_file: Option<PathBuf> = None;
+    for source in chain.ordered_sources() {
+        let Some((abs, map)) = source else {
+            known = false;
+            merged = None;
+            continue;
+        };
+        let Some(value) = map.get("ignoreExportsUsedInFile") else {
+            continue;
+        };
+        last_file = Some(abs.to_path_buf());
+        match value {
+            Value::Object(obj) => {
+                if !known {
+                    continue;
+                }
+                if let Some(Value::Object(existing)) = merged.as_mut() {
+                    for (k, v) in obj {
+                        existing.insert(k.clone(), v.clone());
+                    }
+                } else {
+                    merged = Some(Value::Object(obj.clone()));
+                }
+            }
+            other => {
+                known = true;
+                merged = Some(other.clone());
+            }
+        }
+    }
+    if !known {
+        return None;
+    }
+    match merged {
+        None => Some((
+            fallow_config::IgnoreExportsUsedInFileConfig::default(),
+            None,
+        )),
+        Some(value) => serde_json::from_value(value)
+            .ok()
+            .map(|cfg| (cfg, last_file)),
+    }
+}
+
+/// Report when `ignoreExportsUsedInFile` enables same-file export suppression
+/// for any rule or export kind that base did not suppress.
+fn ignore_exports_used_in_file_weakenings(
+    base: &ConfigChain,
+    head: &ConfigChain,
+) -> Vec<Weakening> {
+    let (Some((base_cfg, base_file)), Some((head_cfg, head_file))) = (
+        resolve_ignore_exports_used_in_file(base),
+        resolve_ignore_exports_used_in_file(head),
+    ) else {
+        return Vec::new();
+    };
+    let [b_val, b_type, b_test_val, b_test_type] = same_file_ignore_flags(base_cfg);
+    let [h_val, h_type, h_test_val, h_test_type] = same_file_ignore_flags(head_cfg);
+    let val_added = !b_val && h_val;
+    let type_added = !b_type && h_type;
+    let test_val_added = !b_test_val && h_test_val;
+    let test_type_added = !b_test_type && h_test_type;
+    let all_added = val_added && type_added && test_val_added && test_type_added;
+    let mut parts = Vec::new();
+    if val_added {
+        parts.push("unusedExports");
+    }
+    if type_added {
+        parts.push("type");
+    }
+    if test_val_added || (test_type_added && !type_added) {
+        parts.push("testOnlyExports");
+    }
+    if parts.is_empty() {
+        return Vec::new();
+    }
+    let evidence = if all_added {
+        "ignoreExportsUsedInFile: false -> true".to_owned()
+    } else {
+        format!("ignoreExportsUsedInFile: + {}", parts.join(", "))
+    };
+    vec![Weakening {
+        kind: WeakenedTestKind::IgnorePattern,
+        message: Effect::Hide.message(&evidence),
+        evidence,
+        head_file,
+        base_file,
+        line_match: LineMatch::Key {
+            key: "ignoreExportsUsedInFile",
+            value: Some("true".to_owned()),
+        },
+    }]
+}
+
+/// Fallow config numeric thresholds that became less strict between `base` and
+/// `head` (`health.maxFileLines`, `health.thresholdOverrides[].maxFileLines`,
+/// and `duplication.{threshold,minTokens,minLines,minOccurrences}`).
+fn threshold_weakenings(base: &ConfigChain, head: &ConfigChain) -> Vec<Weakening> {
+    let mut changes = max_file_lines_weakenings(base, head);
+    changes.extend(duplication_threshold_weakenings(base, head));
+    changes
+}
+
+fn threshold_message(evidence: &str) -> String {
+    format!("The change makes a threshold less strict ({evidence})")
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LineCeiling {
+    Disabled,
+    Limit(u64),
+}
+
+impl LineCeiling {
+    const fn from_raw(value: u64) -> Self {
+        if value == 0 {
+            Self::Disabled
+        } else {
+            Self::Limit(value)
+        }
+    }
+
+    const fn limit(self) -> Option<u64> {
+        match self {
+            Self::Disabled => None,
+            Self::Limit(n) => Some(n),
+        }
+    }
+
+    const fn weakened_to(self, head: Self) -> bool {
+        match (self, head) {
+            (Self::Limit(_), Self::Disabled) => true,
+            (Self::Limit(b), Self::Limit(h)) => h > b,
+            (Self::Disabled, _) => false,
+        }
+    }
+
+    fn display(self) -> String {
+        match self {
+            Self::Limit(n) => n.to_string(),
+            Self::Disabled => "0 (disabled)".to_owned(),
+        }
+    }
+
+    fn scalar_text(self) -> String {
+        match self {
+            Self::Limit(n) => n.to_string(),
+            Self::Disabled => "0".to_owned(),
+        }
+    }
+}
+
+/// Resolve an optional positive ceiling (`0` or unset means disabled).
+/// Returns `None` when unknown or invalid.
+fn resolve_max_file_lines(lookup: &Lookup<'_>) -> Option<(LineCeiling, Option<PathBuf>)> {
+    match lookup {
+        Lookup::Unknown => None,
+        Lookup::Unset => Some((LineCeiling::Disabled, None)),
+        Lookup::Set { value, abs } => match value {
+            Value::Null => Some((LineCeiling::Disabled, Some(abs.to_path_buf()))),
+            Value::Number(num) => {
+                let n = num.as_u64()?;
+                Some((LineCeiling::from_raw(n), Some(abs.to_path_buf())))
+            }
+            _ => None,
+        },
+    }
+}
+
+struct MaxFileLinesOverride {
+    files: Vec<String>,
+    ceiling: LineCeiling,
+}
+
+fn parse_max_file_lines_overrides(
+    chain: &ConfigChain,
+) -> Option<(Vec<MaxFileLinesOverride>, Option<PathBuf>)> {
+    match chain.lookup(|map| nested(map, &["health", "thresholdOverrides"])) {
+        Lookup::Unknown => None,
+        Lookup::Unset => Some((Vec::new(), None)),
+        Lookup::Set { value, abs } => {
+            let entries = value.as_array().map_or_default(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        let max = item.get("maxFileLines")?.as_u64()?;
+                        let mut files: Vec<String> = item
+                            .get("files")?
+                            .as_array()?
+                            .iter()
+                            .filter_map(|glob| glob.as_str().map(str::to_owned))
+                            .collect();
+                        files.sort();
+                        (!files.is_empty()).then_some(MaxFileLinesOverride {
+                            files,
+                            ceiling: LineCeiling::from_raw(max),
+                        })
+                    })
+                    .collect()
+            });
+            Some((entries, Some(abs.to_path_buf())))
+        }
+    }
+}
+
+fn override_files_covered_by(needle: &[String], haystack: &[String]) -> bool {
+    if needle == haystack {
+        return true;
+    }
+    if needle.is_empty() || haystack.is_empty() {
+        return false;
+    }
+    let refs: Vec<&str> = haystack.iter().map(String::as_str).collect();
+    let compiled = compile_matchers(&refs);
+    needle
+        .iter()
+        .all(|glob| haystack.contains(glob) || glob_is_covered(glob, &compiled))
+}
+
+fn effective_max_file_lines_override(
+    overrides: &[MaxFileLinesOverride],
+    target_files: &[String],
+) -> Option<LineCeiling> {
+    overrides
+        .iter()
+        .rev()
+        .find(|entry| override_files_covered_by(target_files, &entry.files))
+        .map(|entry| entry.ceiling)
+}
+
+fn max_file_lines_weakenings(base: &ConfigChain, head: &ConfigChain) -> Vec<Weakening> {
+    let mut changes = Vec::new();
+    let base_top =
+        resolve_max_file_lines(&base.lookup(|map| nested(map, &["health", "maxFileLines"])));
+    let head_top =
+        resolve_max_file_lines(&head.lookup(|map| nested(map, &["health", "maxFileLines"])));
+    let (Some((base_ceiling, base_top_file)), Some((head_ceiling, head_top_file))) =
+        (base_top, head_top)
+    else {
+        return changes;
+    };
+    if base_ceiling.weakened_to(head_ceiling)
+        && let Some(b) = base_ceiling.limit()
+    {
+        let evidence = format!("health.maxFileLines: {b} -> {}", head_ceiling.display());
+        changes.push(Weakening {
+            kind: WeakenedTestKind::CoverageThreshold,
+            message: threshold_message(&evidence),
+            evidence,
+            head_file: head_top_file.clone(),
+            base_file: base_top_file.clone(),
+            line_match: LineMatch::Key {
+                key: "health.maxFileLines",
+                value: Some(head_ceiling.scalar_text()),
+            },
+        });
+    }
+    let (Some((base_overrides, base_ov_file)), Some((head_overrides, head_ov_file))) = (
+        parse_max_file_lines_overrides(base),
+        parse_max_file_lines_overrides(head),
+    ) else {
+        return changes;
+    };
+    append_max_file_lines_override_weakenings(
+        (
+            &base_overrides,
+            base_ceiling,
+            base_ov_file.as_ref(),
+            base_top_file.as_ref(),
+        ),
+        (
+            &head_overrides,
+            head_ceiling,
+            head_ov_file.as_ref(),
+            head_top_file.as_ref(),
+        ),
+        &mut changes,
+    );
+    changes
+}
+
+fn is_line_ceiling_glob_shadowed(later: &[MaxFileLinesOverride], glob: &String) -> bool {
+    let single = std::slice::from_ref(glob);
+    later
+        .iter()
+        .any(|entry| override_files_covered_by(single, &entry.files))
+}
+
+fn append_max_file_lines_override_weakenings(
+    (base_overrides, base_ceiling, base_ov_file, base_top_file): (
+        &[MaxFileLinesOverride],
+        LineCeiling,
+        Option<&PathBuf>,
+        Option<&PathBuf>,
+    ),
+    (head_overrides, head_ceiling, head_ov_file, head_top_file): (
+        &[MaxFileLinesOverride],
+        LineCeiling,
+        Option<&PathBuf>,
+        Option<&PathBuf>,
+    ),
+    changes: &mut Vec<Weakening>,
+) {
+    let mut forward_reported: Vec<String> = Vec::new();
+    for (head_idx, entry) in head_overrides.iter().enumerate() {
+        let later_head = &head_overrides[head_idx + 1..];
+        let mut weakened_by_base: Vec<(u64, Vec<String>)> = Vec::new();
+        for glob in &entry.files {
+            if is_line_ceiling_glob_shadowed(later_head, glob) {
+                continue;
+            }
+            let single = std::slice::from_ref(glob);
+            let base_eff =
+                effective_max_file_lines_override(base_overrides, single).unwrap_or(base_ceiling);
+            if base_eff.weakened_to(entry.ceiling)
+                && let Some(b) = base_eff.limit()
+            {
+                forward_reported.push(glob.clone());
+                if let Some((_, globs)) = weakened_by_base.iter_mut().find(|(v, _)| *v == b) {
+                    globs.push(glob.clone());
+                } else {
+                    weakened_by_base.push((b, vec![glob.clone()]));
+                }
+            }
+        }
+        for (b, globs) in weakened_by_base {
+            let evidence = format!(
+                "health.maxFileLines: {b} -> {} for {}",
+                entry.ceiling.display(),
+                globs.join(", ")
+            );
+            changes.push(Weakening {
+                kind: WeakenedTestKind::CoverageThreshold,
+                message: threshold_message(&evidence),
+                evidence,
+                head_file: head_ov_file.cloned(),
+                base_file: base_ov_file.or(base_top_file).cloned(),
+                line_match: LineMatch::Key {
+                    key: "maxFileLines",
+                    value: Some(entry.ceiling.scalar_text()),
+                },
+            });
+        }
+    }
+    append_removed_max_file_lines_overrides(
+        (base_overrides, base_ov_file),
+        (head_overrides, head_ceiling, head_ov_file, head_top_file),
+        &forward_reported,
+        changes,
+    );
+}
+
+fn append_removed_max_file_lines_overrides(
+    (base_overrides, base_ov_file): (&[MaxFileLinesOverride], Option<&PathBuf>),
+    (head_overrides, head_ceiling, head_ov_file, head_top_file): (
+        &[MaxFileLinesOverride],
+        LineCeiling,
+        Option<&PathBuf>,
+        Option<&PathBuf>,
+    ),
+    forward_reported: &[String],
+    changes: &mut Vec<Weakening>,
+) {
+    for (idx, base_entry) in base_overrides.iter().enumerate() {
+        let Some(b) = base_entry.ceiling.limit() else {
+            continue;
+        };
+        let later_base = &base_overrides[idx + 1..];
+        let mut uncovered: Vec<(LineCeiling, Vec<String>)> = Vec::new();
+        for glob in &base_entry.files {
+            if is_line_ceiling_glob_shadowed(later_base, glob) {
+                continue;
+            }
+            let single = std::slice::from_ref(glob);
+            let head_eff =
+                effective_max_file_lines_override(head_overrides, single).unwrap_or(head_ceiling);
+            if !base_entry.ceiling.weakened_to(head_eff)
+                || forward_reported
+                    .iter()
+                    .any(|file| override_files_covered_by(single, std::slice::from_ref(file)))
+            {
+                continue;
+            }
+            if let Some((_, globs)) = uncovered.iter_mut().find(|(c, _)| *c == head_eff) {
+                globs.push(glob.clone());
+            } else {
+                uncovered.push((head_eff, vec![glob.clone()]));
+            }
+        }
+        for (head_eff, globs) in uncovered {
+            let evidence = format!(
+                "health.maxFileLines: {b} -> {} for {}",
+                head_eff.display(),
+                globs.join(", ")
+            );
+            changes.push(Weakening {
+                kind: WeakenedTestKind::CoverageThreshold,
+                message: threshold_message(&evidence),
+                evidence,
+                head_file: head_ov_file.or(head_top_file).cloned(),
+                base_file: base_ov_file.cloned(),
+                line_match: LineMatch::None,
+            });
+        }
+    }
+}
+
+fn resolve_optional_f64(lookup: &Lookup<'_>) -> Option<(Option<f64>, Option<PathBuf>)> {
+    match lookup {
+        Lookup::Unknown => None,
+        Lookup::Unset => Some((None, None)),
+        Lookup::Set { value, abs } => match value {
+            Value::Null => Some((None, Some(abs.to_path_buf()))),
+            Value::Number(num) => {
+                let n = num.as_f64().filter(|n| n.is_finite())?;
+                Some((Some(n), Some(abs.to_path_buf())))
+            }
+            _ => None,
+        },
+    }
+}
+
+fn resolve_u64_default(lookup: &Lookup<'_>, default: u64) -> Option<(u64, Option<PathBuf>)> {
+    match lookup {
+        Lookup::Unknown => None,
+        Lookup::Unset => Some((default, None)),
+        Lookup::Set { value, abs } => match value {
+            Value::Null => Some((default, Some(abs.to_path_buf()))),
+            Value::Number(num) => Some((num.as_u64()?, Some(abs.to_path_buf()))),
+            _ => None,
+        },
+    }
+}
+
+fn duplication_threshold_weakenings(base: &ConfigChain, head: &ConfigChain) -> Vec<Weakening> {
+    let mut changes = Vec::new();
+    let base_v3 = is_v3(base);
+    let base_threshold = resolve_optional_f64(&base_value(base, &["duplication", "threshold"]))
+        .map(|(val, file)| (val.filter(|&n| !(base_v3 && n == 0.0)), file));
+    let head_threshold =
+        resolve_optional_f64(&head.lookup(|map| nested(map, &["duplication", "threshold"])));
+    if let (Some((Some(b), base_file)), Some((head_val, head_file))) =
+        (base_threshold, head_threshold)
+    {
+        let weakened = match head_val {
+            None => Some((
+                "duplication.threshold",
+                format!("duplication.threshold: {b} -> off"),
+                LineMatch::None,
+            )),
+            Some(h) if h > b => Some((
+                "duplication.threshold",
+                format!("duplication.threshold: {b} -> {h}"),
+                LineMatch::Key {
+                    key: "duplication.threshold",
+                    value: Some(h.to_string()),
+                },
+            )),
+            Some(_) => None,
+        };
+        if let Some((_, evidence, line_match)) = weakened {
+            changes.push(Weakening {
+                kind: WeakenedTestKind::CoverageThreshold,
+                message: threshold_message(&evidence),
+                evidence,
+                head_file,
+                base_file,
+                line_match,
+            });
+        }
+    }
+    for (name, field, default) in [
+        ("duplication.minTokens", "minTokens", 50_u64),
+        ("duplication.minLines", "minLines", 5_u64),
+        ("duplication.minOccurrences", "minOccurrences", 2_u64),
+    ] {
+        let path = ["duplication", field];
+        let (Some((b, base_file)), Some((h, head_file))) = (
+            resolve_u64_default(&base_value(base, &path), default),
+            resolve_u64_default(&head.lookup(|map| nested(map, &path)), default),
+        ) else {
+            continue;
+        };
+        if h > b {
+            let evidence = format!("{name}: {b} -> {h}");
+            changes.push(Weakening {
+                kind: WeakenedTestKind::CoverageThreshold,
+                message: threshold_message(&evidence),
+                evidence,
+                head_file,
+                base_file,
+                line_match: LineMatch::Key {
+                    key: name,
+                    value: Some(h.to_string()),
+                },
+            });
+        }
+    }
+    changes
 }
 
 #[cfg(test)]
@@ -850,7 +1424,9 @@ mod tests {
     fn the_v3_test_patterns_hide_nothing_new() {
         let patterns =
             r#""ignore": ["**/*.test.*", "**/*.spec.*", "**/__tests__/**", "**/__mocks__/**"]"#;
-        let head = format!(r#"{{"duplication": {{"tests": {{"ignore": false}}, {patterns}}}}}"#);
+        let head = format!(
+            r#"{{"duplication": {{"threshold": 5, "tests": {{"ignore": false}}, {patterns}}}}}"#
+        );
         for base in [
             r#"{"duplicates": {"threshold": 5}}"#,
             r#"{"duplication": {"threshold": 5}}"#,
@@ -1199,5 +1775,91 @@ mod tests {
             .map(|hit| hit.evidence)
             .collect();
         assert_eq!(evidence, vec!["ignoreWorkspaces: - !@app/api".to_owned()]);
+    }
+
+    #[test]
+    fn ignore_exports_used_in_file_and_approved_dependencies_and_thresholds_report() {
+        assert_eq!(
+            single_file_hits("{}", r#"{"ignoreExportsUsedInFile": true}"#),
+            vec![(1, "ignoreExportsUsedInFile: false -> true".to_owned())]
+        );
+        assert!(
+            single_file_hits(
+                r#"{"ignoreExportsUsedInFile": {"type": true}}"#,
+                r#"{"ignoreExportsUsedInFile": {"interface": true}}"#
+            )
+            .is_empty()
+        );
+        assert!(
+            single_file_hits(
+                r#"{"audit": {"approvedDependencies": [{"package": "zod", "manifest": "package.json", "reason": "old"}]}}"#,
+                r#"{"audit": {"approvedDependencies": [{"package": "zod", "manifest": "package.json", "reason": "new"}]}}"#
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            single_file_hits(
+                r#"{"audit": {"approvedDependencies": [{"package": "zod", "manifest": "package.json"}]}}"#,
+                r#"{"audit": {"approvedDependencies": [{"package": "zod"}]}}"#
+            ),
+            vec![(
+                1,
+                r#"audit.approvedDependencies: + {"package":"zod"}"#.to_owned()
+            )]
+        );
+        assert_eq!(
+            single_file_hits(
+                r#"{"health": {"maxFileLines": 500}}"#,
+                r#"{"health": {"maxFileLines": 0}}"#
+            ),
+            vec![(1, "health.maxFileLines: 500 -> 0 (disabled)".to_owned())]
+        );
+        assert!(
+            single_file_hits(
+                r#"{"health": {"maxFileLines": 0}}"#,
+                r#"{"health": {"maxFileLines": 500}}"#
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            single_file_hits(
+                r#"{"duplication": {"threshold": 5, "minTokens": 50}}"#,
+                r#"{"duplication": {"minTokens": 200}}"#
+            ),
+            vec![
+                (0, "duplication.threshold: 5 -> off".to_owned()),
+                (1, "duplication.minTokens: 50 -> 200".to_owned()),
+            ]
+        );
+        assert_eq!(
+            single_file_hits(
+                r#"{"health": {"maxFileLines": 500, "thresholdOverrides": [{"files": ["src/core/**"], "maxFileLines": 300}]}}"#,
+                r#"{"health": {"maxFileLines": 500}}"#
+            ),
+            vec![(
+                0,
+                "health.maxFileLines: 300 -> 500 for src/core/**".to_owned()
+            )]
+        );
+        // Unchanged shadowed thresholdOverrides must not report.
+        let multi = r#"{"health": {"maxFileLines": 500, "thresholdOverrides": [{"files": ["src/**", "packages/**"], "maxFileLines": 300}, {"files": ["packages/**"], "maxFileLines": 500}]}}"#;
+        assert!(single_file_hits(multi, multi).is_empty());
+        let shadowed = r#"{"health": {"maxFileLines": 500, "thresholdOverrides": [{"files": ["src/gen/**"], "maxFileLines": 0}, {"files": ["src/**"], "maxFileLines": 300}]}}"#;
+        assert!(single_file_hits(shadowed, shadowed).is_empty());
+        // In v3, duplicates.threshold: 0 meant disabled; migrating to v4 must not report.
+        assert!(
+            single_file_hits(
+                r#"{"duplicates": {"threshold": 0}}"#,
+                r#"{"duplication": {}}"#
+            )
+            .is_empty()
+        );
+        assert!(
+            single_file_hits(
+                r#"{"duplicates": {"threshold": 0}}"#,
+                r#"{"duplication": {"threshold": 5}}"#
+            )
+            .is_empty()
+        );
     }
 }
