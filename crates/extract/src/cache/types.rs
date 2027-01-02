@@ -85,7 +85,9 @@ use crate::MemberKind;
 /// 4113: record the events that each Vue caller listens to, the component that
 /// receives a tag as a slot child, and the events of `$on` calls.
 /// 4114: resolve local string constants in Vue `$on` and `$once` calls.
-pub const CACHE_VERSION: u32 = 4114;
+/// 4115: a `<this.x />` tag, a dynamic Svelte or Astro tag and a Nuxt route
+/// middleware option no longer make unrelated components ineligible.
+pub const CACHE_VERSION: u32 = 4115;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the

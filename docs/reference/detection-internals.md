@@ -2912,7 +2912,8 @@ Both rules apply the same narrower block for a dynamic Vue `<component :is>` tag
   in reachable code makes every Vue component ineligible.
 - Vue can also find a component by name. `app.component(name, Component)` is a
   script value too. Nuxt registers names from `components/global/`,
-  `*.global.vue` and `global: true`, and `*.ce.vue` components can receive
+  `*.global.vue` and `global: true` (not in the options of an
+  `addRouteMiddleware` call), and `*.ce.vue` components can receive
   attributes and slots from external HTML, so the review excludes these
   components. Aliased or re-exported `#components` entries exclude the matching
   component by name, and namespace, star, or dynamic `#components` loads exclude
@@ -2927,6 +2928,13 @@ Both rules apply the same narrower block for a dynamic Vue `<component :is>` tag
 
 Almost every Vue application has a dynamic tag. A block on every component
 would leave both rules without findings.
+
+A dynamic Svelte or Astro tag (`<svelte:component>`, `<svelte:element>` or an
+`is` attribute) makes only the Lit elements and the Svelte components that its
+file imports ineligible. Other code that supplies a component object names the
+component, and the review excludes a component that code uses as a value. A
+Svelte template tag such as `{@const Row = Card}` counts as such a use. The
+same reason applies to a JSX tag on an instance, such as `<this.props.icon />`.
 
 The extraction gives each slot to the nearest component tag above it. An
 element without a closing tag makes the slots of the open components unknown.

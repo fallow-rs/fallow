@@ -18,6 +18,7 @@ pub fn collect(
     bindings: &[fallow_types::extract::ComponentSpreadBinding],
     aliases: &[fallow_types::extract::ComponentAliasBinding],
 ) -> ComponentContractFacts {
+    let names = ScriptNames { imports, aliases };
     let mut facts = ComponentContractFacts::default();
     let mut scanner = RecoveryScanner::new(source);
     let interpolation = interpolation_brace_len(framework);
@@ -36,6 +37,7 @@ pub fn collect(
             continue;
         }
         if let Some(next) = skip_non_tag(source, start, interpolation, framework, &mut scanner) {
+            collect_svelte_tag_escapes(&source[start..next], framework, names, &mut facts);
             cursor = next;
             continue;
         }
@@ -70,17 +72,14 @@ pub fn collect(
                 facts.incomplete_frameworks.push(framework);
             }
         }
-        collect_attribute_escapes(&parsed.attrs, imports, aliases, framework, &mut facts);
+        collect_attribute_escapes(&parsed.attrs, names, framework, &mut facts);
         if framework == ComponentFramework::Vue && slots.is_text_tag(&parsed) {
             slots.open_tag(&parsed, start, cursor, None, &mut facts);
             continue;
         }
         let dynamic = is_dynamic_tag(name, &parsed.attrs, framework);
         if dynamic {
-            facts.incomplete_frameworks.push(framework);
-            facts
-                .invocations
-                .extend(named_dynamic_component(&parsed, start as u32 + offset));
+            collect_dynamic_tag(&parsed, framework, start as u32 + offset, &mut facts);
         }
         let Some(target) = resolve_tag(
             name,
@@ -125,6 +124,13 @@ fn textarea_end(source: &str, start: usize) -> usize {
     source[start..]
         .find("</textarea")
         .map_or(source.len(), |end| start + end)
+}
+
+/// The names of the script that can hold a component.
+#[derive(Clone, Copy)]
+struct ScriptNames<'a> {
+    imports: &'a [ImportInfo],
+    aliases: &'a [fallow_types::extract::ComponentAliasBinding],
 }
 
 /// The template facts that decide which props a tag supplies.
@@ -254,8 +260,7 @@ fn interpolation_brace_len(framework: ComponentFramework) -> Option<usize> {
 
 fn collect_attribute_escapes(
     attrs: &[ParsedAttr],
-    imports: &[ImportInfo],
-    aliases: &[fallow_types::extract::ComponentAliasBinding],
+    names: ScriptNames<'_>,
     framework: ComponentFramework,
     facts: &mut ComponentContractFacts,
 ) {
@@ -268,25 +273,63 @@ fn collect_attribute_escapes(
         if !expression {
             continue;
         }
-        let words: Vec<_> = value
-            .split(|character: char| {
-                !character.is_ascii_alphanumeric() && character != '_' && character != '$'
-            })
-            .collect();
-        for alias in aliases {
-            if words.contains(&alias.local.as_str()) {
-                facts.escapes.push(alias.target.clone());
-            }
-        }
-        for import in imports {
-            if !import.local_name().is_empty() && words.contains(&import.local_name()) {
-                facts.escapes.push(ComponentReference::Import {
-                    local: import.local_name().to_owned(),
-                    span_start: import.span.start,
-                });
-            }
+        collect_expression_escapes(value, names, facts);
+    }
+}
+
+/// The components that a Svelte template tag names. A tag such as
+/// `{@const Row = Card}` can pass a component to the dynamic tag of another
+/// file.
+fn collect_svelte_tag_escapes(
+    markup: &str,
+    framework: ComponentFramework,
+    names: ScriptNames<'_>,
+    facts: &mut ComponentContractFacts,
+) {
+    if framework == ComponentFramework::Svelte && markup.starts_with('{') {
+        collect_expression_escapes(markup, names, facts);
+    }
+}
+
+/// An escape for each import or component alias that `expression` names.
+fn collect_expression_escapes(
+    expression: &str,
+    names: ScriptNames<'_>,
+    facts: &mut ComponentContractFacts,
+) {
+    let words: Vec<_> = expression
+        .split(|character: char| {
+            !character.is_ascii_alphanumeric() && character != '_' && character != '$'
+        })
+        .collect();
+    for alias in names.aliases {
+        if words.contains(&alias.local.as_str()) {
+            facts.escapes.push(alias.target.clone());
         }
     }
+    for import in names.imports {
+        if !import.local_name().is_empty() && words.contains(&import.local_name()) {
+            facts.escapes.push(ComponentReference::Import {
+                local: import.local_name().to_owned(),
+                span_start: import.span.start,
+            });
+        }
+    }
+}
+
+/// Record the components that a dynamic tag can render.
+fn collect_dynamic_tag(
+    tag: &ParsedTag,
+    framework: ComponentFramework,
+    span_start: u32,
+    facts: &mut ComponentContractFacts,
+) {
+    facts
+        .incomplete_frameworks
+        .push(dynamic_tag_reach(framework));
+    facts
+        .invocations
+        .extend(named_dynamic_component(tag, span_start));
 }
 
 /// The caller for `<component is="Name">` or `<component :is="'Name'">`. Vue
@@ -437,6 +480,20 @@ fn svelte_tag_declares(source: &str, local: &str) -> bool {
             };
             contains_identifier_token(declared, local)
         })
+}
+
+/// The framework whose components a dynamic tag can render without a visible
+/// reference.
+///
+/// The value of a Svelte or Astro dynamic tag is a component object or a tag
+/// name. The code that supplies a component object names the component, and the
+/// review excludes that component. A tag name can only reach a custom element,
+/// as a DOM query does, so the tag has the same effect as a DOM query.
+fn dynamic_tag_reach(framework: ComponentFramework) -> ComponentFramework {
+    match framework {
+        ComponentFramework::Svelte | ComponentFramework::Astro => ComponentFramework::Lit,
+        _ => framework,
+    }
 }
 
 fn is_dynamic_tag(name: &str, attrs: &[ParsedAttr], framework: ComponentFramework) -> bool {

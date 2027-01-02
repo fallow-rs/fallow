@@ -370,7 +370,8 @@ impl ContractCollector<'_, '_> {
                 }
                 AstKind::ObjectProperty(property) => {
                     self.facts.registers_global_components |= matches!(&property.value, Expression::BooleanLiteral(value) if value.value)
-                        && static_key(&property.key).as_deref() == Some("global");
+                        && static_key(&property.key).as_deref() == Some("global")
+                        && !self.is_route_middleware_option(node.id());
                 }
                 AstKind::Class(class) => self.class_props(class),
                 AstKind::TaggedTemplateExpression(tagged) => self.tagged_template_callers(tagged),
@@ -934,12 +935,17 @@ impl ContractCollector<'_, '_> {
                         } else {
                             // A dotted tag can call a component exposed by the root object.
                             // An unknown invocation would block every unrelated component too.
-                            self.facts.escapes.push(root);
+                            // An undeclared root, such as the global `React`, names no component.
+                            if root != ComponentReference::Unknown {
+                                self.facts.escapes.push(root);
+                            }
                             continue;
                         }
                     } else {
-                        self.facts.incomplete_frameworks.push(self.framework);
-                        ComponentReference::Unknown
+                        // `<this.props.icon />` renders a value that other code stored
+                        // on the instance. That code names the component, and the name
+                        // is an escape of that component.
+                        continue;
                     }
                 }
                 _ => continue,
@@ -1478,6 +1484,16 @@ impl ContractCollector<'_, '_> {
             return None;
         }
         Some(symbol)
+    }
+
+    /// Whether the property belongs to the options of a Nuxt
+    /// `addRouteMiddleware` call. Its `global: true` applies to routes, not to
+    /// components.
+    fn is_route_middleware_option(&self, property: oxc_semantic::NodeId) -> bool {
+        let nodes = self.semantic.nodes();
+        let object = nodes.parent_id(property);
+        matches!(nodes.parent_kind(object), AstKind::CallExpression(call)
+            if matches!(&call.callee, Expression::Identifier(callee) if callee.name == "addRouteMiddleware"))
     }
 
     fn dynamic_dom_call(&mut self, call: &CallExpression<'_>) {
