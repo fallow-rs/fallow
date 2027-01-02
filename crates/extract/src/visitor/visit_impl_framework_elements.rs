@@ -56,6 +56,7 @@ impl<'a> ModuleInfoExtractor {
                         selectors,
                         span_start: class.span.start,
                         class_name: id.name.to_string(),
+                        used_as_value: false,
                     });
             }
         }

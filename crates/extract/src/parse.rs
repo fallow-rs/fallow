@@ -489,6 +489,17 @@ fn assemble_module_info(input: ModuleAssemblyInput) -> ModuleInfo {
             facts.jsx_tag_only_import_bindings = jsx_tag_only;
         });
     }
+    let angular_uses = semantic_usage.angular_value_uses;
+    if angular_uses != crate::angular_value_uses::AngularValueUses::default() {
+        info.update_angular_facts(|facts| {
+            facts.angular_metadata_only_refs = angular_uses.metadata_only_imports;
+            for component in &mut facts.angular_component_selectors {
+                component.used_as_value = angular_uses
+                    .used_component_starts
+                    .contains(&component.span_start);
+            }
+        });
+    }
     info.update_resolver_facts(|facts| {
         facts
             .auto_import_candidates
@@ -879,6 +890,7 @@ pub struct SemanticUsage {
     pub declaration_merges: Vec<fallow_types::extract::DeclarationMergeFact>,
     mock_api_reference_spans: MockApiReferenceSpans,
     svelte_context_sites: Vec<fallow_types::extract::SvelteContextSite>,
+    angular_value_uses: crate::angular_value_uses::AngularValueUses,
     route_loader_uses: crate::route_loader_uses::RouteLoaderUses,
     module_binding_reference_spans: rustc_hash::FxHashSet<Span>,
     /// The sink callee roots that resolve to a declared non-import binding.
@@ -1203,6 +1215,7 @@ fn compute_semantic_usage_with_candidates(
         declaration_merges: declaration_merge_facts(&semantic),
         mock_api_reference_spans,
         svelte_context_sites: svelte_context::collect(&semantic, imports),
+        angular_value_uses: crate::angular_value_uses::collect(&semantic, imports),
         route_loader_uses: if candidates.checks_route_loader_keys {
             crate::route_loader_uses::collect(&semantic, program, imports)
         } else {

@@ -48,7 +48,7 @@ use fallow_types::extract::{
 use crate::discover::FileId;
 use crate::graph::{
     AmbiguityParticipants, EffectiveExportBinding, EffectiveExportResolution, ExportNamespace,
-    ModuleGraph, ModuleNode,
+    ModuleGraph, ModuleNode, ReferenceKind, SymbolReference,
 };
 use crate::resolve::{ResolvedImport, ResolvedModule};
 use crate::results::UnrenderedComponent;
@@ -1049,14 +1049,7 @@ fn collect_unrendered_angular_component_findings(
         ) else {
             continue;
         };
-        emit_angular_component_findings(
-            node,
-            module,
-            scan.signals,
-            scan.line_offsets_by_file,
-            scan.suppressions,
-            &mut findings,
-        );
+        emit_angular_component_findings(node, module, scan, &mut findings);
     }
 
     findings
@@ -1113,13 +1106,12 @@ fn build_angular_render_signals(modules: &[ModuleInfo]) -> Option<AngularRenderS
 
 /// Emit one finding per genuinely-unrendered `@Component` on a node, applying the
 /// per-component abstain ladder (element-selector scope, used-selector, route /
-/// bootstrap entry, lazy-route default-export credit, suppression).
+/// bootstrap entry, runtime value use outside Angular metadata, lazy-route
+/// default-export credit, suppression).
 fn emit_angular_component_findings(
     node: &ModuleNode,
     module: &ModuleInfo,
-    signals: &AngularRenderSignals<'_>,
-    line_offsets_by_file: &LineOffsetsMap<'_>,
-    suppressions: &SuppressionContext<'_>,
+    scan: &AngularUnrenderedScan<'_>,
     findings: &mut Vec<UnrenderedComponent>,
 ) {
     // A lazily-routed component declared with the bare loadComponent /
@@ -1133,21 +1125,82 @@ fn emit_angular_component_findings(
     // import, a default import, or a default-import render site. A genuinely-orphan
     // component is a NAMED export (the `imports: [...]` registration is a named
     // import, the dead case this rule catches), so a referenced NAMED export does
-    // NOT suppress it; only the default-export signal does.
+    // NOT suppress it; only the default-export signal or a runtime value use
+    // outside Angular metadata (`imports`/`declarations`/`exports`) does.
     let default_export_referenced = angular_default_export_referenced(node);
     for component in module.angular_component_selectors() {
-        if angular_component_render_abstains(component, signals, default_export_referenced) {
+        if angular_component_render_abstains(component, scan.signals, default_export_referenced)
+            || angular_component_has_value_use(component, node, module, scan)
+        {
             continue;
         }
-        let (line, col) =
-            byte_offset_to_line_col(line_offsets_by_file, node.file_id, component.span_start);
-        if angular_component_suppressed(suppressions, node.file_id, line) {
+        let (line, col) = byte_offset_to_line_col(
+            scan.line_offsets_by_file,
+            node.file_id,
+            component.span_start,
+        );
+        if angular_component_suppressed(scan.suppressions, node.file_id, line) {
             continue;
         }
         findings.push(build_angular_unrendered_component(
             node, component, line, col,
         ));
     }
+}
+
+/// Whether code uses the component class as a run-time value, for example
+/// `dialog.open(MyDialog)`. A registration in `imports`, `declarations` or
+/// `exports` of Angular metadata does not count. A use in test code counts only
+/// for a component that no runtime entry point reaches, such as a test host.
+fn angular_component_has_value_use(
+    component: &AngularComponentSelector,
+    node: &ModuleNode,
+    module: &ModuleInfo,
+    scan: &AngularUnrenderedScan<'_>,
+) -> bool {
+    if component.used_as_value {
+        return true;
+    }
+    let class_name = component.class_name.as_str();
+    node.exports
+        .iter()
+        .filter(|symbol| {
+            module.exports.iter().any(|export| {
+                export.name == symbol.name
+                    && export_local_name(export).is_some_and(|local| local == class_name)
+            })
+        })
+        .flat_map(|symbol| &symbol.references)
+        .any(|reference| {
+            reference.namespace == ExportNamespace::Value
+                && reference.kind != ReferenceKind::ReExport
+                && scan.graph.module(reference.from_file).is_some_and(|from| {
+                    if node.is_runtime_reachable() {
+                        from.is_runtime_reachable()
+                    } else {
+                        from.is_reachable()
+                    }
+                })
+                && !only_registers_import(reference, scan.modules_by_id)
+        })
+}
+
+/// Whether the import behind `reference` only registers the class in Angular
+/// metadata of the importing module.
+fn only_registers_import(
+    reference: &SymbolReference,
+    modules_by_id: &FxHashMap<FileId, &ModuleInfo>,
+) -> bool {
+    let Some(importer) = modules_by_id.get(&reference.from_file) else {
+        return false;
+    };
+    let metadata_only = importer.angular_metadata_only_refs();
+    !metadata_only.is_empty()
+        && importer
+            .imports
+            .iter()
+            .find(|import| import.span == reference.import_span)
+            .is_some_and(|import| metadata_only.iter().any(|name| name == import.local_name()))
 }
 
 fn angular_default_export_referenced(node: &ModuleNode) -> bool {

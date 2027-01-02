@@ -240,6 +240,8 @@ impl ModuleInfoExtractor {
                 angular_component_selectors: self.angular_component_selectors,
                 angular_used_selectors: self.angular_used_selectors,
                 angular_entry_component_refs: self.angular_entry_component_refs,
+                // The semantic pass fills this list after the walk.
+                angular_metadata_only_refs: Vec::new(),
                 injection_tokens: self.injection_tokens,
                 has_dynamic_component_render: self
                     .flags

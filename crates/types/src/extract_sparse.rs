@@ -154,6 +154,11 @@ pub struct AngularFacts {
     /// `NgModule.bootstrap` targets. The extractor excludes plain `declarations` and
     /// `imports` entries.
     pub angular_entry_component_refs: Vec<String>,
+    /// Local names of the value imports that the module only registers in
+    /// `imports`, `declarations` or `exports` of Angular metadata, or reads in a
+    /// type position. `unrendered-component` uses this list to tell a
+    /// registration from a run-time use, for example `dialog.open(MyDialog)`.
+    pub angular_metadata_only_refs: Vec<String>,
     /// Pairs of token export names and interface names from `new
     /// InjectionToken<I>(...)` with `InjectionToken` from `@angular/core`. A template
     /// call through `inject(TOKEN)` can then credit a class that implements the
@@ -172,6 +177,7 @@ sparse_group!(
         angular_component_selectors: AngularComponentSelector,
         angular_used_selectors: String,
         angular_entry_component_refs: String,
+        angular_metadata_only_refs: String,
         injection_tokens: (String, String),
     }
     values {

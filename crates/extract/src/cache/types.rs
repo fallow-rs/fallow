@@ -87,7 +87,9 @@ use crate::MemberKind;
 /// 4114: resolve local string constants in Vue `$on` and `$once` calls.
 /// 4115: a `<this.x />` tag, a dynamic Svelte or Astro tag and a Nuxt route
 /// middleware option no longer make unrelated components ineligible.
-pub const CACHE_VERSION: u32 = 4115;
+/// 4116: record the imports that an Angular module only registers in metadata,
+/// and the components that their own module uses as a run-time value.
+pub const CACHE_VERSION: u32 = 4116;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
@@ -144,7 +146,7 @@ assert_cached_type_size!(super::conversion::Payload, 360);
 assert_cached_type_size!(super::conversion::FlagPayload, 32);
 assert_cached_type_size!(fallow_types::extract::SecurityFacts, 152);
 assert_cached_type_size!(fallow_types::extract::BoundaryFacts, 120);
-assert_cached_type_size!(fallow_types::extract::AngularFacts, 152);
+assert_cached_type_size!(fallow_types::extract::AngularFacts, 176);
 assert_cached_type_size!(fallow_types::extract::SfcComponentFacts, 160);
 assert_cached_type_size!(fallow_types::extract::TemplateFacts, 96);
 assert_cached_type_size!(fallow_types::extract::RouteLoaderFacts, 32);
