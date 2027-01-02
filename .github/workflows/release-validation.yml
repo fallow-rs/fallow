@@ -1,18 +1,36 @@
-# Every release-gating validation job, extracted so it can run BEFORE a
-# version number exists anywhere. Three consumers:
-#   1. release.yml `uses:` this workflow (workflow_call), so the manually
-#      dispatched tag-last flow gates publishes on exactly this set;
-#   2. the /fallow-release pre-flight dispatches it on main and waits for
-#      green BEFORE bumping any version (workflow_dispatch), so a failing
-#      check can never burn a release tag again (v3.4.0 and v3.4.1 were both
-#      lost to a Windows-only CRLF byte-comparison failure that had never run
-#      pre-tag);
-#   3. a weekly cron surfaces runner-image or dependency drift between
-#      releases instead of at the next release.
+# The checks that a release must pass, as one workflow. It has four callers:
+#   1. The release pull request (branch `chore/release-v*` of this repository)
+#      runs every job on its head commit, next to pgo-release-profile.yml.
+#   2. release.yml calls it before publication (workflow_call). When
+#      scripts/release-validation-plan.mjs finds a complete successful run on
+#      the Git tree of the release commit, the call sets `day_checks_only`.
+#      Then only `similar-code-audit` and `skills-contract` run, because their
+#      result depends on the day and not only on the tree.
+#   3. The nightly schedule runs every job on `main`, so a fault or a changed
+#      runner image shows before the day of a release.
+#   4. A manual run checks any branch. `ledger` and `check_size` run only the
+#      CLI size jobs.
+#
+# The path filter keeps other pull requests from starting a run, because a
+# release pull request always changes CHANGELOG.md. Another pull request that
+# changes that file gets a run in which every job is skipped.
+#
+# scripts/release-validation-plan.mjs derives the job names from this file. Use
+# only plain `${{ matrix.<key> }}` values in a job name, and literal values in a
+# matrix.
 name: Release Validation
 
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'CHANGELOG.md'
   workflow_call:
+    inputs:
+      day_checks_only:
+        description: Run only the checks whose result depends on the day
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       ledger:
@@ -24,10 +42,14 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: '0 5 * * 1'
-    # On the other six days only the size job runs. It fails above the
-    # committed budget, so growth shows before the day of a release.
-    - cron: '0 5 * * 0,2-6'
+    - cron: '0 5 * * *'
+
+# A new push to a release pull request cancels the run of the previous head. A
+# pull request run groups by its number, so a fork pull request with the same
+# branch name cannot cancel it. Every other run has a group of its own.
+concurrency:
+  group: release-validation-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 permissions: {}
 
@@ -43,12 +65,12 @@ env:
 
 jobs:
   binary-size-build:
-    name: CLI size ${{ matrix.build }} ${{ matrix.branch }}
+    if: ${{ !inputs.day_checks_only && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'chore/release-v') && github.event.pull_request.head.repo.full_name == github.repository)) }}
+    name: CLI size ${{ matrix.build }}
     strategy:
       fail-fast: false
       matrix:
         build: [minimal, default]
-        branch: ${{ fromJSON(github.event_name == 'schedule' && '["main"]' || '[""]') }}
     defaults:
       run:
         shell: bash
@@ -62,7 +84,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ matrix.branch || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - uses: ./.github/actions/setup-rust
@@ -136,19 +158,15 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: cli-${{ matrix.branch || 'head' }}-${{ matrix.build }}
+          name: cli-head-${{ matrix.build }}
           path: ${{ matrix.build }}.json
           if-no-files-found: error
           retention-days: 3
 
   binary-size:
-    name: CLI size (Linux x86_64 musl) ${{ matrix.branch }}
+    name: CLI size (Linux x86_64 musl)
     needs: binary-size-build
-    if: ${{ !cancelled() }}
-    strategy:
-      fail-fast: false
-      matrix:
-        branch: ${{ fromJSON(github.event_name == 'schedule' && '["main"]' || '[""]') }}
+    if: ${{ !cancelled() && !inputs.day_checks_only && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'chore/release-v') && github.event.pull_request.head.repo.full_name == github.repository)) }}
     defaults:
       run:
         shell: bash
@@ -158,14 +176,14 @@ jobs:
       contents: read
     steps:
       - name: Check that both builds finished
-        if: github.event_name != 'schedule' && needs.binary-size-build.result != 'success'
+        if: needs.binary-size-build.result != 'success'
         run: |
           echo "::error::CLI size measurement did not complete. Check the build jobs."
           exit 1
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: cli-${{ matrix.branch || 'head' }}-*
+          pattern: cli-head-*
           merge-multiple: true
           path: ${{ runner.temp }}/parts
 
@@ -178,18 +196,9 @@ jobs:
             fi
           done
 
-      # The branch can move while the two links run.
-      - name: Select the measured revision for scheduled reports
-        id: revision
-        if: github.event_name == 'schedule'
-        run: |
-          sha=$(jq -er '.source.commit' "$RUNNER_TEMP/parts/minimal.json")
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.revision.outputs.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -197,25 +206,35 @@ jobs:
           node-version: '26'
 
       - name: Combine minimal and default CLI measurements
+        id: combine
         env:
           LEDGER: ${{ inputs.ledger }}
         run: |
           if [[ "$LEDGER" == true ]]; then
             node scripts/binary-size-ledger.mjs --from "$RUNNER_TEMP/parts" --write --update-budgets
-          elif [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
-            status=0
-            node scripts/binary-size-ledger.mjs --from "$RUNNER_TEMP/parts" --check || status=$?
-            # Exit code 2 is an invalid measurement, not growth.
-            if (( status == 1 )); then
-              echo "::error file=benchmarks/ledger/binary-size.json::CLI size above budget. Reduce the size, or run 'gh workflow run release-validation.yml --ref main -f ledger=true' and download the binary-size artifact. It sets every budget to the new measurement. Review each budget change, then commit benchmarks/ledger/binary-size.json with a reason."
-            fi
-            exit "$status"
-          else
-            node scripts/binary-size-ledger.mjs --from "$RUNNER_TEMP/parts" --check
+            exit
           fi
+          status=0
+          node scripts/binary-size-ledger.mjs --from "$RUNNER_TEMP/parts" --check || status=$?
+          # Exit code 2 is an invalid measurement, not growth.
+          if (( status == 1 )); then
+            case "$GITHUB_EVENT_NAME" in
+              schedule)
+                echo "::error file=benchmarks/ledger/binary-size.json::CLI size above budget. Reduce the size, or run 'gh workflow run release-validation.yml --ref main -f ledger=true' and download the binary-size artifact. It sets every budget to the new measurement. Review each budget change, then commit benchmarks/ledger/binary-size.json with a reason."
+                ;;
+              pull_request)
+                # The version change alone can move the size. Prepare the
+                # refreshed budgets, so the refresh needs no second build.
+                node scripts/binary-size-ledger.mjs --from "$RUNNER_TEMP/parts" --write --update-budgets
+                echo "refreshed=true" >> "$GITHUB_OUTPUT"
+                echo "::error file=benchmarks/ledger/binary-size.json::CLI size above budget at the release version. When only the version change caused the growth, download the binary-size artifact of this run. It sets every budget to the new measurement. Review each budget change, then commit benchmarks/ledger/binary-size.json to the release branch with a reason. In all other cases, reduce the size."
+                ;;
+            esac
+          fi
+          exit "$status"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: inputs.ledger
+        if: ${{ (success() && inputs.ledger) || (failure() && steps.combine.outputs.refreshed == 'true') }}
         with:
           name: binary-size
           path: benchmarks/ledger/binary-size.json
@@ -226,7 +245,7 @@ jobs:
   # parallel. In one job, the same steps take 89 to 111 minutes with a warm
   # Rust cache.
   windows-verify:
-    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
+    if: ${{ !inputs.ledger && !inputs.check_size && !inputs.day_checks_only && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'chore/release-v') && github.event.pull_request.head.repo.full_name == github.repository)) }}
     name: Windows tests (${{ matrix.partition }}/4)
     runs-on: windows-latest
     # Each partition builds every test binary (10 minutes) and runs a quarter of
@@ -241,6 +260,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       # Restore only: `Windows path and subprocess handling` in ci.yml builds
@@ -309,7 +329,7 @@ jobs:
         run: git diff --exit-code
 
   windows-napi:
-    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
+    if: ${{ !inputs.ledger && !inputs.check_size && !inputs.day_checks_only && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'chore/release-v') && github.event.pull_request.head.repo.full_name == github.repository)) }}
     name: Windows NAPI package
     runs-on: windows-latest
     # The smoke test takes about 7 minutes, because it also builds the CLI and
@@ -320,6 +340,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - uses: ./.github/actions/setup-rust
@@ -351,7 +372,7 @@ jobs:
         run: git diff --exit-code
 
   windows-lint:
-    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
+    if: ${{ !inputs.ledger && !inputs.check_size && !inputs.day_checks_only && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'chore/release-v') && github.event.pull_request.head.repo.full_name == github.repository)) }}
     name: Windows lint and contracts
     runs-on: windows-latest
     timeout-minutes: 75
@@ -360,6 +381,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       # Restore only, as in windows-verify.
@@ -429,7 +451,7 @@ jobs:
   # TypeScript platform package in their contract paths, and the tracked
   # evidence comes from macOS arm64, so the job runs there.
   type-aware-corpus:
-    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
+    if: ${{ !inputs.ledger && !inputs.check_size && !inputs.day_checks_only && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'chore/release-v') && github.event.pull_request.head.repo.full_name == github.repository)) }}
     name: Type-aware corpus evidence
     runs-on: macos-15
     timeout-minutes: 90
@@ -438,6 +460,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - uses: ./.github/actions/setup-rust
@@ -478,8 +501,8 @@ jobs:
   # architecture-specific bug cannot ship. Example: a hard-coded open flag that
   # is O_NOFOLLOW only on x86-64 Linux (#3539).
   arm64-verify:
-    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
-    name: arm64 correctness (${{ matrix.os }}${{ matrix.partitions > 1 && format(', {0}/{1}', matrix.partition, matrix.partitions) || '' }})
+    if: ${{ !inputs.ledger && !inputs.check_size && !inputs.day_checks_only && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'chore/release-v') && github.event.pull_request.head.repo.full_name == github.repository)) }}
+    name: arm64 correctness (${{ matrix.os }}, ${{ matrix.partition }}/${{ matrix.partitions }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     permissions:
@@ -501,6 +524,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - uses: ./.github/actions/setup-rust
@@ -549,7 +573,7 @@ jobs:
   # The NAPI build shares no build output with the tests of `arm64-verify`, so
   # it runs in parallel.
   arm64-napi:
-    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
+    if: ${{ !inputs.ledger && !inputs.check_size && !inputs.day_checks_only && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'chore/release-v') && github.event.pull_request.head.repo.full_name == github.repository)) }}
     name: arm64 NAPI package (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
@@ -569,6 +593,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - uses: ./.github/actions/setup-rust
@@ -603,7 +628,7 @@ jobs:
         run: git diff --exit-code
 
   vscode-package-targets:
-    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
+    if: ${{ !inputs.ledger && !inputs.check_size && !inputs.day_checks_only && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'chore/release-v') && github.event.pull_request.head.repo.full_name == github.repository)) }}
     name: Package VS Code target artifacts
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -612,6 +637,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -634,7 +660,7 @@ jobs:
           path: ${{ runner.temp }}/fallow-vscode-targets
 
   vscode-target-host:
-    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
+    if: ${{ !inputs.ledger && !inputs.check_size && !inputs.day_checks_only && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'chore/release-v') && github.event.pull_request.head.repo.full_name == github.repository)) }}
     name: VS Code target host (${{ matrix.target }})
     needs: vscode-package-targets
     runs-on: ${{ matrix.os }}
@@ -660,6 +686,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup-rust
         with:
@@ -739,7 +766,7 @@ jobs:
         run: pnpm --dir editors/vscode run test:integration:real
 
   zed-verify:
-    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
+    if: ${{ !inputs.ledger && !inputs.check_size && !inputs.day_checks_only && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'chore/release-v') && github.event.pull_request.head.repo.full_name == github.repository)) }}
     name: Zed verification (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -752,6 +779,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup-rust
         with:
@@ -770,7 +798,7 @@ jobs:
   # dispatch before a version bump, and release.yml (which calls this
   # workflow) fails before any publication job starts.
   similar-code-audit:
-    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
+    if: ${{ !inputs.ledger && !inputs.check_size && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'chore/release-v') && github.event.pull_request.head.repo.full_name == github.repository)) }}
     name: Similar-code sidecar dependency audit
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -779,6 +807,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -808,7 +837,7 @@ jobs:
   # Each job draws its own random seed, so the four jobs together run 512 random
   # cases for each invariant.
   drift-full:
-    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
+    if: ${{ !inputs.ledger && !inputs.check_size && !inputs.day_checks_only && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'chore/release-v') && github.event.pull_request.head.repo.full_name == github.repository)) }}
     name: Drift harness (full run, ${{ matrix.part }}/4)
     runs-on: ubuntu-26.04
     timeout-minutes: 60
@@ -821,6 +850,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - uses: ./.github/actions/setup-rust
@@ -845,7 +875,7 @@ jobs:
   # companion sync merges after the skill change. This job is the gate: a
   # release needs the published companion to match the released skills.
   skills-contract:
-    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
+    if: ${{ !inputs.ledger && !inputs.check_size && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'chore/release-v') && github.event.pull_request.head.repo.full_name == github.repository)) }}
     name: Public skills contract
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -854,6 +884,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -872,7 +903,7 @@ jobs:
         run: node scripts/vendor-skills.mjs --check
 
   check-codegen:
-    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
+    if: ${{ !inputs.ledger && !inputs.check_size && !inputs.day_checks_only && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'chore/release-v') && github.event.pull_request.head.repo.full_name == github.repository)) }}
     name: Check codegen drift
     runs-on: ubuntu-26.04
     permissions:
@@ -880,6 +911,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - uses: ./.github/actions/setup-rust

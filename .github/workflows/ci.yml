@@ -1794,9 +1794,9 @@ jobs:
     needs: [changes, vscode-package-targets]
     # Linux and Windows only. On pull requests this runs only for VSIX
     # packaging inputs. Main runs it unless prose-only. The darwin-x64 leg
-    # runs only in release validation (weekly, in the release pre-flight and
-    # in each release) and in the release `vscode-host-smoke` job. On busy
-    # days the macos-15-intel queue held a CI run on main for up to two hours.
+    # runs only in release validation (nightly and for each release) and in the
+    # release `vscode-host-smoke` job. On busy days the macos-15-intel queue held
+    # a CI run on main for up to two hours.
     if: needs.changes.outputs.vscode-host == 'true' || (github.event_name == 'push' && needs.changes.outputs.main-full != 'false')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35

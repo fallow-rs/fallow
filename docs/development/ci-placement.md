@@ -108,8 +108,8 @@ the Linux x64 addon and tests that tarball. Run the workflow with
 `publish=false` on a branch that changes the build or the core version.
 
 `CI` uses no macOS runner. The `VS Code target host` job runs the Linux and
-Windows legs. The darwin-x64 leg runs in `Release Validation`: every week, in
-the release pre-flight, and in each release. The release `vscode-host-smoke`
+Windows legs. The darwin-x64 leg runs in `Release Validation`: every night, on the
+release pull request, and in a release without a validation proof. The release `vscode-host-smoke`
 job also loads the darwin-x64 extension before the publish jobs can start. On
 busy days, the macOS queue held a `CI` run on `main` for up to two hours.
 
@@ -120,10 +120,18 @@ and `Release Validation`. `Branch Coverage` runs every week and with
 branch coverage to the job summary. It has no floor and does not gate a
 release.
 
-`Release Validation` runs all its jobs every Monday and only the CLI size jobs
-on the other days. A scheduled run fails when the CLI is above the budget in
+`Release Validation` runs all its jobs every night on `main`, so a fault or a
+changed runner image shows the next morning and not on the day of a release. A
+scheduled run fails when the CLI is above the budget in
 `benchmarks/ledger/binary-size.json`, with the same limits as a release. See
-[CLI binary size](../benchmarking.md#cli-binary-size).
+[CLI binary size](../benchmarking.md#cli-binary-size). One run takes about 510
+runner-minutes (115 on macOS), so the nightly runs take about 15,300
+runner-minutes each month. All of them use free standard runners.
+
+`Release Validation` also runs on the release pull request, and the release
+reuses that result. See "Validation of the release pull request" in the
+[release procedure](release-procedure.md). Another pull request starts a run
+only when it changes `CHANGELOG.md`, and then every job is skipped.
 
 `Oracle Seeds` runs every day and with `workflow_dispatch`. It runs the
 ignored seed sweep of the cache model tests over a wide seed range. Pull
@@ -353,7 +361,7 @@ caches that pull request jobs restore. On pull requests, a cache miss made
 without a push trigger therefore passes `save-if: 'false'`. `release.yml` keeps
 its caches, because a re-run of a failed release job reuses them.
 `release-validation.yml`
-saves only for a release or a manual run on `main`, not for its weekly run.
+saves only for a release or a manual run on `main`, not for its nightly run.
 Its Windows test and lint jobs only restore the `windows-debug` entry, which
 `Windows path and subprocess handling` in `ci.yml` saves.
 `PGO Validate` and `PGO Release Profile` call `.github/actions/pgo-train`
@@ -416,7 +424,8 @@ exactly one of these jobs.
   binary and run a quarter of the nextest suite.
 - `arm64 correctness (macos-15, 1/2)` and `arm64 correctness (macos-15, 2/2)`
   each run half of the nextest suite on Apple Silicon.
-  `arm64 correctness (ubuntu-24.04-arm)` runs the complete suite in one job.
+  `arm64 correctness (ubuntu-24.04-arm, 1/1)` runs the complete suite in one
+  job.
 - `arm64 NAPI package (macos-15)`, `arm64 NAPI package (ubuntu-24.04-arm)` and
   `Windows NAPI package` build the NAPI addon and run its smoke test.
 - `Drift harness (full run, 1/4)` through `Drift harness (full run, 4/4)` each
@@ -446,6 +455,13 @@ macOS x64, Linux arm64 with glibc, and both musl addons.
 
 `scripts/workflow-policy.test.mjs` checks the partition counts, the drift
 total, the NAPI profile and the smoke test legs.
+`scripts/release-validation-policy.test.mjs` checks the triggers, the job
+conditions and the use of the result in `release.yml`.
+
+`scripts/release-validation-plan.mjs` reads the job names from the workflow
+file. Use only plain `${{ matrix.<key> }}` values in a job name, and literal
+values in a matrix. For any other form, the release finds no proof and runs the
+validation again.
 
 ## Rule for new workflows
 
@@ -455,7 +471,7 @@ A job that runs on pull requests must meet one of these conditions:
 2. It catches a bug class that `main` cannot catch one commit later. An example
    is a comparison of the pull request with its base.
 3. It runs only on the release pull request (branch `chore/release-v*` of
-   this repository) and makes an artifact that the release reuses. The
+   this repository) and makes an artifact or a result that the release reuses. The
    release must not depend on it: when the job fails or does not run, the
    release does the work itself.
 
