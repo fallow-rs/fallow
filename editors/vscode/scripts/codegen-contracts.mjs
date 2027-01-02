@@ -27,8 +27,9 @@ const OUTPUT_ROOT = process.env.FALLOW_GENERATION_OUTPUT_ROOT
 const SCHEMA_PATH = process.env.FALLOW_CODEGEN_OUTPUT_SCHEMA
   ? resolve(process.env.FALLOW_CODEGEN_OUTPUT_SCHEMA)
   : resolve(REPO_ROOT, "docs", "output-schema.json");
-// Optional test hook: provide a captured `fallow schema` JSON file instead of
-// invoking Cargo while keeping normal codegen on the live capability manifest.
+// Optional path of a captured `fallow schema` JSON file. With it, the script
+// starts no Cargo process. Without it, the script runs `fallow schema` from
+// source, so normal codegen reads the live capability manifest.
 const CAPABILITY_SCHEMA_PATH_ENV = "FALLOW_CODEGEN_CAPABILITY_SCHEMA";
 const OUTPUT_CONTRACT_PATHS = [
   resolve(EXTENSION_ROOT, "src", "generated", "output-contract.d.ts"),

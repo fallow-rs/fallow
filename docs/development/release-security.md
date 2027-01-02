@@ -482,6 +482,11 @@ and [federated app credentials](https://learn.microsoft.com/en-us/entra/workload
   extracted `linux-x64`, `win32-x64`, and `darwin-x64` extension paths, preserve
   archive executable modes on Unix, and never rebuild those release binaries.
   Both VSIX publishers and `release-assets` must wait for this matrix.
+- Start no Cargo process in `vscode-host-smoke`. The smoke build generates the
+  extension contracts from the `fallow schema` output of the downloaded release
+  CLI, through `FALLOW_CODEGEN_CAPABILITY_SCHEMA`. This job does not check the
+  committed contracts. `Check codegen drift` and `Lint and contracts` check
+  them.
 - Give each VSIX publisher only its matching token and pinned CLI. It must not
   check out repository code or build packages. Publish every inventory entry
   with `--skip-duplicate`, attempt the remaining entries after an unexpected
