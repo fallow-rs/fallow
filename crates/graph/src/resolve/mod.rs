@@ -410,6 +410,7 @@ fn resolve_all_imports_inner(
         missed_probes: &missed_probes,
         glob_matcher_cache: &glob_matcher_cache,
         pattern_root: &pattern_root,
+        package_roots: &package_roots_for_patterns(input, session, &canonical_paths),
         jsx_rules: &jsx_rules,
     };
     missed_probes.in_scope(|| session.package_manifests.note_import_map_requests());
@@ -468,6 +469,19 @@ fn root_for_patterns(
     }
     missed_probes
         .in_scope(|| crate::read_trace::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()))
+}
+
+/// The workspace roots in the same form as `root_for_patterns`.
+fn package_roots_for_patterns(
+    input: &ResolveAllImportsInput<'_>,
+    session: &ResolverSession,
+    canonical_paths: &[PathBuf],
+) -> Vec<PathBuf> {
+    if canonical_paths.is_empty() {
+        input.workspaces.iter().map(|ws| ws.root.clone()).collect()
+    } else {
+        session.canonical_ws_roots.clone()
+    }
 }
 
 fn reads_for_cache_key(
@@ -742,6 +756,7 @@ struct ProjectResolveRules<'a> {
     missed_probes: &'a MissRecorder,
     glob_matcher_cache: &'a GlobMatcherCache,
     pattern_root: &'a Path,
+    package_roots: &'a [PathBuf],
     jsx_rules: &'a [CompiledJsxRule<'a>],
 }
 
@@ -792,6 +807,7 @@ fn resolve_module_imports(
             ctx,
             glob_matcher_cache: rules.glob_matcher_cache,
             pattern_root: rules.pattern_root,
+            package_roots: rules.package_roots,
             file_path,
             from_dir,
             canonical_paths,
@@ -891,6 +907,7 @@ struct ResolvedModuleBuildInput<'a> {
     ctx: &'a ResolveContext<'a>,
     glob_matcher_cache: &'a GlobMatcherCache,
     pattern_root: &'a Path,
+    package_roots: &'a [PathBuf],
     file_path: &'a Path,
     from_dir: &'a Path,
     canonical_paths: &'a [PathBuf],
@@ -983,7 +1000,9 @@ fn resolved_module_without_export_hints(input: ResolvedModuleBuildInput<'_>) -> 
             input.glob_matcher_cache,
             &PatternScope {
                 root: input.pattern_root,
+                importer: input.module.file_id,
                 from_dir: input.from_dir,
+                package_roots: input.package_roots,
                 project_starts: &|glob| {
                     project_glob_starts(input.ctx, input.file_path, input.pattern_root, glob)
                 },

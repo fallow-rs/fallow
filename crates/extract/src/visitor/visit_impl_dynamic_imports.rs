@@ -765,6 +765,7 @@ impl<'a> ModuleInfoExtractor {
                 mechanism: ModuleLoadMechanism::EsModule,
                 excludes: excludes.to_vec(),
                 imported_name: imported_name.clone(),
+                any_name: false,
             });
         }
     }
@@ -848,6 +849,7 @@ impl<'a> ModuleInfoExtractor {
                     mechanism: ModuleLoadMechanism::CommonJsRequire,
                     excludes: Vec::new(),
                     imported_name: ImportedName::Namespace,
+                    any_name: false,
                 });
             } else {
                 self.mark_opaque_module_load(expr.span);
@@ -1531,6 +1533,7 @@ impl<'a> ModuleInfoExtractor {
                         mechanism: ModuleLoadMechanism::EsModule,
                         excludes: Vec::new(),
                         imported_name: ImportedName::Namespace,
+                        any_name: false,
                     });
                     if is_package_import {
                         self.mark_opaque_module_load(span);
@@ -1582,6 +1585,7 @@ impl<'a> ModuleInfoExtractor {
             mechanism: ModuleLoadMechanism::EsModule,
             excludes: Vec::new(),
             imported_name: ImportedName::Namespace,
+            any_name: false,
         });
         if is_package_import {
             self.mark_opaque_module_load(span);

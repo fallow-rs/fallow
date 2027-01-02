@@ -1,0 +1,7 @@
+{
+  "name": "path-join-import-folders",
+  "private": true,
+  "type": "module",
+  "main": "src/main.ts",
+  "workspaces": ["packages/*"]
+}

@@ -310,10 +310,24 @@ pub(super) struct PatternScope<'a> {
     /// The project root. It has the same form as `from_dir`: canonical when
     /// the candidate paths are canonical.
     pub root: &'a Path,
+    /// The importing file.
+    pub importer: FileId,
     /// The directory of the importing file.
     pub from_dir: &'a Path,
+    /// The workspace package roots, in the same form as `root`.
+    pub package_roots: &'a [PathBuf],
     /// The starts of a glob that begins with `/` or an alias.
     pub project_starts: &'a dyn Fn(&str) -> Vec<GlobStart>,
+}
+
+impl PatternScope<'_> {
+    /// Whether `dir` is, or holds, the root of the project or of a workspace
+    /// package, or is a parent of the importing directory.
+    fn is_open_folder(&self, dir: &Path) -> bool {
+        self.root.starts_with(dir)
+            || self.package_roots.iter().any(|root| root.starts_with(dir))
+            || (dir != self.from_dir && self.from_dir.starts_with(dir))
+    }
 }
 
 /// Resolve dynamic import patterns via glob matching against discovered files.
@@ -328,6 +342,10 @@ pub(super) struct PatternScope<'a> {
 ///
 /// A pattern that starts with `/` or an alias takes its bases from
 /// `project_starts`. The first base with a match gives the files.
+///
+/// An `any_name` pattern of an open folder matches no files, and no
+/// `any_name` pattern matches the importer. One `import(join(root, file))`
+/// would otherwise use each export of the project (issue #8255).
 pub(super) fn resolve_dynamic_patterns(
     glob_cache: &GlobMatcherCache,
     scope: &PatternScope<'_>,
@@ -340,11 +358,15 @@ pub(super) fn resolve_dynamic_patterns(
         .map(|pattern| {
             let glob = glob_cache.pattern_glob(pattern);
             let candidates = BasedPattern::candidates(&glob, &pattern.excludes, scope);
-            let matched = candidates
+            let mut matched = candidates
                 .iter()
+                .filter(|based| !pattern.any_name || !scope.is_open_folder(&based.folder()))
                 .map(|based| based.matched_files(glob_cache, canonical_paths, files))
                 .find(|matched| !matched.is_empty())
                 .unwrap_or_default();
+            if pattern.any_name {
+                matched.retain(|file| *file != scope.importer);
+            }
             (pattern.clone(), matched)
         })
         .collect()
@@ -439,6 +461,16 @@ impl<'a> BasedPattern<'a> {
                 .collect(),
             base: Cow::Owned(base.to_path_buf()),
         })
+    }
+
+    /// The directory that the include glob names before its first wildcard.
+    /// The text after the wildcard can hold a `/` too, such as `*/index.ts`.
+    fn folder(&self) -> PathBuf {
+        let literal = literal_start(&self.include);
+        let directory = literal.rsplit_once('/').map_or("", |(dir, _)| dir);
+        let mut folder = self.base.to_path_buf();
+        folder.extend(directory.split('/'));
+        folder
     }
 
     fn matched_files(
@@ -559,4 +591,22 @@ fn escape_glob_literal(text: &str, out: &mut String) {
             out.push(character);
         }
     }
+}
+
+/// The text of `glob` before its first `*`, without the escapes of
+/// `escape_glob_literal`.
+fn literal_start(glob: &str) -> String {
+    let mut text = String::new();
+    let mut characters = glob.chars();
+    while let Some(character) = characters.next() {
+        match character {
+            '*' => break,
+            '[' => {
+                text.extend(characters.next());
+                characters.next();
+            }
+            _ => text.push(character),
+        }
+    }
+    text
 }

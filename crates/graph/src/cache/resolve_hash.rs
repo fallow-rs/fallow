@@ -147,6 +147,7 @@ fn hash_dynamic_pattern(hasher: &mut Xxh3, pattern: &DynamicImportPattern) {
         span,
         mechanism,
         imported_name,
+        any_name,
     } = pattern;
     prefix.hash(hasher);
     suffix.hash(hasher);
@@ -154,6 +155,7 @@ fn hash_dynamic_pattern(hasher: &mut Xxh3, pattern: &DynamicImportPattern) {
     hash_span(hasher, *span);
     (*mechanism as u8).hash(hasher);
     imported_name.hash(hasher);
+    any_name.hash(hasher);
 }
 
 fn hash_re_export(hasher: &mut Xxh3, re_export: &ReExportInfo) {
@@ -243,6 +245,7 @@ mod tests {
             span: Span::new(80, 110),
             mechanism: ModuleLoadMechanism::EsModule,
             imported_name: ImportedName::Namespace,
+            any_name: false,
         });
         module.re_exports.push(ReExportInfo {
             source: "./b".to_string(),
@@ -464,6 +467,9 @@ mod tests {
         }));
         assert!(changes_hash(|m| {
             m.dynamic_import_patterns[0].imported_name = ImportedName::Default;
+        }));
+        assert!(changes_hash(|m| {
+            m.dynamic_import_patterns[0].any_name = true;
         }));
     }
 
