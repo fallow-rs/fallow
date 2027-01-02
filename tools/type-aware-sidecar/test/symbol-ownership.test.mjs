@@ -652,3 +652,267 @@ test("unsupported-syntax symbol-use result still carries its owning project", ()
     },
   );
 });
+
+const WORKER_TSCONFIG = JSON.stringify({
+  compilerOptions: {
+    target: "esnext",
+    module: "preserve",
+    lib: ["esnext"],
+    types: [],
+    strict: true,
+    noEmit: true,
+    allowImportingTsExtensions: true,
+    skipLibCheck: true,
+  },
+  include: ["src", "cloudflare.config.ts", ".cloudflare/types"],
+});
+
+const CONFLICTING_AMBIENT_FILES = {
+  "package.json": JSON.stringify({
+    name: "worker-order-repro",
+    private: true,
+    type: "module",
+    workspaces: ["rooms", "api"],
+  }),
+  "rooms/package.json": JSON.stringify({ name: "rooms", private: true, type: "module" }),
+  "api/package.json": JSON.stringify({ name: "api", private: true, type: "module" }),
+  "rooms/tsconfig.json": WORKER_TSCONFIG,
+  "api/tsconfig.json": WORKER_TSCONFIG,
+  "rooms/.cloudflare/types/env.d.ts": [
+    'declare module "cloudflare:workers" {',
+    "  export class DurableObject {}",
+    "  export interface DurableObjectNamespace<T extends DurableObject> {",
+    "    getByName(name: string): DurableObjectStub<T>;",
+    "  }",
+    "  export type DurableObjectStub<T extends DurableObject> = {",
+    "    readonly __brand: unique symbol;",
+    "  } & {",
+    "    [K in keyof T]: T[K];",
+    "  };",
+    "  export interface Exports {",
+    '    Room: DurableObjectNamespace<import("../../src/room.ts").Room>;',
+    "  }",
+    "  export const exports: Exports;",
+    "}",
+    "",
+  ].join("\n"),
+  "api/.cloudflare/types/env.d.ts": [
+    'declare module "cloudflare:workers" {',
+    "  export class DurableObject {}",
+    "  export interface Exports {}",
+    "  export const exports: Exports;",
+    "}",
+    "",
+  ].join("\n"),
+  "rooms/cloudflare.config.ts":
+    'import * as entrypoint from "./src/index.ts";\nexport default { worker: { entrypoint } };\n',
+  "rooms/src/room.ts": [
+    'import { DurableObject } from "cloudflare:workers";',
+    "export class Room extends DurableObject {",
+    "  async join(): Promise<number> {",
+    "    return 1;",
+    "  }",
+    "  async dead(): Promise<number> {",
+    "    return 0;",
+    "  }",
+    "}",
+    "",
+  ].join("\n"),
+  "rooms/src/index.ts": [
+    'import { exports } from "cloudflare:workers";',
+    'export { Room } from "./room.ts";',
+    "export default {",
+    "  async fetch(): Promise<string> {",
+    '    return String(await exports.Room.getByName("a").join());',
+    "  },",
+    "};",
+    "",
+  ].join("\n"),
+  "api/cloudflare.config.ts": [
+    'import rooms from "../rooms/cloudflare.config.ts";',
+    'import * as entrypoint from "./src/index.ts";',
+    "export default { worker: { entrypoint, rooms } };",
+    "",
+  ].join("\n"),
+  "api/src/index.ts": 'export default { fetch: () => "ok" };\n',
+};
+
+test("shared file with conflicting ambient types gives the same verdict in every project order", () => {
+  withRoot(CONFLICTING_AMBIENT_FILES, (root) => {
+    const joinSymbol = {
+      path: "rooms/src/room.ts",
+      namespace: "value",
+      declaration_kind: "class_method",
+      exported_name: "join",
+      local_name: "join",
+      line: 3,
+      col: 2,
+      owner: "Room",
+    };
+    const queries = [
+      classMethodQuery(1, "rooms/src/room.ts", "Room", "join", 3, 2),
+      classMethodQuery(2, "rooms/src/room.ts", "Room", "dead", 6, 2),
+      { id: 3, operation: "symbol-trace", symbol: joinSymbol },
+      { id: 4, operation: "symbol-impact", symbol: joinSymbol },
+    ];
+
+    const orders = [
+      ["rooms/tsconfig.json", "api/tsconfig.json"],
+      ["api/tsconfig.json", "rooms/tsconfig.json"],
+      [],
+    ];
+    for (const projects of orders) {
+      const response = runSidecar(symbolRequest(root, projects, queries));
+      const join = response.results.find((result) => result.query_id === 1);
+      const dead = response.results.find((result) => result.query_id === 2);
+      const trace = response.results.find((result) => result.query_id === 3);
+      const impact = response.results.find((result) => result.query_id === 4);
+
+      assert.equal(join.status, "complete", JSON.stringify(projects));
+      assert.equal(join.assertion, "confirmed-used", JSON.stringify(projects));
+      assert.equal(join.total_evidence_count, 1, JSON.stringify(projects));
+      assert.equal(join.evidence[0].path, "rooms/src/index.ts");
+
+      assert.equal(dead.status, "complete", JSON.stringify(projects));
+      assert.equal(dead.assertion, "confirmed-no-static-references", JSON.stringify(projects));
+      assert.equal(dead.data.closed_world_eligible, true, JSON.stringify(projects));
+
+      assert.equal(trace.assertion, "references-found", JSON.stringify(projects));
+      assert.equal(trace.data.checker_evidence_count, 1, JSON.stringify(projects));
+
+      assert.equal(impact.assertion, "consumers-found", JSON.stringify(projects));
+      assert.deepEqual(impact.data.direct_consumers, [
+        { path: "rooms/src/index.ts", namespace: "value" },
+      ]);
+    }
+  });
+});
+
+test("error-typed member read abstains with unresolved-types without affecting sibling members", () => {
+  withRoot(CONFLICTING_AMBIENT_FILES, (root) => {
+    const queries = [
+      classMethodQuery(1, "rooms/src/room.ts", "Room", "join", 3, 2),
+      classMethodQuery(2, "rooms/src/room.ts", "Room", "dead", 6, 2),
+    ];
+
+    const single = runSidecar(symbolRequest(root, ["api/tsconfig.json"], queries));
+    const join = single.results.find((result) => result.query_id === 1);
+    const dead = single.results.find((result) => result.query_id === 2);
+
+    assert.equal(join.status, "partial");
+    assert.equal(join.assertion, "no-confirmed-use");
+    assert.equal(join.reason_code, "unresolved-types");
+    assert.equal(join.data.closed_world_eligible, false);
+    assert.deepEqual(join.omissions, [{ reason_code: "unresolved-types", count: 1 }]);
+
+    assert.equal(dead.status, "complete");
+    assert.equal(dead.assertion, "confirmed-no-static-references");
+    assert.equal(dead.data.closed_world_eligible, true);
+
+    const scoped = runSidecar({
+      ...symbolRequest(root, ["api/tsconfig.json"], queries),
+      scope_files: ["rooms/src/room.ts", "api/src/index.ts"],
+    });
+    const scopedJoin = scoped.results.find((result) => result.query_id === 1);
+    assert.equal(scopedJoin.status, "complete");
+    assert.equal(scopedJoin.assertion, "confirmed-no-static-references");
+    assert.deepEqual(scopedJoin.data.edit_blockers, ["unresolved-types"]);
+  });
+});
+
+test("error-typed member read forms (callback, destructuring, element access) abstain while explicit any stays removable", () => {
+  const cases = [
+    ["callback parameter", "exports.Room.withRoom((r) => r.join());"],
+    ["destructured callback parameter", "exports.Room.withRoom(({ join }) => join());"],
+    ["element access", 'exports.Room.getByName("a")["join"]();'],
+    ["destructuring", 'const { join } = exports.Room.getByName("a"); void join;'],
+  ];
+  for (const [label, callLine] of cases) {
+    withRoot(
+      {
+        ...CONFLICTING_AMBIENT_FILES,
+        "rooms/src/index.ts": [
+          'import { exports } from "cloudflare:workers";',
+          'export { Room } from "./room.ts";',
+          "declare const runAny: (cb: (s: any) => void) => void;",
+          "runAny((s) => s.dead());",
+          "export function run() {",
+          `  ${callLine}`,
+          "}",
+          "",
+        ].join("\n"),
+      },
+      (root) => {
+        const response = runSidecar(
+          symbolRequest(
+            root,
+            ["api/tsconfig.json"],
+            [
+              classMethodQuery(1, "rooms/src/room.ts", "Room", "join", 3, 2),
+              classMethodQuery(2, "rooms/src/room.ts", "Room", "dead", 6, 2),
+            ],
+          ),
+        );
+        const join = response.results.find((result) => result.query_id === 1);
+        const dead = response.results.find((result) => result.query_id === 2);
+
+        assert.equal(join.status, "partial", label);
+        assert.equal(join.assertion, "no-confirmed-use", label);
+        assert.equal(join.reason_code, "unresolved-types", label);
+        assert.equal(join.data.closed_world_eligible, false, label);
+
+        assert.equal(dead.status, "complete", label);
+        assert.equal(dead.assertion, "confirmed-no-static-references", label);
+        assert.equal(dead.data.closed_world_eligible, true, label);
+      },
+    );
+  }
+});
+
+test("shared files scanned by two projects do not double-count references", () => {
+  withRoot(
+    {
+      "src/service.ts": "export class Service {\n  run(): number { return 1; }\n}\n",
+      "src/use.ts":
+        'import { Service } from "./service.ts";\nexport const n = new Service().run();\n',
+      "tsconfig.a.json": JSON.stringify({
+        compilerOptions: TS_COMPILER_OPTIONS,
+        include: ["src/**/*.ts"],
+      }),
+      "tsconfig.b.json": JSON.stringify({
+        compilerOptions: TS_COMPILER_OPTIONS,
+        include: ["src/**/*.ts"],
+      }),
+    },
+    (root) => {
+      const symbol = {
+        path: "src/service.ts",
+        namespace: "value",
+        declaration_kind: "class_method",
+        exported_name: "run",
+        local_name: "run",
+        line: 2,
+        col: 2,
+        owner: "Service",
+      };
+      const response = runSidecar(
+        symbolRequest(
+          root,
+          ["tsconfig.a.json", "tsconfig.b.json"],
+          [
+            classMethodQuery(1, "src/service.ts", "Service", "run", 2, 2),
+            { id: 2, operation: "symbol-trace", symbol },
+          ],
+        ),
+      );
+      const useResult = response.results.find((result) => result.query_id === 1);
+      const traceResult = response.results.find((result) => result.query_id === 2);
+
+      assert.equal(useResult.assertion, "confirmed-used");
+      assert.equal(useResult.total_evidence_count, 1);
+      assert.equal(useResult.data.total_reference_count, 1);
+      assert.equal(traceResult.data.checker_evidence_count, 1);
+      assert.equal(traceResult.evidence.length, 2);
+    },
+  );
+});

@@ -34,7 +34,7 @@ const fn gap_reason_phrase(reason: Option<SemanticGapReason>) -> &'static str {
         Some(SemanticGapReason::FrameworkContractProvenance) => {
             "unverified framework package provenance"
         }
-        Some(SemanticGapReason::UnresolvedTypes) => "an unresolved import that can hide a use",
+        Some(SemanticGapReason::UnresolvedTypes) => "unresolved types that can hide a use",
         Some(SemanticGapReason::Capacity) => "the configured semantic capacity",
         Some(SemanticGapReason::UnsupportedSyntax) => "unsupported declaration syntax",
         None => "incomplete semantic evidence",
@@ -53,7 +53,7 @@ const fn edit_blocker_phrase(blocker: SemanticEditBlocker) -> &'static str {
         SemanticEditBlocker::OutOfScopeVirtualDispatch => {
             "interface or virtual dispatch outside the active scope"
         }
-        SemanticEditBlocker::UnresolvedTypes => "an unresolved import that can hide a use",
+        SemanticEditBlocker::UnresolvedTypes => "unresolved types that can hide a use",
         SemanticEditBlocker::BuildOutputTypes => {
             "each project that imports the build output of this package"
         }
@@ -354,7 +354,7 @@ mod tests {
             (
                 "unresolved-types",
                 SemanticEditBlocker::UnresolvedTypes,
-                "an unresolved import that can hide a use",
+                "unresolved types that can hide a use",
             ),
             (
                 "build-output-types",

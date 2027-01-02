@@ -1,7 +1,7 @@
 import { accessorPairExists, countsAsAccessorUse } from "./accessor-direction.mjs";
 import { hasAttachedComment } from "./attached-comment.mjs";
 import { declarationEditGuard } from "./edit-guard.mjs";
-import { ast, createApi as createBackendApi } from "./backend.mjs";
+import { ast, createApi as createBackendApi, isInferredProject, sync } from "./backend.mjs";
 import {
   collectOptionalContractDeclarations,
   optionalContractDeclaration,
@@ -66,11 +66,14 @@ import {
 } from "./namespace-uses.mjs";
 import {
   isLiteralMemberName,
+  patternOfKey,
   qualifierExpression,
   referenceValueSymbol,
   shorthandReferenceSymbols,
 } from "./shorthand-references.mjs";
+import { isUntypedMemberRead } from "./unresolved-uses.mjs";
 import {
+  hasDecidingContract,
   isFileInScope,
   isInTypeQuery,
   isSuperAccess,
@@ -102,20 +105,33 @@ import {
 import { confirmedPrivateLeakIds } from "./private-type-leaks.mjs";
 import { actionForReason } from "./gap-reasons.mjs";
 
+const { TypeFlags } = sync;
 const {
+  isArrowFunction,
+  isBindingElement,
   isCallExpression,
   isClassDeclaration,
   isClassExpression,
+  isComputedPropertyName,
   isDecorator,
+  isElementAccessExpression,
   isExportDeclaration,
   isExportSpecifier,
+  isFunctionExpression,
   isIdentifier,
   isImportDeclaration,
   isImportSpecifier,
   isImportTypeNode,
   isNamespaceImport,
+  isNewExpression,
+  isNonNullExpression,
+  isObjectBindingPattern,
+  isParameterDeclaration,
+  isParenthesizedExpression,
   isPropertyAccessExpression,
+  isShorthandPropertyAssignment,
   isStringLiteralLikeNode,
+  isVariableDeclaration,
 } = ast;
 
 const DECLARATION_KINDS = new Set([
@@ -383,36 +399,51 @@ const namespaceImportDeclaration = (project, node) => {
     .find(isNamespaceImport);
 };
 
-const localAliasModuleEdgeDeclaration = (project, node) => {
-  const symbol = referenceValueSymbol(project, node);
+const localAliasModuleEdgeDeclaration = (project, node, rawSymbol) => {
+  const isShorthand = isShorthandPropertyAssignment(node.parent) && node.parent.name === node;
+  const symbol =
+    isShorthand || rawSymbol === undefined ? referenceValueSymbol(project, node) : rawSymbol;
   return symbol?.declarations
     ?.map((declaration) => moduleEdgeDeclaration(declaration.resolve(project)))
     .find(Boolean);
 };
 
-const referencedModuleIdentity = ({ lexicalModule }, project, node) => {
+const referencedModuleIdentity = (state, project, node, rawSymbol) => {
+  let byNode = state.referencedModuleByProject.get(project);
+  if (!byNode) {
+    byNode = new WeakMap();
+    state.referencedModuleByProject.set(project, byNode);
+  }
+  if (byNode.has(node)) return byNode.get(node);
+  const { lexicalModule } = state;
   const importType = ancestorImportType(node);
   const lexicalImportType = importType
     ?.getText(importType.getSourceFile())
     .match(/import\s*\(\s*["']([^"']+)["']/u)?.[1];
   const lexicalIdentity = lexicalModule(project, node.getSourceFile(), lexicalImportType);
-  if (lexicalIdentity) return lexicalIdentity;
+  if (lexicalIdentity) {
+    byNode.set(node, lexicalIdentity);
+    return lexicalIdentity;
+  }
   const declaration =
     moduleEdgeDeclaration(node) ??
     moduleEdgeDeclaration(namespaceImportDeclaration(project, node)) ??
-    localAliasModuleEdgeDeclaration(project, node);
+    localAliasModuleEdgeDeclaration(project, node, rawSymbol);
   const declarationSpecifier = declaration?.moduleSpecifier;
   const specifier =
     declarationSpecifier && isStringLiteralLikeNode(declarationSpecifier)
       ? declarationSpecifier
       : importTypeSpecifier(node);
-  return moduleIdentityForSpecifier(lexicalModule, project, specifier);
+  const resolved = moduleIdentityForSpecifier(lexicalModule, project, specifier);
+  byNode.set(node, resolved);
+  return resolved;
 };
 
-const isExactExportReference = (state, project, entry, node) => {
+const isExactExportReference = (state, project, entry, node, rawSymbol) => {
   if (entry.query.symbol.declarationKind !== "export") return true;
   const referencedModule =
-    referencedModuleIdentity(state, project, node) ?? namespaceSourceIdentity(project, node);
+    referencedModuleIdentity(state, project, node, rawSymbol) ??
+    namespaceSourceIdentity(project, node);
   if (!referencedModule) return false;
   const queryModule = canonicalFileIdentity(entry.query.symbol.absolutePath);
   return (
@@ -421,18 +452,32 @@ const isExactExportReference = (state, project, entry, node) => {
   );
 };
 
-const recordSymbolUse = (root, state, project, entry, node, namespace, viaContract = false) => {
+const recordSymbolUse = (
+  root,
+  state,
+  project,
+  entry,
+  node,
+  namespace,
+  viaContract = false,
+  rawSymbol = undefined,
+) => {
   if (isDeclarationReference(root, state, entry, node)) return;
   if (isDeclaration(node.parent) && node.parent.name === node) return;
   const moduleEdge = moduleEdgeDeclaration(node);
   if (moduleEdge) return;
-  if (!isExactExportReference(state, project, entry, node)) return;
   if (viaContract && (isSuperAccess(node) || isInTypeQuery(node))) return;
   if (!countsAsAccessorUse(entry.resolved.declaration, node, { viaContract })) return;
+  const fileIdentity = sourceFileIdentity(node.getSourceFile());
+  const use = semanticUse(root, node, namespace);
+  const siteKey = `${fileIdentity}\0${use.line}\0${use.col}\0${namespace}`;
+  const recordedSites = state.recordedUseSitesByQuery.get(entry.query.id);
+  if (recordedSites.has(siteKey)) return;
+  if (!isExactExportReference(state, project, entry, node, rawSymbol)) return;
+  recordedSites.add(siteKey);
   const evidence = state.evidenceByQuery.get(entry.query.id);
   state.totalByQuery.set(entry.query.id, state.totalByQuery.get(entry.query.id) + 1);
-  state.directFilesByQuery.get(entry.query.id).add(sourceFileIdentity(node.getSourceFile()));
-  const use = semanticUse(root, node, namespace);
+  state.directFilesByQuery.get(entry.query.id).add(fileIdentity);
   if (use.via.length > 0) {
     state.aliasHopTotalByQuery.set(
       entry.query.id,
@@ -481,11 +526,29 @@ const referenceNamespaces = (project, node, rawSymbol) => {
   return namespaces.size > 0 ? [...namespaces] : [isTypePosition(node) ? "type" : "value"];
 };
 
-const surfaceEntriesForNode = (state, project, node, namespace) => {
+const relatedSurfaceEntries = (state, project, entry, namespace) => {
+  let byEntry = state.surfaceRelatedByProject.get(project);
+  if (!byEntry) {
+    byEntry = new Map();
+    state.surfaceRelatedByProject.set(project, byEntry);
+  }
+  const key = `${entry.query.id}\0${namespace}`;
+  const cached = byEntry.get(key);
+  if (cached) return cached;
+  const related = new Set();
+  for (const { declaration } of entry.resolved.ownerContexts) {
+    const symbol = resolveAlias(project.checker, symbolForDeclaration(project, declaration));
+    matchingSymbolEntries(project, symbol, namespace, state).forEach((item) => related.add(item));
+  }
+  byEntry.set(key, related);
+  return related;
+};
+
+const surfaceEntriesForNode = (state, project, node, namespace, rawSymbol) => {
   // Resolving the referenced module costs checker round trips, so skip every
   // identifier that cannot name an export query.
   if (!state.exportedNames.has(node.text) || moduleEdgeDeclaration(node)) return new Set();
-  const moduleIdentity = referencedModuleIdentity(state, project, node);
+  const moduleIdentity = referencedModuleIdentity(state, project, node, rawSymbol);
   if (!moduleIdentity) return new Set();
   const direct = [...(state.exportEntriesByModule.get(moduleIdentity) ?? [])].filter(
     (entry) =>
@@ -493,14 +556,238 @@ const surfaceEntriesForNode = (state, project, node, namespace) => {
   );
   const entries = new Set(direct);
   for (const entry of direct) {
-    for (const { declaration } of entry.resolved.ownerContexts) {
-      const symbol = resolveAlias(project.checker, symbolForDeclaration(project, declaration));
-      matchingSymbolEntries(project, symbol, namespace, state).forEach((related) =>
-        entries.add(related),
-      );
-    }
+    relatedSurfaceEntries(state, project, entry, namespace).forEach((related) =>
+      entries.add(related),
+    );
   }
   return entries;
+};
+
+const isErrorType = (type) => {
+  if (!type) return false;
+  if (type.isErrorType?.()) return true;
+  if ((type.flags & TypeFlags.Union) !== 0) {
+    return (type.getTypes?.() ?? []).some((member) => member?.isErrorType?.());
+  }
+  return false;
+};
+
+const errorTypeCheckNodes = (node) => {
+  const parent = node.parent;
+  if (isPropertyAccessExpression(parent) && parent.name === node) return [parent];
+  if (
+    isElementAccessExpression(parent) &&
+    parent.argumentExpression === node &&
+    isLiteralMemberName(node)
+  ) {
+    return [parent];
+  }
+  const pattern = patternOfKey(node);
+  if (pattern && isObjectBindingPattern(pattern)) {
+    const bindingElement = isComputedPropertyName(parent) ? parent.parent : parent;
+    return bindingElement?.name ? [bindingElement.name, pattern] : [pattern];
+  }
+  return [];
+};
+
+const unwrapCallbackReceiver = (expr) => {
+  let current = expr;
+  while (current) {
+    if (isParenthesizedExpression(current) || isNonNullExpression(current)) {
+      current = current.expression;
+      continue;
+    }
+    if (
+      isPropertyAccessExpression(current) ||
+      isElementAccessExpression(current) ||
+      isCallExpression(current)
+    ) {
+      current = current.expression;
+      continue;
+    }
+    return isIdentifier(current) ? current : undefined;
+  }
+  return undefined;
+};
+
+const enclosingCallbackCallee = (param) => {
+  if (!isParameterDeclaration(param) || param.type !== undefined) return undefined;
+  const fn = param.parent;
+  if (!fn || (!isArrowFunction(fn) && !isFunctionExpression(fn))) return undefined;
+  let arg = fn;
+  while (arg.parent && isParenthesizedExpression(arg.parent)) arg = arg.parent;
+  const call = arg.parent;
+  if (
+    !call ||
+    (!isCallExpression(call) && !isNewExpression(call)) ||
+    !call.arguments?.includes(arg)
+  ) {
+    return undefined;
+  }
+  return call.expression;
+};
+
+const parameterOfBindingPattern = (pattern) => {
+  let current = pattern;
+  while (current) {
+    const parent = current.parent;
+    if (isParameterDeclaration(parent) && parent.name === current) return parent;
+    if (
+      isBindingElement(parent) &&
+      parent.name === current &&
+      parent.parent &&
+      isObjectBindingPattern(parent.parent)
+    ) {
+      current = parent.parent;
+      continue;
+    }
+    return undefined;
+  }
+  return undefined;
+};
+
+// An unannotated callback parameter passed to an error-typed callee receives
+// an implicit `any` instead of TypeScript's error type, so follow the receiver
+// back to its enclosing callback callee.
+const callbackErrorCalleeNode = (project, node) => {
+  const parent = node.parent;
+  let receiverExpr;
+  if (isPropertyAccessExpression(parent) && parent.name === node) {
+    receiverExpr = parent.expression;
+  } else if (
+    isElementAccessExpression(parent) &&
+    parent.argumentExpression === node &&
+    isLiteralMemberName(node)
+  ) {
+    receiverExpr = parent.expression;
+  } else {
+    const pattern = patternOfKey(node);
+    if (pattern && isObjectBindingPattern(pattern)) {
+      const param = parameterOfBindingPattern(pattern);
+      if (param) return enclosingCallbackCallee(param);
+      const outer = pattern.parent;
+      if (isVariableDeclaration(outer) && outer.name === pattern && outer.initializer) {
+        receiverExpr = outer.initializer;
+      }
+    }
+  }
+  if (!receiverExpr) return undefined;
+  const rootId = unwrapCallbackReceiver(receiverExpr);
+  if (!rootId) return undefined;
+  const symbol = project.checker.getSymbolAtLocation(rootId);
+  const decl = declarationsForSymbol(project, symbol)[0];
+  if (!decl) return undefined;
+  if (isParameterDeclaration(decl)) return enclosingCallbackCallee(decl);
+  if (isBindingElement(decl) && decl.parent && isObjectBindingPattern(decl.parent)) {
+    return enclosingCallbackCallee(parameterOfBindingPattern(decl.parent));
+  }
+  return undefined;
+};
+
+const addErrorTypedEntries = (state, projectEntries, bucket, name) => {
+  for (const entry of state.classMemberEntriesByName.get(name) ?? []) {
+    if (projectEntries.has(entry)) bucket.add(entry);
+  }
+};
+
+// In a project with resolved imports, an unresolved member read whose access
+// or enclosing callback callee has an error type means the call failed to
+// typecheck. Defer the uncertainty until every project has scanned so a
+// confirmed use in another project wins.
+const recordErrorTypedMemberReads = (
+  state,
+  project,
+  projectEntries,
+  nodes,
+  readSymbols,
+  inScope,
+) => {
+  if (projectEntries.size === 0 || state.hiddenUses.tracksMemberReads(project, state)) return;
+  const checks = [];
+  const checkNodes = [];
+  const callbackChecks = [];
+  const callbackCallees = [];
+  nodes.forEach((node, index) => {
+    if (!state.classMemberEntriesByName.has(node.text)) return;
+    if (!isUntypedMemberRead(node, readSymbols[index])) {
+      // An unannotated destructured callback parameter passed to an error-typed
+      // callee gets a synthetic `{ member: any }` type whose property symbol
+      // satisfies `isUntypedMemberRead`, so check its enclosing callee directly.
+      const pattern = patternOfKey(node);
+      const param =
+        pattern && isObjectBindingPattern(pattern) ? parameterOfBindingPattern(pattern) : undefined;
+      const callee = param ? enclosingCallbackCallee(param) : undefined;
+      if (callee) {
+        callbackChecks.push({ node, index: callbackCallees.length });
+        callbackCallees.push(callee);
+      }
+      return;
+    }
+    const targets = errorTypeCheckNodes(node);
+    if (targets.length === 0) return;
+    const start = checkNodes.length;
+    checkNodes.push(...targets);
+    checks.push({ node, start, end: checkNodes.length });
+  });
+  if (checks.length === 0 && callbackCallees.length === 0) return;
+  const bucket = inScope ? state.inScopeErrorTypedEntries : state.outOfScopeErrorTypedEntries;
+  if (checks.length > 0) {
+    let types;
+    try {
+      types = project.checker.getTypeAtLocation(checkNodes);
+    } catch {
+      types = null;
+    }
+    for (const { node, start, end } of checks) {
+      const slice = types === null ? null : types.slice(start, end);
+      if (slice === null || slice.some((type) => isErrorType(type))) {
+        addErrorTypedEntries(state, projectEntries, bucket, node.text);
+        continue;
+      }
+      if (slice.some((type) => ((type?.flags ?? 0) & TypeFlags.Any) !== 0)) {
+        let callee;
+        try {
+          callee = callbackErrorCalleeNode(project, node);
+        } catch {
+          addErrorTypedEntries(state, projectEntries, bucket, node.text);
+          continue;
+        }
+        if (callee) {
+          callbackChecks.push({ node, index: callbackCallees.length });
+          callbackCallees.push(callee);
+        }
+      }
+    }
+  }
+  if (callbackCallees.length === 0) return;
+  let calleeTypes;
+  try {
+    calleeTypes = project.checker.getTypeAtLocation(callbackCallees);
+  } catch {
+    calleeTypes = null;
+  }
+  for (const { node, index } of callbackChecks) {
+    if (calleeTypes === null || isErrorType(calleeTypes[index])) {
+      addErrorTypedEntries(state, projectEntries, bucket, node.text);
+    }
+  }
+};
+
+const applyDeferredErrorTypedMemberReads = (state) => {
+  for (const entry of state.inScopeErrorTypedEntries) {
+    if (state.totalByQuery.get(entry.query.id) > 0 || hasDecidingContract(entry)) continue;
+    recordSymbolUncertainty(state, entry, "unresolved-types", true);
+  }
+  for (const entry of state.outOfScopeErrorTypedEntries) {
+    if (
+      state.inScopeErrorTypedEntries.has(entry) ||
+      state.totalByQuery.get(entry.query.id) > 0 ||
+      hasDecidingContract(entry)
+    ) {
+      continue;
+    }
+    recordSymbolUncertainty(state, entry, "unresolved-types", false);
+  }
 };
 
 const scanSymbolUseFile = (root, state, project, sourceFile, names, inScope) => {
@@ -522,6 +809,7 @@ const scanSymbolUseFile = (root, state, project, sourceFile, names, inScope) => 
   const symbols = project.checker.getSymbolAtLocation(nodes);
   const references = shorthandReferenceSymbols(project, nodes, symbols, state);
   state.hiddenUses.recordMemberReads(project, nodes, references.symbols, state);
+  recordErrorTypedMemberReads(state, project, projectEntries, nodes, references.symbols, inScope);
   references.unresolved.forEach((node) =>
     recordNameUncertainty(state, projectEntries, node, inScope),
   );
@@ -533,13 +821,13 @@ const scanSymbolUseFile = (root, state, project, sourceFile, names, inScope) => 
         ...references.symbols[index].flatMap((symbol) => [
           ...matchingAliasEntries(project, symbol, namespace, state),
         ]),
-        ...surfaceEntriesForNode(state, project, node, namespace),
+        ...surfaceEntriesForNode(state, project, node, namespace, rawSymbol),
       ]);
       entries.forEach((entry) => {
         const viaContract =
           entry.resolved.optionalContractDeclarations.length > 0 &&
           !matchesDirectTarget(project, references.symbols[index], namespace, state, entry);
-        recordSymbolUse(root, state, project, entry, node, namespace, viaContract);
+        recordSymbolUse(root, state, project, entry, node, namespace, viaContract, rawSymbol);
       });
       if (namespace === "value" && !(isDeclaration(node.parent) && node.parent.name === node)) {
         collectStructuralAccessSite(state, project, projectEntries, node, entries);
@@ -548,62 +836,17 @@ const scanSymbolUseFile = (root, state, project, sourceFile, names, inScope) => 
   });
 };
 
-const replaySharedFileUncertainties = (state, project, sourceFile, names, inScope) => {
-  const hasExportWork =
-    (state.exportEntriesByProject.get(project)?.size ?? 0) > 0 || state.exportedNames.size > 0;
-  const projectEntries = classMemberEntrySetForProject(state, project);
-  const tracksMemberReads = state.hiddenUses.tracksMemberReads(project, state);
-  if (!hasExportWork && projectEntries.size === 0 && !tracksMemberReads) return;
-  const fileNames = isJavaScriptFile(sourceFile) ? undefined : names;
-  const nodes = [];
-  visit(sourceFile, (node) => {
-    if (hasExportWork) {
-      recordDynamicImportUncertainty(state, project, node, state.moduleIdentityOf, inScope);
-    }
-    if (projectEntries.size > 0) {
-      recordStringDispatchedMemberAccess(state, projectEntries, node, inScope);
-      recordComputedMemberAccess(state, project, projectEntries, node, inScope);
-    }
-    if (isIdentifierReference(node, fileNames) || isElementReference(node, state.candidateNames)) {
-      nodes.push(node);
-    }
-  });
-  if (nodes.length === 0) return;
-  const symbols = project.checker.getSymbolAtLocation(nodes);
-  if (projectEntries.size > 0 || tracksMemberReads) {
-    const references = shorthandReferenceSymbols(project, nodes, symbols, state);
-    state.hiddenUses.recordMemberReads(project, nodes, references.symbols, state);
-    references.unresolved.forEach((node) =>
-      recordNameUncertainty(state, projectEntries, node, inScope),
-    );
-  }
-  if (hasExportWork) {
-    nodes.forEach((node, index) =>
-      recordNamespaceUse(state, project, node, symbols[index], inScope),
-    );
-  }
-};
-
 const scanSymbolUseProjects = (root, state, projects, names) => {
   const scannedFiles = new Set();
-  let sourceScanCount = 0;
   for (const project of projects) {
     for (const sourceFile of projectSourceFiles(project)) {
       const fileIdentity = sourceFileIdentity(sourceFile);
       const inScope = isFileInScope(state, fileIdentity);
-      if (scannedFiles.has(fileIdentity)) {
-        const skipped = state.skippedSharedFilesByProject.get(project) ?? [];
-        skipped.push(sourceFile);
-        state.skippedSharedFilesByProject.set(project, skipped);
-        replaySharedFileUncertainties(state, project, sourceFile, names, inScope);
-        continue;
-      }
       scannedFiles.add(fileIdentity);
-      sourceScanCount += 1;
       scanSymbolUseFile(root, state, project, sourceFile, names, inScope);
     }
   }
-  return sourceScanCount;
+  return scannedFiles.size;
 };
 
 const batchSymbolUseEvidence = (
@@ -625,8 +868,9 @@ const batchSymbolUseEvidence = (
   resolvedQueries.forEach((entry) => registerSymbolTargets(root, state, entry));
   const names = referenceNames(scanProjects, [...state.candidateNames, ...state.targetNames]);
   const sourceScanCount = scanSymbolUseProjects(root, state, scanProjects, names);
-  resolveStructuralMemberUses(root, state, location, classMemberEntrySetForProject);
+  resolveStructuralMemberUses(root, state, location);
   recordDeclarationEmitUses(root, scanProjects, state, resolvedQueries, location);
+  applyDeferredErrorTypedMemberReads(state);
   return {
     evidenceByQuery: state.evidenceByQuery,
     totalByQuery: state.totalByQuery,
@@ -640,9 +884,23 @@ const batchSymbolUseEvidence = (
   };
 };
 
-const selectProjectForSymbol = (snapshot, explicitProjects, absolutePath, allowDefaultFallback) =>
-  explicitProjects.find((project) => project.program.getSourceFile(absolutePath)) ??
-  (allowDefaultFallback ? snapshot.getDefaultProjectForFile(absolutePath) : undefined);
+const selectProjectForSymbol = (snapshot, explicitProjects, absolutePath, allowDefaultFallback) => {
+  if (allowDefaultFallback) {
+    const defaultProject = snapshot.getDefaultProjectForFile(absolutePath);
+    if (
+      defaultProject &&
+      !isInferredProject(defaultProject) &&
+      defaultProject.program.getSourceFile(absolutePath)
+    ) {
+      return defaultProject;
+    }
+    return (
+      explicitProjects.find((project) => project.program.getSourceFile(absolutePath)) ??
+      defaultProject
+    );
+  }
+  return explicitProjects.find((project) => project.program.getSourceFile(absolutePath));
+};
 
 const symbolResolutionError = (query, reasonCode, action, projects = [], failedProjects = []) => ({
   error: unavailable(query, reasonCode, action, projects, failedProjects),
@@ -1552,6 +1810,7 @@ const executeSemanticAnalysis = ({
   });
   const semanticProjects = states
     .filter((state) => state.status === "complete")
+    .toSorted((left, right) => compareText(left.config, right.config))
     .map((state) => state.project);
   const scopeFileIdentities =
     scopeFiles === null ? null : new Set(scopeFiles.map((file) => canonicalFileIdentity(file)));

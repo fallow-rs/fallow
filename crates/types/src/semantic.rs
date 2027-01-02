@@ -287,8 +287,8 @@ pub enum SemanticGapReason {
     /// An external framework declaration could not be attributed to an exact
     /// package.
     FrameworkContractProvenance,
-    /// A module request that does not resolve can hide a use or a type, and
-    /// `typeAware.unresolvedTypes` is `incomplete`.
+    /// An unresolved import (under `typeAware.unresolvedTypes: "incomplete"`)
+    /// or an error-typed member access can hide a use or a type.
     UnresolvedTypes,
     /// A configured request or response capacity was reached.
     Capacity,
@@ -446,8 +446,8 @@ pub enum SemanticEditBlocker {
     /// Virtual or structural dispatch in files outside the active analysis
     /// scope may still call the member.
     OutOfScopeVirtualDispatch,
-    /// A module request of a selected project does not resolve, so the type
-    /// checker cannot see a use of the declaration behind that request.
+    /// An unresolved import or an out-of-scope error-typed member access can
+    /// hide a use of the declaration from the type checker.
     UnresolvedTypes,
     /// A selected project loads the declaration files of the package that
     /// holds the declaration, so a use there names the build output and not

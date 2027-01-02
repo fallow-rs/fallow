@@ -46,6 +46,8 @@ export const symbolUseBatchState = (resolvedQueries, evidenceLimit, scopeFileIde
     targetsByKey: new Map(),
     targetNames: new Set(),
     aliasEntriesByProject: new Map(),
+    surfaceRelatedByProject: new Map(),
+    referencedModuleByProject: new Map(),
     exportEntriesByModule: new Map(),
     exportEntriesByProject: new Map(),
     exportedNames: new Set(),
@@ -56,7 +58,9 @@ export const symbolUseBatchState = (resolvedQueries, evidenceLimit, scopeFileIde
     projectsWithUnknownDynamicAccess: new Set(),
     projectsWithOutOfScopeUnknownDynamicAccess: new Set(),
     structuralAccessSites: [],
-    skippedSharedFilesByProject: new Map(),
+    recordedUseSitesByQuery: new Map(resolvedQueries.map(({ query }) => [query.id, new Set()])),
+    inScopeErrorTypedEntries: new Set(),
+    outOfScopeErrorTypedEntries: new Set(),
     scopeFileIdentities,
     evidenceLimit,
   };
@@ -124,6 +128,7 @@ const OUT_OF_SCOPE_EDIT_BLOCKER = new Map([
   ["dynamic-behavior", "out-of-scope-dynamic-behavior"],
   ["dynamic-member-access", "out-of-scope-dynamic-member-access"],
   ["virtual-dispatch", "out-of-scope-virtual-dispatch"],
+  ["unresolved-types", "unresolved-types"],
 ]);
 
 export const isFileInScope = (state, fileIdentity) =>
@@ -148,6 +153,10 @@ export const mergeOutOfScopeEditBlockers = (
   }
   return [...blockers].toSorted(compareText);
 };
+
+export const hasDecidingContract = (entry) =>
+  entry.resolved.frameworkContractRelations.length > 0 ||
+  entry.resolved.contractRelations.some((relation) => relation.relation !== "optional-contract");
 
 export const isSuperAccess = (node) => qualifierExpression(node)?.kind === SyntaxKind.SuperKeyword;
 

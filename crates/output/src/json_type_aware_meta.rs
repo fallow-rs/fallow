@@ -319,9 +319,9 @@ const ABSTENTION_REASON_METRICS: &[(&str, &str, &str, &str, &str)] = &[
     (
         "type_aware.abstention_reasons.unresolved_types",
         "Unresolved-types Reason Count",
-        "Candidates retained because an unresolved import can hide a use, when typeAware.unresolvedTypes is incomplete.",
+        "Candidates retained because unresolved imports (when typeAware.unresolvedTypes is incomplete) or error-typed member accesses can hide a use.",
         UNRESOLVED_RANGE,
-        "zero means no retained candidate depends on an unresolved import",
+        "zero means no retained candidate depends on unresolved imports or error-typed member accesses",
     ),
     (
         "type_aware.abstention_reasons.unknown_symbol",

@@ -27287,7 +27287,7 @@
         },
         "unresolved_types": {
           "type": "integer",
-          "description": "Candidates retained because an unresolved import can hide a use, under\n`typeAware.unresolvedTypes: \"incomplete\"`."
+          "description": "Candidates retained because unresolved imports (under\n`typeAware.unresolvedTypes: \"incomplete\"`) or error-typed member\naccesses can hide a use."
         },
         "framework_contract_provenance": {
           "type": "integer",
@@ -27780,7 +27780,7 @@
         {
           "type": "string",
           "const": "unresolved-types",
-          "description": "A module request that does not resolve can hide a use or a type, and\n`typeAware.unresolvedTypes` is `incomplete`."
+          "description": "An unresolved import (under `typeAware.unresolvedTypes: \"incomplete\"`)\nor an error-typed member access can hide a use or a type."
         },
         {
           "type": "string",
@@ -48016,7 +48016,7 @@
         {
           "type": "string",
           "const": "unresolved-types",
-          "description": "A module request of a selected project does not resolve, so the type\nchecker cannot see a use of the declaration behind that request."
+          "description": "An unresolved import or an out-of-scope error-typed member access can\nhide a use of the declaration from the type checker."
         },
         {
           "type": "string",

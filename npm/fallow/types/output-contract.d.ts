@@ -6350,8 +6350,9 @@ capacity: number
  */
 incomplete_project_coverage?: number
 /**
- * Candidates retained because an unresolved import can hide a use, under
- * `typeAware.unresolvedTypes: "incomplete"`.
+ * Candidates retained because unresolved imports (under
+ * `typeAware.unresolvedTypes: "incomplete"`) or error-typed member
+ * accesses can hide a use.
  */
 unresolved_types?: number
 /**

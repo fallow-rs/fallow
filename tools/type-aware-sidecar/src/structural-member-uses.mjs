@@ -7,7 +7,7 @@ import {
   sourceFileIdentity,
   stableDeclarationKey,
 } from "./semantic-identity.mjs";
-import { isLiteralMemberName, patternOfKey, patternSourceType } from "./shorthand-references.mjs";
+import { patternOfKey, patternSourceType } from "./shorthand-references.mjs";
 import {
   CHECKER_FAILED,
   DISALLOWED_RECEIVER_FLAGS,
@@ -32,7 +32,7 @@ import {
   unwrapReceiverTypes,
   visitAst,
 } from "./structural-type-facts.mjs";
-import { isFileInScope, recordSymbolUncertainty } from "./symbol-targets.mjs";
+import { hasDecidingContract, isFileInScope, recordSymbolUncertainty } from "./symbol-targets.mjs";
 import { recordBoundedUse } from "./symbol-use-evidence.mjs";
 
 const { SignatureKind, TypeFlags } = sync;
@@ -60,7 +60,6 @@ const {
   isPropertyDeclaration,
   isSatisfiesExpression,
   isSetAccessorDeclaration,
-  isStringLiteralLikeNode,
   isVariableDeclaration,
 } = ast;
 
@@ -127,26 +126,6 @@ export const collectStructuralAccessSite = (
   if (candidates.length === 0) return;
   state.structuralAccessSites.push({ project, node, access, candidates });
 };
-
-const collectSkippedSharedFileSites = (state, project, projectEntries, skippedFiles) => {
-  if (projectEntries.size === 0 || !skippedFiles || skippedFiles.length === 0) return;
-  const emptyDirect = new Set();
-  for (const sourceFile of skippedFiles) {
-    visitAst(sourceFile, (node) => {
-      const isName =
-        (isIdentifier(node) && state.classMemberEntriesByName.has(node.text)) ||
-        (isStringLiteralLikeNode(node) &&
-          isLiteralMemberName(node) &&
-          state.classMemberEntriesByName.has(node.text));
-      if (!isName) return;
-      collectStructuralAccessSite(state, project, projectEntries, node, emptyDirect);
-    });
-  }
-};
-
-const hasDecidingContract = (entry) =>
-  entry.resolved.frameworkContractRelations.length > 0 ||
-  entry.resolved.contractRelations.some((relation) => relation.relation !== "optional-contract");
 
 const unwrapExpression = (expr) => {
   let current = expr;
@@ -1368,7 +1347,7 @@ const resolveSiteReceiverTypes = (project, sites, context) => {
   });
 };
 
-const evaluateProjectSites = (root, state, project, sites, locate) => {
+const evaluateProjectSites = (root, state, project, sites, locate, creditedKeys) => {
   const activeSites = sites
     .map((site) => ({
       ...site,
@@ -1554,12 +1533,15 @@ const evaluateProjectSites = (root, state, project, sites, locate) => {
     }
   }
 
-  const creditedKeys = new Set();
   for (const site of tier1Sites) {
     const witnessByFile = witnesses.get(site.pendingKey);
     if (witnessByFile && witnessByFile.size > 0) {
+      const callFile = sourceFileIdentity(site.node.getSourceFile());
+      const callLoc = locate(root, site.node);
+      const directKey = `${callFile}\0${callLoc.line}\0${callLoc.col}\0value`;
+      if (state.recordedUseSitesByQuery.get(site.entry.query.id)?.has(directKey)) continue;
       for (const [witnessFile, witness] of witnessByFile) {
-        const dedupKey = `${site.entry.query.id}\0${sourceFileIdentity(site.node.getSourceFile())}\0${site.node.pos}\0${witnessFile}`;
+        const dedupKey = `${site.entry.query.id}\0${callFile}\0${callLoc.line}\0${callLoc.col}\0${witnessFile}`;
         if (!creditedKeys.has(dedupKey)) {
           creditedKeys.add(dedupKey);
           recordStructuralUse(root, state, site.entry, site.node, witness, locate);
@@ -1597,17 +1579,7 @@ const evaluateProjectSites = (root, state, project, sites, locate) => {
  *   generic instantiations, on checker errors, or on budget exhaustion,
  *   withholding `closed_world_eligible` / auto-fix.
  */
-export const resolveStructuralMemberUses = (root, state, locate, classMemberEntrySetForProject) => {
-  if (state.skippedSharedFilesByProject && classMemberEntrySetForProject) {
-    for (const [project, skippedFiles] of state.skippedSharedFilesByProject) {
-      collectSkippedSharedFileSites(
-        state,
-        project,
-        classMemberEntrySetForProject(state, project),
-        skippedFiles,
-      );
-    }
-  }
+export const resolveStructuralMemberUses = (root, state, locate) => {
   if (state.structuralAccessSites.length === 0) return;
   const sitesByProject = new Map();
   for (const site of state.structuralAccessSites) {
@@ -1615,7 +1587,8 @@ export const resolveStructuralMemberUses = (root, state, locate, classMemberEntr
     list.push(site);
     sitesByProject.set(site.project, list);
   }
+  const creditedKeys = new Set();
   for (const [project, sites] of sitesByProject) {
-    evaluateProjectSites(root, state, project, sites, locate);
+    evaluateProjectSites(root, state, project, sites, locate, creditedKeys);
   }
 };

@@ -582,8 +582,9 @@ pub struct TypeAwareAbstentionCounts {
     /// Candidates retained because not every owning project completed the query.
     #[serde(default)]
     pub incomplete_project_coverage: usize,
-    /// Candidates retained because an unresolved import can hide a use, under
-    /// `typeAware.unresolvedTypes: "incomplete"`.
+    /// Candidates retained because unresolved imports (under
+    /// `typeAware.unresolvedTypes: "incomplete"`) or error-typed member
+    /// accesses can hide a use.
     #[serde(default)]
     pub unresolved_types: usize,
     /// Candidates retained because external framework package provenance could
