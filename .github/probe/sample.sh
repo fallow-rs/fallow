@@ -22,6 +22,9 @@ case "$(uname -s)" in
         grep -E '^(MemTotal|MemAvailable|SwapTotal|SwapFree):' /proc/meminfo
         grep -E '^(pswpin|pswpout|oom_kill) ' /proc/vmstat
         cat /proc/loadavg
+        grep -lx 'Name:.rustc' /proc/[0-9]*/status 2>/dev/null | while read -r f; do
+          echo "rustc $(awk '/^Vm(HWM|RSS|Swap):/ {printf "%s%s ", $1, $2}' "$f" 2>/dev/null)"
+        done
       } >> "$out" 2>&1
       sleep 10
     done

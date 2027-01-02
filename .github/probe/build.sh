@@ -26,6 +26,10 @@ case "$VARIANT" in
   opt-*)
     step first "${CARGO[@]}" "${RELEASE[@]}" -p fallow-multicall
     ;;
+  cause)
+    # -Ztime-passes prints the time and the memory of each pass of the link.
+    step one env RUSTC_BOOTSTRAP=1 cargo rustc "${RELEASE[@]}" -p fallow-multicall -- -Ztime-passes
+    ;;
   split-b)
     step one "${CARGO[@]}" "${RELEASE[@]}" "${FOUR[@]}" --bin fallow-lsp --bin fallow-mcp
     ;;
@@ -48,7 +52,7 @@ case "$VARIANT" in
     ;;
 esac
 case "$VARIANT" in
-  split-b | opt-*) ;;
+  split-b | cause | opt-*) ;;
   j5)
     wait "$background"
     cp "target/provider/$TARGET/release/fallow-similar-code" "target/$TARGET/release/"
