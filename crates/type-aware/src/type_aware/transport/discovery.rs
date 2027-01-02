@@ -58,15 +58,20 @@ pub(super) struct Discovered {
     /// True when the companion comes from the `fallow setup type-aware setup`
     /// directory.
     pub(super) from_setup_directory: bool,
+    /// True when `FALLOW_TYPE_AWARE_BIN` names the companion.
+    pub(super) from_override: bool,
 }
 
-pub(super) fn discover_type_aware_sidecar(root: &Path) -> Result<PathBuf, DiscoveryError> {
-    discover_type_aware_sidecar_with_source(root).map(|found| found.path)
+impl Discovered {
+    pub(super) fn target(&self) -> SidecarTarget<'_> {
+        SidecarTarget {
+            path: &self.path,
+            from_override: self.from_override,
+        }
+    }
 }
 
-pub(super) fn discover_type_aware_sidecar_with_source(
-    root: &Path,
-) -> Result<Discovered, DiscoveryError> {
+pub(super) fn discover_type_aware_sidecar(root: &Path) -> Result<Discovered, DiscoveryError> {
     let current_exe = std::env::current_exe().ok();
     let store = store_root();
     discover_type_aware_sidecar_from(
@@ -92,6 +97,7 @@ pub(super) fn discover_type_aware_sidecar_from(
                 .map(|path| Discovered {
                     path,
                     from_setup_directory: false,
+                    from_override: true,
                 })
                 .map_err(DiscoveryError::from);
         }
@@ -104,6 +110,7 @@ pub(super) fn discover_type_aware_sidecar_from(
         return Ok(Discovered {
             path,
             from_setup_directory: false,
+            from_override: false,
         });
     }
 
@@ -111,6 +118,7 @@ pub(super) fn discover_type_aware_sidecar_from(
         return Ok(Discovered {
             path,
             from_setup_directory: true,
+            from_override: false,
         });
     }
 

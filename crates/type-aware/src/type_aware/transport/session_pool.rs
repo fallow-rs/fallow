@@ -19,7 +19,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 
-use super::{TypeAwareError, TypeAwareFileChanges, TypeAwareSession};
+use super::{SidecarTarget, TypeAwareError, TypeAwareFileChanges, TypeAwareSession};
 
 const DEFAULT_MAX_ENTRIES: usize = 4;
 const MAX_WALK_DEPTH: usize = 64;
@@ -151,9 +151,19 @@ pub struct WarmTypeAwarePool {
 struct PooledSession {
     root: PathBuf,
     sidecar: PathBuf,
+    from_override: bool,
     run_external_code: bool,
     session: TypeAwareSession,
     snapshot: WorkspaceSnapshot,
+}
+
+impl PooledSession {
+    fn target(&self) -> SidecarTarget<'_> {
+        SidecarTarget {
+            path: &self.sidecar,
+            from_override: self.from_override,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -234,7 +244,7 @@ impl WarmTypeAwarePool {
     pub(super) fn run_semantic_request<Request, Response>(
         &self,
         root: &Path,
-        sidecar: &Path,
+        sidecar: SidecarTarget<'_>,
         run_external_code: bool,
         request: &Request,
     ) -> Result<Response, TypeAwareError>
@@ -242,6 +252,12 @@ impl WarmTypeAwarePool {
         Request: Serialize + ?Sized,
         Response: DeserializeOwned,
     {
+        // No later shutdown would end a process that starts now.
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(TypeAwareError::from(
+                "warm type-aware session pool is closed".to_string(),
+            ));
+        }
         #[cfg(all(test, unix))]
         self.requests.fetch_add(1, Ordering::Relaxed);
 
@@ -296,7 +312,12 @@ impl WarmTypeAwarePool {
         Ok(response)
     }
 
-    fn take(&self, root: &Path, sidecar: &Path, run_external_code: bool) -> Option<PooledSession> {
+    fn take(
+        &self,
+        root: &Path,
+        sidecar: SidecarTarget<'_>,
+        run_external_code: bool,
+    ) -> Option<PooledSession> {
         let mut stale = None;
         let found = {
             let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
@@ -308,7 +329,7 @@ impl WarmTypeAwarePool {
             })?;
             let entry = entries.remove(index);
             drop(entries);
-            if entry.sidecar == sidecar {
+            if entry.target() == sidecar {
                 Some(entry)
             } else {
                 stale = Some(entry);
@@ -355,14 +376,15 @@ impl Drop for WarmTypeAwarePool {
 
 fn spawn_entry(
     root: &Path,
-    sidecar: &Path,
+    sidecar: SidecarTarget<'_>,
     run_external_code: bool,
     snapshot: WorkspaceSnapshot,
 ) -> Result<PooledSession, TypeAwareError> {
     let session = TypeAwareSession::new_with_sidecar(root, sidecar, run_external_code)?;
     Ok(PooledSession {
         root: root.to_path_buf(),
-        sidecar: sidecar.to_path_buf(),
+        sidecar: sidecar.path.to_path_buf(),
+        from_override: sidecar.from_override,
         run_external_code,
         session,
         snapshot,
@@ -1082,6 +1104,8 @@ fn diff_snapshots(prev: &WorkspaceSnapshot, fresh: &WorkspaceSnapshot) -> Snapsh
 mod tests {
     use super::*;
     #[cfg(unix)]
+    use crate::type_aware::transport::sibling;
+    #[cfg(unix)]
     use serde::Deserialize;
 
     fn settled_snapshot(
@@ -1432,10 +1456,10 @@ rl.on("line", (line) => {
         let pool = WarmTypeAwarePool::new(WarmTypeAwarePoolLimits { max_entries: 2 });
 
         let r1: Resp = pool
-            .run_semantic_request(&root1, &sidecar, false, &Req { tag: 1 })
+            .run_semantic_request(&root1, sibling(&sidecar), false, &Req { tag: 1 })
             .expect("req 1");
         let r2: Resp = pool
-            .run_semantic_request(&root1, &sidecar, false, &Req { tag: 2 })
+            .run_semantic_request(&root1, sibling(&sidecar), false, &Req { tag: 2 })
             .expect("req 2");
         assert_eq!(
             r1.pid, r2.pid,
@@ -1451,7 +1475,7 @@ rl.on("line", (line) => {
         )
         .expect("edit a.ts");
         let r3: Resp = pool
-            .run_semantic_request(&root1, &sidecar, false, &Req { tag: 3 })
+            .run_semantic_request(&root1, sibling(&sidecar), false, &Req { tag: 3 })
             .expect("req 3");
         assert_eq!(r3.pid, r1.pid);
         let changes = r3.file_changes.expect("edit must send file_changes");
@@ -1468,7 +1492,7 @@ rl.on("line", (line) => {
         )
         .expect("edit tsconfig");
         let r4: Resp = pool
-            .run_semantic_request(&root1, &sidecar, false, &Req { tag: 4 })
+            .run_semantic_request(&root1, sibling(&sidecar), false, &Req { tag: 4 })
             .expect("req 4");
         assert_ne!(
             r4.pid, r1.pid,
@@ -1478,15 +1502,21 @@ rl.on("line", (line) => {
         assert!(r4.file_changes.is_none());
 
         let _: Resp = pool
-            .run_semantic_request(&root2, &sidecar, false, &Req { tag: 5 })
+            .run_semantic_request(&root2, sibling(&sidecar), false, &Req { tag: 5 })
             .expect("req root2");
         let _: Resp = pool
-            .run_semantic_request(&root3, &sidecar, false, &Req { tag: 6 })
+            .run_semantic_request(&root3, sibling(&sidecar), false, &Req { tag: 6 })
             .expect("req root3");
         assert_eq!(pool.len(), 2);
 
         pool.shutdown();
         assert_eq!(pool.len(), 0);
+
+        let error = pool
+            .run_semantic_request::<_, Resp>(&root1, sibling(&sidecar), false, &Req { tag: 7 })
+            .expect_err("a closed pool must refuse the request");
+        assert!(error.to_string().contains("pool is closed"), "{error}");
+        assert_eq!(pool.counts().session_spawns, 4);
     }
 
     #[cfg(unix)]
@@ -1537,7 +1567,7 @@ process.stdin.on("end", () => {
         let pool = Arc::new(WarmTypeAwarePool::new(WarmTypeAwarePoolLimits::default()));
         install_session_pool(Some(Arc::clone(&pool)));
         let resp: Resp = super::super::run_semantic_request_with_sidecar(
-            &sidecar,
+            sibling(&sidecar),
             &root,
             false,
             &CallEvidenceReq {
@@ -1552,7 +1582,7 @@ process.stdin.on("end", () => {
         let session_sidecar = write_fake_session_sidecar(&root);
         let (_, from_pool): (serde_json::Value, bool) =
             super::super::run_pooled_semantic_request_with_sidecar(
-                &session_sidecar,
+                sibling(&session_sidecar),
                 &root,
                 false,
                 &CallEvidenceReq {
@@ -1610,16 +1640,16 @@ for await (const line of rl) {
 
         let pool = WarmTypeAwarePool::new(WarmTypeAwarePoolLimits { max_entries: 4 });
         let off_1: Resp = pool
-            .run_semantic_request(&root, &sidecar, false, &Req)
+            .run_semantic_request(&root, sibling(&sidecar), false, &Req)
             .expect("off 1");
         let on_1: Resp = pool
-            .run_semantic_request(&root, &sidecar, true, &Req)
+            .run_semantic_request(&root, sibling(&sidecar), true, &Req)
             .expect("on 1");
         let off_2: Resp = pool
-            .run_semantic_request(&root, &sidecar, false, &Req)
+            .run_semantic_request(&root, sibling(&sidecar), false, &Req)
             .expect("off 2");
         let on_2: Resp = pool
-            .run_semantic_request(&root, &sidecar, true, &Req)
+            .run_semantic_request(&root, sibling(&sidecar), true, &Req)
             .expect("on 2");
 
         assert_eq!(off_1.external_code, None);
@@ -1678,8 +1708,13 @@ process.stdin.on("end", () => {
         let pool = Arc::new(WarmTypeAwarePool::new(WarmTypeAwarePoolLimits::default()));
         install_session_pool(Some(Arc::clone(&pool)));
         let (resp, from_pool): (Resp, bool) =
-            super::super::run_pooled_semantic_request_with_sidecar(&sidecar, &root, true, &Req)
-                .expect("one-shot request with run_external_code succeeds");
+            super::super::run_pooled_semantic_request_with_sidecar(
+                sibling(&sidecar),
+                &root,
+                true,
+                &Req,
+            )
+            .expect("one-shot request with run_external_code succeeds");
         assert!(!from_pool, "run_external_code must not use warm pool");
         assert_eq!(resp.external_code.as_deref(), Some("1"));
         assert_eq!(pool.counts().requests, 0);
