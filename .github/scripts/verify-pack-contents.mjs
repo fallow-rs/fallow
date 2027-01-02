@@ -36,7 +36,7 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { pathToFileURL } from "node:url";
+import { isDirectInvocation } from "./cli-entry.mjs";
 
 // A `files` entry that contains any of these is a glob/negation pattern. npm
 // resolves these against the working tree and they may match zero files
@@ -259,9 +259,7 @@ function main(argv) {
 }
 
 // Run as a CLI only when invoked directly, so the test file can import
-// verifyTarball without triggering the argv loop. pathToFileURL handles
-// percent-encoding so a checkout path with spaces or non-ASCII characters does
-// not silently turn this into a no-op import.
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+// verifyTarball without triggering the argv loop.
+if (isDirectInvocation(import.meta.url)) {
   process.exit(main(process.argv));
 }

@@ -30,6 +30,7 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 /** The public corpus: manifests with a repository `url` and a `cutoff` commit. */
 const ORACLES = {
@@ -1302,7 +1303,7 @@ const main = () => {
   else writeFileSync(options.out, text);
 };
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isDirectInvocation(import.meta.url)) {
   try {
     main();
   } catch (error) {

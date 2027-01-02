@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const path = "benchmarks/ledger/binary-size.json";
 const mac = process.platform === "darwin";
@@ -562,7 +563,7 @@ function main(args) {
   }
 }
 
-if (import.meta.main) {
+if (isDirectInvocation(import.meta.url)) {
   try {
     main(process.argv.slice(2));
   } catch (error) {

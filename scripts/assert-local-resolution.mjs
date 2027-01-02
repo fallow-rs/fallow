@@ -18,7 +18,7 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { runCliMain } from "./cli-main.mjs";
+import { isDirectInvocation, runCliMain } from "./cli-main.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_INSTALL_COMMAND = "pnpm install";
@@ -182,6 +182,6 @@ export const main = (args = process.argv.slice(2)) => {
   return 0;
 };
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isDirectInvocation(import.meta.url)) {
   runCliMain(main);
 }

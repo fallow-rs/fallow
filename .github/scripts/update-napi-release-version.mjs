@@ -10,9 +10,9 @@
 // package.json leaves index.js expecting the previous release, which rejects
 // the native binding of the same release when version enforcement is enabled.
 
-import { readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
+import { isDirectInvocation } from "./cli-entry.mjs";
 
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u;
 const COMPARE_RE = /bindingPackageVersion !== '([^']+)'/gu;
@@ -107,10 +107,6 @@ export const main = (argv = process.argv.slice(2)) => {
   return 0;
 };
 
-const isEntryPoint = () =>
-  process.argv[1] !== undefined &&
-  import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
-
-if (isEntryPoint()) {
+if (isDirectInvocation(import.meta.url)) {
   process.exitCode = main();
 }

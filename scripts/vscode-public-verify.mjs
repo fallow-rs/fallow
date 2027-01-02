@@ -16,7 +16,6 @@ import { tmpdir } from "node:os";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 
 import {
@@ -26,6 +25,7 @@ import {
   VSIX_VARIANTS,
   vsixFilename,
 } from "../editors/vscode/scripts/vsix-targets.mjs";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 export const EXPECTED_TARGETS = VSIX_VARIANTS.map(({ target }) => target);
 
@@ -608,6 +608,6 @@ const main = async () => {
   console.log(`Verified ${EXTENSION_ID} ${version} for every public registry target`);
 };
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isDirectInvocation(import.meta.url)) {
   await main();
 }

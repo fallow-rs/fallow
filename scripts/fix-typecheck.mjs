@@ -16,10 +16,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 import { cargoFallowBin } from "./cargo-target.mjs";
-import { runCliMain } from "./cli-main.mjs";
+import { isDirectInvocation, runCliMain } from "./cli-main.mjs";
 import { correlateNearbyEdits, normalizeFixEdit } from "./fix-typecheck/correlation.mjs";
 import { diffDiagnostics, parseTypecheckDiagnostics } from "./fix-typecheck/diagnostics.mjs";
 import { parseOptions } from "./lib/options.mjs";
@@ -566,6 +566,6 @@ export const main = (argv = process.argv.slice(2)) => {
   return report.new_errors.length > 0 ? 1 : 0;
 };
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isDirectInvocation(import.meta.url)) {
   runCliMain(() => main());
 }

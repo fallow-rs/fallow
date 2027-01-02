@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const REGISTRY = "https://open-vsx.org";
@@ -228,7 +229,18 @@ export const verifyOpenVsxIdentity = async (env = process.env, send = fetch) => 
   }
 };
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+const isDirectRun = () => {
+  try {
+    return (
+      process.argv[1] !== undefined &&
+      realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
+    );
+  } catch {
+    return false;
+  }
+};
+
+if (isDirectRun()) {
   const result =
     process.argv.length === 2
       ? await verifyOpenVsxIdentity()

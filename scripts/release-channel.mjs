@@ -136,10 +136,18 @@ const main = () => {
   else throw new Error("usage: release-channel.mjs outputs --tag <tag> | gate --channel <channel>");
 };
 
-if (
-  process.argv[1] &&
-  realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
-) {
+const isDirectRun = () => {
+  try {
+    return (
+      process.argv[1] !== undefined &&
+      realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
+    );
+  } catch {
+    return false;
+  }
+};
+
+if (isDirectRun()) {
   try {
     main();
   } catch (error) {

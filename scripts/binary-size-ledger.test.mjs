@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -362,4 +362,21 @@ exit "$STATUS"
   assert.throws(() => build("", "{}"), /no build artifacts/u);
   assert.throws(() => build("", compiled, "9"), /Command failed/u);
   assert.equal(readFileSync(calls, "utf8"), "build\n");
+});
+
+test("CLI entry point runs when invoked directly or through a symlink", () => {
+  const script = fileURLToPath(new URL("./binary-size-ledger.mjs", import.meta.url));
+  const dir = mkdtempSync(join(tmpdir(), "fallow-binary-size-ledger-start-"));
+  try {
+    const link = join(dir, "binary-size-ledger.mjs");
+    symlinkSync(script, link);
+    const direct = spawnSync(process.execPath, [script], { encoding: "utf8" });
+    assert.equal(direct.status, 2);
+    assert.match(direct.stderr, /Use --check or --write/u);
+    const viaLink = spawnSync(process.execPath, [link], { encoding: "utf8" });
+    assert.equal(viaLink.status, 2);
+    assert.match(viaLink.stderr, /Use --check or --write/u);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

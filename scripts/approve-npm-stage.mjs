@@ -37,14 +37,14 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { parseReleaseVersion } from "./release-channel.mjs";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const PACKAGE = "fallow";
 const PINNED_WAIT_MINUTES = 15;
@@ -451,15 +451,7 @@ export const approveNpmStage = async (
   return { stageId, releaseRun, digest, approved: true };
 };
 
-const isMain = () => {
-  try {
-    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
-  } catch {
-    return false;
-  }
-};
-
-if (isMain()) {
+if (isDirectInvocation(import.meta.url)) {
   try {
     await approveNpmStage(parseArguments(process.argv.slice(2)));
   } catch (error) {

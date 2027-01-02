@@ -22,6 +22,7 @@ import { AGENTS } from "./agents.mjs";
 import { classifyAnswer } from "./classify.mjs";
 import { createFixture } from "./fixture.mjs";
 import { formatSummary, summarize } from "./summary.mjs";
+import { isDirectInvocation } from "../lib/cli-entry.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "../..");
@@ -335,7 +336,7 @@ const execute = async (options, promptSet) => {
   return records.some((record) => record.status !== "ok") ? 1 : 0;
 };
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isDirectInvocation(import.meta.url)) {
   const promptSet = loadPrompts();
   const options = parseOptions(process.argv.slice(2), promptSet);
   if (!options.ok) {

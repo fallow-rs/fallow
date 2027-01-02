@@ -11,9 +11,8 @@
 //        [--event pull_request] [--repo owner/name] [--json]
 
 import { execFile } from "node:child_process";
-import { realpathSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const run = promisify(execFile);
 
@@ -225,17 +224,7 @@ const main = async (options) => {
   else printText(summary, resolved);
 };
 
-// `process.argv[1]` keeps symlinks while Node realpaths the ESM entry, so
-// compare real paths. An unresolvable value means this module was imported.
-const realPathOrNull = (value) => {
-  try {
-    return value === undefined ? null : realpathSync(value);
-  } catch {
-    return null;
-  }
-};
-
-if (realPathOrNull(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+if (isDirectInvocation(import.meta.url)) {
   try {
     const options = parseArguments(process.argv.slice(2));
     if (options.help) console.log(USAGE);

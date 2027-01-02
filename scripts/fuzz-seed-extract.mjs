@@ -15,6 +15,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const TARGETS = ["fuzz_extract", "fuzz_extract_cache"];
@@ -98,4 +99,4 @@ const main = () => {
   }
 };
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) main();
+if (isDirectInvocation(import.meta.url)) main();

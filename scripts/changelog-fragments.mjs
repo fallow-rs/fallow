@@ -11,7 +11,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs as parseOptions } from "node:util";
 
-import { runCliMain } from "./cli-main.mjs";
+import { isDirectInvocation, runCliMain } from "./cli-main.mjs";
 import { parseReleaseVersion } from "./release-channel.mjs";
 
 export const FRAGMENT_DIR = "changelog.d";
@@ -422,6 +422,6 @@ export const changelogFragments = (
   return 0;
 };
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isDirectInvocation(import.meta.url)) {
   runCliMain(() => changelogFragments(process.argv.slice(2)));
 }

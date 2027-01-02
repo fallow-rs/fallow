@@ -11,7 +11,8 @@
 import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const OUTPUT_ROOT = process.env.FALLOW_GENERATION_OUTPUT_ROOT
@@ -342,7 +343,7 @@ async function generate() {
   writeFileSync(TARGET_PATH, content);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isDirectInvocation(import.meta.url)) {
   generate().catch((error) => {
     console.error(`generate-config-types: ${error.message}`);
     process.exitCode = 1;

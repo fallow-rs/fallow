@@ -9,11 +9,10 @@
 // the push.
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { delimiter, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { delimiter, join } from "node:path";
 
 import { branchVersionBumps, normalizeVersionChange } from "./check-version-bumps.mjs";
-import { runCliMain } from "./cli-main.mjs";
+import { isDirectInvocation, runCliMain } from "./cli-main.mjs";
 import { contractSurfacePaths } from "./contract-surfaces.mjs";
 import {
   checkRebase,
@@ -634,6 +633,6 @@ const shipRebase = (cwd, options, log = console.log) => {
   });
 };
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isDirectInvocation(import.meta.url)) {
   runCliMain(shipMain(USAGE, shipRebase));
 }

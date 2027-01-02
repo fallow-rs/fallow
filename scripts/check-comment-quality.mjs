@@ -3,9 +3,10 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 import { stripStrings } from "./lib/rust-source.mjs";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const SOURCE_EXTENSIONS = new Set([
   ".astro",
@@ -676,8 +677,6 @@ const run = () => {
   process.exitCode = args.has("--claude-hook") ? 2 : 1;
 };
 
-const invokedPath =
-  process.argv[1] === undefined ? null : pathToFileURL(resolve(process.argv[1])).href;
-if (invokedPath === import.meta.url) {
+if (isDirectInvocation(import.meta.url)) {
   run();
 }

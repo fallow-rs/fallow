@@ -90,6 +90,7 @@ const sandbox = (t) => {
     "scripts/type-aware-corpus.mjs",
     "scripts/type-aware-corpus",
     "scripts/cargo-target.mjs",
+    "scripts/lib/cli-entry.mjs",
     "scripts/lib/fallow-report.mjs",
     "tools/type-aware-sidecar/src/generated-protocol.mjs",
     "benchmarks/type-aware-corpus-dependencies",

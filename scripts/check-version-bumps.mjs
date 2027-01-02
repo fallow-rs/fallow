@@ -5,11 +5,9 @@
 // the same bump after the fork: git then merges the two equal edits with no
 // conflict, and a warm cache of the old format matches the new version.
 
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-import { runCliMain } from "./cli-main.mjs";
+import { isDirectInvocation, runCliMain } from "./cli-main.mjs";
 import { git } from "./ship-git.mjs";
 import {
   constantValue,
@@ -182,6 +180,6 @@ const main = () => {
   return 1;
 };
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isDirectInvocation(import.meta.url)) {
   runCliMain(main);
 }

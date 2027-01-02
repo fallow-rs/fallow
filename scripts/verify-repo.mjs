@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 
 import { spawnSync } from "node:child_process";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 import { assertLocalResolution } from "./assert-local-resolution.mjs";
 import { MAIN_REFS, runGate } from "./lib/gate-pass.mjs";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -454,10 +455,6 @@ export const main = (args) => {
   }
 };
 
-const isDirectInvocation =
-  process.argv[1] !== undefined &&
-  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
-
-if (isDirectInvocation) {
+if (isDirectInvocation(import.meta.url)) {
   process.exitCode = main(process.argv.slice(2));
 }

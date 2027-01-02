@@ -4,9 +4,9 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
-import { runCliMain } from "./cli-main.mjs";
+import { isDirectInvocation, runCliMain } from "./cli-main.mjs";
 import { parseOptions } from "./lib/options.mjs";
 import { EVAL_CASES, formatCallSummary, selectCases } from "./skill-eval/cases.mjs";
 import { d3Cases } from "./skill-eval/d3-cases.mjs";
@@ -841,6 +841,6 @@ const writeReport = (report, options) => {
   }
 };
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isDirectInvocation(import.meta.url)) {
   runCliMain(main);
 }

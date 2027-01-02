@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 
 import { contractSurfaces } from "./contract-surfaces.mjs";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const stripQuotes = (value) => value.replace(/^['"]|['"]$/g, "");
 
@@ -126,6 +126,6 @@ const main = () => {
   console.log("contract surfaces: CI path filters cover generated artifacts");
 };
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isDirectInvocation(import.meta.url)) {
   main();
 }

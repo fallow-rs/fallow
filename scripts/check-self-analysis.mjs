@@ -7,9 +7,8 @@
 // read from the workflow, so this check and CI run the same commands.
 
 import { spawnSync } from "node:child_process";
-import { readFileSync, realpathSync } from "node:fs";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { readFileSync } from "node:fs";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const WORKFLOW = ".github/workflows/ci.yml";
 const JOB_NAME = "name: Fallow Self Analysis";
@@ -69,11 +68,7 @@ export const runSelfAnalysis = (commands, run = runInherit) => {
   return 0;
 };
 
-const isDirectInvocation =
-  process.argv[1] !== undefined &&
-  import.meta.url === pathToFileURL(realpathSync(path.resolve(process.argv[1]))).href;
-
-if (isDirectInvocation) {
+if (isDirectInvocation(import.meta.url)) {
   const commands = selfAnalysisCommands(readFileSync(WORKFLOW, "utf8"));
   process.exit(runSelfAnalysis(commands));
 }

@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { spawnSync as runProcess } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { test } from "node:test";
 
 import { CHANNEL_SKIPS } from "./release-channel.mjs";
@@ -5957,7 +5957,8 @@ const workflowRunScripts = () => {
 // A main guard decides at run time if the module was started or imported.
 // When it decides wrong, the script does no work and exits with 0.
 const hasMainGuard = (source) =>
-  source.includes("process.argv[1]") && source.includes("import.meta.url");
+  (source.includes("process.argv[1]") && source.includes("import.meta.url")) ||
+  /\bisDirectInvocation\s*\(\s*import\.meta\.url\s*\)/u.test(source);
 
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 
@@ -6014,7 +6015,7 @@ test("no main guard builds a file URL from a string", () => {
   assert.deepEqual(
     offenders,
     [],
-    "Use `pathToFileURL(process.argv[1]).href` or compare real paths in the main guard.",
+    "Use `isDirectInvocation(import.meta.url)` or compare real paths inside try/catch in the main guard.",
   );
 });
 
@@ -6988,5 +6989,123 @@ test("mutation tests: missing hardening fails checkout, package manager, git, an
       { file: "release.yml", doc: dynamicEnvironment },
     ]).violations.join("\n"),
     /npm-publish names an environment in an unchecked form/u,
+  );
+});
+
+const RELATIVE_JS_IMPORT =
+  /^\s*(?:import|export)\s+(?:[^;]*?\s+from\s+)?["'](\.\.?\/[^"']+)["']|\bimport\(\s*["'](\.\.?\/[^"']+)["']\s*\)/gmu;
+
+const sparseCheckoutContains = (entries, target) =>
+  entries.some((entry) => {
+    const normalized = entry.replace(/^\.\/+/u, "").replace(/\/+$/u, "");
+    return target === normalized || target.startsWith(`${normalized}/`);
+  });
+
+const NODE_MJS_INVOCATION = /\bnode\s+(?:--[A-Za-z0-9-]+(?:=\S+)?\s+)*([A-Za-z0-9_./-]+\.mjs)\b/gu;
+
+const checkSparseCheckoutScriptImports = (
+  workflows,
+  readSource = (filePath) => readFileSync(filePath, "utf8"),
+) => {
+  const violations = [];
+  for (const { file, doc } of workflows) {
+    for (const [jobName, job] of Object.entries(doc.jobs ?? {})) {
+      const steps = job.steps ?? [];
+      for (let i = 0; i < steps.length; i += 1) {
+        const raw = steps[i].with?.["sparse-checkout"];
+        if (typeof raw !== "string") continue;
+        const entries = raw
+          .split(/\r?\n/u)
+          .map((line) => line.trim())
+          .filter(Boolean);
+        const queue = entries.filter((entry) => entry.endsWith(".mjs"));
+        // For directory sparse-checkouts (such as `scripts`), also scan every
+        // `.mjs` script that subsequent steps of the same job execute.
+        for (let j = i + 1; j < steps.length; j += 1) {
+          if (typeof steps[j].uses === "string" && steps[j].uses.startsWith("actions/checkout@")) {
+            break;
+          }
+          if (typeof steps[j].run !== "string") continue;
+          for (const match of steps[j].run.matchAll(NODE_MJS_INVOCATION)) {
+            const target = posix.normalize(match[1]);
+            if (sparseCheckoutContains(entries, target)) queue.push(target);
+          }
+        }
+        const visited = new Set();
+        while (queue.length > 0) {
+          const current = queue.pop();
+          if (visited.has(current)) continue;
+          visited.add(current);
+          const source = readSource(current);
+          for (const match of source.matchAll(RELATIVE_JS_IMPORT)) {
+            const specifier = match[1] ?? match[2];
+            const target = posix.normalize(posix.join(posix.dirname(current), specifier));
+            if (!sparseCheckoutContains(entries, target)) {
+              violations.push(
+                `${file} job ${jobName}: sparse-checkout includes ${current} which imports ${specifier} (${target}) outside the sparse-checkout list`,
+              );
+            } else if (target.endsWith(".mjs")) {
+              queue.push(target);
+            }
+          }
+        }
+      }
+    }
+  }
+  return violations;
+};
+
+test("sparse-checkout workflow blocks include every relative import of checked-out .mjs scripts", () => {
+  const workflows = listWorkflowFiles().map((file) => ({
+    file,
+    doc: readParsedWorkflow(join(".github/workflows", file)),
+  }));
+  assert.deepEqual(checkSparseCheckoutScriptImports(workflows), []);
+
+  // Mutation controls: reject both a single-file sparse-checkout script and a
+  // directory sparse-checkout script that imports outside the checkout list.
+  const synthetic = [
+    {
+      file: "synthetic.yml",
+      doc: {
+        jobs: {
+          publish: {
+            steps: [
+              {
+                uses: "actions/checkout@deadbeef",
+                with: {
+                  "sparse-checkout": "scripts/release-channel.mjs\n",
+                  "sparse-checkout-cone-mode": false,
+                },
+              },
+            ],
+          },
+          dirCheck: {
+            steps: [
+              {
+                uses: "actions/checkout@deadbeef",
+                with: {
+                  "sparse-checkout": "scripts/agent-pick\n",
+                },
+              },
+              {
+                run: "node scripts/agent-pick/run.mjs",
+              },
+            ],
+          },
+        },
+      },
+    },
+  ];
+  assert.deepEqual(
+    checkSparseCheckoutScriptImports(synthetic, (path) =>
+      path === "scripts/release-channel.mjs"
+        ? 'import { isDirectInvocation } from "./lib/cli-entry.mjs";'
+        : 'import { isDirectInvocation } from "../lib/cli-entry.mjs";',
+    ),
+    [
+      "synthetic.yml job publish: sparse-checkout includes scripts/release-channel.mjs which imports ./lib/cli-entry.mjs (scripts/lib/cli-entry.mjs) outside the sparse-checkout list",
+      "synthetic.yml job dirCheck: sparse-checkout includes scripts/agent-pick/run.mjs which imports ../lib/cli-entry.mjs (scripts/lib/cli-entry.mjs) outside the sparse-checkout list",
+    ],
   );
 });

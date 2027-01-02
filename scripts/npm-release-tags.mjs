@@ -213,10 +213,18 @@ const main = async () => {
   throw new Error("usage: npm-release-tags.mjs check|verify --tag <tag>, see the file header");
 };
 
-if (
-  process.argv[1] &&
-  realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
-) {
+const isDirectRun = () => {
+  try {
+    return (
+      process.argv[1] !== undefined &&
+      realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
+    );
+  } catch {
+    return false;
+  }
+};
+
+if (isDirectRun()) {
   try {
     await main();
   } catch (error) {

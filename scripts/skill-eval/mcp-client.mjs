@@ -2,10 +2,10 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 import { isJsonRpcResponse, jsonRpcIdKey } from "./mcp-proxy.mjs";
+import { isDirectInvocation } from "../lib/cli-entry.mjs";
 
 const CLIENT_PATH = fileURLToPath(import.meta.url);
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -275,7 +275,7 @@ const runOneShotSession = async (spec) => {
   }
 };
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isDirectInvocation(import.meta.url)) {
   const raw = readFileSync(0, "utf8");
   const spec = JSON.parse(raw);
   try {

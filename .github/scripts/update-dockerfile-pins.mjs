@@ -19,7 +19,7 @@
 // in place when the pins actually change; exits 1 (file untouched) otherwise.
 
 import { readFileSync, writeFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { isDirectInvocation } from "./cli-entry.mjs";
 
 const DEFAULT_DOCKERFILE = "Dockerfile";
 
@@ -152,9 +152,7 @@ function main(argv) {
 }
 
 // Run as a CLI only when invoked directly, so the test file can import
-// computeUpdatedDockerfile without triggering the argv loop. pathToFileURL
-// handles percent-encoding so a checkout path with spaces or non-ASCII
-// characters does not silently turn this into a no-op import.
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+// computeUpdatedDockerfile without triggering the argv loop.
+if (isDirectInvocation(import.meta.url)) {
   process.exit(main(process.argv));
 }
