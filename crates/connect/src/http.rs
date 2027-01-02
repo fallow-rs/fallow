@@ -38,9 +38,143 @@ const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 5;
 /// Default total request timeout (seconds).
 const DEFAULT_TOTAL_TIMEOUT_SECS: u64 = 10;
 
+/// Validated HTTP(S) origin of an API endpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ApiOrigin<'a> {
+    pub(crate) scheme: &'static str,
+    pub(crate) host: &'a str,
+    pub(crate) authority: &'a str,
+    port: Option<u16>,
+}
+
+impl ApiOrigin<'_> {
+    const fn effective_port(&self) -> u16 {
+        match self.port {
+            Some(port) => port,
+            None if matches!(self.scheme.as_bytes(), b"https") => 443,
+            None => 80,
+        }
+    }
+
+    pub(crate) fn same_origin(&self, other: &Self) -> bool {
+        self.scheme == other.scheme
+            && self.host.eq_ignore_ascii_case(other.host)
+            && self.effective_port() == other.effective_port()
+    }
+}
+
+/// Validate an API URL and return its parsed origin.
+///
+/// Rejects whitespace, control characters, backslashes, userinfo, invalid
+/// ports, non-HTTP(S) schemes, and plain `http://` for non-loopback hosts.
+pub(crate) fn validate_api_origin(url: &str) -> Result<ApiOrigin<'_>, String> {
+    if url
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+    {
+        return Err(
+            "API URL must not contain whitespace, control characters, or backslashes".to_owned(),
+        );
+    }
+    let (scheme, rest) = url
+        .split_once("://")
+        .ok_or_else(|| "API URL must include an https:// scheme".to_owned())?;
+    let scheme = if scheme.eq_ignore_ascii_case("https") {
+        "https"
+    } else if scheme.eq_ignore_ascii_case("http") {
+        "http"
+    } else {
+        return Err("API URL must use https:// (http:// is allowed only for loopback)".to_owned());
+    };
+    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    if authority.is_empty() || authority.contains('@') {
+        return Err("API URL must have a valid host and must not contain userinfo".to_owned());
+    }
+    let host_end = if authority.starts_with('[') {
+        authority
+            .find(']')
+            .ok_or_else(|| "API URL has an unclosed IPv6 host".to_owned())?
+            + 1
+    } else {
+        authority.find(':').unwrap_or(authority.len())
+    };
+    let (host, port_part) = authority.split_at(host_end);
+    let port = if port_part.is_empty() {
+        None
+    } else {
+        let digits = port_part
+            .strip_prefix(':')
+            .filter(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+            .ok_or_else(|| "API URL contains an invalid port".to_owned())?;
+        Some(
+            digits
+                .parse::<u16>()
+                .ok()
+                .filter(|&p| p > 0)
+                .ok_or_else(|| "API URL port is out of range".to_owned())?,
+        )
+    };
+    if host.is_empty() {
+        return Err("API URL must include a host".to_owned());
+    }
+    if scheme == "http" && !is_loopback(host) {
+        return Err(
+            "plain http:// is allowed only for loopback addresses; use https://".to_owned(),
+        );
+    }
+    Ok(ApiOrigin {
+        scheme,
+        host,
+        authority,
+        port,
+    })
+}
+
+/// Return true when `host` is a loopback address (`localhost`, `*.localhost`,
+/// `127.0.0.1`, or `[::1]`).
+pub(crate) fn is_loopback(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost")
+        || (host.len() > 10
+            && !host.starts_with('.')
+            && host.as_bytes()[host.len() - 10..].eq_ignore_ascii_case(b".localhost"))
+        || host == "127.0.0.1"
+        || host == "[::1]"
+}
+
 /// Construct a fallible `ureq::Agent` with the default API timeouts.
-pub(crate) fn try_api_agent() -> Result<ureq::Agent, ApiClientError> {
+#[cfg(test)]
+fn try_api_agent() -> Result<ureq::Agent, ApiClientError> {
     try_api_agent_with_timeout(DEFAULT_CONNECT_TIMEOUT_SECS, DEFAULT_TOTAL_TIMEOUT_SECS)
+}
+
+/// Construct a fallible `ureq::Agent` for a validated API URL with default
+/// timeouts. Enforces `https_only` whenever the URL uses `https://`.
+pub(crate) fn try_api_agent_for_url(url: &str) -> Result<ureq::Agent, ApiClientError> {
+    try_api_agent_with_timeout_for_url(
+        url,
+        DEFAULT_CONNECT_TIMEOUT_SECS,
+        DEFAULT_TOTAL_TIMEOUT_SECS,
+    )
+}
+
+/// Construct a fallible `ureq::Agent` for a validated API URL with custom
+/// timeouts. Enforces `https_only` whenever the URL uses `https://`.
+pub(crate) fn try_api_agent_with_timeout_for_url(
+    url: &str,
+    connect_timeout_secs: u64,
+    total_timeout_secs: u64,
+) -> Result<ureq::Agent, ApiClientError> {
+    let origin = validate_api_origin(url).map_err(|message| ApiClientError { message })?;
+    let tls_config = tls_config_from_env()?;
+    Ok(ureq::Agent::config_builder()
+        .tls_config(tls_config)
+        .https_only(origin.scheme == "https")
+        .timeout_connect(Some(Duration::from_secs(connect_timeout_secs)))
+        .timeout_global(Some(Duration::from_secs(total_timeout_secs)))
+        .http_status_as_error(false)
+        .redirect_auth_headers(RedirectAuthHeaders::SameHost)
+        .build()
+        .new_agent())
 }
 
 /// Construct a fallible `ureq::Agent` with custom timeouts.
@@ -65,12 +199,11 @@ pub(crate) fn try_api_agent_with_timeout(
 
 /// Turn off redirects for one request.
 ///
-/// The agent follows redirects. On a redirect it drops `Cookie`, and it keeps
-/// `Authorization` only for the same host on the same or a more secure
-/// scheme. It keeps every other header. Send a credential in `Authorization`.
-/// The telemetry request sends the install id in a custom header, so it goes
-/// through this function and the id never reaches the host of a redirect
-/// target.
+/// The shared agent follows redirects by default, dropping `Cookie` and
+/// keeping `Authorization` only for the same host on the same or a more
+/// secure scheme while forwarding other headers. Callers that send custom
+/// headers, credentials to Fallow Cloud, or mutating requests wrap their
+/// request with this helper so redirects are never followed.
 pub(crate) fn without_redirects<B>(request: ureq::RequestBuilder<B>) -> ureq::RequestBuilder<B> {
     request.config().max_redirects(0).build()
 }
@@ -147,7 +280,8 @@ pub fn api_url(path: &str) -> String {
 /// testable without mutating the process environment.
 fn api_url_with_base(base: Option<&str>, path: &str) -> String {
     let base = base
-        .filter(|value| !value.trim().is_empty())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
         .unwrap_or(DEFAULT_API_URL);
     format!("{}{path}", base.trim_end_matches('/'))
 }
@@ -740,6 +874,10 @@ mod tests {
             api_url_with_base(Some("http://127.0.0.1:3000/"), "/v1/coverage/a/inventory"),
             "http://127.0.0.1:3000/v1/coverage/a/inventory",
         );
+        assert_eq!(
+            api_url_with_base(Some("  https://api.fallow.cloud/  "), "/v1/x"),
+            "https://api.fallow.cloud/v1/x",
+        );
     }
 
     /// Serve one request on a local port and send its header block to the
@@ -980,5 +1118,59 @@ mod tests {
         assert_eq!(envelope.code(), Some("validation_error"));
         assert_eq!(envelope.message(), Some("Invalid field value."));
         assert!(envelope.candidates().is_empty());
+    }
+
+    #[test]
+    fn validate_api_origin_enforces_https_and_full_url_hygiene() {
+        let https = validate_api_origin("https://api.fallow.cloud/v1/test").expect("https");
+        assert_eq!(https.scheme, "https");
+        assert_eq!(https.host, "api.fallow.cloud");
+        assert_eq!(https.effective_port(), 443);
+
+        let explicit_443 =
+            validate_api_origin("HTTPS://API.FALLOW.CLOUD:443/v1").expect("explicit 443");
+        assert!(https.same_origin(&explicit_443));
+
+        let other_port = validate_api_origin("https://api.fallow.cloud:8443/v1").expect("8443");
+        assert!(!https.same_origin(&other_port));
+
+        for ok in [
+            "http://localhost:3000/v1",
+            "http://sub.localhost/v1",
+            "http://127.0.0.1:8787/v1",
+            "http://[::1]:8787/v1",
+        ] {
+            let origin = validate_api_origin(ok).expect(ok);
+            assert_eq!(origin.scheme, "http");
+        }
+
+        for bad in [
+            "http://api.fallow.cloud/v1",
+            "http://127.0.0.1.evil.com/v1",
+            "http://.localhost/v1",
+            "ftp://api.fallow.cloud/v1",
+            "https://user@api.fallow.cloud/v1",
+            "https://api.fallow.cloud/v1/a b",
+            "https://api.fallow.cloud/v1\nHeader: x",
+            "https://api.fallow.cloud/v1\\evil",
+            "https://api.fallow.cloud:0/v1",
+            "https://api.fallow.cloud:99999/v1",
+            "https://[::1/v1",
+            "not-a-url",
+        ] {
+            assert!(
+                validate_api_origin(bad).is_err(),
+                "expected rejection for {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn try_api_agent_for_url_sets_https_only_for_https_origins() {
+        assert!(try_api_agent_for_url("http://api.fallow.cloud/v1").is_err());
+        let https_agent = try_api_agent_for_url("https://api.fallow.cloud/v1").expect("https");
+        assert!(https_agent.config().https_only());
+        let loopback_agent = try_api_agent_for_url("http://127.0.0.1:8787/v1").expect("loopback");
+        assert!(!loopback_agent.config().https_only());
     }
 }

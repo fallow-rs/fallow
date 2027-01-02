@@ -13,7 +13,7 @@ use crate::error::{emit_coded_error_with_style, emit_input_error_with_style};
 use crate::http::url_encode_path_segment;
 use crate::http::{
     RETRY_MAX_WAIT_SECONDS, SendCompactJson, sanitize_network_error, should_retry_status,
-    try_api_agent,
+    try_api_agent_for_url, without_redirects,
 };
 use crate::retry_policy::RetryPolicy;
 #[path = "ci_check_run.rs"]
@@ -35,7 +35,8 @@ use markers::{extract_fallow_fingerprint, parse_resolution_marker};
 use pr_comment_post::{PostPrCommentInput, post_pr_comment};
 use provider_request::{ProviderRequestError, read_json_response};
 use provider_state::{
-    ProviderStateError, github_api_url, github_graphql_url, github_token, load_provider_state,
+    ProviderStateError, github_api_url, github_graphql_url, github_token, gitlab_api_url,
+    load_provider_state,
 };
 use review_post::{PostReviewInput, post_review};
 
@@ -732,7 +733,8 @@ fn load_github_review_threads(
                 "cursor": cursor,
             }
         });
-        let value = github_post_json(agent, &github_graphql_url(api), token, &payload)?;
+        let graphql_url = github_graphql_url(api)?;
+        let value = github_post_json(agent, &graphql_url, token, &payload)?;
         if value.get("errors").is_some() {
             return Err(format!("GitHub GraphQL reviewThreads query failed: {value}").into());
         }
@@ -875,7 +877,7 @@ fn apply_github_reconcile(
         }
     };
     let api = github_api_url(opts.api_url);
-    let agent = match try_api_agent() {
+    let agent = match try_api_agent_for_url(&api) {
         Ok(agent) => agent,
         Err(err) => {
             result.errors.push(err.to_string());
@@ -1099,13 +1101,14 @@ fn preflight_github_operations(
             "query": "query($threadId:ID!){node(id:$threadId){... on PullRequestReviewThread{id isResolved}}}",
             "variables": { "threadId": thread_id },
         });
-        let value =
-            github_post_json(agent, &github_graphql_url(api), token, &payload).map_err(|err| {
-                ApplyFailure::new(
-                    fingerprint.clone(),
-                    format!("GitHub preflight failed for review thread {thread_id}: {err}"),
-                )
-            })?;
+        let graphql_url =
+            github_graphql_url(api).map_err(|err| ApplyFailure::new(fingerprint.clone(), err))?;
+        let value = github_post_json(agent, &graphql_url, token, &payload).map_err(|err| {
+            ApplyFailure::new(
+                fingerprint.clone(),
+                format!("GitHub preflight failed for review thread {thread_id}: {err}"),
+            )
+        })?;
         if value.get("errors").is_some()
             || value.pointer("/data/node/id").and_then(Value::as_str) != Some(thread_id.as_str())
         {
@@ -1174,18 +1177,15 @@ fn apply_github_operation(input: &mut GithubOperationInput<'_>) -> Result<(), Ap
                 "query": "mutation($threadId:ID!){resolveReviewThread(input:{threadId:$threadId}){thread{id isResolved}}}",
                 "variables": { "threadId": thread_id },
             });
-            let value = github_post_json(
-                input.agent,
-                &github_graphql_url(input.api),
-                input.token,
-                &payload,
-            )
-            .map_err(|err| {
-                ApplyFailure::new(
-                    fingerprint.clone(),
-                    format!("GitHub failed to resolve review thread {thread_id}: {err}"),
-                )
-            })?;
+            let graphql_url = github_graphql_url(input.api)
+                .map_err(|err| ApplyFailure::new(fingerprint.clone(), err))?;
+            let value = github_post_json(input.agent, &graphql_url, input.token, &payload)
+                .map_err(|err| {
+                    ApplyFailure::new(
+                        fingerprint.clone(),
+                        format!("GitHub failed to resolve review thread {thread_id}: {err}"),
+                    )
+                })?;
             if value.get("errors").is_some()
                 || value
                     .pointer("/data/resolveReviewThread/thread/id")
@@ -1355,13 +1355,8 @@ fn apply_gitlab_reconcile(
             .push("GitLab reconciliation requires GITLAB_TOKEN".to_owned());
         return result;
     };
-    let api = opts
-        .api_url
-        .map(str::to_owned)
-        .or_else(|| std::env::var("CI_API_V4_URL").ok())
-        .unwrap_or_else(|| "https://gitlab.com/api/v4".to_owned());
-    let api = api.trim_end_matches('/').to_owned();
-    let agent = match try_api_agent() {
+    let api = gitlab_api_url(opts.api_url);
+    let agent = match try_api_agent_for_url(&api) {
         Ok(agent) => agent,
         Err(err) => {
             result.errors.push(err.to_string());
@@ -1700,15 +1695,6 @@ fn gitlab_token_from(
     env("GITLAB_TOKEN").ok_or_else(|| format!("GitLab {purpose} posting requires GITLAB_TOKEN"))
 }
 
-fn gitlab_api_url(explicit: Option<&str>) -> String {
-    explicit
-        .map(str::to_owned)
-        .or_else(|| std::env::var("CI_API_V4_URL").ok())
-        .unwrap_or_else(|| "https://gitlab.com/api/v4".to_owned())
-        .trim_end_matches('/')
-        .to_owned()
-}
-
 fn github_get_json(
     agent: &ureq::Agent,
     url: &str,
@@ -1732,8 +1718,7 @@ fn github_post_json(
     payload: &Value,
 ) -> Result<Value, ProviderRequestError> {
     with_rate_limit_retry("GitHub", token, || {
-        agent
-            .post(url)
+        without_redirects(agent.post(url))
             .header("Authorization", &format!("Bearer {token}"))
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
@@ -1756,8 +1741,7 @@ fn github_create_json(
         token,
         |status| status == 429,
         || {
-            agent
-                .post(url)
+            without_redirects(agent.post(url))
                 .header("Authorization", &format!("Bearer {token}"))
                 .header("Accept", "application/vnd.github+json")
                 .header("X-GitHub-Api-Version", "2022-11-28")
@@ -1774,8 +1758,7 @@ fn github_patch_json(
     payload: &Value,
 ) -> Result<Value, ProviderRequestError> {
     with_rate_limit_retry("GitHub", token, || {
-        agent
-            .patch(url)
+        without_redirects(agent.patch(url))
             .header("Authorization", &format!("Bearer {token}"))
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
@@ -1843,8 +1826,7 @@ fn gitlab_create_json(
         token,
         |status| status == 429,
         || {
-            agent
-                .post(url)
+            without_redirects(agent.post(url))
                 .header("Authorization", &format!("Bearer {token}"))
                 .header("Content-Type", "application/json")
                 .header("User-Agent", "fallow-cli")
@@ -1860,8 +1842,7 @@ fn gitlab_put_json(
     payload: &Value,
 ) -> Result<Value, ProviderRequestError> {
     with_rate_limit_retry("GitLab", token, || {
-        agent
-            .put(url)
+        without_redirects(agent.put(url))
             .header("Authorization", &format!("Bearer {token}"))
             .header("Content-Type", "application/json")
             .header("User-Agent", "fallow-cli")

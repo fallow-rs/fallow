@@ -30,7 +30,7 @@ use crate::exit_codes::{
 };
 use crate::http::{
     LICENSE_API_KEY_RECOVERY, SendCompactJson, TOKEN_STALE_CODE, api_url, http_status_failure,
-    http_status_message, sanitize_network_error, try_api_agent,
+    http_status_message, sanitize_network_error, try_api_agent_for_url, without_redirects,
 };
 use crate::json_style::JsonStyle;
 use crate::server_text::redact_server_text;
@@ -310,24 +310,36 @@ fn run_trial(email: Option<&str>, json: bool, json_style: JsonStyle) -> ExitCode
 }
 
 fn run_deactivate(json: bool, json_style: JsonStyle) -> ExitCode {
-    let path = default_license_path();
-    if !path.exists() {
+    let path = configured_license_file_path().ok();
+    deactivate_at_path(path.as_deref(), json, json_style)
+}
+
+fn deactivate_at_path(path: Option<&Path>, json: bool, json_style: JsonStyle) -> ExitCode {
+    let Some(path) = path else {
         return if json {
-            emit_deactivate_json(&path, false, json_style)
+            emit_deactivate_json(Path::new(""), false, json_style)
         } else {
-            fallow_output::host::sink::outln!(
-                "fallow license: no license file at {}",
-                path.display()
-            );
+            fallow_output::host::sink::outln!("fallow license: no license file to remove");
             ExitCode::SUCCESS
         };
-    }
-    match std::fs::remove_file(&path) {
+    };
+    match std::fs::remove_file(path) {
         Ok(()) => {
             if json {
-                emit_deactivate_json(&path, true, json_style)
+                emit_deactivate_json(path, true, json_style)
             } else {
                 fallow_output::host::sink::outln!("fallow license: removed {}", path.display());
+                ExitCode::SUCCESS
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            if json {
+                emit_deactivate_json(path, false, json_style)
+            } else {
+                fallow_output::host::sink::outln!(
+                    "fallow license: no license file at {}",
+                    path.display()
+                );
                 ExitCode::SUCCESS
             }
         }
@@ -391,24 +403,50 @@ fn persist_jwt(jwt: &str, json: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Resolve the configured license file path (`$FALLOW_LICENSE_PATH`, else
+/// `$HOME/.fallow/license.jwt`), failing closed when no home directory is set.
+pub fn configured_license_file_path() -> Result<PathBuf, String> {
+    resolve_configured_license_file_path(
+        std::env::var("FALLOW_LICENSE_PATH").ok().as_deref(),
+        fallow_license::user_home_dir(),
+    )
+}
+
+fn resolve_configured_license_file_path(
+    path: Option<&str>,
+    home: Option<PathBuf>,
+) -> Result<PathBuf, String> {
+    if let Some(explicit) = path.map(str::trim).filter(|s| !s.is_empty()) {
+        return Ok(PathBuf::from(explicit));
+    }
+    home.map(|h| h.join(".fallow").join("license.jwt"))
+        .ok_or_else(|| {
+            "cannot locate home directory for license file; set HOME or FALLOW_LICENSE_PATH"
+                .to_owned()
+        })
+}
+
 fn write_jwt(jwt: &str) -> Result<PathBuf, String> {
-    let Some(home) = fallow_license::user_home_dir() else {
-        return Err(
-            "cannot store the license, because no home directory is set. Set HOME, or pass the license in $FALLOW_LICENSE.".to_owned(),
-        );
-    };
-    let dir = home.join(".fallow");
-    std::fs::create_dir_all(&dir)
-        .map_err(|err| format!("failed to create {}: {err}", dir.display()))?;
-    let path = dir.join("license.jwt");
-    write_jwt_to_path(&path, jwt)?;
+    let path = configured_license_file_path()?;
+    write_jwt_creating_parent(&path, jwt)?;
     Ok(path)
+}
+
+fn write_jwt_creating_parent(path: &Path, jwt: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)
+            .map_err(|err| format!("failed to create {}: {err}", parent.display()))?;
+    }
+    write_jwt_to_path(path, jwt)
 }
 
 /// Write the license to `path`. A link at the file or at its directory is
 /// refused, so the token does not go to a place that the link chooses.
 fn write_jwt_to_path(path: &Path, jwt: &str) -> Result<(), String> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     for entry in [parent, path] {
         if entry
             .symlink_metadata()
@@ -467,9 +505,9 @@ pub fn verifying_key() -> Result<VerifyingKey, String> {
 }
 
 pub fn activate_trial(email: &str, json: bool) -> Result<LicenseStatus, String> {
-    let mut response = try_api_agent()
-        .map_err(|err| err.to_string())?
-        .post(&api_url("/v1/auth/license/trial"))
+    let url = api_url("/v1/auth/license/trial");
+    let agent = try_api_agent_for_url(&url).map_err(|err| err.to_string())?;
+    let mut response = without_redirects(agent.post(&url))
         .send_compact_json(&TrialRequest { email })
         .map_err(|err| sanitize_network_error(&format!("failed to request a trial: {err}")))?;
     if !response.status().is_success() {
@@ -576,12 +614,12 @@ fn refresh_with_credentials<T>(
 
 /// Send one refresh request with `bearer` as the credential.
 fn attempt_refresh(bearer: &str, json: bool) -> RefreshAttempt<LicenseStatus> {
-    let agent = match try_api_agent() {
+    let url = api_url("/v1/auth/license/refresh");
+    let agent = match try_api_agent_for_url(&url) {
         Ok(agent) => agent,
         Err(err) => return RefreshAttempt::Failed(err.to_string()),
     };
-    let sent = agent
-        .post(&api_url("/v1/auth/license/refresh"))
+    let sent = without_redirects(agent.post(&url))
         .header("Authorization", &format!("Bearer {bearer}"))
         .send_empty();
     let mut response = match sent {
@@ -913,6 +951,8 @@ fn build_status_payload(status: &LicenseStatus, license_path: String) -> License
 fn emit_deactivate_json(path: &Path, removed: bool, json_style: JsonStyle) -> ExitCode {
     let message = if removed {
         format!("License removed from {}.", path.display())
+    } else if path.as_os_str().is_empty() {
+        "No license file to remove.".to_owned()
     } else {
         format!("No license file at {} to remove.", path.display())
     };
@@ -1576,5 +1616,55 @@ mod tests {
         })
         .unwrap_err();
         assert!(error.contains("larger than"), "{error}");
+    }
+
+    #[test]
+    fn configured_license_file_path_honors_env_and_refuses_cwd_fallback() {
+        assert_eq!(
+            resolve_configured_license_file_path(
+                Some(" /custom/dir/license.jwt "),
+                Some(PathBuf::from("/home/alice")),
+            )
+            .unwrap(),
+            PathBuf::from("/custom/dir/license.jwt")
+        );
+        assert_eq!(
+            resolve_configured_license_file_path(Some("   "), Some(PathBuf::from("/home/alice")))
+                .unwrap(),
+            PathBuf::from("/home/alice/.fallow/license.jwt")
+        );
+        let err = resolve_configured_license_file_path(None, None)
+            .expect_err("missing HOME and FALLOW_LICENSE_PATH must fail closed");
+        assert!(err.contains("FALLOW_LICENSE_PATH"), "{err}");
+    }
+
+    #[test]
+    fn write_jwt_creating_parent_and_deactivate_handle_custom_and_missing_paths() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let nested = dir.path().join("custom").join("nested").join("license.jwt");
+        write_jwt_creating_parent(&nested, "tok.en.val").expect("create nested parent and write");
+        assert_eq!(std::fs::read_to_string(&nested).unwrap(), "tok.en.val");
+
+        // Removing existing file succeeds, and removing again (NotFound) still succeeds cleanly.
+        assert_eq!(
+            format!(
+                "{:?}",
+                deactivate_at_path(Some(&nested), false, JsonStyle::Compact)
+            ),
+            format!("{:?}", ExitCode::SUCCESS)
+        );
+        assert!(!nested.exists());
+        assert_eq!(
+            format!(
+                "{:?}",
+                deactivate_at_path(Some(&nested), true, JsonStyle::Compact)
+            ),
+            format!("{:?}", ExitCode::SUCCESS)
+        );
+        // No configured path (HOME unset and no FALLOW_LICENSE_PATH) succeeds without touching CWD.
+        assert_eq!(
+            format!("{:?}", deactivate_at_path(None, true, JsonStyle::Compact)),
+            format!("{:?}", ExitCode::SUCCESS)
+        );
     }
 }

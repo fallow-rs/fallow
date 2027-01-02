@@ -8,7 +8,7 @@ use crate::error::{
     emit_coded_error_with_style, emit_error_with_style, emit_input_error_with_style,
 };
 use crate::exit_codes::NETWORK_FAILURE;
-use crate::http::try_api_agent;
+use crate::http::try_api_agent_for_url;
 
 use super::{
     BotLogin, CiProvider, GITLAB_PER_PAGE, GitlabAuthenticatedUser, ProviderRequestError,
@@ -70,7 +70,7 @@ fn post_github_pr_comment(
         }
     };
     let api = github_api_url(input.api_url);
-    let agent = match try_api_agent() {
+    let agent = match try_api_agent_for_url(&api) {
         Ok(agent) => agent,
         Err(err) => {
             return emit_error_with_style(&err.to_string(), NETWORK_FAILURE, output, json_style);
@@ -126,7 +126,7 @@ fn post_gitlab_mr_comment(
         }
     };
     let api = gitlab_api_url(input.api_url);
-    let agent = match try_api_agent() {
+    let agent = match try_api_agent_for_url(&api) {
         Ok(agent) => agent,
         Err(err) => {
             return emit_error_with_style(&err.to_string(), NETWORK_FAILURE, output, json_style);

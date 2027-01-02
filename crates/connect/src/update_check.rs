@@ -32,7 +32,7 @@ use fallow_config::OutputFormat;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 
-use crate::http::{api_url, try_api_agent_with_timeout};
+use crate::http::{api_url, try_api_agent_with_timeout_for_url};
 
 /// Cache schema version. Bump on a breaking shape change so an old reader
 /// discards a future file instead of misparsing it.
@@ -264,9 +264,13 @@ fn refresh_cache(path: &std::path::Path, prior: &UpdateCache) -> Result<(), Stri
 }
 
 fn fetch_latest_version() -> Result<String, String> {
-    let agent = try_api_agent_with_timeout(FETCH_CONNECT_TIMEOUT_SECS, FETCH_TOTAL_TIMEOUT_SECS)
-        .map_err(|err| err.to_string())?;
     let url = api_url(LATEST_VERSION_PATH);
+    let agent = try_api_agent_with_timeout_for_url(
+        &url,
+        FETCH_CONNECT_TIMEOUT_SECS,
+        FETCH_TOTAL_TIMEOUT_SECS,
+    )
+    .map_err(|err| err.to_string())?;
     let mut response = agent
         .get(&url)
         .header("Accept", "application/json")

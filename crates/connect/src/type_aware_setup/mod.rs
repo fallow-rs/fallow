@@ -269,7 +269,8 @@ fn fetch(source: &Source) -> Result<FetchedBundle, (String, ErrorExitCode)> {
             })
         }
         Source::Release(url) => {
-            let agent = crate::http::try_api_agent_with_timeout(
+            let agent = crate::http::try_api_agent_with_timeout_for_url(
+                url,
                 CONNECT_TIMEOUT_SECS,
                 DOWNLOAD_TIMEOUT_SECS,
             )

@@ -7,7 +7,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::error::{emit_coded_error_with_style, emit_input_error_with_style};
-use crate::http::try_api_agent;
+use crate::http::try_api_agent_for_url;
 
 use super::{
     ApplyResult, CiProvider, PlannedReconcile, ProviderRequestError, ReconcileOptions,
@@ -121,7 +121,7 @@ fn post_github_review(
         Err(e) => return result_with_error(input, e),
     };
     let api = github_api_url(input.api_url);
-    let agent = match try_api_agent() {
+    let agent = match try_api_agent_for_url(&api) {
         Ok(agent) => agent,
         Err(e) => return result_with_error(input, e.to_string()),
     };
@@ -174,7 +174,7 @@ fn post_gitlab_review(
     };
     let api = gitlab_api_url(input.api_url);
     let encoded_project = url_encode_path_segment(&project_id);
-    let agent = match try_api_agent() {
+    let agent = match try_api_agent_for_url(&api) {
         Ok(agent) => agent,
         Err(e) => return result_with_error(input, e.to_string()),
     };

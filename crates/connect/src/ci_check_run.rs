@@ -46,13 +46,13 @@ pub(super) fn post_check_run(
             return emit_input_error_with_style(&e, output, json_style);
         }
     };
-    let agent = match crate::http::try_api_agent() {
+    let api = github_api_url(input.api_url);
+    let agent = match crate::http::try_api_agent_for_url(&api) {
         Ok(agent) => agent,
         Err(e) => {
             return emit_error_with_style(&e.to_string(), NETWORK_FAILURE, output, json_style);
         }
     };
-    let api = github_api_url(input.api_url);
     let url = format!("{api}/repos/{}/check-runs", input.repo);
     let mut results = Vec::new();
     for payload in &payloads {

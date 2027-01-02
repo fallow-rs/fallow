@@ -1506,7 +1506,9 @@ fn print_trial_status(status: &LicenseStatus) {
 }
 
 fn default_license_display(root: &Path) -> String {
-    display_relative(root, &fallow_license::default_license_path())
+    let path = license::configured_license_file_path()
+        .unwrap_or_else(|_| fallow_license::default_license_path());
+    display_relative(root, &path)
 }
 
 fn install_sidecar(
