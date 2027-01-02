@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 180
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 2
       matrix:
         include:
           - {os: macos-latest, target: aarch64-apple-darwin, pgo: true, variant: outliner-leg, n: 1}
