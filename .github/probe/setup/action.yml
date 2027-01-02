@@ -1,0 +1,44 @@
+name: Probe setup
+description: Install the tools of one release build leg
+inputs:
+  target:
+    description: Rust target triple
+    required: true
+  cross:
+    description: Install the aarch64 cross compiler when this is `true`
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/setup-rust
+      with:
+        targets: ${{ inputs.target }}
+        components: llvm-tools
+        cache-key: release-leg-probe-${{ inputs.target }}
+        save-if: 'false'
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: '26'
+    - name: Install target tools
+      if: contains(inputs.target, 'musl') || inputs.cross == 'true'
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+      run: |
+        set -euo pipefail
+        sudo=""
+        if command -v sudo >/dev/null 2>&1; then sudo=sudo; fi
+        if [ -f /etc/apt/sources.list ] && grep -q 'deb.debian.org/debian-security' /etc/apt/sources.list; then
+          $sudo sed -i 's|^deb http://deb.debian.org/debian-security|deb [check-valid-until=no] http://deb.debian.org/debian-security|' /etc/apt/sources.list
+        fi
+        $sudo apt-get update || echo "apt-get update reported errors on at least one source"
+        case "$TARGET" in
+          *musl) $sudo apt-get install -y musl-tools ;;
+        esac
+        case "$TARGET" in
+          aarch64-unknown-linux-*) $sudo apt-get install -y gcc-aarch64-linux-gnu ;;
+        esac
+        if [ "$TARGET" = aarch64-unknown-linux-musl ]; then
+          python3 -m pip install --user --break-system-packages --require-hashes --only-binary=:all: -r .github/requirements/cargo-zigbuild.txt
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        fi

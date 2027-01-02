@@ -1,0 +1,71 @@
+name: Probe macOS links
+on:
+  push:
+    branches: [test/release-leg-probes]
+    paths: ['.github/probe/trigger/mac1']
+permissions:
+  contents: read
+  actions: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  leg:
+    name: leg ${{ matrix.target }} ${{ matrix.variant }} ${{ matrix.n }}
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        include:
+          - {os: macos-latest, target: aarch64-apple-darwin, pgo: true, variant: base, n: 1}
+          - {os: macos-latest, target: aarch64-apple-darwin, pgo: true, variant: j5, n: 1}
+          - {os: macos-latest, target: aarch64-apple-darwin, pgo: true, variant: split-b, n: 1}
+          - {os: macos-latest, target: aarch64-apple-darwin, pgo: true, variant: base, n: 2}
+          - {os: macos-latest, target: aarch64-apple-darwin, pgo: true, variant: j5, n: 2}
+          - {os: macos-latest, target: aarch64-apple-darwin, pgo: true, variant: split-b, n: 2}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/probe/setup
+        with:
+          target: ${{ matrix.target }}
+          cross: ${{ matrix.cross && 'true' || 'false' }}
+      - name: Download PGO profile
+        if: matrix.pgo
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: pgo-profile-${{ matrix.target }}
+          path: target/pgo-profile
+          run-id: 53219904074
+          github-token: ${{ github.token }}
+      - name: Write PGO flags
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: bash .github/probe/flags.sh
+      - name: Build
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          VARIANT: ${{ matrix.variant }}
+        run: bash .github/probe/build.sh
+      - name: Profile match
+        shell: bash
+        run: bash .github/probe/match.sh
+      - name: Glibc floor
+        if: contains(matrix.target, 'linux-gnu')
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: bash .github/probe/glibc.sh
+      - name: Upload probe data
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: probe-${{ github.job }}-${{ matrix.target }}-${{ matrix.variant }}-${{ matrix.n }}
+          path: probe-out
+          retention-days: 14

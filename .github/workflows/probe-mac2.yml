@@ -1,0 +1,76 @@
+name: Probe macOS training
+on:
+  push:
+    branches: [test/release-leg-probes]
+    paths: ['.github/probe/trigger/mac2']
+permissions:
+  contents: read
+  actions: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  train:
+    name: train ${{ matrix.target }} ${{ matrix.variant }} ${{ matrix.n }}
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        include:
+          - {os: macos-latest, target: aarch64-apple-darwin, pgo: true, variant: units1, n: 1, train: true}
+          - {os: macos-latest, target: aarch64-apple-darwin, pgo: true, variant: jobs2, n: 1, jobs: 2}
+          - {os: macos-latest, target: aarch64-apple-darwin, pgo: true, variant: units16, n: 1, units: 16, train: true}
+          - {os: macos-latest, target: aarch64-apple-darwin, pgo: true, variant: units1, n: 2, train: true}
+          - {os: macos-latest, target: aarch64-apple-darwin, pgo: true, variant: jobs2, n: 2, jobs: 2}
+          - {os: macos-latest, target: aarch64-apple-darwin, pgo: true, variant: units16, n: 2, units: 16, train: true}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/probe/setup
+        with:
+          target: ${{ matrix.target }}
+          cross: ${{ matrix.cross && 'true' || 'false' }}
+      - name: Build the instrumented binary
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          UNITS: ${{ matrix.units }}
+          JOBS: ${{ matrix.jobs }}
+          CROSS: ${{ matrix.cross }}
+        run: bash .github/probe/train-build.sh
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: matrix.train
+        with:
+          version: 12.6.0
+      - name: Fetch training fixtures
+        if: matrix.train
+        shell: bash
+        run: node benchmarks/download-fixtures.mjs --only preact,fastify,zod,vue-core,svelte
+      - name: Train
+        if: matrix.train
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          echo "train start $(date +%s)" | tee -a probe-out/marks.txt
+          scripts/pgo-train.sh "target/$TARGET/release/fallow-multicall" benchmarks/fixtures/real-world probe-profile/fallow.profdata
+          echo "train end $(date +%s)" | tee -a probe-out/marks.txt
+      - name: Upload profile
+        if: matrix.train
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: probe-profile-${{ matrix.target }}-${{ matrix.variant }}-${{ matrix.n }}
+          path: probe-profile/fallow.profdata
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload probe data
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: probe-${{ github.job }}-${{ matrix.target }}-${{ matrix.variant }}-${{ matrix.n }}
+          path: probe-out
+          retention-days: 14
