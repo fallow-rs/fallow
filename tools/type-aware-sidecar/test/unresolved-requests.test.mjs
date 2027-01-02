@@ -16,7 +16,12 @@ import { createApi } from "../src/backend.mjs";
 import { projectState } from "../src/project-state.mjs";
 import { createReadScope, MAX_CHECKER_READ_BYTES } from "../src/read-scope.mjs";
 import { analyzeSemanticQueries } from "../src/semantic.mjs";
-import { unresolvedRequestWarnings } from "../src/unresolved-requests.mjs";
+import { MAX_CONFIG_DOCUMENT_BYTES } from "../src/regular-file.mjs";
+import {
+  findInstalledPackageDir,
+  readJsonQuiet,
+  unresolvedRequestWarnings,
+} from "../src/unresolved-requests.mjs";
 
 const makeProject = (files) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "fallow-unresolved-"));
@@ -1141,5 +1146,114 @@ test("nested and relative directory package.json ignores exports and uses types"
     assert.deepEqual(project.unresolved_requests.causes, { "too-large": 2 });
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the package lookup stays between the importing directory and the root", () => {
+  const base = makeProject({
+    "node_modules/dep/package.json": "{}",
+    "root/node_modules/own/package.json": "{}",
+    "root/src/a.ts": "",
+    "sibling/src/a.ts": "",
+  });
+  try {
+    const root = path.join(base, "root");
+    const find = (from, name) => findInstalledPackageDir(path.join(base, from), root, name);
+    assert.equal(find("root/src", "own"), path.join(root, "node_modules", "own"));
+    assert.equal(find("root/src", "dep"), null);
+    assert.equal(find("sibling/src", "dep"), null, "no climb from outside the root");
+    // The checker names a file by its real path when the root is a link.
+    const link = path.join(base, "link");
+    symlinkSync(root, link, "junction");
+    const realRoot = realpathSync(root);
+    assert.equal(
+      findInstalledPackageDir(path.join(realRoot, "src"), link, "own"),
+      path.join(realRoot, "node_modules", "own"),
+    );
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("a manifest read refuses a large file, a directory and a link out of the root", () => {
+  const base = makeProject({
+    "outside/package.json": '{"name":"outside"}',
+    "root/package.json": '{"name":"own"}',
+    "root/large.json": '{"name":"large"}'.padEnd(MAX_CONFIG_DOCUMENT_BYTES + 1, " "),
+  });
+  try {
+    const root = path.join(base, "root");
+    symlinkSync(path.join(base, "outside"), path.join(root, "linked"), "junction");
+    assert.deepEqual(readJsonQuiet(path.join(root, "package.json"), root), { name: "own" });
+    assert.equal(readJsonQuiet(path.join(root, "large.json"), root), null);
+    assert.equal(readJsonQuiet(root, root), null);
+    assert.equal(readJsonQuiet(path.join(root, "linked", "package.json"), root), null);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("an ESM or CommonJS declaration file without exports is not a module", () => {
+  const root = makeProject({
+    "tsconfig.json": JSON.stringify({
+      compilerOptions: { module: "esnext", moduleResolution: "bundler", strict: true },
+      include: ["src"],
+    }),
+    "src/index.ts": [
+      'import { a } from "./esm.mjs";',
+      'import { b } from "./common.cjs";',
+      "export const c = [a, b];",
+      "",
+    ].join("\n"),
+    "src/esm.d.mts": "declare const a: number;\n",
+    "src/common.d.cts": "declare const b: number;\n",
+  });
+  const api = createApi({ cwd: root });
+  let snapshot;
+  try {
+    const config = path.join(root, "tsconfig.json");
+    snapshot = api.updateSnapshot({ openProjects: [config] });
+    const state = projectState(root, snapshot.getProject(config), "auto");
+    assert.deepEqual(state.unresolved_requests?.causes, { "not-a-module": 2 });
+  } finally {
+    snapshot?.dispose();
+    api.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the cause of a request does not tell whether a file outside the root exists", () => {
+  const base = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "fallow-probe-scope-")));
+  let api;
+  let snapshot;
+  try {
+    const root = path.join(base, "root");
+    for (const [file, text] of Object.entries({
+      "outside/present.txt": "",
+      "root/tsconfig.json": JSON.stringify({ include: ["src"] }),
+      "root/node_modules/present/package.json": '{"main":"../../../outside/present.txt"}',
+      "root/node_modules/absent/package.json": '{"main":"../../../outside/absent.txt"}',
+      "root/src/main.ts": [
+        'export { a } from "../../outside/present.txt";',
+        'export { b } from "../../outside/absent.txt";',
+        'export { c } from "present";',
+        'export { d } from "absent";',
+      ].join("\n"),
+    })) {
+      mkdirSync(path.dirname(path.join(base, file)), { recursive: true });
+      writeFileSync(path.join(base, file), text);
+    }
+    const config = path.join(root, "tsconfig.json");
+    api = createApi({ cwd: root });
+    snapshot = api.updateSnapshot({ openProjects: [config] });
+    const state = projectState(root, snapshot.getProject(config), "auto", {
+      refusedFiles: [],
+      oversizedFiles: [],
+    });
+    assert.deepEqual(state.unresolved_requests.causes, { "not-built": 2, "not-found": 2 });
+  } finally {
+    snapshot?.dispose();
+    api?.close();
+    rmSync(base, { recursive: true, force: true });
   }
 });

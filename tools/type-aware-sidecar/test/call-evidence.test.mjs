@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -499,4 +499,110 @@ test("method evidence falls back to project.languageService.getSignatureUsage", 
   assert.equal(calledOnLanguageService, true);
   assert.equal(result.outcome, "complete");
   assert.equal(result.calls.length, 2);
+});
+
+test("the request parser rejects each path that a link leads outside the root", () => {
+  withProject({ "src/a.ts": FUNCTION }, undefined, (root) => {
+    const outside = mkdtempSync(path.join(tmpdir(), "fallow-call-outside-"));
+    try {
+      write(outside, "secret.ts", FUNCTION);
+      symlinkSync(outside, path.join(root, "src", "linked"), "junction");
+      const requests = (file) =>
+        [
+          { defaults: [{ id: 0, arguments: [{ path: file, call_start: 0, index: 0 }] }] },
+          { classes: [{ id: 0, path: file, class: "A", methods: ["run"] }] },
+          { files: [file] },
+        ].map((fields) => ({
+          protocol_version: WIRE_PROTOCOL_VERSION,
+          operation: CALL_EVIDENCE_OPERATION,
+          root,
+          defaults: [],
+          classes: [],
+          files: [],
+          ...fields,
+        }));
+      for (const value of requests("src/linked/secret.ts")) {
+        assert.throws(() => parseRequest(value), /must resolve within root/u);
+      }
+      for (const value of requests("src/a.ts")) parseRequest(value);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+});
+
+test("a declaration file above the root still blocks a method that it can call", () => {
+  // A hoisted dependency is above the root of a workspace package.
+  const repo = mkdtempSync(path.join(tmpdir(), "fallow-call-hoisted-"));
+  const previous = process.env.FALLOW_TYPE_AWARE_SCOPE_ROOT;
+  process.env.FALLOW_TYPE_AWARE_SCOPE_ROOT = repo;
+  try {
+    const root = path.join(repo, "packages", "app");
+    const declarations = [
+      "export interface Loader { load(id: string): string }",
+      "export declare function use(loader: Loader): void;",
+      "",
+    ].join("\n");
+    write(repo, "node_modules/dep/package.json", '{"name":"dep","types":"index.d.ts"}');
+    write(repo, "node_modules/dep/index.d.ts", declarations);
+    write(
+      root,
+      "tsconfig.json",
+      JSON.stringify({
+        compilerOptions: { strict: true, module: "esnext", moduleResolution: "bundler" },
+        include: ["src"],
+      }),
+    );
+    const source = [
+      'import { use } from "dep";',
+      "export class Service { load(id: string): string { return id; } }",
+      "use(new Service());",
+      "",
+    ].join("\n");
+    write(root, "src/svc.ts", source);
+    const [result] = collectCallEvidence({
+      root,
+      classes: [{ id: 0, path: "src/svc.ts", class: "Service", methods: ["load"] }],
+      files: ["src/svc.ts"],
+    }).methods;
+    assert.deepEqual([result.outcome, result.reason], ["abstained", "external-structural"]);
+  } finally {
+    if (previous === undefined) delete process.env.FALLOW_TYPE_AWARE_SCOPE_ROOT;
+    else process.env.FALLOW_TYPE_AWARE_SCOPE_ROOT = previous;
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("the probe for the project of a file leaves no open snapshot", () => {
+  const source = `${FUNCTION}fmt("a", 1);\n`;
+  const probes = [];
+  const createRecordingApi = (options) => {
+    const api = createBackendApi(options);
+    return {
+      close: () => api.close(),
+      updateSnapshot: (changes) => {
+        if (changes.openProjects) {
+          assert.equal(probes.length, 2);
+          assert.ok(
+            probes.every((probe) => probe.isDisposed()),
+            "the probe ends before the project opens",
+          );
+        }
+        const snapshot = api.updateSnapshot(changes);
+        if (!changes.openProjects) probes.push(snapshot);
+        return snapshot;
+      },
+    };
+  };
+  withProject({ "src/a.ts": source }, undefined, (root) => {
+    const [start] = callStarts(source, "fmt");
+    const { defaults } = collectCallEvidence(
+      {
+        root,
+        defaults: [{ id: 0, arguments: [{ path: "src/a.ts", call_start: start, index: 1 }] }],
+      },
+      { createApi: createRecordingApi },
+    );
+    assert.equal(defaults[0].outcome, "defined");
+  });
 });

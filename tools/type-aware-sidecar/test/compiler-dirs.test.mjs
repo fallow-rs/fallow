@@ -59,15 +59,64 @@ test("the read scope covers the library files of a compiler in a shared package 
   });
 });
 
-test("the compiler directories of a flat install are the install and its packages", () => {
+test("the compiler directories of a flat install hold only the compiler and its packages", () => {
   withBase((base) => {
     const modules = path.join(base, "install", "node_modules");
     const manifest = writeCompiler(path.join(modules, "compiler"));
-    writePlatform(path.join(modules, PLATFORM));
+    const library = writePlatform(path.join(modules, PLATFORM));
     assert.deepEqual(compilerDirs(manifest), [
       path.join(modules, "compiler"),
-      modules,
       path.join(modules, PLATFORM),
     ]);
+    const sibling = path.join(modules, "sibling", "index.d.ts");
+    mkdirSync(path.dirname(sibling), { recursive: true });
+    writeFileSync(sibling, "export {};\n");
+    assert.equal(readable(base, manifest, library), true);
+    assert.equal(readable(base, manifest, sibling), false, "no other package of the install");
   });
+});
+
+const writePackage = (dir, manifest) => {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, "package.json"), JSON.stringify(manifest));
+  return path.join(dir, "package.json");
+};
+
+test("the compiler directories follow the dependencies of the compiler, also in a cycle", () => {
+  withBase((base) => {
+    const modules = path.join(base, "install", "node_modules");
+    const manifest = writePackage(path.join(modules, "compiler"), {
+      dependencies: { runtime: "1.0.0" },
+    });
+    writePackage(path.join(modules, "runtime"), { dependencies: { helper: "1.0.0" } });
+    writePackage(path.join(modules, "helper"), { dependencies: { compiler: "1.0.0" } });
+    assert.deepEqual(
+      compilerDirs(manifest),
+      ["compiler", "runtime", "helper"].map((name) => path.join(modules, name)),
+    );
+  });
+});
+
+test("only a store directory of the compiler alone opens its node_modules directory", () => {
+  const hash = "a".repeat(32);
+  const entries = [
+    [".pnpm/compiler@1.0.0", ".pnpm/other@1.0.0"],
+    [".bun/compiler@1.0.0", ".bun/other@1.0.0"],
+    [`v11/links/@/compiler/1.0.0/${hash}`, `v11/links/@/other/1.0.0/${hash}`],
+  ];
+  for (const [own, other] of entries) {
+    withBase((base) => {
+      const store = path.join(base, "store");
+      // The layout of a pnpm content-addressable store.
+      mkdirSync(path.join(store, "v11", "files"), { recursive: true });
+      writeFileSync(path.join(store, "v11", "index.db"), "");
+      const holder = path.join(store, own, "node_modules");
+      const manifest = writePackage(path.join(holder, "compiler"), {});
+      assert.deepEqual(compilerDirs(manifest), [path.join(holder, "compiler"), holder]);
+      const sibling = path.join(store, other, "node_modules", "other", "index.d.ts");
+      mkdirSync(path.dirname(sibling), { recursive: true });
+      writeFileSync(sibling, "export {};\n");
+      assert.equal(readable(base, manifest, sibling), false, own);
+    });
+  }
 });

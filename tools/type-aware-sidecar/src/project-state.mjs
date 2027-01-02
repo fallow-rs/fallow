@@ -11,8 +11,8 @@ import {
 } from "./backend.mjs";
 
 import { canonicalFileIdentity } from "./file-identity.mjs";
-import { MAX_CHECKER_READ_BYTES } from "./read-scope.mjs";
-import { readRegularFile } from "./regular-file.mjs";
+import { createScopeConfinementCheck, MAX_CHECKER_READ_BYTES } from "./read-scope.mjs";
+import { MAX_CONFIG_DOCUMENT_BYTES, readRegularFile } from "./regular-file.mjs";
 import { projectSourceFiles, relativePath } from "./semantic-identity.mjs";
 import { collectProjectUnresolvedRequests } from "./unresolved-requests.mjs";
 
@@ -467,9 +467,9 @@ const stripTrailingCommas = (text) => {
   return result;
 };
 
-export const readConfigDocument = (fileName) => {
+export const readConfigDocument = (fileName, maxBytes = MAX_CONFIG_DOCUMENT_BYTES) => {
   try {
-    const text = readRegularFile(fileName, "utf8");
+    const text = readRegularFile(fileName, "utf8", maxBytes);
     return JSON.parse(stripTrailingCommas(stripJsonComments(text)));
   } catch {
     return undefined;
@@ -488,11 +488,14 @@ const MAX_EXPANDED_CONFIG_TEXT_LENGTH = 16 * 1024 * 1024;
 
 const EXPANDED_WALK_STOPPED = Symbol("expanded config walk stopped");
 
-// Reads each config file of one hash at most once.
-const createConfigReader = () => {
+// Reads each config file of one hash at most once. `isAllowed` decides before
+// each file system access, so a specifier cannot probe a path outside the scope.
+const createConfigReader = (isAllowed) => {
   const documents = new Map();
   const read = (fileName) => {
-    if (!documents.has(fileName)) documents.set(fileName, readConfigDocument(fileName));
+    if (!documents.has(fileName)) {
+      documents.set(fileName, isAllowed(fileName) ? readConfigDocument(fileName) : undefined);
+    }
     return documents.get(fileName);
   };
   const resolve = (configFileName, specifier) => {
@@ -502,7 +505,9 @@ const createConfigReader = () => {
     const candidates = path.extname(target)
       ? [target]
       : [path.join(target, "tsconfig.json"), `${target}.json`, target];
-    return candidates.find((candidate) => existsSync(candidate) && read(candidate));
+    return candidates.find(
+      (candidate) => isAllowed(candidate) && existsSync(candidate) && read(candidate),
+    );
   };
   return { read, resolve };
 };
@@ -599,8 +604,8 @@ const digestedConfigClosure = (root, reader, configFileName) => {
   return visit(configFileName);
 };
 
-const configDocumentClosure = (root, configFileName) => {
-  const reader = createConfigReader();
+const configDocumentClosure = (root, configFileName, { readScope } = {}) => {
+  const reader = createConfigReader(readScope?.inScope ?? createScopeConfinementCheck(root));
   return (
     expandedConfigClosure(root, reader, configFileName) ??
     digestedConfigClosure(root, reader, configFileName)
@@ -613,11 +618,11 @@ const configDocumentClosure = (root, configFileName) => {
 // configuration that produced it is the same. Configuration changes are
 // covered by the compiler options and the config document closure
 // (https://github.com/fallow-rs/fallow/issues/2102).
-const effectiveProjectConfigHash = (root, project) => {
+const effectiveProjectConfigHash = (root, project, options) => {
   const effective = {
     config: configPath(root, project),
     compiler_options: normalizedConfigValue(root, projectCompilerOptions(project)),
-    config_document: configDocumentClosure(root, projectConfigFileName(project)),
+    config_document: configDocumentClosure(root, projectConfigFileName(project), options),
   };
   return configDigest(effective);
 };
@@ -647,7 +652,7 @@ export const projectState = (root, project, source, options = {}) => {
     _unresolvedWarningSpecifiers: warningSpecifiers,
     _hiddenRequests: hidden,
     config: configPath(root, project),
-    effective_config_hash: effectiveProjectConfigHash(root, project),
+    effective_config_hash: effectiveProjectConfigHash(root, project, options),
     source,
     status: reasonCode === null ? "complete" : "unavailable",
     reason_code: reasonCode,

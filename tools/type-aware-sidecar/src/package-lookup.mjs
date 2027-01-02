@@ -34,7 +34,9 @@ export const createPackageLookup = (root) => {
   const realRoot = realPath(root);
   const manifests = new Map();
   const manifestOf = (dir) => {
-    if (!manifests.has(dir)) manifests.set(dir, readJsonQuiet(path.join(dir, "package.json")));
+    if (!manifests.has(dir)) {
+      manifests.set(dir, readJsonQuiet(path.join(dir, "package.json"), realRoot));
+    }
     return manifests.get(dir);
   };
   const manifestsAbove = (file) =>

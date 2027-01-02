@@ -19,6 +19,7 @@ import {
 
 import { canonicalFileIdentity } from "./file-identity.mjs";
 import { NON_NULLISH_HINT, nonNullishMutants } from "./optional-chain-proof.mjs";
+import { createRootConfinementCheck, MAX_CHECKER_READ_BYTES } from "./read-scope.mjs";
 import { readRegularFile } from "./regular-file.mjs";
 
 const { DiagnosticCategory } = sync;
@@ -91,9 +92,10 @@ const mutatedText = (original, mutant) => {
 const unchecked = (file, reason) =>
   file.mutants.map((mutant) => ({ id: mutant.id, outcome: "unchecked", reason }));
 
-const readOriginal = (file) => {
+const readOriginal = ({ isWithinRoot }, file) => {
+  if (!isWithinRoot(file.absolutePath)) return null;
   try {
-    return readRegularFile(file.absolutePath);
+    return readRegularFile(file.absolutePath, undefined, MAX_CHECKER_READ_BYTES);
   } catch {
     return null;
   }
@@ -105,8 +107,11 @@ const defaultProjectConfig = (api, absolutePath) => {
     const project = snapshot.getDefaultProjectForFile(absolutePath);
     return project && !isInferredProject(project) ? project.configFileName : null;
   } finally {
-    api.updateSnapshot({ closeFiles: [absolutePath] }).dispose();
-    snapshot.dispose();
+    try {
+      api.updateSnapshot({ closeFiles: [absolutePath] }).dispose();
+    } finally {
+      snapshot.dispose();
+    }
   }
 };
 
@@ -141,7 +146,9 @@ const checkMutant = (context, check, mutant) => {
   const next = context.api.updateSnapshot(check.changes);
   check.snapshot.dispose();
   check.snapshot = next;
-  const errors = fileErrors(next.getProject(check.config), check.file.absolutePath);
+  const project = next.getProject(check.config);
+  if (!project) return { id: mutant.id, outcome: "unchecked", reason: "no-project" };
+  const errors = fileErrors(project, check.file.absolutePath);
   const codes = newErrorCodes(check.baseline, errors);
   if (codes.length > 0) return { id: mutant.id, outcome: "compile-error", codes };
   return check.hinted.has(mutant.id)
@@ -169,13 +176,16 @@ const checkInProject = (context, file, original, config) => {
     return file.mutants.map((mutant) => checkMutant(context, check, mutant));
   } finally {
     context.overlay.delete(check.identity);
-    context.api.updateSnapshot({ ...check.changes, closeProjects: [config] }).dispose();
-    check.snapshot.dispose();
+    try {
+      context.api.updateSnapshot({ ...check.changes, closeProjects: [config] }).dispose();
+    } finally {
+      check.snapshot.dispose();
+    }
   }
 };
 
 const checkFile = (context, file) => {
-  const original = readOriginal(file);
+  const original = readOriginal(context, file);
   const reason = sourceSkipReason(file, original);
   if (reason !== null) return unchecked(file, reason);
   const config = defaultProjectConfig(context.api, file.absolutePath);
@@ -186,7 +196,10 @@ const checkFile = (context, file) => {
 /** Type-checks each mutant of a parsed `mutant-typecheck` request. */
 export const checkMutants = ({ root, files }, { createApi = createBackendApi } = {}) => {
   if (files.length === 0) return [];
-  const context = createOverlayApi(root, createApi);
+  const context = {
+    ...createOverlayApi(root, createApi),
+    isWithinRoot: createRootConfinementCheck(root),
+  };
   try {
     return files.flatMap((file) => checkFile(context, file));
   } finally {

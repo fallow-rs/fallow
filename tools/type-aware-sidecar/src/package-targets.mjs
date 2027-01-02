@@ -64,7 +64,7 @@ const exportsEntry = (exportsField, subpath) => {
   return best;
 };
 
-const classifyExportsSubpath = (packageDir, exportsField, subpath, customConditions) => {
+const classifyExportsSubpath = (packageDir, exportsField, subpath, customConditions, exists) => {
   const match = exportsEntry(exportsField, subpath);
   if (match === null || match.entry === null) return "not-found";
   const { declarations, implementations } = collectTargets(match.entry, customConditions, false, {
@@ -74,13 +74,13 @@ const classifyExportsSubpath = (packageDir, exportsField, subpath, customConditi
   const targets = declarations.length > 0 ? declarations : implementations;
   const { wildcard } = match;
   if (wildcard === null) {
-    return targets.some((target) => !existsSync(path.resolve(packageDir, target)))
+    return targets.some((target) => !exists(path.resolve(packageDir, target)))
       ? "not-built"
       : "no-declarations";
   }
   const missing = targets.filter(
     (target) =>
-      !existsSync(
+      !exists(
         path.resolve(
           packageDir,
           target.replaceAll("*", () => wildcard),
@@ -92,7 +92,7 @@ const classifyExportsSubpath = (packageDir, exportsField, subpath, customConditi
   // build. A missing directory in front of the `*` does.
   const hasMissingDirectory = missing.some((target) => {
     const literal = target.split("*", 1)[0];
-    return !existsSync(path.resolve(packageDir, literal.slice(0, literal.lastIndexOf("/") + 1)));
+    return !exists(path.resolve(packageDir, literal.slice(0, literal.lastIndexOf("/") + 1)));
   });
   return hasMissingDirectory ? "not-built" : "not-found";
 };
@@ -380,18 +380,25 @@ export const resolvePackageSubpathTargets = (packageDir, manifest, subpath, opti
 
 /**
  * Classify a request that does not resolve to an installed package.
- * `subpath` is `.` for the package itself, and `./name` for a subpath.
+ * `subpath` is `.` for the package itself, and `./name` for a subpath. A target
+ * for which `isReadable` is false counts as a missing file.
  */
-export const classifyInstalledPackage = (packageDir, manifest, subpath, customConditions = []) => {
+export const classifyInstalledPackage = (
+  packageDir,
+  manifest,
+  subpath,
+  { customConditions = [], isReadable },
+) => {
   if (manifest === null || typeof manifest !== "object") return "no-declarations";
+  const exists = (file) => isReadable(file) && existsSync(file);
   if (manifest.exports !== undefined && manifest.exports !== null) {
-    return classifyExportsSubpath(packageDir, manifest.exports, subpath, customConditions);
+    return classifyExportsSubpath(packageDir, manifest.exports, subpath, customConditions, exists);
   }
   const target = legacyEntryTarget(manifest);
   const isMissing =
     target !== undefined &&
     LEGACY_EXTENSIONS.every(
-      (extension) => !existsSync(path.resolve(packageDir, `${target}${extension}`)),
+      (extension) => !exists(path.resolve(packageDir, `${target}${extension}`)),
     );
   return isMissing ? "not-built" : "no-declarations";
 };

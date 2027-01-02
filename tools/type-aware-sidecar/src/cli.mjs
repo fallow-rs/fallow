@@ -1,5 +1,5 @@
+import { once } from "node:events";
 import path from "node:path";
-import { createInterface } from "node:readline";
 
 import {
   CALL_EVIDENCE_OPERATION,
@@ -40,8 +40,45 @@ export const readAll = async (input, maximumBytes = MAX_REQUEST_BYTES) => {
   return Buffer.concat(chunks).toString("utf8");
 };
 
-const writeJson = (output, value) => {
-  output.write(`${JSON.stringify(value)}\n`);
+const LINE_FEED = 0x0a;
+
+/**
+ * Yield each line of `input` without its line feed. The limit applies to the
+ * bytes read so far, so a line that never ends fails at the limit and not at
+ * the end of the input.
+ */
+export const readBoundedLines = async function* (input, maximumBytes = MAX_REQUEST_BYTES) {
+  let parts = [];
+  let byteLength = 0;
+  const append = (part) => {
+    byteLength += part.byteLength;
+    if (byteLength > maximumBytes) {
+      throw new Error(`session request exceeded the ${maximumBytes} byte limit`);
+    }
+    parts.push(part);
+  };
+  const takeLine = () => {
+    const line = Buffer.concat(parts).toString("utf8");
+    parts = [];
+    byteLength = 0;
+    return line;
+  };
+  for await (const chunk of input) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    let start = 0;
+    for (let end = buffer.indexOf(LINE_FEED); end !== -1; end = buffer.indexOf(LINE_FEED, start)) {
+      append(buffer.subarray(start, end));
+      yield takeLine();
+      start = end + 1;
+    }
+    append(buffer.subarray(start));
+  }
+  if (byteLength > 0) yield takeLine();
+};
+
+/** Write one JSON line, and wait until `output` accepts more data. */
+const writeJson = async (output, value) => {
+  if (!output.write(`${JSON.stringify(value)}\n`)) await once(output, "drain");
 };
 
 const sessionFileChanges = (value, root) => {
@@ -81,14 +118,11 @@ const sessionFileChanges = (value, root) => {
 };
 
 const runSession = async (input, output) => {
-  const lines = createInterface({ input, crlfDelay: Infinity });
   let session;
   let root;
   try {
-    for await (const line of lines) {
-      if (Buffer.byteLength(line, "utf8") > MAX_REQUEST_BYTES) {
-        throw new Error(`session request exceeded the ${MAX_REQUEST_BYTES} byte limit`);
-      }
+    for await (const line of readBoundedLines(input)) {
+      if (line.trim() === "") continue;
       const envelope = parseJsonRequest(line);
       if (envelope?.type === SHUTDOWN_ENVELOPE) return;
       if (
@@ -117,7 +151,7 @@ const runSession = async (input, output) => {
         revision: envelope.revision,
         fileChanges: sessionFileChanges(envelope.file_changes, root),
       });
-      writeJson(output, {
+      await writeJson(output, {
         request_id: envelope.request_id,
         revision: envelope.revision,
         response: responseFor(result, performance.now() - startedAt),
@@ -149,7 +183,7 @@ export const run = async ({ input, output, args = [] }) => {
       return;
     }
     if (args.length === 1 && args[0] === "--status") {
-      writeJson(output, createStatusResponse());
+      await writeJson(output, createStatusResponse());
       return;
     }
     throw new Error(`unknown argument: ${args[0]}`);
@@ -157,13 +191,13 @@ export const run = async ({ input, output, args = [] }) => {
   const startedAt = performance.now();
   const rawRequest = parseJsonRequest(await readAll(input));
   if (isStatusRequest(rawRequest)) {
-    writeJson(output, createStatusResponse());
+    await writeJson(output, createStatusResponse());
     return;
   }
   const request = parseRequest(rawRequest);
   if (request.operation === MUTANT_TYPECHECK_OPERATION) {
     const results = checkMutants(request);
-    writeJson(
+    await writeJson(
       output,
       createMutantTypecheckResponse({ results, elapsedMs: performance.now() - startedAt }),
     );
@@ -171,12 +205,12 @@ export const run = async ({ input, output, args = [] }) => {
   }
   if (request.operation === CALL_EVIDENCE_OPERATION) {
     const evidence = collectCallEvidence(request);
-    writeJson(
+    await writeJson(
       output,
       createCallEvidenceResponse({ ...evidence, elapsedMs: performance.now() - startedAt }),
     );
     return;
   }
   const result = analyzeSemanticQueries(request);
-  writeJson(output, responseFor(result, performance.now() - startedAt));
+  await writeJson(output, responseFor(result, performance.now() - startedAt));
 };

@@ -1,10 +1,17 @@
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
 import { ast, BACKEND, projectCompilerOptions, projectConfigFileName } from "./backend.mjs";
 import { classifyInstalledPackage, resolvePackageSubpathTargets } from "./package-targets.mjs";
-import { isWithin, mapToActiveBaseSnapshot } from "./read-scope.mjs";
+import {
+  createScopeConfinementCheck,
+  isWithin,
+  mapToActiveBaseSnapshot,
+  realOrResolved,
+  resolvesInside,
+} from "./read-scope.mjs";
 import { isJavaScriptFile } from "./reference-names.mjs";
+import { MAX_CONFIG_DOCUMENT_BYTES, readRegularFile } from "./regular-file.mjs";
 import { projectSourceFiles, relativePath } from "./semantic-identity.mjs";
 
 const {
@@ -21,12 +28,11 @@ const {
 const MAX_SAMPLES = 5;
 const URL_SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/u;
 const SCRIPT_EXTENSION = /\.(?:[cm]?[jt]sx?|d\.[cm]?ts)$/u;
-const MODULE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".d.ts", ".js", ".jsx", ".mjs", ".cjs"];
 const compareText = (left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right));
 
 export const isRegularFile = (filePath) => {
   try {
-    return statSync(filePath).isFile();
+    return statSync(filePath, { throwIfNoEntry: false })?.isFile() === true;
   } catch {
     return false;
   }
@@ -70,26 +76,42 @@ export const packageNameFromSpecifier = (specifier) => {
   return slashIndex >= 0 ? specifier.slice(0, slashIndex) : specifier;
 };
 
-export const readJsonQuiet = (filePath) => {
+/**
+ * The JSON value of a file, or `null` when the file is missing, is not a
+ * regular file, is too large or does not parse. With a `root`, a file outside
+ * the read scope of that root also gives `null`.
+ */
+export const readJsonQuiet = (filePath, root = undefined) => {
+  if (root !== undefined && !resolvesInside(root, filePath)) return null;
   try {
-    return JSON.parse(readFileSync(filePath, "utf8"));
+    return JSON.parse(readRegularFile(filePath, "utf8", MAX_CONFIG_DOCUMENT_BYTES));
   } catch {
     return null;
   }
 };
 
-export const findInstalledPackageDir = (fromDir, root, pkgName) => {
-  const resolvedRoot = path.resolve(root);
-  let dir = path.resolve(fromDir);
-  while (true) {
-    const candidate = path.join(dir, "node_modules", pkgName);
-    if (existsSync(candidate)) return candidate;
-    if (dir === resolvedRoot) return null;
-    const parent = path.dirname(dir);
-    if (parent === dir) return null;
-    dir = parent;
+/**
+ * The directories from `fromDir` up to `root`, or no directory when `fromDir`
+ * is outside `root`. The checker can name a file by its real path while `root`
+ * is a link, so the real path of `root` is a bound too.
+ */
+const directoriesUpToRoot = (fromDir, root) => {
+  const start = path.resolve(fromDir);
+  const lexicalRoot = path.resolve(root);
+  const bound = isWithin(lexicalRoot, start) ? lexicalRoot : realOrResolved(lexicalRoot);
+  const dirs = [];
+  for (let dir = start; isWithin(bound, dir); dir = path.dirname(dir)) {
+    dirs.push(dir);
+    if (dir === path.dirname(dir)) break;
   }
+  return dirs;
 };
+
+/** The installed directory of a package for a file in `fromDir`, not above `root`. */
+export const findInstalledPackageDir = (fromDir, root, pkgName) =>
+  directoriesUpToRoot(fromDir, root)
+    .map((dir) => path.join(dir, "node_modules", pkgName))
+    .find((candidate) => existsSync(candidate)) ?? null;
 
 export const resolveRealOrLexical = (targetPath) => {
   try {
@@ -148,7 +170,8 @@ const TYPESCRIPT_EXTENSIONS = new Map([
   [".cjs", [".cts", ".d.cts"]],
 ]);
 
-const RESOLUTION_EXTENSIONS = [
+/** The extensions of a module file, in the order that a path without an extension tries. */
+export const RESOLUTION_EXTENSIONS = [
   ".ts",
   ".tsx",
   ".mts",
@@ -179,19 +202,8 @@ const matchesTarget = (file, target) => {
 const typesPackageName = (pkgName) =>
   `@types/${pkgName.startsWith("@") ? pkgName.slice(1).replace("/", "__") : pkgName}`;
 
-const ancestorPackageDirs = (fromDir, root, pkgName) => {
-  const resolvedRoot = path.resolve(root);
-  const dirs = [];
-  let dir = path.resolve(fromDir);
-  while (isWithin(resolvedRoot, dir)) {
-    dirs.push(path.join(dir, "node_modules", pkgName));
-    if (dir === resolvedRoot) break;
-    const parent = path.dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-  return dirs;
-};
+const ancestorPackageDirs = (fromDir, root, pkgName) =>
+  directoriesUpToRoot(fromDir, root).map((dir) => path.join(dir, "node_modules", pkgName));
 
 const packageOversizedTargets = (
   root,
@@ -343,17 +355,18 @@ const matchingEntries = (files, pkgName, specifier, sourceFileDir, pathTargets =
   return [];
 };
 
-const classifyExistingRelativeTarget = (sourceDir, specifier) => {
+const classifyExistingRelativeTarget = (sourceDir, specifier, isReadable) => {
+  const isFile = (file) => isReadable(file) && isRegularFile(file);
   const exact = path.resolve(sourceDir, specifier);
-  if (isRegularFile(exact)) {
+  if (isFile(exact)) {
     return SCRIPT_EXTENSION.test(exact) ? "not-a-module" : "no-declarations";
   }
   const stem = exact.replace(/\.[cm]?js$/u, "");
-  for (const ext of MODULE_EXTENSIONS) {
-    if (isRegularFile(`${exact}${ext}`) || (stem !== exact && isRegularFile(`${stem}${ext}`))) {
+  for (const ext of RESOLUTION_EXTENSIONS) {
+    if (isFile(`${exact}${ext}`) || (stem !== exact && isFile(`${stem}${ext}`))) {
       return "not-a-module";
     }
-    if (isRegularFile(path.join(exact, `index${ext}`))) {
+    if (isFile(path.join(exact, `index${ext}`))) {
       return "not-a-module";
     }
   }
@@ -367,7 +380,7 @@ const classifyUnresolvedSpecifier = (
   compilerOptions,
   configDir,
   options,
-  readManifest,
+  { readManifest, isReadable },
 ) => {
   const sourceDir = path.dirname(sourceFileName);
   const pkgName = packageNameFromSpecifier(specifier);
@@ -392,7 +405,7 @@ const classifyUnresolvedSpecifier = (
   }
   if (specifier.startsWith(".") || specifier.startsWith("/")) {
     return {
-      cause: classifyExistingRelativeTarget(sourceDir, specifier),
+      cause: classifyExistingRelativeTarget(sourceDir, specifier, isReadable),
       oversizedMatches: [],
     };
   }
@@ -414,7 +427,7 @@ const classifyUnresolvedSpecifier = (
     installedDir,
     readManifest(path.join(installedDir, "package.json")),
     `.${specifier.slice(pkgName.length)}`,
-    compilerOptions?.customConditions,
+    { customConditions: compilerOptions?.customConditions, isReadable },
   );
   return { cause, oversizedMatches: [] };
 };
@@ -508,9 +521,15 @@ export const collectProjectUnresolvedRequests = (root, project, options = {}) =>
   const matchedOversizedByFile = new Map();
   const warningSpecifiersSet = new Set();
   const manifestCache = new Map();
+  // An installed package can be a link into a global package store, which only
+  // the read scope of the checker can verify.
+  const isReadable = options.readScope?.inScope ?? createScopeConfinementCheck(root);
   const readManifest = (manifestPath) => {
     if (!manifestCache.has(manifestPath)) {
-      manifestCache.set(manifestPath, readJsonQuiet(manifestPath));
+      manifestCache.set(
+        manifestPath,
+        isReadable(manifestPath) ? readJsonQuiet(manifestPath) : null,
+      );
     }
     return manifestCache.get(manifestPath);
   };
@@ -529,7 +548,7 @@ export const collectProjectUnresolvedRequests = (root, project, options = {}) =>
       compilerOptions,
       configDir,
       options,
-      readManifest,
+      { readManifest, isReadable },
     );
     for (const entry of oversizedMatches) {
       matchedOversizedByFile.set(entry.file, entry);

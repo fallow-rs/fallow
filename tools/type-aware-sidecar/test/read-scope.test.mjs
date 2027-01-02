@@ -832,3 +832,40 @@ test("resolveRealOrLexical maps a linked workspace output in a base snapshot bac
     }
   });
 });
+
+test("the read scope forgets a refused file that is gone, and each one on a full reset", () => {
+  withLayout(({ root, outside }) => {
+    const scope = createReadScope(root, [], "", null);
+    const linked = path.join(root, "src", "linked.ts");
+    const files = () => scope.refusedFiles().map(({ file }) => file);
+    assert.equal(scope.readable(linked), false);
+    assert.deepEqual(files(), [linked]);
+    rmSync(path.join(outside, "other.ts"));
+    scope.reset();
+    assert.deepEqual(files(), []);
+    writeFileSync(path.join(outside, "other.ts"), OUTSIDE_TEXT);
+    scope.reset();
+    assert.deepEqual(files(), [], "only a new request adds the file again");
+    assert.equal(scope.readable(linked), false);
+    scope.reset();
+    assert.deepEqual(files(), [linked], "a plain reset keeps the file");
+    const large = path.join(root, "src", "large.d.ts");
+    writeFileSync(large, "");
+    truncateSync(large, MAX_CHECKER_READ_BYTES + 1);
+    assert.equal(scope.readable(large), false);
+    assert.equal(scope.oversizedFiles().length, 1);
+    scope.resetAll();
+    assert.deepEqual(files(), []);
+    assert.deepEqual(scope.oversizedFiles(), []);
+  });
+});
+
+test("a session names a refused package again after it invalidates all files", () => {
+  withLinkedDependency("outside", ({ root }) => {
+    withSession(root, (next) => {
+      assert.deepEqual(namedPackages(next()), ["dep"]);
+      assert.deepEqual(namedPackages(next({ invalidateAll: true })), ["dep"]);
+      assert.deepEqual(namedPackages(next()), ["dep"]);
+    });
+  });
+});

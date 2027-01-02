@@ -9,6 +9,7 @@ import test from "node:test";
 import { createApi } from "../src/backend.mjs";
 
 import { projectState } from "../src/project-state.mjs";
+import { MAX_CONFIG_DOCUMENT_BYTES } from "../src/regular-file.mjs";
 
 const createRoot = () => mkdtempSync(path.join(tmpdir(), "fallow-project-state-"));
 
@@ -816,4 +817,67 @@ test("a library without a type that only one syntax form needs stays complete", 
   for (const noCheck of [false, true]) {
     assert.equal(libraryState({ lib: ["es5"], target: "es2015", noCheck }).status, "complete");
   }
+});
+
+const SCOPE_ROOT_ENV = "FALLOW_TYPE_AWARE_SCOPE_ROOT";
+
+// The config hashes of `repo/packages/app`, whose config names the config at
+// `shared` with `field`, for each text of that config in `contents`.
+const sharedConfigHashes = ({ field, shared, isRepoInScope = false, contents }) => {
+  const base = createRoot();
+  const repo = path.join(base, "repo");
+  const root = path.join(repo, "packages", "app");
+  const previous = process.env[SCOPE_ROOT_ENV];
+  if (isRepoInScope) process.env[SCOPE_ROOT_ENV] = repo;
+  else delete process.env[SCOPE_ROOT_ENV];
+  let api;
+  let snapshot;
+  try {
+    const value = field === "references" ? [{ path: shared }] : shared;
+    write(root, "tsconfig.json", JSON.stringify({ [field]: value, include: ["src/**/*.ts"] }));
+    write(root, "src/index.ts", "export const value = 1;\n");
+    write(root, shared, contents[0]);
+    const configFileName = path.join(root, "tsconfig.json");
+    api = createApi({ cwd: root });
+    snapshot = api.updateSnapshot({ openProjects: [configFileName] });
+    const project = snapshot.getProject(configFileName);
+    return contents.map((text) => {
+      write(root, shared, text);
+      return projectState(root, project, "explicit").effective_config_hash;
+    });
+  } finally {
+    if (previous === undefined) delete process.env[SCOPE_ROOT_ENV];
+    else process.env[SCOPE_ROOT_ENV] = previous;
+    snapshot?.dispose();
+    api?.close();
+    rmSync(base, { recursive: true, force: true });
+  }
+};
+
+test("the config hash covers a shared config only inside the read scope", () => {
+  const contents = ['{"compilerOptions":{}}', '{"compilerOptions":{"strict":true}}'];
+  for (const field of ["extends", "references"]) {
+    const isCovered = (shared, isRepoInScope) => {
+      const [first, second] = sharedConfigHashes({ field, shared, isRepoInScope, contents });
+      return first !== second;
+    };
+    assert.equal(isCovered("../../tsconfig.base.json", true), true, `${field} in the repository`);
+    assert.equal(isCovered("../../tsconfig.base.json", false), false, `${field} above the root`);
+    assert.equal(isCovered("../../../outside.json", true), false, `${field} above the repository`);
+  }
+});
+
+test("the config hash skips a config above the size limit", () => {
+  const isCovered = (length) => {
+    const sized = (strict) => `{"compilerOptions":{"strict":${strict}}}`.padEnd(length, " ");
+    const contents = [sized(true), sized(false)];
+    const [first, second] = sharedConfigHashes({
+      field: "extends",
+      shared: "./base.json",
+      contents,
+    });
+    return first !== second;
+  };
+  assert.equal(isCovered(MAX_CONFIG_DOCUMENT_BYTES), true);
+  assert.equal(isCovered(MAX_CONFIG_DOCUMENT_BYTES + 1), false);
 });
