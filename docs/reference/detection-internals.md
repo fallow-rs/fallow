@@ -3007,6 +3007,28 @@ The detector also skips a function with a copied result if a `typeof` type names
 A type-only import, export or re-export also counts as such a type, because it can only serve types.
 These type checks do not apply to a function whose result no caller copies.
 
+## Findings that other files can hide
+
+A rule that needs all callers, readers or providers must skip a finding when
+one of them can be unknown. Keep that skip as narrow as the evidence allows:
+the file, the modules that it imports, or the names that it reads. A skip of
+each finding in the project makes one line of code silence the rule without a
+message.
+
+`crates/core/tests/integration_test/sibling_isolation.rs` checks this. It adds
+one sibling file to a project with findings in every framework, and compares
+the findings of the other files.
+
+- `ISOLATED` lists the constructs that hide nothing in other files.
+- `PROJECT_WIDE` lists the constructs that hide unrelated findings, with the
+  exact rules and frameworks.
+- `NAMED_COMPONENT` lists the constructs that hide only a component that the
+  sibling names.
+
+Add a case when a rule starts to skip findings because of code in another
+file. A new `PROJECT_WIDE` case needs a reason that no narrower evidence is
+available.
+
 ## Framework and analysis regression boundaries
 
 Framework activation needs explicit project evidence. Plugin entries and
