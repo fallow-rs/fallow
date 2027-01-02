@@ -43,6 +43,8 @@ struct PolicyKey {
     /// The name in the record, with a `.` between nested keys.
     name: &'static str,
     path: &'static [&'static str],
+    /// Optional fallback key that this key inherits when unset in a chain.
+    fallback: Option<&'static [&'static str]>,
     /// The normalized value, `None` for a value of a type that the loader
     /// rejects. `None` as input is a key that no source sets.
     normalize: fn(Option<&Value>) -> Option<Normalized>,
@@ -62,17 +64,20 @@ enum Normalized {
     Kinds(Vec<String>),
     Text(String),
     Flag(bool),
+    /// `audit.worsened` strictness: `0` = `"off"`, `1` = `"warn"`, `2` = `"error"`.
+    Worsened(u8),
     /// A file path, `None` when no source sets the key.
     File(Option<String>),
 }
 
 impl Normalized {
-    /// Whether the value is the default, the least strict value of the key.
-    fn is_default(&self) -> bool {
+    /// Whether the value is the least strict value of the key.
+    fn is_least_strict(&self) -> bool {
         match self {
             Self::Kinds(kinds) => kinds.is_empty(),
             Self::Text(mode) => mode == "new-only",
             Self::Flag(on) => !on,
+            Self::Worsened(level) => *level == 0,
             Self::File(path) => path.is_none(),
         }
     }
@@ -85,6 +90,7 @@ impl Normalized {
                 .all(|kind| kinds.iter().any(|armed| armed == kind.as_str())),
             Self::Text(mode) => mode == "all",
             Self::Flag(on) => *on,
+            Self::Worsened(level) => *level == 2,
             Self::File(_) => false,
         }
     }
@@ -95,6 +101,9 @@ impl Normalized {
             Self::Kinds(kinds) => kinds.join(", "),
             Self::Text(mode) => mode.clone(),
             Self::Flag(on) => on.to_string(),
+            Self::Worsened(0) => "off".to_owned(),
+            Self::Worsened(1) => "warn".to_owned(),
+            Self::Worsened(_) => "error".to_owned(),
             Self::File(path) => path.clone().unwrap_or_else(|| "none".to_owned()),
         }
     }
@@ -104,6 +113,7 @@ const POLICY_KEYS: &[PolicyKey] = &[
     PolicyKey {
         name: "audit.failOnWeakening",
         path: &["audit", "failOnWeakening"],
+        fallback: None,
         normalize: armed_kinds,
         opaque: true,
         compare: compare_kinds,
@@ -111,6 +121,7 @@ const POLICY_KEYS: &[PolicyKey] = &[
     PolicyKey {
         name: "audit.gate",
         path: &["audit", "gate"],
+        fallback: None,
         normalize: gate_mode,
         opaque: true,
         compare: compare_gate,
@@ -118,6 +129,7 @@ const POLICY_KEYS: &[PolicyKey] = &[
     PolicyKey {
         name: "audit.failOnFindings",
         path: &["audit", "failOnFindings"],
+        fallback: None,
         normalize: flag,
         opaque: true,
         compare: compare_flag,
@@ -125,6 +137,71 @@ const POLICY_KEYS: &[PolicyKey] = &[
     PolicyKey {
         name: "audit.failOnBaselineGrowth",
         path: &["audit", "failOnBaselineGrowth"],
+        fallback: None,
+        normalize: flag,
+        opaque: false,
+        compare: compare_flag,
+    },
+    PolicyKey {
+        name: "audit.deadCode",
+        path: &["audit", "deadCode"],
+        fallback: None,
+        normalize: flag_default_true,
+        opaque: false,
+        compare: compare_flag,
+    },
+    PolicyKey {
+        name: "audit.health",
+        path: &["audit", "health"],
+        fallback: None,
+        normalize: flag_default_true,
+        opaque: false,
+        compare: compare_flag,
+    },
+    PolicyKey {
+        name: "audit.duplication",
+        path: &["audit", "duplication"],
+        fallback: Some(&["duplication", "enabled"]),
+        normalize: flag_default_true,
+        opaque: false,
+        compare: compare_flag,
+    },
+    PolicyKey {
+        name: "duplication.enabled",
+        path: &["duplication", "enabled"],
+        fallback: None,
+        normalize: flag_default_true,
+        opaque: false,
+        compare: compare_flag,
+    },
+    PolicyKey {
+        name: "audit.worsened",
+        path: &["audit", "worsened"],
+        fallback: None,
+        normalize: worsened_mode,
+        opaque: false,
+        compare: compare_worsened,
+    },
+    PolicyKey {
+        name: "audit.gateTestFiles",
+        path: &["audit", "gateTestFiles"],
+        fallback: None,
+        normalize: flag,
+        opaque: false,
+        compare: compare_flag,
+    },
+    PolicyKey {
+        name: "audit.typeAware",
+        path: &["audit", "typeAware"],
+        fallback: Some(&["typeAware", "enabled"]),
+        normalize: flag,
+        opaque: false,
+        compare: compare_flag,
+    },
+    PolicyKey {
+        name: "typeAware.enabled",
+        path: &["typeAware", "enabled"],
+        fallback: None,
         normalize: flag,
         opaque: false,
         compare: compare_flag,
@@ -132,6 +209,7 @@ const POLICY_KEYS: &[PolicyKey] = &[
     PolicyKey {
         name: "baselines.deadCode",
         path: &["baselines", "deadCode"],
+        fallback: None,
         normalize: file_path,
         opaque: false,
         compare: compare_file,
@@ -139,6 +217,7 @@ const POLICY_KEYS: &[PolicyKey] = &[
     PolicyKey {
         name: "baselines.health",
         path: &["baselines", "health"],
+        fallback: None,
         normalize: file_path,
         opaque: false,
         compare: compare_file,
@@ -146,6 +225,7 @@ const POLICY_KEYS: &[PolicyKey] = &[
     PolicyKey {
         name: "baselines.duplication",
         path: &["baselines", "duplication"],
+        fallback: None,
         normalize: file_path,
         opaque: false,
         compare: compare_file,
@@ -187,6 +267,27 @@ fn flag(value: Option<&Value>) -> Option<Normalized> {
     match value {
         None | Some(Value::Null) => Some(Normalized::Flag(false)),
         Some(Value::Bool(on)) => Some(Normalized::Flag(*on)),
+        Some(_) => None,
+    }
+}
+
+fn flag_default_true(value: Option<&Value>) -> Option<Normalized> {
+    match value {
+        None | Some(Value::Null) => Some(Normalized::Flag(true)),
+        Some(Value::Bool(on)) => Some(Normalized::Flag(*on)),
+        Some(_) => None,
+    }
+}
+
+fn worsened_mode(value: Option<&Value>) -> Option<Normalized> {
+    match value {
+        None | Some(Value::Null) => Some(Normalized::Worsened(1)),
+        Some(Value::String(mode)) => match mode.as_str() {
+            "off" => Some(Normalized::Worsened(0)),
+            "warn" => Some(Normalized::Worsened(1)),
+            "error" => Some(Normalized::Worsened(2)),
+            _ => None,
+        },
         Some(_) => None,
     }
 }
@@ -237,6 +338,16 @@ fn compare_flag(name: &str, base: &Normalized, head: &Normalized) -> (String, bo
         return (String::new(), false);
     };
     (format!("{name}: {base} -> {head}"), *base && !*head)
+}
+
+fn compare_worsened(name: &str, base: &Normalized, head: &Normalized) -> (String, bool) {
+    let (Normalized::Worsened(base_level), Normalized::Worsened(head_level)) = (base, head) else {
+        return (String::new(), false);
+    };
+    (
+        format!("{name}: {} -> {}", base.display(), head.display()),
+        head_level < base_level,
+    )
 }
 
 fn compare_file(name: &str, base: &Normalized, head: &Normalized) -> (String, bool) {
@@ -350,6 +461,37 @@ pub fn policy_changes(
     records.out
 }
 
+/// Resolve the base and head sides of `key`, applying `key.fallback` when at
+/// least one side sets `key.path` explicitly (returning `None` when both sides
+/// leave `key.path` unset so the fallback key owns the comparison).
+fn resolve_key_sides<'a>(
+    key: &PolicyKey,
+    base: &'a ConfigChain,
+    head: &'a ConfigChain,
+) -> Option<(Side<'a>, Side<'a>)> {
+    let direct_base = Side::of(base, key.path);
+    let direct_head = Side::of(head, key.path);
+    let Some(fallback) = key.fallback else {
+        return Some((direct_base, direct_head));
+    };
+    let base_unset = direct_base.known && direct_base.raw.is_none();
+    let head_unset = direct_head.known && direct_head.raw.is_none();
+    if base_unset && head_unset {
+        return None;
+    }
+    let base_eff = if base_unset {
+        Side::of(base, fallback)
+    } else {
+        direct_base
+    };
+    let head_eff = if head_unset {
+        Side::of(head, fallback)
+    } else {
+        direct_head
+    };
+    Some((base_eff, head_eff))
+}
+
 fn compare_key(
     key: &PolicyKey,
     base: &ConfigChain,
@@ -357,15 +499,17 @@ fn compare_key(
     packages_changed: bool,
     records: &mut Records<'_>,
 ) {
-    let sides = (Side::of(base, key.path), Side::of(head, key.path));
+    let Some(sides) = resolve_key_sides(key, base, head) else {
+        return;
+    };
     let (base_side, head_side) = sides;
     let before = base_side
         .known
         .then(|| (key.normalize)(base_side.raw))
         .flatten();
-    // A change cannot make a default base value less strict, so an unknown
-    // head value of such a base gives no record.
-    let base_is_default = before.as_ref().is_some_and(Normalized::is_default);
+    // A change cannot make the least strict base value less strict, so an
+    // unknown head value of such a base gives no record.
+    let base_is_least_strict = before.as_ref().is_some_and(Normalized::is_least_strict);
     let after = head_side
         .known
         .then(|| (key.normalize)(head_side.raw))
@@ -378,7 +522,7 @@ fn compare_key(
         let is_unused = !key.opaque
             && local_value(base, key.path).is_none()
             && (first_file || local_value(head, key.path).is_none());
-        if same_sources || base_is_default || is_unused {
+        if same_sources || base_is_least_strict || is_unused {
             return;
         }
         // A head value that is the most strict value cannot relax the gate.
@@ -415,7 +559,7 @@ fn compare_key(
             };
             records.push(key.name, sides, classification, evidence);
         }
-        _ if base_side.raw == head_side.raw || base_is_default => {}
+        _ if base_side.raw == head_side.raw || base_is_least_strict => {}
         _ => records.push(
             key.name,
             sides,
@@ -431,6 +575,11 @@ fn policy_value<'a>(map: &'a Map<String, Value>, path: &[&str]) -> Option<&'a Va
         ["audit", "failOnFindings"] => {
             nested(map, path).or_else(|| nested(map, &["audit", "failOnWarnings"]))
         }
+        ["duplication", "enabled"] => nested(map, path).or_else(|| {
+            (!map.contains_key("duplication"))
+                .then(|| nested(map, &["duplicates", "enabled"]))
+                .flatten()
+        }),
         _ => nested(map, path),
     }
 }
@@ -548,22 +697,24 @@ fn compare_seals(
 }
 
 /// The `unknown` records when the base chain does not resolve, for example
-/// because the base root config does not parse.
-pub fn unresolved_base(head: &ConfigChain, root: &Path) -> Vec<PolicyChange> {
+/// because the base root config does not parse or is an unevaluated code config.
+pub fn unresolved_base(head: &ConfigChain, base_file: &Path, root: &Path) -> Vec<PolicyChange> {
     let mut records = Records {
         root,
         out: Vec::new(),
     };
     let unknown = Side {
         known: false,
-        ..Side::UNSET
+        raw: None,
+        file: Some(base_file),
     };
+    let file = rel_path(base_file, root);
     for key in POLICY_KEYS {
         records.push(
             key.name,
             (unknown, Side::of(head, key.path)),
             PolicyChangeClassification::Unknown,
-            format!("{}: the base config does not resolve", key.name),
+            format!("{}: the base config `{file}` does not resolve", key.name),
         );
     }
     let head_root = head
@@ -578,7 +729,7 @@ pub fn unresolved_base(head: &ConfigChain, root: &Path) -> Vec<PolicyChange> {
         SEALED,
         (unknown, head_root),
         PolicyChangeClassification::Unknown,
-        "sealed: the base config does not resolve".to_owned(),
+        format!("sealed: the base config `{file}` does not resolve"),
     );
     records.out
 }
@@ -939,7 +1090,7 @@ mod tests {
     #[test]
     fn an_unresolved_base_gives_unknown_for_every_key() {
         let head = chain(&root("{}"));
-        let records = unresolved_base(&head, Path::new("/r"));
+        let records = unresolved_base(&head, Path::new("/r/.fallowrc.json"), Path::new("/r"));
         let keys: Vec<&str> = records.iter().map(|change| change.key.as_str()).collect();
         assert_eq!(
             keys,
@@ -948,16 +1099,83 @@ mod tests {
                 "audit.gate",
                 "audit.failOnFindings",
                 "audit.failOnBaselineGrowth",
+                "audit.deadCode",
+                "audit.health",
+                "audit.duplication",
+                "duplication.enabled",
+                "audit.worsened",
+                "audit.gateTestFiles",
+                "audit.typeAware",
+                "typeAware.enabled",
                 "baselines.deadCode",
                 "baselines.health",
                 "baselines.duplication",
                 "sealed"
             ]
         );
+        assert!(records.iter().all(|change| change.classification
+            == PolicyChangeClassification::Unknown
+            && change.base_path.as_deref() == Some(".fallowrc.json")));
+    }
+
+    #[test]
+    fn disabling_audit_passes_and_relaxing_worsened_or_type_aware_relaxes() {
+        assert_eq!(
+            changes(&root("{}"), &root(r#"{"audit": {"deadCode": false}}"#)),
+            one("audit.deadCode", "relaxed", "audit.deadCode: true -> false")
+        );
+        assert_eq!(
+            changes(
+                &root(r#"{"audit": {"worsened": "error"}}"#),
+                &root(r#"{"audit": {"worsened": "off"}}"#)
+            ),
+            one("audit.worsened", "relaxed", "audit.worsened: error -> off")
+        );
+        assert_eq!(
+            changes(&root("{}"), &root(r#"{"duplication": {"enabled": false}}"#)),
+            one(
+                "duplication.enabled",
+                "relaxed",
+                "duplication.enabled: true -> false"
+            )
+        );
+        assert_eq!(
+            changes(
+                &root(r#"{"typeAware": {"enabled": true}}"#),
+                &root(r#"{"typeAware": {"enabled": true}, "audit": {"typeAware": false}}"#)
+            ),
+            one(
+                "audit.typeAware",
+                "relaxed",
+                "audit.typeAware: true -> false"
+            )
+        );
+        // Setting audit.duplication: false when duplication.enabled is already false is a no-op.
         assert!(
-            records
-                .iter()
-                .all(|change| change.classification == PolicyChangeClassification::Unknown)
+            changes(
+                &root(r#"{"duplication": {"enabled": false}}"#),
+                &root(r#"{"duplication": {"enabled": false}, "audit": {"duplication": false}}"#)
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            changes(&root("{}"), &root(r#"{"audit": {"duplication": false}}"#)),
+            one(
+                "audit.duplication",
+                "relaxed",
+                "audit.duplication: true -> false"
+            )
+        );
+        assert_eq!(
+            changes(
+                &root(r#"{"audit": {"gateTestFiles": true}}"#),
+                &root(r#"{"audit": {"gateTestFiles": false}}"#)
+            ),
+            one(
+                "audit.gateTestFiles",
+                "relaxed",
+                "audit.gateTestFiles: true -> false"
+            )
         );
     }
 }

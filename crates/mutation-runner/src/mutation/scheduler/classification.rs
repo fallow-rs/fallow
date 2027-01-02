@@ -16,7 +16,8 @@ pub(super) enum AttemptEvidence {
     },
     LoopTimeout,
     ClockTimeout {
-        answered: bool,
+        /// The actual wait if the companion did not answer.
+        watchdog_ms: Option<u64>,
     },
     HostFailure,
     Fault(String),
@@ -117,7 +118,7 @@ fn checked_evidence(
         },
         RunStatus::HostFailure => Ok(AttemptEvidence::HostFailure),
         RunStatus::Timeout if result.loop_timeout => Ok(AttemptEvidence::LoopTimeout),
-        RunStatus::Timeout => Ok(AttemptEvidence::ClockTimeout { answered: true }),
+        RunStatus::Timeout => Ok(AttemptEvidence::ClockTimeout { watchdog_ms: None }),
         RunStatus::RuntimeError => Err(runtime_error_reason(result)),
         RunStatus::Survived => {
             if result.tests_executed == 0 {

@@ -910,8 +910,8 @@ pub(super) mod end_to_end {
             .and_then(|runner| runner.worker_modes)
             .expect("the runs state a worker mode");
         assert!(
-            modes.isolated.runs > 0 && modes.reused.runs > 0,
-            "the pair runs isolated, each solo file in the reused worker: {modes:?}"
+            modes.isolated.runs > 0 && modes.reused.runs == 0 && modes.shared.runs == 0,
+            "the incompatible pair and the single files run in isolation: {modes:?}"
         );
     }
 

@@ -114,6 +114,9 @@ test("test and suite hook timeouts end reused workers with pending promises", as
         });
         await stopping;
       }
+      if (!pool && mutant === "test") {
+        result = { state: "failed", errors: [new Error("Test timed out in 1000ms")] };
+      }
       const task = {
         id: index.task,
         fullName: mutant === "renamed" ? "changed" : "waits",
@@ -140,6 +143,7 @@ test("test and suite hook timeouts end reused workers with pending promises", as
       timeout_ms: 1000,
       bail: true,
       worker_mode: "reused",
+      share_process: true,
     });
   assert.equal((await run("test")).status, "timeout");
   assert.equal(processes[0].stopped, true);
@@ -348,9 +352,8 @@ test("includeTaskLocation is enabled only for dry runs and confirmation runs rep
   assert.equal(observedLocations[0].project, true);
 
   const mode = await adapter.checkWorkers({ test_ids: [testId], timeout_ms: 1000 });
-  assert.equal(mode.worker_mode, "reused");
-  assert.equal(observedLocations[1].root, false);
-  assert.equal(observedLocations[1].project, false);
+  assert.equal(mode.worker_mode, "isolated");
+  assert.equal(observedLocations.length, 1, "a single file needs no check runs");
 
   const killed = await adapter.run({
     mutant_id: "m1",
@@ -358,10 +361,11 @@ test("includeTaskLocation is enabled only for dry runs and confirmation runs rep
     timeout_ms: 1000,
     bail: true,
     worker_mode: "reused",
+    share_process: true,
     confirm_reused_kills: true,
   });
   assert.equal(killed.status, "killed");
-  assert.equal(killed.worker_mode, "reused");
+  assert.equal(killed.worker_mode, "isolated");
   assert.deepEqual(
     killed.worker_runs.map((entry) => entry.worker_mode),
     ["reused", "isolated"],

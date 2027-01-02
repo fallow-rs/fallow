@@ -50,6 +50,40 @@ fn kysely_file_migration_provider_loads_its_folder() {
     );
 }
 
+/// `import(path.join(folder, name))` loads the files of `folder`, but a folder
+/// that holds a whole package, or is a parent of the importer, names no file
+/// (issue #8255).
+#[test]
+fn path_join_import_loads_a_folder_but_not_a_whole_package() {
+    let root = fixture_path("path-join-import-folders");
+    let results = crate::run(&create_config(root.clone())).expect("analysis");
+
+    let mut unused_files = collect_unused_files(&root, &results);
+    unused_files.sort();
+    assert_eq!(
+        unused_files,
+        [
+            "packages/app/scripts/index.ts",
+            "packages/app/src/dead.ts",
+            "src/dead.ts",
+            "src/lib/index.ts",
+            "tooling/plugins-old/lint.ts",
+        ],
+        "only tooling/plugins and tooling/own are folders that a loader names"
+    );
+    let unused_exports = collect_unused_exports(&root, &results);
+    assert!(
+        has_unused_export(&unused_exports, "tooling/own/load.ts", "unused"),
+        "a loader does not import itself: {unused_exports:?}"
+    );
+    assert!(
+        results.circular_dependencies.is_empty() && results.duplicate_exports.is_empty(),
+        "a loader does not import its callers: {:?}, {:?}",
+        results.circular_dependencies,
+        results.duplicate_exports
+    );
+}
+
 /// A package script starts React Router with a Vite config whose `root` is a
 /// sub-folder, and the package does not declare `@react-router/dev`
 /// (issue #5295).

@@ -286,20 +286,30 @@ fn static_text_in_the_dynamic_segment_narrows_the_import_pattern() {
          export const b = (name) => import(path.join(__dirname, name + '.job.ts'));\n\
          export const c = (name) => import(path.join(__dirname, 'x', `../other/job-${name}`));\n\
          export const d = (name) => import(path.join(__dirname, 'jobs/' + name + '.ts'));\n\
-         export const e = (name) => import(path.resolve(__dirname, `/abs/${name}`));\n";
+         export const e = (name) => import(path.resolve(__dirname, `/abs/${name}`));\n\
+         export const f = (name) => import(path.resolve(__dirname, '..', name));\n\
+         export const g = (name) => import(path.join(__dirname, '..', `${name}/index.ts`));\n";
     let info = parse_source(source);
-    let patterns: Vec<(&str, Option<&str>)> = info
+    let patterns: Vec<(&str, Option<&str>, bool)> = info
         .dynamic_import_patterns
         .iter()
-        .map(|pattern| (pattern.prefix.as_str(), pattern.suffix.as_deref()))
+        .map(|pattern| {
+            (
+                pattern.prefix.as_str(),
+                pattern.suffix.as_deref(),
+                pattern.any_name,
+            )
+        })
         .collect();
     assert_eq!(
         patterns,
         [
-            ("./", Some(".job.ts")),
-            ("./", Some(".job.ts")),
-            ("./other/job-", None),
-            ("./jobs/", Some(".ts")),
+            ("./", Some(".job.ts"), false),
+            ("./", Some(".job.ts"), false),
+            ("./other/job-", None, false),
+            ("./jobs/", Some(".ts"), true),
+            ("../", None, true),
+            ("../", Some("/index.ts"), true),
         ]
     );
 }

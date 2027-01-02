@@ -500,6 +500,59 @@ fn added_suppression_evidence(finding: &DiffRiskFinding) -> String {
     )
 }
 
+fn starts_quote_token(bytes: &[u8], index: usize) -> bool {
+    index == 0 || !bytes[index - 1].is_ascii_alphanumeric()
+}
+
+fn is_comment_hash(bytes: &[u8], index: usize) -> bool {
+    index == 0 || matches!(bytes[index - 1], b' ' | b'\t')
+}
+
+/// Find the byte index where a YAML `#` comment begins on `line`, ignoring `#`
+/// inside single/double quotes and `#` not preceded by ASCII whitespace.
+fn yaml_comment_start(line: &str) -> usize {
+    #[derive(Clone, Copy)]
+    enum Quote {
+        None,
+        Single,
+        Double,
+    }
+    let bytes = line.as_bytes();
+    let mut quote = Quote::None;
+    let mut i = 0;
+    while i < bytes.len() {
+        match (quote, bytes[i]) {
+            (Quote::Double, b'\\') => i += 1,
+            (Quote::Double, b'"') => quote = Quote::None,
+            (Quote::Single, b'\'') => {
+                if bytes.get(i + 1) == Some(&b'\'') {
+                    i += 1;
+                } else {
+                    quote = Quote::None;
+                }
+            }
+            (Quote::None, b'\'') if starts_quote_token(bytes, i) => quote = Quote::Single,
+            (Quote::None, b'"') if starts_quote_token(bytes, i) => quote = Quote::Double,
+            (Quote::None, b'#') if is_comment_hash(bytes, i) => return i,
+            _ => {}
+        }
+        i += 1;
+    }
+    bytes.len()
+}
+
+/// Strip YAML `#` comments (full-line or preceded by ASCII whitespace outside
+/// single/double quotes) and convert to ASCII lowercase for scanner matching.
+fn strip_yaml_comments_lowercase(src: &str) -> String {
+    let mut out = String::with_capacity(src.len());
+    for line in src.lines() {
+        let end = yaml_comment_start(line);
+        out.push_str(&line[..end].to_ascii_lowercase());
+        out.push('\n');
+    }
+    out
+}
+
 /// Detect removed security CI steps: a line that invokes a security scanner
 /// or an audit step, present in base and gone in head. The caller scopes the
 /// scan to CI files.
@@ -518,9 +571,11 @@ pub fn detect_removed_security_steps(base: &str, head: &str) -> Vec<String> {
         "dependency-review",
         "osv-scanner",
     ];
+    let base_clean = strip_yaml_comments_lowercase(base);
+    let head_clean = strip_yaml_comments_lowercase(head);
     SECURITY_TOKENS
         .iter()
-        .filter(|token| base.matches(**token).count() > head.matches(**token).count())
+        .filter(|token| base_clean.matches(**token).count() > head_clean.matches(**token).count())
         .map(|token| format!("{token} step removed"))
         .collect()
 }
@@ -679,6 +734,34 @@ mod tests {
         assert_eq!(
             detect_removed_security_steps(base, head),
             vec!["npm audit step removed".to_owned()]
+        );
+    }
+
+    #[test]
+    fn commented_and_mixed_case_security_steps_are_handled_accurately() {
+        assert_eq!(
+            detect_removed_security_steps(
+                "      - run: npm audit\n      - name: Run CodeQL\n",
+                "      # - run: npm audit\n      - name: Build\n"
+            ),
+            vec![
+                "npm audit step removed".to_owned(),
+                "codeql step removed".to_owned()
+            ]
+        );
+        assert_eq!(
+            detect_removed_security_steps(
+                "      - run: 'curl https://example.com#frag && trivy fs .'\n",
+                "      - run: 'curl https://example.com#frag'\n"
+            ),
+            vec!["trivy step removed".to_owned()]
+        );
+        assert!(
+            detect_removed_security_steps(
+                "      - run: trivy fs .\n",
+                "      - run: 'curl https://example.com#frag && trivy fs .'\n"
+            )
+            .is_empty()
         );
     }
 

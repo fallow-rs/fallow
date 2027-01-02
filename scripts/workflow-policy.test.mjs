@@ -4320,10 +4320,37 @@ test("pgo-validate gates PGO on the held-out fixtures for the PGO paths", async 
   ]);
   assert.match(workflow, /^ {2}schedule:\n {4}- cron: '40 3 \* \* 0'$/mu);
   // A failed detector leaves the output empty, so only a proven "false" skips.
-  assert.match(
-    train,
-    /^ {4}if: \$\{\{ always\(\) && !cancelled\(\) && needs\.changes\.outputs\.run != 'false' && !startsWith\(github\.head_ref, 'dependabot\/cargo\/'\) \}\}$/mu,
-  );
+  const { runInNewContext } = await import("node:vm");
+  const trainCondition = train.match(/^ {4}if: \$\{\{ (.+) \}\}$/mu)?.[1];
+  // Without always(), a failed detector skips the job.
+  assert.ok(trainCondition?.startsWith("always() && !cancelled() && "), "the train job condition");
+  const trains = ({ event = "pull_request", actor, author, branch = "", run = "true" }) =>
+    runInNewContext(trainCondition, {
+      always: () => true,
+      cancelled: () => false,
+      startsWith: (text, prefix) => text.startsWith(prefix),
+      needs: { changes: { outputs: { run } } },
+      github: {
+        event_name: event,
+        actor,
+        head_ref: branch,
+        event: { pull_request: author && { user: { login: author } } },
+      },
+    });
+  const bot = "dependabot[bot]";
+  const cargoBranch = "dependabot/cargo/serde-1.0.0";
+  assert.equal(trains({ actor: bot, author: bot, branch: cargoBranch }), false);
+  assert.equal(trains({ actor: bot, author: bot, branch: "dependabot/npm/vite-9" }), true);
+  // A branch name is the choice of its author, so it proves nothing alone.
+  assert.equal(trains({ actor: "other", author: "other", branch: cargoBranch }), true);
+  assert.equal(trains({ actor: bot, author: "other", branch: cargoBranch }), true);
+  assert.equal(trains({ actor: "maintainer", author: bot, branch: cargoBranch }), true);
+  for (const event of ["schedule", "workflow_dispatch"]) {
+    // These events carry no pull request.
+    assert.equal(trains({ event, actor: bot, branch: cargoBranch }), true, event);
+  }
+  assert.equal(trains({ actor: "other", author: "other", run: "" }), true);
+  assert.equal(trains({ actor: "other", author: "other", run: "false" }), false);
   assert.match(train, /^ {4}needs: changes$/mu);
   assert.match(
     indentedBlock(workflow, "changes", 2),
@@ -4551,7 +4578,7 @@ test("ordinary main prose skips heavy CI while detection failures reach the aggr
   const aggregate = indentedBlock(workflow, "ci-ok", 2);
   assert.match(aggregate, /needs: \[changes,/u);
   assert.match(aggregate, /if: always\(\)/u);
-  assert.match(aggregate, /result.*!=.*success.*&&.*result.*!=.*skipped/u);
+  assert.match(aggregate, /all\(\. == "success" or \. == "skipped"\)/u);
   for (const name of ["typos", "js-lint"]) {
     assert.doesNotMatch(indentedBlock(workflow, name, 2), /main-full/u);
   }
@@ -5174,11 +5201,20 @@ test("CI aggregate ignores optional selector failure while real Check failure pr
     !names.includes("heavy-runner"),
     "optional selector failures are carried by Check fallback",
   );
-  const script = aggregate
-    .match(/        run: \|\n([\s\S]+)/)[1]
-    .split("\n")
-    .map((line) => line.slice(10))
-    .join("\n");
+  const step = workflowSteps(aggregate).find((text) =>
+    text.startsWith("name: All checks passed\n"),
+  );
+  assert.match(step, /^ {8}env:\n {10}RESULTS: \$\{\{ toJSON\(needs\.\*\.result\) \}\}$/mu);
+  const script = stepScript(aggregate, "All checks passed");
+  assert.doesNotMatch(script, /\$\{\{/u, "the script reads the results from the environment");
+  const aggregateStatus = (results) =>
+    spawnSync("bash", ["-c", script], {
+      encoding: "utf8",
+      env: { ...process.env, RESULTS: results },
+    }).status;
+  for (const results of ["", "[]", "null", "{", '[""]', '["success",""]', '["success skipped"]']) {
+    assert.notEqual(aggregateStatus(results), 0, `results: ${results}`);
+  }
   // A pull-request-only job is skipped on every push, so a skip must pass.
   for (const job of ["check", ...PULL_REQUEST_ONLY_JOBS]) {
     assert.ok(names.includes(job), `${job} must reach CI`);
@@ -5189,12 +5225,8 @@ test("CI aggregate ignores optional selector failure while real Check failure pr
       ["cancelled", false],
     ]) {
       const outcomes = names.map((name) => (name === job ? result : "success"));
-      const run = spawnSync(
-        "bash",
-        ["-c", script.replace(/\$\{\{ toJSON\(needs\.\*\.result\) \}\}/, JSON.stringify(outcomes))],
-        { encoding: "utf8" },
-      );
-      assert.equal(run.status === 0, success, `${job} ${result}: ${run.stderr}`);
+      const status = aggregateStatus(JSON.stringify(outcomes));
+      assert.equal(status === 0, success, `${job} ${result}`);
     }
   }
   const rustPaths = listedPaths(indentedBlock(indentedBlock(workflow, "changes", 2), "rust", 12));
@@ -6214,6 +6246,117 @@ test("the Dependabot auto-merge job runs only for a pull request that Dependabot
   assert.deepEqual(checkDependabotAutoMerge(doc, "dependabot-auto-merge.yml"), []);
 });
 
+// A grouped or security update can lack the update type, so an empty type
+// must not merge.
+test("Dependabot auto-merge accepts only a proven minor or patch update", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const doc = readParsedWorkflow(".github/workflows/dependabot-auto-merge.yml");
+  const step = doc.jobs["auto-merge"].steps.find(({ name }) => name === "Enable auto-merge");
+  assert.ok(step, "the merge step exists");
+  const condition = step.if.replaceAll("outputs.update-type", "outputs.updateType");
+  const merges = (updateType) =>
+    runInNewContext(condition, { steps: { meta: { outputs: { updateType } } } });
+  assert.equal(merges("version-update:semver-minor"), true);
+  assert.equal(merges("version-update:semver-patch"), true);
+  for (const type of ["version-update:semver-major", "", undefined, "other"]) {
+    assert.equal(merges(type), false, String(type));
+  }
+});
+
+// GitHub adds ` (#<number>)` to the squash header, and commitlint on main
+// fails for a header longer than 100 characters. For a pull request with one
+// commit, the header is the commit subject, not the title.
+test("Dependabot auto-merge leaves a pull request with a long squash header alone", (t) => {
+  const workflow = readWorkflow(".github/workflows/dependabot-auto-merge.yml");
+  const script = stepScript(indentedBlock(workflow, "auto-merge", 2), "Enable auto-merge");
+  const { env } = parseWorkflow(workflow).jobs["auto-merge"].steps.find(
+    ({ name }) => name === "Enable auto-merge",
+  );
+  assert.deepEqual(env, {
+    PR_URL: "${{ github.event.pull_request.html_url }}",
+    PR_TITLE: "${{ github.event.pull_request.title }}",
+    PR_NUMBER: "${{ github.event.pull_request.number }}",
+    PR_COMMITS: "${{ github.event.pull_request.commits }}",
+    GH_REPO: "${{ github.repository }}",
+    GH_TOKEN: "${{ steps.app.outputs.token || secrets.GITHUB_TOKEN }}",
+  });
+  const bin = mkdtempSync(join(tmpdir(), "fallow-auto-merge-"));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  const log = join(bin, "log");
+  writeFileSync(
+    join(bin, "gh"),
+    '#!/bin/sh\necho "$1 $2" >> "$LOG"\n[ "$1" = api ] || exit 0\n[ "$API_STATUS" = 0 ] || exit 1\nprintf "%s\\n" "$SUBJECT"\n',
+    { mode: 0o755 },
+  );
+  const calls = ({ title, subject = title, commits = "1", apiStatus = "0" }) => {
+    writeFileSync(log, "");
+    const run = runProcess("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
+      encoding: "utf8",
+      env: {
+        PATH: `${bin}:${process.env.PATH}`,
+        LOG: log,
+        SUBJECT: subject,
+        API_STATUS: apiStatus,
+        PR_TITLE: title,
+        PR_NUMBER: "8250",
+        PR_COMMITS: commits,
+        PR_URL: "https://github.com/fallow-rs/fallow/pull/8250",
+        GH_REPO: "fallow-rs/fallow",
+      },
+    });
+    assert.equal(run.status, 0, run.stderr);
+    return readFileSync(log, "utf8").trim().split("\n").filter(Boolean);
+  };
+  // The suffix ` (#8250)` has 8 characters.
+  const fits = "x".repeat(92);
+  const long = "x".repeat(93);
+  const readCommits = "api repos/fallow-rs/fallow/pulls/8250/commits";
+  assert.deepEqual(calls({ title: fits }), [readCommits, "pr merge"]);
+  assert.deepEqual(calls({ title: long }), []);
+  assert.deepEqual(calls({ title: fits, subject: long }), [readCommits]);
+  assert.deepEqual(calls({ title: fits, subject: "" }), [readCommits]);
+  assert.deepEqual(calls({ title: fits, apiStatus: "1" }), [readCommits]);
+  assert.deepEqual(calls({ title: fits, subject: long, commits: "2" }), ["pr merge"]);
+});
+
+test("the actions path filter starts zizmor for each file that zizmor reads", () => {
+  const workflow = readWorkflow(".github/workflows/ci.yml");
+  const paths = listedPaths(indentedBlock(indentedBlock(workflow, "changes", 2), "actions", 12));
+  assert.match(indentedBlock(workflow, "zizmor", 2), /uvx zizmor@\S+ .* \.github\/ action\.yml$/mu);
+  for (const path of [".github/workflows/ci.yml", "action.yml"]) {
+    assert.ok(matchesListedPath(paths, path), `the actions filter must match ${path}`);
+  }
+});
+
+// The job can mint a crates.io token, so no other job may write its inputs.
+test("the crate publish job restores no cache and reads the pinned toolchain", (t) => {
+  const job = indentedBlock(readWorkflow(".github/workflows/release.yml"), "publish-crates", 2);
+  assert.doesNotMatch(job, /uses: .*(?:setup-rust|rust-cache|actions\/cache)/u);
+  assert.match(job, /toolchain: \$\{\{ steps\.resolve_rust\.outputs\.toolchain \}\}/u);
+  assert.match(
+    job,
+    /- name: Resolve Rust toolchain from rust-toolchain\.toml\n {8}id: resolve_rust$/mu,
+  );
+  const script = stepScript(job, "Resolve Rust toolchain from rust-toolchain.toml");
+  const cwd = mkdtempSync(join(tmpdir(), "fallow-toolchain-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const output = join(cwd, "output");
+  const resolve = (manifest) => {
+    writeFileSync(join(cwd, "rust-toolchain.toml"), manifest);
+    writeFileSync(output, "");
+    const run = runProcess("bash", ["-c", script], {
+      cwd,
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, GITHUB_OUTPUT: output },
+    });
+    return { status: run.status, output: readFileSync(output, "utf8") };
+  };
+  const manifest = readFileSync("rust-toolchain.toml", "utf8");
+  const channel = manifest.match(/^channel = "([^"]+)"$/mu)[1];
+  assert.deepEqual(resolve(manifest), { status: 0, output: `toolchain=${channel}\n` });
+  assert.deepEqual(resolve("[toolchain]\n"), { status: 1, output: "" });
+});
+
 test("the Dependabot caller pins the org-wide workflow and passes only what it needs", () => {
   const doc = readParsedWorkflow(".github/workflows/dependabot.yml");
   assert.deepEqual(checkDependabotCaller(doc, "dependabot.yml"), []);
@@ -6836,6 +6979,22 @@ test("mutation tests: unsafe triggers and Dependabot bypasses fail trigger polic
   assert.match(
     checkDependabotAutoMerge(dependabotMissingAuthor, "dependabot-auto-merge.yml").join("\n"),
     /pull_request\.user\.login/u,
+  );
+
+  const dependabotWrite = mutateWorkflow("dependabot-auto-merge.yml", (doc) => {
+    Object.values(doc.jobs)[0].permissions = { contents: "write", "pull-requests": "read" };
+  });
+  assert.match(
+    checkDependabotAutoMerge(dependabotWrite, "dependabot-auto-merge.yml").join("\n"),
+    /must grant only pull-requests: read/u,
+  );
+
+  const dependabotCheckout = mutateWorkflow("dependabot-auto-merge.yml", (doc) => {
+    Object.values(doc.jobs)[0].steps.unshift({ uses: "actions/checkout@v7" });
+  });
+  assert.match(
+    checkDependabotAutoMerge(dependabotCheckout, "dependabot-auto-merge.yml").join("\n"),
+    /must not check out the repository/u,
   );
 
   const dependabotSecretsInherit = mutateWorkflow("dependabot.yml", (doc) => {

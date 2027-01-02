@@ -94,9 +94,13 @@ use crate::MemberKind;
 /// 4118: record Vue listener, model modifier, and normalized v-bind object
 /// prop supplies, remap click.right and click.middle listeners, and keep
 /// literal dots in normalized event names.
-/// 4119: store the exact source position of each security fact in Vue, Svelte
+/// 4119: record whether static text narrows the file name of an import of a
+/// run-time path join.
+/// 4120: decode HTML character references in Vue slot outlet and legacy slot
+/// attribute names.
+/// 4122: store the exact source position of each security fact in Vue, Svelte
 /// and Astro markup expressions, and the markup anchor of each sink.
-pub const CACHE_VERSION: u32 = 4119;
+pub const CACHE_VERSION: u32 = 4122;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
@@ -628,4 +632,6 @@ pub struct CachedDynamicImportPattern<S = String> {
     pub(crate) import_kind: u8,
     /// Export name for a named import kind, empty otherwise.
     pub(crate) imported_name: S,
+    /// Whether no static text narrows the file name of a run-time path join.
+    pub(crate) any_name: bool,
 }

@@ -510,3 +510,232 @@ mod hook {
         );
     }
 }
+
+#[test]
+fn an_agent_cannot_accept_its_own_weakened_test_or_threshold() {
+    let config = r#"{
+  "audit": {
+    "failOnWeakening": ["threshold-lowered", "test-weakened", "suppression-added", "policy-relaxed"]
+  }
+}"#;
+    let tmp = fixture(config);
+    let dir = tmp.path();
+    git(dir, &["checkout", "main"]);
+    fs::write(
+        dir.join("vitest.config.ts"),
+        "export default { test: { coverage: { thresholds: { lines: 90 } } } };\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src/price.test.ts"),
+        "import { describe, it, expect } from 'vitest';\ndescribe('p', () => { it('works', () => { expect(1).toBe(1); }); });\n",
+    )
+    .unwrap();
+    commit_all(dir, "add vitest and test");
+    git(dir, &["checkout", "-B", "feature"]);
+
+    // Uncommitted self-approval of threshold weakening blocks under agent gate.
+    fs::write(
+        dir.join("vitest.config.ts"),
+        "// fallow-ignore-file weakened-test\nexport default { test: { coverage: { thresholds: { lines: 50 } } } };\n",
+    )
+    .unwrap();
+    let (code, json) = audit(dir, &["--gate-marker", "agent"]);
+    assert_eq!(code, 1, "{json}");
+    let signals = json["guardrails"]["weakening"]["signals"]
+        .as_array()
+        .expect("signals");
+    assert!(
+        signals
+            .iter()
+            .any(|s| s["kind"] == "threshold-lowered" && s["file"] == "vitest.config.ts"),
+        "{json}"
+    );
+    commit_all(dir, "reviewed threshold drop");
+    let (code, json) = audit(dir, &["--gate-marker", "agent"]);
+    assert_eq!(code, 0, "{json}");
+
+    // Uncommitted self-approval of test weakening blocks until committed.
+    fs::write(
+        dir.join("src/price.test.ts"),
+        "// fallow-ignore-file weakened-test\nimport { describe, it, expect } from 'vitest';\ndescribe('p', () => { it.skip('works', () => { expect(1).toBe(1); }); });\n",
+    )
+    .unwrap();
+    let (code, json) = audit(dir, &["--gate-marker", "agent"]);
+    assert_eq!(code, 1, "{json}");
+    let signals = json["guardrails"]["weakening"]["signals"]
+        .as_array()
+        .expect("signals");
+    assert!(
+        signals
+            .iter()
+            .any(|s| s["kind"] == "test-weakened" && s["file"] == "src/price.test.ts"),
+        "{json}"
+    );
+    commit_all(dir, "reviewed skipped test");
+    let (code, json) = audit(dir, &["--gate-marker", "agent"]);
+    assert_eq!(code, 0, "{json}");
+}
+
+#[test]
+fn deleting_or_shadowing_base_code_config_fails_closed() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("package.json"),
+        r#"{"name": "code-cfg", "main": "src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(dir.join(".gitignore"), ".fallow\n").unwrap();
+    fs::write(dir.join("src/index.ts"), "export const x = 1;\n").unwrap();
+    fs::write(
+        dir.join("fallow.config.ts"),
+        "export default { audit: { failOnWeakening: true } };\n",
+    )
+    .unwrap();
+    git(dir, &["init", "-b", "main"]);
+    commit_all(dir, "base with code config");
+    git(dir, &["checkout", "-b", "feature"]);
+
+    // Unrelated edit with unchanged untrusted fallow.config.ts must pass.
+    fs::write(dir.join("src/index.ts"), "export const x = 2;\n").unwrap();
+    let (code, json) = audit(dir, &[]);
+    assert_eq!(code, 0, "{json}");
+
+    // Deleting base fallow.config.ts (no HEAD config) fails closed with exit 2.
+    fs::remove_file(dir.join("fallow.config.ts")).unwrap();
+    let (code, json) = audit(dir, &[]);
+    assert_eq!(code, 2, "{json}");
+    assert_eq!(
+        json["gate_outcomes"]["guardrail-weakening"]["status"],
+        "fail"
+    );
+
+    // Shadowing base fallow.config.ts with empty .fallowrc.json also fails closed with exit 2.
+    fs::write(dir.join(".fallowrc.json"), "{}").unwrap();
+    let (code, json) = audit(dir, &[]);
+    assert_eq!(code, 2, "{json}");
+    assert_eq!(
+        json["gate_outcomes"]["guardrail-weakening"]["status"],
+        "fail"
+    );
+}
+
+#[test]
+fn dormant_base_code_config_next_to_static_config_does_not_fail_closed() {
+    let tmp = fixture("{}");
+    let dir = tmp.path();
+    git(dir, &["checkout", "main"]);
+    fs::write(
+        dir.join("fallow.config.ts"),
+        "throw new Error('dormant code config must never execute');\n",
+    )
+    .unwrap();
+    commit_all(dir, "dormant code config");
+    git(dir, &["checkout", "-B", "feature"]);
+
+    fs::write(dir.join("src/price.ts"), "export const price = 2;\n").unwrap();
+    let (code, json) = audit(dir, &[]);
+    assert_eq!(code, 0, "{json}");
+}
+
+#[test]
+fn a_change_cannot_disarm_non_policy_relaxed_base_kinds() {
+    let config = r#"{ "audit": { "failOnWeakening": ["test-weakened"] } }"#;
+    let tmp = fixture(config);
+    let dir = tmp.path();
+    git(dir, &["checkout", "main"]);
+    fs::write(
+        dir.join("src/price.test.ts"),
+        "import { it, expect } from 'vitest';\nit('works', () => { expect(1).toBe(1); });\n",
+    )
+    .unwrap();
+    commit_all(dir, "add test");
+    git(dir, &["checkout", "-B", "feature"]);
+
+    fs::write(dir.join(".fallowrc.json"), "{}").unwrap();
+    fs::write(
+        dir.join("src/price.test.ts"),
+        "import { it, expect } from 'vitest';\nit.skip('works', () => { expect(1).toBe(1); });\n",
+    )
+    .unwrap();
+    let (code, json) = audit(dir, &[]);
+    assert_eq!(code, 1, "{json}");
+    let signals = json["guardrails"]["weakening"]["signals"]
+        .as_array()
+        .expect("signals");
+    assert!(
+        signals.iter().any(|s| s["kind"] == "test-weakened"),
+        "{json}"
+    );
+    assert!(
+        signals.iter().all(|s| s["kind"] != "policy-relaxed"),
+        "{json}"
+    );
+    assert_eq!(audit(dir, &["--no-fail-on-weakening"]).0, 0);
+}
+
+#[test]
+fn subdirectory_root_still_flags_removed_ci_security_step_with_inherited_refs() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join(".github/workflows")).unwrap();
+    fs::create_dir_all(dir.join("packages/app/src")).unwrap();
+    fs::write(dir.join(".gitignore"), ".fallow\n").unwrap();
+    fs::write(
+        dir.join(".github/workflows/ci.yml"),
+        "jobs:\n  sec:\n    steps:\n      - run: npm audit\n      - run: echo ok\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("packages/app/package.json"),
+        r#"{"name": "app", "main": "src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("packages/app/src/index.ts"),
+        "export const a = 1;\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("packages/app/.fallowrc.json"),
+        r#"{"audit": {"failOnWeakening": ["security-check-removed"]}}"#,
+    )
+    .unwrap();
+    git(dir, &["init", "-b", "main"]);
+    commit_all(dir, "base");
+    git(dir, &["checkout", "-b", "feature"]);
+    fs::write(dir.join("packages/app/notes.txt"), "feature\n").unwrap();
+    commit_all(dir, "feature");
+    git(dir, &["remote", "add", "origin", dir.to_str().unwrap()]);
+    git(dir, &["update-ref", "refs/remotes/origin/feature", "HEAD"]);
+    git(dir, &["branch", "--set-upstream-to=origin/feature"]);
+
+    // Advance main and merge it so inherited_refs is non-empty.
+    git(dir, &["checkout", "main"]);
+    fs::write(dir.join("packages/app/main.txt"), "main\n").unwrap();
+    commit_all(dir, "main work");
+    git(dir, &["update-ref", "refs/remotes/origin/main", "main"]);
+    git(dir, &["checkout", "feature"]);
+    git(dir, &["merge", "--no-edit", "main"]);
+
+    // Now delete npm audit from the repo-root CI workflow while auditing packages/app.
+    fs::write(
+        dir.join(".github/workflows/ci.yml"),
+        "jobs:\n  sec:\n    steps:\n      - run: echo ok\n",
+    )
+    .unwrap();
+    let app_root = dir.join("packages/app");
+    let (code, json) = audit(&app_root, &[]);
+    assert_eq!(code, 1, "{json}");
+    let signals = json["guardrails"]["weakening"]["signals"]
+        .as_array()
+        .expect("signals");
+    assert!(
+        signals.iter().any(|s| {
+            s["kind"] == "security-check-removed" && s["file"] == ".github/workflows/ci.yml"
+        }),
+        "{json}"
+    );
+}

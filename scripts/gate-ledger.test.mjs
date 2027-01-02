@@ -127,7 +127,9 @@ test("the window holds both days, and wrong arguments stop the script", () => {
 // A clone of the parts of this repository that the hooks need, with one commit.
 const createRepo = (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "gate-ledger-")));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  // A step writes its line in the background, and that write can add a file
+  // while the cleanup runs. The retries wait for the write to end.
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 }));
   mkdirSync(join(root, "scripts"));
   mkdirSync(join(root, "crates/cli"), { recursive: true });
   writeFileSync(join(root, "crates/cli/AGENTS.md"), "");

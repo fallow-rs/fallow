@@ -190,6 +190,69 @@ fn a_test_set_of_enough_jobs_gets_one_check_and_its_runs_use_the_mode() {
 }
 
 #[test]
+fn a_reused_screen_gets_time_to_confirm_or_starts_isolated() {
+    let isolated = checking_spawner(|_| Ok(checked(RunWorkerMode::Isolated)));
+    let reused = checking_spawner(|_| Ok(checked(RunWorkerMode::Reused)));
+    for spawner in [&isolated, &reused] {
+        run_schedule(spawner, &checking_plan(), &config(1)).expect("run");
+    }
+    let plain = isolated.waits.lock().expect("waits").clone();
+    let waits = reused.waits.lock().expect("waits").clone();
+    let runs = reused.runs();
+    assert_eq!(runs.len(), waits.len());
+    assert_eq!(waits.len(), plain.len());
+    let mut screens = 0;
+    for ((_, run), (window, base)) in runs.iter().zip(waits.iter().zip(plain.iter())) {
+        if run.worker_mode == Some(RunWorkerMode::Reused)
+            && run.shared_pass == SharedPass::IsolatedInRetry
+        {
+            assert_eq!(*window, *base * 3);
+            screens += 1;
+        } else {
+            assert_eq!(window, base);
+        }
+    }
+    assert!(screens > 0);
+
+    let clock = FakeClock::new();
+    let limited = checking_spawner(|_| Ok(checked(RunWorkerMode::Reused)));
+    let config = budgeted_config(&clock, Duration::from_secs(15));
+    run_schedule(&limited, &checking_plan(), &config).expect("run");
+    assert!(!checks(&limited).is_empty());
+    assert!(
+        limited.runs().iter().any(|(_, run)| {
+            run.mutant_id.as_deref() == Some("m0") && run.worker_mode.is_none()
+        })
+    );
+}
+
+#[test]
+fn an_unanswered_reused_run_reports_its_full_wait() {
+    let mut spawner = checking_spawner(|_| Ok(checked(RunWorkerMode::Reused)));
+    let script = Arc::clone(&spawner.script);
+    spawner.script = Arc::new(move |index, request| match request {
+        Request::Run(run)
+            if run.mutant_id.as_deref() == Some("m0")
+                && run.shared_pass == SharedPass::IsolatedInRetry =>
+        {
+            Err(LinkFault::Timeout)
+        }
+        other => script(index, other),
+    });
+    let outcome = run_schedule(&spawner, &checking_plan(), &config(1)).expect("run");
+    let runs = spawner.runs();
+    let index = runs
+        .iter()
+        .position(|(_, run)| run.mutant_id.as_deref() == Some("m0"))
+        .expect("m0");
+    assert_eq!(runs[index].1.worker_mode, Some(RunWorkerMode::Reused));
+    let wait = spawner.waits.lock().expect("waits")[index];
+    let first = &outcome.results["m0"].attempts[0];
+    assert!(first.watchdog);
+    assert_eq!(first.duration_ms, u64::try_from(wait.as_millis()).ok());
+}
+
+#[test]
 fn a_set_that_differs_in_one_worker_keeps_isolated_runs() {
     let spawner = checking_spawner(|_| Ok(checked(RunWorkerMode::Isolated)));
     run_schedule(&spawner, &checking_plan(), &config(1)).expect("run");

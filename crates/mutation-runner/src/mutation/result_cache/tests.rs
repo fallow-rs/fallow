@@ -1340,7 +1340,7 @@ fn the_default_key_has_the_written_out_format() {
     project(root);
     let content = |text: &str| hex(&Sha256::digest(text.as_bytes()));
     let shared = sha(&[
-        Text("4001"),
+        Text("4002"),
         Epoch(2),
         Text(env!("CARGO_PKG_VERSION")),
         Text("vitest"),

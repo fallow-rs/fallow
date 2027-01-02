@@ -43,6 +43,24 @@ impl Worker<'_> {
         bail: bool,
         mode: worker_checks::RunMode,
     ) -> Observation {
+        // A reused worker can screen the tests, confirm the deciding file,
+        // then repeat the whole set if that file passes alone. When the
+        // budget cannot fit all three, go straight to isolated workers.
+        let mut watchdog_ms = job.watchdog_ms();
+        let mut mode = mode;
+        if mode.mode == Some(RunWorkerMode::Reused)
+            && job.shared_pass(bail) == SharedPass::IsolatedInRetry
+        {
+            let confirmation = watchdog_ms.saturating_mul(3);
+            if self.config.deadline.is_none_or(|at| {
+                at.saturating_duration_since(self.config.clock.now())
+                    >= Duration::from_millis(confirmation)
+            }) {
+                watchdog_ms = confirmation;
+            } else {
+                mode = worker_checks::RunMode::ISOLATED;
+            }
+        }
         let request = Request::Run(RunRequest {
             mutant_id: Some(job.id.clone()),
             test_ids: tests.to_vec(),
@@ -54,11 +72,10 @@ impl Worker<'_> {
             // A survivor of the isolated retry of a host failure is final.
             shared_pass: job.shared_pass(bail && mode.mode != Some(RunWorkerMode::Isolated)),
         });
-        let watchdog = Duration::from_millis(job.watchdog_ms());
         let reply = self
             .link
             .as_mut()
-            .map(|link| link.request(&request, watchdog));
+            .map(|link| link.request(&request, Duration::from_millis(watchdog_ms)));
         let mut stderr = None;
         let evidence = match reply {
             Some(Ok(Response::Run(result))) => {
@@ -75,7 +92,9 @@ impl Worker<'_> {
             }
             Some(Err(LinkFault::Timeout)) => {
                 self.memo.load.note(self.config.clock.now());
-                AttemptEvidence::ClockTimeout { answered: false }
+                AttemptEvidence::ClockTimeout {
+                    watchdog_ms: Some(watchdog_ms),
+                }
             }
             Some(Err(fault)) => {
                 stderr = fault.stderr_tail().map(str::to_owned);
@@ -169,14 +188,12 @@ impl Worker<'_> {
                 switch: SwitchVisit::Visited | SwitchVisit::Absent | SwitchVisit::Unknown,
             } => Attempt::decided(MutantStatus::Survived, None, None),
             AttemptEvidence::LoopTimeout => Attempt::decided(MutantStatus::Timeout, None, None),
-            AttemptEvidence::ClockTimeout { answered } => {
-                let base = Attempt::decided(
-                    MutantStatus::Timeout,
-                    None,
-                    (!answered).then(|| job.watchdog_ms()),
-                );
+            AttemptEvidence::ClockTimeout { watchdog_ms } => {
+                let base = Attempt::decided(MutantStatus::Timeout, None, watchdog_ms);
                 Attempt {
-                    flags: base.flags.with_value(AttemptFlags::NO_RESULT, !answered),
+                    flags: base
+                        .flags
+                        .with_value(AttemptFlags::NO_RESULT, watchdog_ms.is_some()),
                     ..base
                 }
             }
