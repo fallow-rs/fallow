@@ -249,7 +249,7 @@ case "$type_aware_input" in
     fi
     ;;
   *)
-    echo "::error::Invalid 'type-aware' input: ${type_aware_input}. Use 'true', 'false', or 'auto'."
+    echo "::error::Invalid 'type-aware' input: $(escape_command_data "$type_aware_input"). Use 'true', 'false', or 'auto'."
     exit 2
     ;;
 esac
@@ -277,14 +277,15 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 action_root="${GITHUB_ACTION_PATH:-$(cd "$script_dir/../.." && pwd)}"
 verify_script="$action_root/npm/fallow/scripts/verify-binary.js"
 verify_runner="$action_root/action/scripts/verify-installed.mjs"
-global_root="$(npm root -g)"
+# npm on Windows can end the line with a carriage return.
+global_root="$(npm root -g | tr -d '\r\n')"
 global_fallow_root="$global_root/fallow"
 if [ ! -f "$verify_script" ]; then
-  echo "::error::Verifier script not found at ${verify_script}; cannot verify fallow binaries"
+  echo "::error::Verifier script not found at $(escape_command_data "$verify_script"); cannot verify fallow binaries"
   exit 1
 fi
 if [ ! -f "$verify_runner" ]; then
-  echo "::error::Verifier runner not found at ${verify_runner}; cannot verify fallow binaries"
+  echo "::error::Verifier runner not found at $(escape_command_data "$verify_runner"); cannot verify fallow binaries"
   exit 1
 fi
 
@@ -295,7 +296,9 @@ fi
 # read from a manifest that may be tampered with (this context only renders on a
 # verification FAILURE), and an embedded newline could otherwise inject a
 # spoofed workflow command. `|| true` keeps the pipeline from tripping set -e.
-installed_fallow_version="$(node -p 'require(process.argv[1]).version' "${global_fallow_root}/package.json" 2>/dev/null | tr -d '\r\n' || true)"
+# JSON.parse reads the manifest as data. `require` follows a symlink to a
+# JavaScript file and runs it, and this line runs before the verification.
+installed_fallow_version="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).version ?? ""' "${global_fallow_root}/package.json" 2>/dev/null | tr -d '\r\n' || true)"
 [ -n "$installed_fallow_version" ] || installed_fallow_version="unknown"
 
 if ACTION_VERIFY_SCRIPT="$verify_script" FALLOW_VERIFY_RESOLVE_FROM="$global_fallow_root" node "$verify_runner"; then
@@ -351,7 +354,7 @@ if [ "$installed_major" != 4 ]; then
     0|1|2|3) ref=v3 ;;
     *) ref=v5 ;;
   esac
-  echo "::error::Fallow Action v4 needs fallow 4.0.0 or later, found ${installed_semver}. Use fallow-rs/fallow@$ref or upgrade fallow."
+  echo "::error::Fallow Action v4 needs fallow 4.0.0 or later, found $(escape_command_data "$installed_semver"). Use fallow-rs/fallow@$ref or upgrade fallow."
   exit 2
 fi
 echo "Installed $installed_version"
@@ -383,20 +386,20 @@ if [ "$sidecar_wanted" = "true" ]; then
   tool_dir="${RUNNER_TEMP:-$(mktemp -d)}/fallow-type-aware"
   mkdir -p "$tool_dir"
   if ! npm install --prefix "$tool_dir" --ignore-scripts "fallow-type-aware@${sidecar_version}"; then
-    echo "::error::Failed to install fallow-type-aware@${sidecar_version}. The sidecar must match the resolved CLI version exactly; check that this version exists on npm, or set the action input 'type-aware: false' to skip provisioning."
+    echo "::error::Failed to install fallow-type-aware@$(escape_command_data "$sidecar_version"). The sidecar must match the resolved CLI version exactly; check that this version exists on npm, or set the action input 'type-aware: false' to skip provisioning."
     exit 1
   fi
 
   sidecar_bin="$tool_dir/node_modules/fallow-type-aware/fallow-type-aware.mjs"
   if [ ! -f "$sidecar_bin" ]; then
-    echo "::error::fallow-type-aware@${sidecar_version} installed, but ${sidecar_bin} does not exist."
+    echo "::error::fallow-type-aware@$(escape_command_data "$sidecar_version") installed, but $(escape_command_data "$sidecar_bin") does not exist."
     exit 1
   fi
   # The path goes in as an argument: a Windows path such as D:\a\_temp holds
   # backslashes that a JavaScript string literal would read as escapes.
-  sidecar_installed_version="$(node -p 'require(process.argv[1]).version' "${tool_dir}/node_modules/fallow-type-aware/package.json" 2>/dev/null | tr -d '\r\n' || true)"
+  sidecar_installed_version="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).version ?? ""' "${tool_dir}/node_modules/fallow-type-aware/package.json" 2>/dev/null | tr -d '\r\n' || true)"
   if [ "$sidecar_installed_version" != "$sidecar_version" ]; then
-    echo "::error::Installed fallow-type-aware ${sidecar_installed_version:-unknown}, expected ${sidecar_version}. The exact-version-match contract does not hold; aborting."
+    echo "::error::Installed fallow-type-aware $(escape_command_data "${sidecar_installed_version:-unknown}"), expected $(escape_command_data "$sidecar_version"). The exact-version-match contract does not hold; aborting."
     exit 1
   fi
 

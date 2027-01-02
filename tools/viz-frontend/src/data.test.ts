@@ -329,7 +329,7 @@ describe("analysis contract adapters", () => {
     });
     expect(candidate.actions).toContainEqual({
       label: "Verify",
-      command: 'fallow security --file "src/a.ts"',
+      command: "fallow security --file=src/a.ts",
     });
     const index = buildIndex(d);
     expect(lensColor("security", getTheme(true), index, d.files[0])).toBe(getTheme(true).red);

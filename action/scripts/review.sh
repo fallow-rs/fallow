@@ -3,6 +3,8 @@ set -euo pipefail
 
 # shellcheck source=artifacts.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/artifacts.sh"
+# shellcheck source=workflow-command.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/workflow-command.sh"
 prepare_artifacts "${FALLOW_ARTIFACTS_DIR:-.}" \
   fallow-review.json \
   fallow-review-stderr.log fallow-review-post.json fallow-review-post-stderr.log || exit 2
@@ -17,8 +19,8 @@ prepare_artifacts "${FALLOW_ARTIFACTS_DIR:-.}" \
 : "${GH_REPO:?GH_REPO is required}"
 
 MAX="${MAX_COMMENTS:-50}"
-if ! [[ "$MAX" =~ ^[0-9]+$ ]]; then
-  echo "::warning::max-comments must be a positive integer, got: ${MAX_COMMENTS}. Using default: 50"
+if ! [[ "$MAX" =~ ^[1-9][0-9]*$ ]]; then
+  echo "::warning::max-comments must be a positive integer, got: $(escape_command_data "$MAX_COMMENTS"). Using default: 50"
   MAX=50
 fi
 
@@ -89,9 +91,9 @@ if render_review "$REVIEW_FILE"; then
       HINT=$(jq -r '.apply_hint // "refresh provider state and rerun the job"' "$POST_FILE")
       UNAPPLIED=$(jq -r '(.unapplied_fingerprints // []) | join(", ")' "$POST_FILE")
       if [ -n "$UNAPPLIED" ]; then
-        echo "::warning::fallow post-review incomplete: $HINT (unapplied fingerprints: $UNAPPLIED)"
+        echo "::warning::fallow post-review incomplete: $(escape_command_data "$HINT") (unapplied fingerprints: $(escape_command_data "$UNAPPLIED"))"
       else
-        echo "::warning::fallow post-review incomplete: $HINT"
+        echo "::warning::fallow post-review incomplete: $(escape_command_data "$HINT")"
       fi
     fi
     ACTION=$(jq -r '.action // "unknown"' "$POST_FILE")

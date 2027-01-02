@@ -43,7 +43,7 @@ emit_summary() {
   local rendered err_file
   err_file=$(mktemp)
   if ! rendered=$("${FALLOW_BIN:-fallow}" "${args[@]}" 2>"$err_file"); then
-    cat "$err_file" >&2
+    replay_without_commands "$err_file"
     rm -f "$err_file"
     echo "::warning::fallow native summary render failed (fallow report --format github-summary)"
     return 1

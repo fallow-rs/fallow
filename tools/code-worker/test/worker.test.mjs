@@ -166,6 +166,37 @@ export default async (ctx) => {
   }
 });
 
+test("readJson keeps JSONC tokens apart, keeps __proto__ data, and rejects an open comment", async () => {
+  const dir = makeTempProject();
+  try {
+    fs.writeFileSync(path.join(dir, "merged.json"), "[1/* gap */2]");
+    fs.writeFileSync(path.join(dir, "open.json"), '{"a": 1} /* open');
+    fs.writeFileSync(path.join(dir, "valid.json"), '/* head */ [1, /* "x" */ 2, "/* kept */"]');
+    const configPath = path.join(dir, "fallow.config.mjs");
+    fs.writeFileSync(
+      configPath,
+      `export default async (ctx) => {
+  const reads = (file) => ctx.fs.readJson(file).then(() => "accepted", () => "rejected");
+  const proto = JSON.parse('{"__proto__": {"kept": true}}');
+  return {
+    entry: [await reads("merged.json"), await reads("open.json")],
+    ignorePatterns: (await ctx.fs.readJson("valid.json")).map(String),
+    rules: proto,
+  };
+};
+`,
+    );
+    const { frames } = await runWorker(configPath, dir);
+    const result = frames.find((f) => f.kind === "eval_result");
+    assert.ok(result, `expected eval_result, got ${JSON.stringify(frames)}`);
+    assert.deepEqual(result.config.entry, ["rejected", "rejected"]);
+    assert.deepEqual(result.config.ignorePatterns, ["1", "2", "/* kept */"]);
+    assert.equal(JSON.stringify(result.config.rules), '{"__proto__":{"kept":true}}');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("rejects ctx.fs path traversal outside the project root", async () => {
   const dir = makeTempProject();
   try {

@@ -84,6 +84,15 @@ if [ -n "${FALLOW_ACTION_ARTIFACTS_MANIFEST:-}" ] && \
   echo "::error::Invalid FALLOW_ACTION_ARTIFACTS_MANIFEST."
   exit 2
 fi
+# This value also comes from $GITHUB_ENV and goes to $GITHUB_OUTPUT. A line
+# break in it would add a step output.
+case "${FALLOW_SCOPE_CHANGED_FILES_UNAVAILABLE:-}" in
+  ""|true|false) ;;
+  *)
+    echo "::error::Invalid FALLOW_SCOPE_CHANGED_FILES_UNAVAILABLE."
+    exit 2
+    ;;
+esac
 prepare_artifacts "$ARTIFACTS_DIR" \
   fallow-results.json fallow-results-scoped.json fallow-results.sarif \
   fallow-stderr.log fallow-changed-files.json fallow-pr.diff || exit 2
@@ -271,7 +280,7 @@ for ((i = 0; i < ${#EXTRA_ARGS[@]}; i++)); do
       fi
       next_val="${EXTRA_ARGS[$((i + 1))]}"
       if [ "$UNTRUSTED_CODE_CONFIG_EVENT" = true ] && [ "$next_val" != "deny" ]; then
-        echo "::error::Code config execution is not allowed on ${EVENT_NAME} events."
+        echo "::error::Code config execution is not allowed on $(escape_command_data "$EVENT_NAME") events."
         exit 2
       fi
       FILTERED_EXTRA_ARGS+=("$arg" "$next_val")
@@ -280,7 +289,7 @@ for ((i = 0; i < ${#EXTRA_ARGS[@]}; i++)); do
     --code-config=*)
       val="${arg#*=}"
       if [ "$UNTRUSTED_CODE_CONFIG_EVENT" = true ] && [ "$val" != "deny" ]; then
-        echo "::error::Code config execution is not allowed on ${EVENT_NAME} events."
+        echo "::error::Code config execution is not allowed on $(escape_command_data "$EVENT_NAME") events."
         exit 2
       fi
       FILTERED_EXTRA_ARGS+=("$arg")
@@ -396,7 +405,7 @@ if [ -n "$GATE_FAILED_NAMES" ]; then
   fi
 fi
 if [ -n "$GATE_SKIPPED_NAMES" ]; then
-  echo "::warning::Fallow skipped these gates: $GATE_SKIPPED_NAMES."
+  echo "::warning::Fallow skipped these gates: $(escape_command_data "$GATE_SKIPPED_NAMES")."
 fi
 ANALYSIS_DEGRADED=false
 DEGRADED_SUMMARY=$(jq -r '
@@ -405,7 +414,7 @@ DEGRADED_SUMMARY=$(jq -r '
 ' "$RESULTS_FILE" || true)
 if [ -n "$DEGRADED_SUMMARY" ]; then
   ANALYSIS_DEGRADED=true
-  echo "::warning::Fallow ran with degraded inputs: ${DEGRADED_SUMMARY}. Some findings or scores were computed over less than the whole project, or from an input that did not load."
+  echo "::warning::Fallow ran with degraded inputs: $(escape_command_data "$DEGRADED_SUMMARY"). Some findings or scores were computed over less than the whole project, or from an input that did not load."
 fi
 # The CLI migration note goes to the debug log. Show it in the job log too.
 HIDDEN_MISPLACED=$(jq -r '.misplaced_dependencies_hidden | numbers | select(. > 0)' "$RESULTS_FILE" || true)
@@ -417,7 +426,7 @@ REQUESTED_RULES_OFF=$(jq -r '
   | join(", ")
 ' "$RESULTS_FILE" || true)
 if [ -n "$REQUESTED_RULES_OFF" ]; then
-  echo "::warning::Fallow did not run these requested checks because their rules are off in config: ${REQUESTED_RULES_OFF}. Set each rule to error or warn to run the check."
+  echo "::warning::Fallow did not run these requested checks because their rules are off in config: $(escape_command_data "$REQUESTED_RULES_OFF"). Set each rule to error or warn to run the check."
 fi
 REQUESTS_UNAPPLIED=$(jq -r '
   [ (.request_outcomes // {}) | to_entries[]
@@ -426,7 +435,7 @@ REQUESTS_UNAPPLIED=$(jq -r '
   | join(", ")
 ' "$RESULTS_FILE" || true)
 if [ -n "$REQUESTS_UNAPPLIED" ]; then
-  echo "::warning::Fallow could not apply: ${REQUESTS_UNAPPLIED}. The findings below cover more of the project than was requested, so do not read this run as scoped to the change."
+  echo "::warning::Fallow could not apply: $(escape_command_data "$REQUESTS_UNAPPLIED"). The findings below cover more of the project than was requested, so do not read this run as scoped to the change."
 fi
 REQUESTS_EMPTY_SCOPE=$(jq -r '
   [ (.request_outcomes // {}) | to_entries[]
@@ -435,7 +444,7 @@ REQUESTS_EMPTY_SCOPE=$(jq -r '
   | join(", ")
 ' "$RESULTS_FILE" || true)
 if [ -n "$REQUESTS_EMPTY_SCOPE" ]; then
-  echo "::warning::Fallow applied ${REQUESTS_EMPTY_SCOPE} over an empty scope, so no finding could survive it and the report below is clean because nothing was analyzable. Check the diff or ref this run was given before reading it as a clean result."
+  echo "::warning::Fallow applied $(escape_command_data "$REQUESTS_EMPTY_SCOPE") over an empty scope, so no finding could survive it and the report below is clean because nothing was analyzable. Check the diff or ref this run was given before reading it as a clean result."
 fi
 
 UNMATCHED_CONFIG_PATTERNS=$(jq -r '

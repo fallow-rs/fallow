@@ -26,6 +26,9 @@ const TABLE_KEYS = "$k";
 const TABLE_ROWS = "$r";
 const COLUMN_MARKER = "*";
 
+// A section path with one of these keys could name a shared prototype.
+const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
+
 type JsonObject = Record<string, unknown>;
 
 const isObject = (value: unknown): value is JsonObject =>
@@ -36,11 +39,22 @@ const isTable = (value: JsonObject): boolean => {
   return keys.length === 2 && Array.isArray(value[TABLE_KEYS]) && Array.isArray(value[TABLE_ROWS]);
 };
 
+// A plain assignment to the key `__proto__` changes the prototype. This
+// function stores each key as an own property.
+const setValue = (target: JsonObject, key: string, value: unknown): void => {
+  Object.defineProperty(target, key, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+};
+
 const decodeRow = (keys: string[], row: unknown[]): JsonObject => {
   const out: JsonObject = {};
   for (let column = 0; column < keys.length && column < row.length; column++) {
     const cell = row[column];
-    if (cell !== null) out[keys[column]] = decodeTables(cell);
+    if (cell !== null) setValue(out, keys[column], decodeTables(cell));
   }
   return out;
 };
@@ -54,7 +68,7 @@ export const decodeTables = (value: unknown): unknown => {
     return (value[TABLE_ROWS] as unknown[][]).map((row) => decodeRow(keys, row));
   }
   const out: JsonObject = {};
-  for (const [key, entry] of Object.entries(value)) out[key] = decodeTables(entry);
+  for (const [key, entry] of Object.entries(value)) setValue(out, key, decodeTables(entry));
   return out;
 };
 
@@ -62,15 +76,6 @@ interface ParsedSection {
   path: string;
   parse: () => unknown;
 }
-
-const setValue = (target: JsonObject, key: string, value: unknown): void => {
-  Object.defineProperty(target, key, {
-    value,
-    writable: true,
-    enumerable: true,
-    configurable: true,
-  });
-};
 
 const defineLazy = (target: JsonObject, key: string, load: () => void): void => {
   Object.defineProperty(target, key, {
@@ -89,7 +94,9 @@ const defineLazy = (target: JsonObject, key: string, load: () => void): void => 
 const resolveParent = (root: JsonObject, segments: string[]): unknown => {
   let node: unknown = root;
   for (const segment of segments) {
-    if (!isObject(node)) return undefined;
+    if (!isObject(node) || FORBIDDEN_KEYS.has(segment) || !Object.hasOwn(node, segment)) {
+      return undefined;
+    }
     node = node[segment];
   }
   return node;
@@ -98,7 +105,7 @@ const resolveParent = (root: JsonObject, segments: string[]): unknown => {
 const installProperty = (root: JsonObject, section: ParsedSection, segments: string[]): void => {
   const key = segments[segments.length - 1];
   const parent = resolveParent(root, segments.slice(0, -1));
-  if (!isObject(parent)) return;
+  if (!isObject(parent) || FORBIDDEN_KEYS.has(key)) return;
   defineLazy(parent, key, () => setValue(parent, key, section.parse()));
 };
 
@@ -106,7 +113,7 @@ const installColumn = (root: JsonObject, section: ParsedSection, segments: strin
   const marker = segments.indexOf(COLUMN_MARKER);
   const key = segments[marker + 1];
   const rows = resolveParent(root, segments.slice(0, marker));
-  if (!Array.isArray(rows) || key === undefined) return;
+  if (!Array.isArray(rows) || key === undefined || FORBIDDEN_KEYS.has(key)) return;
   const elements = rows.filter(isObject);
   let loaded = false;
   const load = (): void => {

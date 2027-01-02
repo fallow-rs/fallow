@@ -42,9 +42,37 @@ describe("decodeTables", () => {
       root: "demo",
     });
   });
+
+  it("keeps a __proto__ key as data", () => {
+    const table = JSON.parse('{"$k":["__proto__"],"$r":[[{"polluted":true}]]}');
+    const plain = JSON.parse('{"__proto__":{"polluted":true}}');
+    for (const decoded of [(decodeTables(table) as object[])[0], decodeTables(plain) as object]) {
+      expect(Object.hasOwn(decoded, "__proto__")).toBe(true);
+      expect(Object.getPrototypeOf(decoded)).toBe(Object.prototype);
+    }
+  });
 });
 
 describe("hydratePayload", () => {
+  it("ignores a section path that names a prototype", () => {
+    const paths = [
+      "__proto__.polluted",
+      "constructor.prototype.polluted",
+      "health.__proto__",
+      "files.*.__proto__",
+      "toString.polluted",
+    ];
+    const sections = paths.map((path) => counted(path, ["x"]));
+    const data = hydratePayload('{"health":{},"files":[{}]}', sections) as unknown as {
+      health: object;
+      files: object[];
+    };
+    expect("polluted" in {}).toBe(false);
+    expect("polluted" in Object.prototype.toString).toBe(false);
+    expect(Object.hasOwn(data.health, "__proto__")).toBe(false);
+    expect(Object.hasOwn(data.files[0], "__proto__")).toBe(false);
+  });
+
   const core = JSON.stringify({
     root: "demo",
     files: { $k: ["path"], $r: [["a.ts"], ["b.ts"]] },

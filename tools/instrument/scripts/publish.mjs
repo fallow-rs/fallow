@@ -10,13 +10,25 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-import { PACKAGES, TARBALL_MANIFEST, readJson } from "./packages.mjs";
+import {
+  PACKAGES,
+  PLATFORM_PACKAGES,
+  ROOT_PACKAGE,
+  TARBALL_MANIFEST,
+  readJson,
+} from "./packages.mjs";
 
-const runNpm = (args, options) => spawnSync("npm", args, { encoding: "utf8", ...options });
+const runNpm = (args, options) =>
+  spawnSync("npm", args, {
+    encoding: "utf8",
+    // npm is a batch file on Windows, which only a shell starts.
+    shell: process.platform === "win32",
+    ...options,
+  });
 
 /** A field of a package or a version on npm, or null when npm does not have it. */
 export const npmField = (spec, field, npm = runNpm) => {
@@ -44,24 +56,38 @@ export const compareVersions = (left, right) => {
 const packedManifest = (path) =>
   JSON.parse(execFileSync("tar", ["-xOf", path, "package/package.json"], { encoding: "utf8" }));
 
+const isTarballName = (file) =>
+  file === basename(file) && !file.startsWith("-") && file.endsWith(".tgz");
+
+/** Refuses a root package with a script, or without an exact pin of each platform package. */
+const assertRootManifest = (file, manifest, version) => {
+  if (manifest.private) throw new Error(`${file} is private`);
+  if (Object.keys(manifest.scripts ?? {}).length > 0) throw new Error(`${file} contains scripts`);
+  const pins = manifest.optionalDependencies ?? {};
+  const unpinned = PLATFORM_PACKAGES.filter((name) => pins[name] !== version);
+  if (unpinned.length > 0) {
+    throw new Error(`${file} does not pin ${unpinned.join(", ")} to ${version}`);
+  }
+};
+
 /** The tarballs in publish order, after a check of their names, version and bytes. */
 export const readTarballs = (dir, version) => {
-  const tarballs = readJson(join(dir, TARBALL_MANIFEST));
+  const tarballs = readJson(resolve(dir, TARBALL_MANIFEST));
   const names = tarballs.map(({ name }) => name);
   if (JSON.stringify(names) !== JSON.stringify(PACKAGES)) {
     throw new Error(`the tarballs are ${names.join(", ")}, expected ${PACKAGES.join(", ")}`);
   }
   for (const { file, name, version: packed, integrity } of tarballs) {
     if (packed !== version) throw new Error(`${name} has version ${packed}, expected ${version}`);
-    if (file !== basename(file)) throw new Error(`${file} is not a file name`);
-    const digest = createHash("sha512")
-      .update(readFileSync(join(dir, file)))
-      .digest("base64");
+    if (!isTarballName(file)) throw new Error(`${file} is not a tarball file name`);
+    const tarballPath = resolve(dir, file);
+    const digest = createHash("sha512").update(readFileSync(tarballPath)).digest("base64");
     if (integrity !== `sha512-${digest}`) throw new Error(`${file} does not match its integrity`);
-    const manifest = packedManifest(join(dir, file));
+    const manifest = packedManifest(tarballPath);
     if (manifest.name !== name || manifest.version !== version) {
       throw new Error(`${file} contains ${manifest.name}@${manifest.version}`);
     }
+    if (name === ROOT_PACKAGE) assertRootManifest(file, manifest, version);
   }
   return tarballs;
 };
@@ -88,7 +114,7 @@ export const publish = ({ dir, version, tag, provenance, npm = runNpm, log = con
     }
     if (published !== null) throw new Error(`${spec} is on npm with other bytes: ${published}`);
     log(`publish ${spec}`);
-    const args = ["publish", join(dir, file), "--access", "public", "--tag", tag];
+    const args = ["publish", resolve(dir, file), "--access", "public", "--tag", tag];
     args.push("--ignore-scripts", ...(provenance ? ["--provenance"] : []));
     // The terminal stays connected, because npm asks for a second factor there.
     if (npm(args, { stdio: "inherit" }).status !== 0) {

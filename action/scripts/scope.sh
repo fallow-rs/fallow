@@ -336,43 +336,105 @@ repo_relative_root() {
   fi
 }
 
-# Rewrite a repository-relative unified diff (the `gh pr diff` output) to paths
-# relative to the root <prefix>, and drop each file section outside the root.
-# The `git diff --relative` diffs already have this form, so every consumer
-# reads one path base. Only the header lines of a section are rewritten: a
-# hunk line that looks like `+++ b/...` is content.
-rebase_diff_to_root() {
-  local prefix=$1
-  awk -v p="$prefix" '
-    function strip_lead(line, lead) {
-      if (index(line, lead p) == 1) {
-        return lead substr(line, length(lead p) + 1)
+# Print value $1 in the C-quoted form that git uses inside a quoted diff path.
+git_quote_path() {
+  printf '%s' "$1" | od -An -v -to1 | awk '
+    BEGIN {
+      split("007 a 010 b 011 t 012 n 013 v 014 f 015 r 042 \" 134 \\", pairs, " ")
+      for (i = 1; i in pairs; i += 2) short[pairs[i]] = "\\" pairs[i + 1]
+    }
+    {
+      for (i = 1; i <= NF; i++) {
+        code = substr($i, 1, 1) * 64 + substr($i, 2, 1) * 8 + substr($i, 3, 1)
+        if ($i in short) printf "%s", short[$i]
+        else if (code < 32 || code > 126) printf "\\%s", $i
+        else printf "%c", code
       }
+    }
+  '
+}
+
+# Rewrite a repository-relative unified diff (the `gh pr diff` output) to paths
+# relative to the root <prefix>, and drop each file section whose new path is
+# outside the root. A file that a rename moves into the root stays, and keeps
+# its old path from outside the root. The `git diff --relative` diffs already
+# have this form, so every consumer reads one path base. Only the header lines
+# of a section are rewritten: a hunk line that looks like `+++ b/...` is
+# content. Git puts a path with a special character in quotes, so each path can
+# be plain or C-quoted.
+rebase_diff_to_root() {
+  # ENVIRON keeps a backslash, and `awk -v` reads it as an escape.
+  FALLOW_DIFF_PREFIX="$1" FALLOW_DIFF_QUOTED_PREFIX="$(git_quote_path "$1")" awk '
+    BEGIN {
+      p = ENVIRON["FALLOW_DIFF_PREFIX"]
+      qp = ENVIRON["FALLOW_DIFF_QUOTED_PREFIX"]
+      n = split("--- |+++ |rename from |rename to |copy from |copy to ", leads, "|")
+      split("a/|b/||||", sides, "|")
+    }
+    # The path token without the root after its side (`a/`, `b/` or none), or
+    # an empty string when the path is outside the root.
+    function strip_root(token, side) {
+      if (index(token, side p) == 1) return side substr(token, length(side p) + 1)
+      if (index(token, "\"" side qp) == 1) return "\"" side substr(token, length("\"" side qp) + 1)
       return ""
     }
-    /^diff --git / {
-      in_header = 1
-      keep = 0
-      if (index($0, "diff --git a/" p) == 1) {
-        rest = substr($0, length("diff --git a/" p) + 1)
-        pos = index(rest, " b/" p)
-        if (pos > 0) {
-          keep = 1
-          print "diff --git a/" substr(rest, 1, pos - 1) " b/" substr(rest, pos + length(" b/" p))
+    function with_side(name, side) {
+      return substr(name, 1, 1) == "\"" ? "\"" side substr(name, 2) : side name
+    }
+    # Sets old_token and new_token from the extended header lines of a rename or
+    # a copy. Without them, both names are equal, so the two halves are too.
+    function read_names(    rest, half, i) {
+      old_token = ""; new_token = ""
+      for (i = 2; i <= count; i++) {
+        if (header[i] ~ /^(rename|copy) from /) {
+          old_token = header[i]; sub(/^(rename|copy) from /, "", old_token)
+          old_token = with_side(old_token, "a/")
+        } else if (header[i] ~ /^(rename|copy) to /) {
+          new_token = header[i]; sub(/^(rename|copy) to /, "", new_token)
+          new_token = with_side(new_token, "b/")
         }
       }
+      if (old_token != "" && new_token != "") return
+      rest = substr(header[1], length("diff --git ") + 1)
+      half = (length(rest) - 1) / 2
+      old_token = substr(rest, 1, half)
+      new_token = substr(rest, half + 2)
+    }
+    function flush_header(    i, j, line, out, new_path) {
+      if (count == 0) return
+      read_names()
+      new_path = strip_root(new_token, "b/")
+      keep = (new_path != "")
+      if (keep) {
+        out = strip_root(old_token, "a/")
+        print "diff --git " (out != "" ? out : old_token) " " new_path
+        for (i = 2; i <= count; i++) {
+          line = header[i]
+          for (j = 1; j <= n; j++) {
+            if (index(line, leads[j]) != 1) continue
+            out = strip_root(substr(line, length(leads[j]) + 1), sides[j])
+            if (out != "") line = leads[j] out
+            break
+          }
+          print line
+        }
+      }
+      count = 0
+    }
+    /^diff --git / {
+      flush_header()
+      in_header = 1
+      count = 1
+      header[1] = $0
       next
     }
-    !keep { next }
-    /^@@/ { in_header = 0 }
-    in_header {
-      n = split("--- a/|+++ b/|rename from |rename to |copy from |copy to ", leads, "|")
-      for (i = 1; i <= n; i++) {
-        out = strip_lead($0, leads[i])
-        if (out != "") { print out; next }
-      }
+    in_header && (/^@@/ || /^GIT binary patch/) {
+      flush_header()
+      in_header = 0
     }
-    { print }
+    in_header { header[++count] = $0; next }
+    keep { print }
+    END { flush_header() }
   '
 }
 
@@ -581,14 +643,14 @@ fallow_scope_main() {
 
   scope_dir=$(fallow_scope_dir)
   if ! mkdir -p "$scope_dir"; then
-    echo "::error::Failed to create the scope directory: ${scope_dir}"
+    echo "::error::Failed to create the scope directory: $(escape_command_data "$scope_dir")"
     exit 2
   fi
   CHANGED_FILES_FILE="$scope_dir/changed-files.json"
   AUTO_DIFF_FILE="$scope_dir/pr.diff"
+  API_CHANGED_FILES_FILE="$scope_dir/api-changed-files.json"
   # A self-hosted runner without RUNNER_TEMP keeps the directory between jobs.
-  rm -f "$CHANGED_FILES_FILE" "$AUTO_DIFF_FILE"
-
+  rm -f "$CHANGED_FILES_FILE" "$AUTO_DIFF_FILE" "$API_CHANGED_FILES_FILE"
 
   FALLOW_DIFF_FILE="$user_diff_input"
   CHANGED_FILES_UNAVAILABLE=false
@@ -624,6 +686,8 @@ fallow_scope_main() {
   # list is computed here once, with git first and then the GitHub API.
 
   _CHANGED_JSON=""
+  # The file with the changed paths of the GitHub API, or empty when Git made
+  # the list. legacy_changed_fallow_config reads the list from a file.
   _API_CHANGED_JSON=""
 
   if [ -n "${INPUT_CHANGED_SINCE:-}" ]; then
@@ -660,12 +724,13 @@ fallow_scope_main() {
         && [ -n "${GH_TOKEN:-}" ] && [ -n "${PR_NUMBER:-}" ] && [ -n "${GH_REPO:-}" ]; then
       _API_TMP=$(mktemp)
       _API_ERR=$(mktemp)
-      trap 'rm -f "$_API_TMP" "$_API_ERR"' EXIT
       if gh api --paginate "repos/${GH_REPO}/pulls/${PR_NUMBER}/files" --jq '.[] | [.filename, .previous_filename // empty] | @json' \
            > "$_API_TMP" 2> "$_API_ERR"; then
         # Each line has the name and, for a renamed file, the old name.
         _CHANGED_JSON=$(jq -s 'map(.[0])' "$_API_TMP")
-        _API_CHANGED_JSON=$(jq -s 'add // []' "$_API_TMP")
+        if jq -s 'add // []' "$_API_TMP" > "$API_CHANGED_FILES_FILE"; then
+          _API_CHANGED_JSON="$API_CHANGED_FILES_FILE"
+        fi
         if printf '%s' "$_CHANGED_JSON" | jq -e 'length > 0' >/dev/null 2>&1; then
           _API_ROOT=$(repo_relative_root || true)
           if [ -z "$_API_ROOT" ]; then
@@ -680,9 +745,10 @@ fallow_scope_main() {
         fi
       else
         _STDERR_HEAD=$(head -3 "$_API_ERR" | tr '\n' ' ')
-        echo "::warning::fallow: GitHub API call to list PR files failed; the summary and annotations need a changed file list and will stop with exit code 2. stderr: ${_STDERR_HEAD} Re-run the job to retry. If persistent, check 'gh auth status' and repo permissions." >&2
+        echo "::warning::fallow: GitHub API call to list PR files failed; the summary and annotations need a changed file list and will stop with exit code 2. stderr: $(escape_command_data "$_STDERR_HEAD") Re-run the job to retry. If persistent, check 'gh auth status' and repo permissions." >&2
         CHANGED_FILES_UNAVAILABLE=true
       fi
+      rm -f "$_API_TMP" "$_API_ERR"
     fi
 
     if [ -n "$_CHANGED_JSON" ]; then

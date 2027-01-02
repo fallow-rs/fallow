@@ -54,7 +54,16 @@ no_id_token() {
   fallback_quietly "no id-token permission"
 }
 
-[ "${BRANDED_TOKEN:-auto}" = "false" ] && emit_fallback "branded token disabled"
+is_https_url() {
+  local LC_ALL=C
+  [[ "$1" =~ ^https://[^[:space:][:cntrl:]]+$ ]]
+}
+
+case "${BRANDED_TOKEN:-auto}" in
+  auto|true) ;;
+  false) emit_fallback "branded token disabled" ;;
+  *) emit_fallback "invalid branded-token setting" ;;
+esac
 [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || no_id_token
 [ -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ] || no_id_token
 command -v jq >/dev/null 2>&1 || emit_fallback "jq unavailable"
@@ -64,18 +73,38 @@ audience="fallow-ci"
 sticky_comment=false
 [ "${BROKER_STICKY_COMMENT:-false}" = "true" ] && sticky_comment=true
 
-oidc_json=$(curl -sf --max-time 10 \
-  -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
-  "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${audience}") || emit_fallback "OIDC request failed"
+is_https_url "$ACTIONS_ID_TOKEN_REQUEST_URL" || emit_fallback "invalid OIDC request URL"
+is_https_url "$broker" || emit_fallback "invalid broker URL"
+# These characters can end the quoted header value in the curl config file.
+case "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" in
+  *[[:cntrl:]]*|*\"*|*\\*) emit_fallback "invalid OIDC request token" ;;
+esac
+
+# The request token goes to curl in a private config file, because other
+# processes on the runner can read the process argv.
+_OIDC_CURL_CFG=""
+trap 'if [ -n "${_OIDC_CURL_CFG:-}" ]; then rm -f -- "$_OIDC_CURL_CFG"; fi' EXIT
+_OIDC_CURL_CFG=$(umask 077 && mktemp) || emit_fallback "unable to allocate curl config"
+printf 'header = "Authorization: Bearer %s"\n' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" > "$_OIDC_CURL_CFG" \
+  || emit_fallback "unable to write curl config"
+oidc_json=$(curl -sf --max-time 10 --proto '=https' --tlsv1.2 --globoff \
+  -K "$_OIDC_CURL_CFG" \
+  -- "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${audience}") || emit_fallback "OIDC request failed"
+rm -f -- "$_OIDC_CURL_CFG"
+_OIDC_CURL_CFG=""
 oidc=$(printf '%s' "$oidc_json" | jq -r '.value // empty')
 [ -n "$oidc" ] || emit_fallback "empty OIDC token"
+case "$oidc" in
+  *[[:cntrl:]]*) emit_fallback "malformed OIDC token" ;;
+esac
 echo "::add-mask::${oidc}"
 
 # POST body via stdin so the OIDC token never lands in the process argv.
 resp=$(jq -nc --arg t "$oidc" --argjson sticky "$sticky_comment" \
   '{token: $t, stickyComment: $sticky}' |
-  curl -sf --max-time 10 -X POST "${broker%/}/v1/ci/github-token" \
-    -H 'content-type: application/json' --data @-) || emit_fallback "broker unavailable or declined"
+  curl -sf --max-time 10 --proto '=https' --tlsv1.2 --globoff \
+    -X POST -H 'content-type: application/json' --data @- \
+    -- "${broker%/}/v1/ci/github-token") || emit_fallback "broker unavailable or declined"
 token=$(printf '%s' "$resp" | jq -sr '
   if length == 1 and (.[0] | type == "object")
      and (.[0].data | type == "object")

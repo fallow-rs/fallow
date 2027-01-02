@@ -581,7 +581,13 @@ am_step_block() {
 assert_contains "$(am_step_block 'Restore mutation result cache')" "\${{ inputs.root }}/.fallow/mutation/shares-modules.json" "action.yml restores the shared-modules marker"
 assert_contains "$(am_step_block 'Save mutation result cache')" "\${{ inputs.root }}/.fallow/mutation/shares-modules.json" "action.yml saves the shared-modules marker"
 assert_contains "$(am_step_block 'Resolve change scope')" "GH_TOKEN: \${{ inputs.github-token }}" "action.yml gives the scope step the token"
-assert_contains "$(am_step_block 'Resolve change scope')" "if: always()" "action.yml always runs the scope step"
+assert_contains "$(am_step_block 'Install fallow')" "      id: install" "action.yml names the install step"
+assert_contains "$(am_step_block 'Resolve change scope')" "if: \${{ !cancelled() && steps.install.outcome == 'success' }}" "action.yml runs the scope step only after a verified install"
+for step in 'Emit inline annotations' 'Job summary'; do
+  for name in fallow-results-scoped.json fallow-changed-files.json; do
+    assert_contains "$(am_step_block "$step")" ": \${{ inputs.artifacts-dir || '.' }}/$name" "action.yml keeps $name of '$step' in the workspace for an empty artifacts-dir"
+  done
+done
 assert_not_contains "$(am_step_block 'Run mutation testing')" "GH_TOKEN" "action.yml gives the mutation step no token"
 assert_not_contains "$(am_step_block 'Run the test command for mutation testing')" "GH_TOKEN" "action.yml gives the test command step no token"
 assert_contains "$(am_step_block 'Run the test command for mutation testing')" "if: inputs.mutation == 'true' && inputs.mutation-test-command != ''" "action.yml runs the test command step only with mutation testing and a command"

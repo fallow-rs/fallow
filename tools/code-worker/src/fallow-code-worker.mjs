@@ -166,11 +166,15 @@ function stripJsonc(text) {
       continue;
     }
     if (ch === "/" && next === "*") {
-      i += 2;
-      while (i < len && !(text[i] === "*" && text[i + 1] === "/")) {
-        i += 1;
+      const end = text.indexOf("*/", i + 2);
+      if (end === -1) {
+        // JSON.parse then rejects the truncated file.
+        out += text.slice(i);
+        break;
       }
-      i += 2;
+      // The space keeps the tokens on both sides of the comment apart.
+      out += " ";
+      i = end + 2;
       continue;
     }
     out += ch;
@@ -869,7 +873,13 @@ function sanitizeJsonValue(value, jsonPath, seen) {
     for (const [key, val] of Object.entries(value)) {
       const cleaned = sanitizeJsonValue(val, `${jsonPath}.${key}`, seen);
       if (cleaned !== undefined) {
-        out[key] = cleaned;
+        // A plain assignment to the key `__proto__` changes the prototype.
+        Object.defineProperty(out, key, {
+          value: cleaned,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
       }
     }
     return out;

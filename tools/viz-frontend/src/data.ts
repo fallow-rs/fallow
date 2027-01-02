@@ -8,6 +8,7 @@ import type {
   VizHealthFile,
   VizSecurityCandidate,
 } from "./types";
+import { shellQuote } from "./shell-quote";
 import type { Theme } from "./theme";
 import { dupRamp, heatRamp, mix, zoneColor } from "./theme";
 
@@ -279,7 +280,7 @@ export const securityCandidatesForFile = (
         actions: [
           {
             label: "Verify",
-            command: `fallow security --file ${JSON.stringify(candidate.path)}`,
+            command: `fallow security --file=${shellQuote(candidate.path)}`,
           },
           ...actionViews(candidate.actions),
         ],

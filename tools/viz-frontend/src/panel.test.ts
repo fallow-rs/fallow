@@ -17,13 +17,13 @@ import {
   healthFileReason,
 } from "./panel-health";
 import {
-  shellQuote,
   unusedExportVerifyCommand,
   unusedFileVerifyCommand,
   unusedPackageCount,
   unusedPackageUsage,
   unusedPackageVerifyCommand,
 } from "./panel-unused";
+import { shellQuote } from "./shell-quote";
 import { buildIndex, unusedPackageFindings } from "./data";
 import type { GenericFindingView } from "./data";
 import { getTheme } from "./theme";

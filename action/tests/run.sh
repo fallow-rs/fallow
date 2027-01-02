@@ -857,7 +857,7 @@ if [ "${1:-}" = "report" ] && [ "${MOCK_LEGACY_REPORT_TARGETS:-}" = "1" ]; then
   exit 2
 fi
 if [ "${MOCK_RENDER_FAILURE:-}" = "1" ]; then
-  echo 'saved audit envelope is missing required field `version`' >&2
+  printf '%s\n' "${MOCK_RENDER_STDERR:-saved audit envelope is missing required field \`version\`}" >&2
   exit 2
 fi
 format=""
@@ -1512,6 +1512,32 @@ done
     bash "$SCRIPTS_DIR/summary.sh" > /dev/null
 )
 ACTION_NATIVE_OUT=$(cat "$ACTION_TYPED_LOG")
+
+# The stderr of a failed render and a bad limit cannot start a workflow command.
+for script in annotate summary; do
+  ACTION_REPLAY_OUT=$(cd "$ACTION_TYPED_WORK" && PATH="$ACTION_TYPED_BIN:$PATH" MOCK_LOG=/dev/null \
+    MOCK_RENDER_FAILURE=1 MOCK_RENDER_STDERR=$'::error::injected\r##[error]x' \
+    FALLOW_COMMAND=dead-code GITHUB_STEP_SUMMARY=/dev/null MAX_ANNOTATIONS=$'0\n::error::injected' \
+    FALLOW_RESULTS_FILE="$ACTION_TYPED_WORK/fallow-results.json" \
+    bash "$SCRIPTS_DIR/$script.sh" 2>&1)
+  if grep -q '^::error::injected' <<< "$ACTION_REPLAY_OUT"; then
+    fail "$script.sh keeps render stderr out of workflow commands" "$ACTION_REPLAY_OUT"
+  else
+    pass "$script.sh keeps render stderr out of workflow commands"
+  fi
+  assert_contains "$ACTION_REPLAY_OUT" "fallow: ::error::injected" "$script.sh shows the render stderr"
+  assert_contains "$ACTION_REPLAY_OUT" "::stop-commands::" "$script.sh pauses workflow commands for the render stderr"
+done
+ACTION_LIMIT_OUT=$(cd "$ACTION_TYPED_WORK" && PATH="$ACTION_TYPED_BIN:$PATH" MOCK_LOG=/dev/null \
+  FALLOW_COMMAND=dead-code MAX_ANNOTATIONS=0 FALLOW_RESULTS_FILE="$ACTION_TYPED_WORK/fallow-results.json" \
+  bash "$SCRIPTS_DIR/annotate.sh" 2>&1)
+assert_contains "$ACTION_LIMIT_OUT" "max-annotations must be a positive integer, got: 0. Using default: 50" \
+  "annotate.sh uses the default for a zero limit"
+ACTION_LIMIT_OUT=$(cd "$ACTION_TYPED_WORK" && PATH="$ACTION_TYPED_BIN:$PATH" MOCK_LOG=/dev/null \
+  GH_TOKEN=test PR_NUMBER=123 GH_REPO=owner/repo FALLOW_COMMAND=dead-code \
+  MAX_COMMENTS=$'0%\n::error::injected' bash "$SCRIPTS_DIR/review.sh" 2>&1)
+assert_contains "$ACTION_LIMIT_OUT" "max-comments must be a positive integer, got: 0%25%0A::error::injected. Using default: 50" \
+  "review.sh escapes a bad limit"
 assert_contains "$ACTION_NATIVE_OUT" "--root packages/app --format github-annotations --report-path-prefix custom/base" "annotation saved renderer preserves root and path prefix"
 assert_contains "$ACTION_NATIVE_OUT" "--root packages/app --format github-summary --report-path-prefix custom/base" "summary saved renderer preserves root and path prefix"
 assert_contains "$(cat "$SCRIPTS_DIR/comment.sh")" "FALLOW_PR_COMMENT_ENVELOPE_FILE" "comment.sh asks fallow for typed PR comment envelope"
@@ -2037,6 +2063,8 @@ BROKER_WORK=$(mktemp -d)
 mkdir -p "$BROKER_WORK/bin"
 cat > "$BROKER_WORK/bin/curl" <<'CURL'
 #!/usr/bin/env bash
+OIDC_OK='{"value":"oidc-token"}'
+[ -z "${BROKER_ARGV_CAPTURE:-}" ] || printf '%s\n' "$*" >> "$BROKER_ARGV_CAPTURE"
 case "$*" in
   *"--data @-"*)
     if [ -n "${BROKER_REQ_CAPTURE:-}" ]; then
@@ -2054,7 +2082,15 @@ case "$*" in
     else
       printf '%s' '{"data":{"token":"branded-token"}}'
     fi ;;
-  *) printf '%s' '{"value":"oidc-token"}' ;;
+  *)
+    while [ $# -gt 0 ]; do
+      if [ "$1" = -K ] && [ -n "${BROKER_ARGV_CAPTURE:-}" ]; then
+        cp "$2" "$BROKER_ARGV_CAPTURE.config"
+        ls -l "$2" > "$BROKER_ARGV_CAPTURE.mode"
+      fi
+      shift
+    done
+    printf '%s' "${FAKE_OIDC_RESPONSE:-$OIDC_OK}" ;;
 esac
 CURL
 chmod +x "$BROKER_WORK/bin/curl"
@@ -2220,6 +2256,47 @@ assert_contains "$(cat "$BROKER_ENV")" "FALLOW_TOKEN_BRANDED=false" \
   "broker: a timeout reaches later steps"
 assert_contains "$(cat "$BROKER_ENV")" "FALLOW_TOKEN_FALLBACK_REASON=broker unavailable or declined" \
   "broker: a timeout records the fallback cause"
+
+# The request token stays out of the process arguments. curl gets it in a
+# private config file, which the step removes.
+BROKER_TMP="$BROKER_WORK/tmp"
+mkdir -p "$BROKER_TMP"
+run_broker TMPDIR="$BROKER_TMP" BROKER_ARGV_CAPTURE="$BROKER_WORK/argv"
+assert_contains "$(cat "$BROKER_OUTPUT")" "branded=true" "broker: the curl config file still mints a token"
+assert_not_contains "$(cat "$BROKER_WORK/argv")" "request-token" "broker: curl has no request token in its arguments"
+assert_not_contains "$(cat "$BROKER_WORK/argv")" "oidc-token" "broker: curl has no OIDC token in its arguments"
+assert_contains "$(cat "$BROKER_WORK/argv.config")" 'header = "Authorization: Bearer request-token"' \
+  "broker: the curl config file has the request token"
+assert_contains "$(cat "$BROKER_WORK/argv.mode")" "-rw-------" "broker: only the owner can read the curl config file"
+if [ -z "$(ls -A "$BROKER_TMP")" ]; then
+  pass "broker: the step removes the curl config file"
+else
+  fail "broker: the step removes the curl config file" "$(ls -A "$BROKER_TMP")"
+fi
+
+while IFS='|' read -r setting reason; do
+  rm -f "$BROKER_WORK/argv"
+  run_broker TMPDIR="$BROKER_TMP" BROKER_ARGV_CAPTURE="$BROKER_WORK/argv" "$(printf '%b' "$setting")"
+  assert_contains "$(cat "$BROKER_ENV")" "FALLOW_TOKEN_FALLBACK_REASON=$reason" "broker: $setting falls back"
+  if [ "$BROKER_EXIT" = 0 ] && [ ! -e "$BROKER_WORK/argv" ]; then
+    pass "broker: $setting sends no request"
+  else
+    fail "broker: $setting sends no request" "exit $BROKER_EXIT"
+  fi
+done <<'BROKER_BAD'
+BRANDED_TOKEN=yes|invalid branded-token setting
+BROKER_URL=http://api.fallow.cloud|invalid broker URL
+BROKER_URL=file:///etc/passwd|invalid broker URL
+BROKER_URL=https://a.example/ x|invalid broker URL
+ACTIONS_ID_TOKEN_REQUEST_URL=http://token.example/?x=1|invalid OIDC request URL
+ACTIONS_ID_TOKEN_REQUEST_TOKEN=a\nurl=b|invalid OIDC request token
+ACTIONS_ID_TOKEN_REQUEST_TOKEN=a"b|invalid OIDC request token
+BROKER_BAD
+
+run_broker FAKE_OIDC_RESPONSE='{"value":"a\n::warning::injected"}'
+assert_contains "$(cat "$BROKER_ENV")" "FALLOW_TOKEN_FALLBACK_REASON=malformed OIDC token" \
+  "broker: an OIDC token with a line break falls back"
+assert_not_contains "$BROKER_STDOUT" "::warning::injected" "broker: an OIDC token cannot start a workflow command"
 
 run_broker BRANDED_TOKEN="false"
 assert_contains "$(cat "$BROKER_ENV")" "FALLOW_TOKEN_FALLBACK_REASON=branded token disabled" \

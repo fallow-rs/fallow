@@ -68,7 +68,13 @@ const packDirectory = (dir, out, expectedFiles) => {
   const output = execFileSync(
     "npm",
     ["pack", "--json", "--ignore-scripts", "--pack-destination", out],
-    { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] },
+    {
+      cwd: dir,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "inherit"],
+      // npm is a batch file on Windows, which only a shell starts.
+      shell: process.platform === "win32",
+    },
   );
   const parsed = JSON.parse(output);
   const [{ name, version, filename, integrity, files }] = Array.isArray(parsed)
@@ -83,7 +89,12 @@ const packDirectory = (dir, out, expectedFiles) => {
 };
 
 const stageRoot = (stage, version) => {
-  const { private: _private, ...manifest } = readJson(join(PACKAGE_ROOT, "package.json"));
+  const {
+    private: _private,
+    scripts: _scripts,
+    devDependencies: _devDependencies,
+    ...manifest
+  } = readJson(join(PACKAGE_ROOT, "package.json"));
   for (const file of manifest.files) copyFileSync(join(PACKAGE_ROOT, file), join(stage, file));
   const loader = readFileSync(join(stage, "index.js"), "utf8");
   writeFileSync(join(stage, "index.js"), loaderWithVersion(loader, manifest.version, version));

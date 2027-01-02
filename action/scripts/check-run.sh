@@ -45,7 +45,7 @@ case "$EVENT" in
 esac
 
 if [ -z "$CHECK_HEAD_SHA" ]; then
-  echo "::warning::Skipped the Fallow check run: no commit SHA is available for event '${EVENT}'"
+  echo "::warning::Skipped the Fallow check run: no commit SHA is available for event '$(escape_command_data "$EVENT")'"
   exit 0
 fi
 
