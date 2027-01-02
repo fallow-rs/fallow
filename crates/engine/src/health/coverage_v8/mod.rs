@@ -36,6 +36,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use fallow_types::path_util::looks_like_windows_absolute_path;
 use oxc_coverage_instrument::{FileCoverage, Location, V8FunctionCoverage};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -143,7 +144,8 @@ impl Scripts {
         let maps = dump.source_map_cache;
         let mut mapped = FxHashMap::<String, Runs>::default();
         for V8Script { url, functions } in dump.result {
-            let direct = file_url_path(&url).and_then(|path| project_path(&path, scope));
+            let direct = source_map_cache::file_url_to_path(&url)
+                .and_then(|path| project_path(&path, false, scope));
             let has_map = maps.contains_key(&url);
             if direct.is_none() && !has_map {
                 continue;
@@ -266,37 +268,70 @@ fn read_dump(dump_file: &Path, project_root: Option<&Path>) -> Result<V8Dump, St
         .map_err(|e| coverage_error::parse_error("V8 coverage file", dump_file, project_root, &e))
 }
 
-/// The path of a `file://` script URL, or `None` for Node internals and
-/// remote URLs.
-fn file_url_path(url: &str) -> Option<PathBuf> {
-    let parsed = url::Url::parse(url).ok()?;
-    if parsed.scheme() != "file" {
-        return None;
+fn is_windows_path(path: &Path) -> bool {
+    path.to_str().is_some_and(looks_like_windows_absolute_path)
+}
+
+fn normalize_for_rebase(path: &Path, cross_os_win: bool) -> PathBuf {
+    if cross_os_win && let Some(raw) = path.to_str() {
+        let mut normalized = if raw.contains('\\') {
+            raw.replace('\\', "/")
+        } else {
+            raw.to_owned()
+        };
+        if looks_like_windows_absolute_path(&normalized)
+            && let Some(first) = normalized.get_mut(..1)
+        {
+            first.make_ascii_uppercase();
+        }
+        return fallow_io::path_guard::lexically_normalized(&PathBuf::from(normalized));
     }
-    parsed.to_file_path().ok()
+    fallow_io::path_guard::lexically_normalized(path)
+}
+
+pub(super) fn rebase_path(
+    recorded: &Path,
+    coverage_root: &Path,
+    project_root: &Path,
+) -> Option<PathBuf> {
+    let cross_os_win = is_windows_path(recorded) || is_windows_path(coverage_root);
+    let recorded = normalize_for_rebase(recorded, cross_os_win);
+    let coverage_root = normalize_for_rebase(coverage_root, cross_os_win);
+    recorded
+        .strip_prefix(&coverage_root)
+        .ok()
+        .map(|rel| project_root.join(rel))
 }
 
 /// Map a recorded path onto a canonical project source, or `None` for
 /// dependencies and files outside the project.
-fn project_path(recorded: &Path, scope: &V8ScriptScope<'_>) -> Option<PathBuf> {
+fn project_path(
+    recorded: &Path,
+    already_rebased: bool,
+    scope: &V8ScriptScope<'_>,
+) -> Option<PathBuf> {
     // A `..` applies by text. The file system applies it only when the
     // directory before it exists, so the match would depend on the host.
-    let recorded = fallow_io::path_guard::lexically_normalized(recorded);
-    let rebased = match (scope.coverage_root, scope.project_root) {
-        (Some(coverage_root), Some(project_root)) => recorded
-            .strip_prefix(coverage_root)
-            .map_or_else(|_| recorded.clone(), |rel| project_root.join(rel)),
-        _ => recorded,
+    let rebased = if already_rebased {
+        fallow_io::path_guard::lexically_normalized(recorded)
+    } else if let (Some(coverage_root), Some(project_root)) =
+        (scope.coverage_root, scope.project_root)
+    {
+        rebase_path(recorded, coverage_root, project_root).unwrap_or_else(|| {
+            let cross_os_win = is_windows_path(recorded) || is_windows_path(coverage_root);
+            normalize_for_rebase(recorded, cross_os_win)
+        })
+    } else {
+        fallow_io::path_guard::lexically_normalized(recorded)
     };
     let canonical = dunce::canonicalize(&rebased).ok()?;
     if let Some(sources) = scope.discovered_sources {
         return sources.contains(&canonical).then_some(canonical);
     }
     let root = dunce::canonicalize(scope.project_root?).ok()?;
-    let in_project = canonical.starts_with(&root)
-        && !canonical
-            .components()
-            .any(|component| component.as_os_str() == "node_modules");
+    let in_project = canonical
+        .strip_prefix(&root)
+        .is_ok_and(|rel| !rel.components().any(|c| c.as_os_str() == "node_modules"));
     in_project.then_some(canonical)
 }
 
@@ -1069,5 +1104,464 @@ mod tests {
             convert_file(&path, &[direct("file:///huge.js", functions)]).is_none(),
             "convert_file must refuse files above DEFAULT_MAX_READ_BYTES"
         );
+    }
+
+    fn mapping(
+        generated_line: u32,
+        generated_column: u32,
+        source: u32,
+        original_line: u32,
+        original_column: u32,
+    ) -> srcmap_sourcemap::Mapping {
+        srcmap_sourcemap::Mapping {
+            generated_line,
+            generated_column,
+            source,
+            original_line,
+            original_column,
+            name: u32::MAX,
+            is_range_mapping: false,
+        }
+    }
+
+    fn load_single_mapped_file(
+        dump_path: &Path,
+        target_path: &Path,
+        generated: &str,
+        map: &srcmap_sourcemap::SourceMap,
+        functions: &[V8FunctionCoverage],
+    ) -> FileCoverage {
+        let dir = dump_path.parent().unwrap();
+        let script_url = url::Url::from_file_path(dir.join("dist/index.js"))
+            .unwrap()
+            .to_string();
+        let line_lengths: Vec<usize> = generated.split('\n').map(str::len).collect();
+        let dump = serde_json::json!({
+            "result": [{ "url": script_url, "functions": functions }],
+            "source-map-cache": {
+                script_url: {
+                    "lineLengths": line_lengths,
+                    "data": serde_json::from_str::<serde_json::Value>(&map.to_json()).unwrap(),
+                }
+            },
+        });
+        std::fs::write(dump_path, dump.to_string()).unwrap();
+        let canonical = dunce::canonicalize(target_path).unwrap();
+        let sources: FxHashSet<PathBuf> = std::iter::once(canonical.clone()).collect();
+        let scope = V8ScriptScope {
+            coverage_root: None,
+            project_root: Some(dir),
+            discovered_sources: Some(&sources),
+        };
+        load_v8_coverage_map(&[dump_path.to_path_buf()], &scope)
+            .unwrap()
+            .remove(canonical.to_string_lossy().as_ref())
+            .unwrap()
+    }
+
+    #[test]
+    fn uncalled_function_with_sparse_header_mapping_reports_zero() {
+        // Line 1 has only a col-0 mapping pointing at the module wrapper (count 1),
+        // while line 2 (`return x * 2;`) maps into the uncalled function body (count 0).
+        let source = "export function unused(x) {\n  return x * 2;\n}\n";
+        let generated = "\"use strict\";\nexport function unused(x) {\n  return x * 2;\n}\n";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("unused.ts");
+        std::fs::write(&path, source).unwrap();
+
+        let map = srcmap_sourcemap::SourceMap::builder()
+            .sources([url::Url::from_file_path(&path).unwrap().to_string()])
+            .sources_content([Some(source.to_string())])
+            .mappings(vec![mapping(1, 0, 0, 0, 0), mapping(2, 2, 0, 1, 2)])
+            .build();
+        let body_start = u32::try_from(generated.find("{\n").unwrap()).unwrap();
+        let body_end = u32::try_from(generated.rfind("}\n").unwrap()).unwrap() + 1;
+        let functions = vec![
+            function(
+                "",
+                vec![range(0, u32::try_from(generated.len()).unwrap(), 1)],
+            ),
+            function("unused", vec![range(body_start, body_end, 0)]),
+        ];
+        let cov = load_single_mapped_file(
+            &dir.path().join("coverage.json"),
+            &path,
+            generated,
+            &map,
+            &functions,
+        );
+        assert_eq!(cov.f["0"], 0, "uncalled function must report 0 hits");
+    }
+
+    #[test]
+    fn curried_arrow_function_attributes_outer_and_inner_separately() {
+        let source = "export const make = (cfg) => (req) => handle(cfg, req);\n";
+        let generated = "const make = (cfg) => (req) => handle(cfg, req);\n";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("curry.ts");
+        std::fs::write(&path, source).unwrap();
+
+        let orig_outer = u32::try_from(source.find("(cfg)").unwrap()).unwrap();
+        let orig_inner = u32::try_from(source.find("(req)").unwrap()).unwrap();
+        let orig_body = u32::try_from(source.find("handle").unwrap()).unwrap();
+        let gen_outer = u32::try_from(generated.find("(cfg)").unwrap()).unwrap();
+        let gen_inner = u32::try_from(generated.find("(req)").unwrap()).unwrap();
+        let gen_body = u32::try_from(generated.find("handle").unwrap()).unwrap();
+        let gen_len = u32::try_from(generated.len()).unwrap();
+        let src_url = url::Url::from_file_path(&path).unwrap().to_string();
+
+        let build_map = |mappings| {
+            srcmap_sourcemap::SourceMap::builder()
+                .sources([src_url.clone()])
+                .sources_content([Some(source.to_string())])
+                .mappings(mappings)
+                .build()
+        };
+
+        // 1. Outer called twice, inner never called.
+        let full_map = build_map(vec![
+            mapping(0, 0, 0, 0, 0),
+            mapping(0, gen_outer, 0, 0, orig_outer),
+            mapping(0, gen_inner, 0, 0, orig_inner),
+            mapping(0, gen_body, 0, 0, orig_body),
+        ]);
+        let cov = load_single_mapped_file(
+            &dir.path().join("coverage.json"),
+            &path,
+            generated,
+            &full_map,
+            &[
+                function("", vec![range(0, gen_len, 1)]),
+                function("make", vec![range(gen_outer, gen_len - 2, 2)]),
+                function("", vec![range(gen_inner, gen_len - 2, 0)]),
+            ],
+        );
+        assert_eq!(cov.f["0"], 2, "outer curried arrow ran twice");
+        assert_eq!(cov.f["1"], 0, "inner curried arrow never ran");
+
+        // 2. Sparse col-0 header mapping on an uncalled curried arrow must not
+        // GLB-snap `outer` backwards onto the module wrapper.
+        let sparse_map = build_map(vec![
+            mapping(0, 0, 0, 0, 0),
+            mapping(0, gen_body, 0, 0, orig_body),
+        ]);
+        let sparse_cov = load_single_mapped_file(
+            &dir.path().join("sparse-curry.json"),
+            &path,
+            generated,
+            &sparse_map,
+            &[
+                function("", vec![range(0, gen_len, 1)]),
+                function("make", vec![range(gen_outer, gen_len - 2, 0)]),
+                function("", vec![range(gen_inner, gen_len - 2, 0)]),
+            ],
+        );
+        assert_eq!(sparse_cov.f["0"], 0);
+        assert_eq!(sparse_cov.f["1"], 0);
+
+        // 3. Minified single-line curried arrow where outer and inner LUB-snap to one offset.
+        let min_map = build_map(vec![mapping(0, gen_body, 0, 0, orig_body)]);
+        let min_cov = load_single_mapped_file(
+            &dir.path().join("min-curry.json"),
+            &path,
+            generated,
+            &min_map,
+            &[
+                function("", vec![range(0, gen_len, 1)]),
+                function("make", vec![range(gen_outer, gen_len - 2, 4)]),
+                function("", vec![range(gen_inner, gen_len - 2, 4)]),
+            ],
+        );
+        assert_eq!(min_cov.f["0"], 4);
+        assert_eq!(min_cov.f["1"], 4);
+    }
+
+    #[test]
+    fn multiline_curried_arrow_attributes_outer_when_opening_line_is_unmapped() {
+        // Minifiers remove parens around single params so the `(` line has no
+        // mapping; the parameter mapping sits on the next line.
+        let source = "export const curried = (\n  cfg: { n: number },\n) => (req: number) => {\n  return cfg.n + req;\n};\n";
+        let generated = "const curried=cfg=>req=>cfg.n+req;\n";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("multi-curry.ts");
+        std::fs::write(&path, source).unwrap();
+
+        let gen_cfg = u32::try_from(generated.find("cfg=>").unwrap()).unwrap();
+        let gen_req = u32::try_from(generated.find("req=>").unwrap()).unwrap();
+        let gen_body = u32::try_from(generated.find("cfg.n").unwrap()).unwrap();
+        let gen_len = u32::try_from(generated.len()).unwrap();
+        let map = srcmap_sourcemap::SourceMap::builder()
+            .sources([url::Url::from_file_path(&path).unwrap().to_string()])
+            .sources_content([Some(source.to_string())])
+            .mappings(vec![
+                mapping(0, 0, 0, 0, 0),
+                mapping(0, gen_cfg, 0, 1, 2),
+                mapping(0, gen_req, 0, 2, 6),
+                mapping(0, gen_body, 0, 3, 2),
+            ])
+            .build();
+        let cov = load_single_mapped_file(
+            &dir.path().join("multi.json"),
+            &path,
+            generated,
+            &map,
+            &[
+                function("", vec![range(0, gen_len, 1)]),
+                function("curried", vec![range(gen_cfg, gen_len - 2, 1)]),
+                function("", vec![range(gen_req, gen_len - 2, 0)]),
+            ],
+        );
+        assert_eq!(cov.f["0"], 1, "executed outer curried arrow must report 1");
+        assert_eq!(cov.f["1"], 0, "uncalled inner arrow must report 0");
+    }
+
+    #[test]
+    fn empty_and_default_export_functions_preserve_fallback_counts() {
+        let source = "export function empty() {}\nexport default function () {}\n";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("empty.ts");
+        std::fs::write(&path, source).unwrap();
+
+        let mut mappings = Vec::new();
+        for (line, text) in source.lines().enumerate() {
+            for col in 0..text.len() {
+                let l = u32::try_from(line).unwrap();
+                let c = u32::try_from(col).unwrap();
+                mappings.push(mapping(l, c, 0, l, c));
+            }
+        }
+        let map = srcmap_sourcemap::SourceMap::builder()
+            .sources([url::Url::from_file_path(&path).unwrap().to_string()])
+            .sources_content([Some(source.to_string())])
+            .mappings(mappings)
+            .build();
+        let first_body = u32::try_from(source.find("{}").unwrap()).unwrap();
+        let second_body = u32::try_from(source.rfind("{}").unwrap()).unwrap();
+        let functions = vec![
+            function("", vec![range(0, u32::try_from(source.len()).unwrap(), 1)]),
+            function("empty", vec![range(first_body, first_body + 2, 3)]),
+            function("default", vec![range(second_body, second_body + 2, 0)]),
+        ];
+        let cov = load_single_mapped_file(
+            &dir.path().join("coverage.json"),
+            &path,
+            source,
+            &map,
+            &functions,
+        );
+        assert_eq!(cov.f["0"], 3);
+        assert_eq!(cov.f["1"], 0);
+    }
+
+    #[test]
+    fn cross_os_coverage_root_and_relocated_virtual_source_do_not_double_rebase() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("work/repo");
+        std::fs::create_dir_all(project.join("src")).unwrap();
+        std::fs::create_dir_all(project.join("dist")).unwrap();
+        let src_path = project.join("src/pick.ts");
+        std::fs::write(&src_path, PICK_SOURCE).unwrap();
+        let canonical = dunce::canonicalize(&src_path).unwrap();
+
+        let banner = "\"use strict\";\n";
+        let generated = format!("{banner}{PICK_SOURCE}");
+        let mut mappings = Vec::new();
+        for (line, text) in PICK_SOURCE.lines().enumerate() {
+            for col in 0..text.len() {
+                mappings.push(srcmap_sourcemap::Mapping {
+                    generated_line: u32::try_from(line + 1).unwrap(),
+                    generated_column: u32::try_from(col).unwrap(),
+                    source: 0,
+                    original_line: u32::try_from(line).unwrap(),
+                    original_column: u32::try_from(col).unwrap(),
+                    name: u32::MAX,
+                    is_range_mapping: false,
+                });
+            }
+        }
+        let line_lengths: Vec<usize> = generated.split('\n').map(str::len).collect();
+        let body_start = u32::try_from(generated.find("export").unwrap()).unwrap();
+        let body_end = u32::try_from(generated.rfind("}\n").unwrap()).unwrap() + 1;
+        let functions = vec![
+            function(
+                "",
+                vec![range(0, u32::try_from(generated.len()).unwrap(), 1)],
+            ),
+            function("pick", vec![range(body_start, body_end, 1)]),
+        ];
+        let sources: FxHashSet<PathBuf> = std::iter::once(canonical.clone()).collect();
+
+        // 1. Cross-OS Windows coverage_root with backslashes and file:///C:/... script URL.
+        let win_map = srcmap_sourcemap::SourceMap::builder()
+            .sources([r"..\src\pick.ts".to_string()])
+            .sources_content([Some(PICK_SOURCE.to_string())])
+            .mappings(mappings.clone())
+            .build();
+        let win_dump = serde_json::json!({
+            "result": [{ "url": "file:///c:/ci/repo/dist/index.js", "functions": functions }],
+            "source-map-cache": {
+                "file:///c:/ci/repo/dist/index.js": {
+                    "lineLengths": line_lengths,
+                    "data": serde_json::from_str::<serde_json::Value>(&win_map.to_json()).unwrap(),
+                }
+            },
+        });
+        let win_dump_path = dir.path().join("win.json");
+        std::fs::write(&win_dump_path, win_dump.to_string()).unwrap();
+        let win_scope = V8ScriptScope {
+            coverage_root: Some(Path::new(r"C:\ci\repo")),
+            project_root: Some(&project),
+            discovered_sources: Some(&sources),
+        };
+        let win_cov = load_v8_coverage_map(&[win_dump_path], &win_scope).unwrap();
+        assert!(
+            win_cov.contains_key(canonical.to_string_lossy().as_ref()),
+            "cross-OS Windows coverage_root must map back to local project"
+        );
+
+        // 2. Relocated virtual webpack:// source where project_root lives INSIDE coverage_root.
+        let virt_map = srcmap_sourcemap::SourceMap::builder()
+            .sources(["webpack://app/./src/pick.ts".to_string()])
+            .sources_content([Some(PICK_SOURCE.to_string())])
+            .mappings(mappings)
+            .build();
+        let script_url = url::Url::from_file_path(dir.path().join("dist/index.js"))
+            .unwrap()
+            .to_string();
+        let virt_dump = serde_json::json!({
+            "result": [{ "url": script_url, "functions": functions }],
+            "source-map-cache": {
+                script_url: {
+                    "lineLengths": line_lengths,
+                    "data": serde_json::from_str::<serde_json::Value>(&virt_map.to_json()).unwrap(),
+                }
+            },
+        });
+        let virt_dump_path = dir.path().join("virt.json");
+        std::fs::write(&virt_dump_path, virt_dump.to_string()).unwrap();
+        let virt_scope = V8ScriptScope {
+            coverage_root: Some(dir.path()),
+            project_root: Some(&project),
+            discovered_sources: Some(&sources),
+        };
+        let virt_cov = load_v8_coverage_map(&[virt_dump_path], &virt_scope).unwrap();
+        assert!(
+            virt_cov.contains_key(canonical.to_string_lossy().as_ref()),
+            "virtual source inside project_root must not double-rebase"
+        );
+    }
+
+    #[test]
+    fn duplicate_sources_merge_mappings_without_double_counting() {
+        let source = "export function pick(x) {\n  if (x) { return 1; }\n  return 2;\n}\n";
+        let generated = format!("\"use strict\";\n{source}");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pick.ts");
+        std::fs::write(&path, source).unwrap();
+
+        let mut split_mappings = Vec::new();
+        let mut idx1_mappings = Vec::new();
+        for (line, text) in source.lines().enumerate() {
+            let l = u32::try_from(line).unwrap();
+            let source_idx = u32::from(line > 1);
+            for col in 0..text.len() {
+                let c = u32::try_from(col).unwrap();
+                split_mappings.push(mapping(l + 1, c, source_idx, l, c));
+                idx1_mappings.push(mapping(l + 1, c, 1, l, c));
+            }
+        }
+        let body_start = u32::try_from(generated.find("export").unwrap()).unwrap();
+        let body_end = u32::try_from(generated.rfind("}\n").unwrap()).unwrap() + 1;
+        let tail_start = u32::try_from(generated.find("  return 2").unwrap()).unwrap();
+        let functions = vec![
+            function(
+                "",
+                vec![range(0, u32::try_from(generated.len()).unwrap(), 1)],
+            ),
+            function(
+                "pick",
+                vec![
+                    range(body_start, body_end, 3),
+                    range(tail_start, body_end - 1, 0),
+                ],
+            ),
+        ];
+        let map = srcmap_sourcemap::SourceMap::builder()
+            .sources(["../pick.ts".to_string(), "../pick.ts".to_string()])
+            .sources_content([Some(source.to_string()), Some(source.to_string())])
+            .mappings(split_mappings)
+            .build();
+        let cov = load_single_mapped_file(
+            &dir.path().join("coverage.json"),
+            &path,
+            &generated,
+            &map,
+            &functions,
+        );
+        assert_eq!(cov.f["0"], 3, "duplicate source must not double-count");
+        let line3_counts: Vec<u32> = cov
+            .statement_map
+            .iter()
+            .filter(|(_, loc)| loc.start.line == 3)
+            .map(|(id, _)| cov.s[id])
+            .collect();
+        assert_eq!(
+            line3_counts,
+            vec![0],
+            "second duplicate source index mapping must be preserved"
+        );
+
+        // When one duplicate source index has stale embedded content (with
+        // conflicting mappings into the zero-count tail) and the other matches
+        // disk, keep only the fresh index's mappings.
+        let mut stale_and_fresh = idx1_mappings;
+        for (line, text) in source.lines().enumerate() {
+            let l = u32::try_from(line).unwrap();
+            for col in 0..text.len() {
+                let c = u32::try_from(col).unwrap();
+                // Map every line of the stale index to line 3 (`return 2`, count 0)
+                // so failing to drop stale index 0 would corrupt `f["0"]` to 0.
+                stale_and_fresh.push(mapping(3, 2, 0, l, c));
+            }
+        }
+        let mixed_map = srcmap_sourcemap::SourceMap::builder()
+            .sources(["../pick.ts".to_string(), "../pick.ts".to_string()])
+            .sources_content([
+                Some("stale content\n".to_string()),
+                Some(source.to_string()),
+            ])
+            .mappings(stale_and_fresh)
+            .build();
+        let mixed_cov = load_single_mapped_file(
+            &dir.path().join("mixed.json"),
+            &path,
+            &generated,
+            &mixed_map,
+            &functions,
+        );
+        assert_eq!(mixed_cov.f["0"], 3);
+    }
+
+    #[test]
+    fn project_under_ancestor_node_modules_accepts_own_files_and_rejects_deps() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("node_modules/my-app");
+        let own = project.join("src/a.js");
+        let dep = project.join("node_modules/pkg/b.js");
+        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(dep.parent().unwrap()).unwrap();
+        std::fs::write(&own, "export const a = 1;\n").unwrap();
+        std::fs::write(&dep, "export const b = 2;\n").unwrap();
+
+        let scope = V8ScriptScope {
+            coverage_root: None,
+            project_root: Some(&project),
+            discovered_sources: None,
+        };
+        assert_eq!(
+            project_path(&own, false, &scope),
+            Some(dunce::canonicalize(&own).unwrap())
+        );
+        assert_eq!(project_path(&dep, false, &scope), None);
     }
 }

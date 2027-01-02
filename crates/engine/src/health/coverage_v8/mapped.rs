@@ -12,20 +12,26 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use oxc_coverage_instrument::{FileCoverage, Location, Position, V8FunctionCoverage};
+use oxc_coverage_instrument::{FileCoverage, Position, V8FunctionCoverage};
 use rayon::prelude::*;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use srcmap_sourcemap::{Bias, SourceMap};
 
-use super::source_map_cache::{SourceMapCacheEntry, resolve_original_source};
+use super::source_map_cache::{SourceMapCacheEntry, is_virtual_source, resolve_original_source};
 use super::{
     FileCounts, Files, Run, RunsByBase, V8ScriptScope, merge_file, project_path, read_source,
-    shift_first_line_columns,
+    rebase_path, shift_first_line_columns,
 };
 
 struct RangeSet<'a> {
     run: &'a Run,
     counts: RangeCounts,
+}
+
+struct ResolvedSource {
+    index: u32,
+    path: PathBuf,
+    already_rebased: bool,
 }
 
 /// The generated side of a source-mapped script.
@@ -39,6 +45,9 @@ pub(super) struct GeneratedScript {
 
 impl GeneratedScript {
     pub(super) fn parse(entry: &SourceMapCacheEntry) -> Option<Self> {
+        if entry.line_lengths.is_empty() {
+            return None;
+        }
         let map = entry.parse_map(None)?;
         let mut line_starts = Vec::with_capacity(entry.line_lengths.len());
         let mut offset = 0u32;
@@ -62,18 +71,44 @@ impl GeneratedScript {
     /// source resolves to the first existing file in that directory or one
     /// of its ancestors, up to the project root `root`. Remote sources are
     /// left out.
+    #[cfg(test)]
     pub(super) fn source_paths(
         &self,
         base_dir: Option<&Path>,
         root: Option<&Path>,
     ) -> Vec<(u32, PathBuf)> {
+        self.resolved_sources(base_dir, None, root)
+            .into_iter()
+            .map(|source| (source.index, source.path))
+            .collect()
+    }
+
+    fn resolved_sources(
+        &self,
+        base_dir: Option<&Path>,
+        rebased_base: Option<&Path>,
+        root: Option<&Path>,
+    ) -> Vec<ResolvedSource> {
         self.map
             .sources
             .iter()
             .enumerate()
             .filter_map(|(index, source)| {
-                let path = resolve_original_source(source, base_dir, root)?;
-                Some((u32::try_from(index).ok()?, path))
+                let virtual_source = is_virtual_source(source);
+                let path = if virtual_source {
+                    // Try the recorded base first when it is already inside
+                    // `root` (e.g. a monorepo package below a shared ancestor
+                    // `coverage_root`), then fall back to the rebased base.
+                    resolve_original_source(source, base_dir, root)
+                        .or_else(|| resolve_original_source(source, rebased_base, root))?
+                } else {
+                    resolve_original_source(source, base_dir, root)?
+                };
+                Some(ResolvedSource {
+                    index: u32::try_from(index).ok()?,
+                    path,
+                    already_rebased: virtual_source,
+                })
             })
             .collect()
     }
@@ -85,6 +120,10 @@ impl GeneratedScript {
         scope: &V8ScriptScope<'_>,
         files: &mut Files,
     ) {
+        let mut source_name_counts = FxHashMap::<&str, usize>::default();
+        for source in &self.map.sources {
+            *source_name_counts.entry(source.as_str()).or_default() += 1;
+        }
         for (base, mut runs) in groups {
             // A direct match can exclude a run for one original source only.
             // Combine only runs that make the same choice for every source.
@@ -106,20 +145,29 @@ impl GeneratedScript {
             if ranges.is_empty() {
                 continue;
             }
+            let rebased_base = base
+                .as_deref()
+                .and_then(|dir| rebase_path(dir, scope.coverage_root?, scope.project_root?));
+            let mut by_path = FxHashMap::<PathBuf, Vec<u32>>::default();
+            for resolved in
+                self.resolved_sources(base.as_deref(), rebased_base.as_deref(), scope.project_root)
+            {
+                let Some(path) = project_path(&resolved.path, resolved.already_rebased, scope)
+                else {
+                    continue;
+                };
+                by_path.entry(path).or_default().push(resolved.index);
+            }
             // Only the source text and offsets can cross worker boundaries.
             // Keep the map and its lazy reverse index on this worker.
             let contents = &self.map.sources_content;
-            let originals: Vec<_> = self
-                .source_paths(base.as_deref(), scope.project_root)
+            let originals: Vec<_> = by_path
                 .into_par_iter()
-                .filter_map(|(index, source)| {
-                    let path = project_path(&source, scope)?;
-                    let embedded = contents.get(index as usize).and_then(Option::as_deref);
-                    Original::read(path, index, embedded, &ranges)
-                })
+                .filter_map(|(path, indices)| Original::read(path, indices, contents, &ranges))
                 .collect();
             for mut original in originals {
-                let unmapped = self.apply(&mut original.coverage, original.index, &original.views);
+                let lookup = SourceLookup::new(self, &original.indices, &source_name_counts);
+                let unmapped = apply_counts(&mut original.coverage, &lookup, &original.views);
                 if original.bom {
                     shift_first_line_columns(&mut original.coverage);
                 }
@@ -134,82 +182,343 @@ impl GeneratedScript {
             }
         }
     }
+}
 
-    /// Fill the statement and function counts of `coverage`, built from the
-    /// original source, from the ranges of the generated script. Returns the
-    /// statement ids that have no generated code, such as a statement that a
-    /// transpiler removed.
-    fn apply(
-        &self,
-        coverage: &mut FileCoverage,
-        source_index: u32,
-        views: &[&RangeCounts],
-    ) -> FxHashSet<String> {
-        let source = self.map.source(source_index);
-        let count_at = |position: &Position| -> Option<u32> {
-            let offset = self.generated_offset(source, position)?;
-            Some(views.iter().fold(0u32, |total, ranges| {
-                total.saturating_add(ranges.at(offset))
-            }))
-        };
+enum SourceLookup<'a> {
+    Unique {
+        script: &'a GeneratedScript,
+        source: &'a str,
+    },
+    Indexed {
+        line_starts: &'a [u32],
+        /// Sorted `(original_line, original_column, generated_line, generated_column)`
+        /// entries for the active source indices.
+        entries: Vec<(u32, u32, u32, u32)>,
+    },
+}
 
-        let mut unmapped = FxHashSet::default();
-
-        for (id, location) in &coverage.statement_map {
-            match count_at(&location.start) {
-                Some(count) => {
-                    if let Some(slot) = coverage.s.get_mut(id) {
-                        *slot = count;
-                    }
-                }
-                None => {
-                    unmapped.insert(id.clone());
-                }
+impl<'a> SourceLookup<'a> {
+    fn new(
+        script: &'a GeneratedScript,
+        indices: &[u32],
+        source_name_counts: &FxHashMap<&str, usize>,
+    ) -> Self {
+        if let &[index] = indices {
+            let source = script.map.source(index);
+            if source_name_counts.get(source).copied() == Some(1) {
+                return Self::Unique { script, source };
             }
         }
-        // A function start without a mapping takes the count of its first
-        // mapped statement, so a function that ran does not report zero.
-        for (id, entry) in &coverage.fn_map {
-            let count = count_at(&entry.loc.start).or_else(|| {
-                coverage
-                    .statement_map
-                    .iter()
-                    .filter(|(statement, location)| {
-                        !unmapped.contains(*statement) && contains(&entry.loc, &location.start)
-                    })
-                    .min_by_key(|(_, location)| (location.start.line, location.start.column))
-                    .and_then(|(statement, _)| coverage.s.get(statement).copied())
-            });
-            if let Some(slot) = coverage.f.get_mut(id) {
-                *slot = count.unwrap_or(0);
-            }
+        let mut entries: Vec<(u32, u32, u32, u32)> = script
+            .map
+            .all_mappings()
+            .iter()
+            .filter(|m| m.source != u32::MAX && indices.binary_search(&m.source).is_ok())
+            .map(|m| {
+                (
+                    m.original_line,
+                    m.original_column,
+                    m.generated_line,
+                    m.generated_column,
+                )
+            })
+            .collect();
+        entries.sort_unstable();
+        Self::Indexed {
+            line_starts: &script.line_starts,
+            entries,
         }
-        unmapped
     }
 
     /// The generated UTF-16 offset of an original Istanbul position (1-based
-    /// line, 0-based UTF-16 column).
-    fn generated_offset(&self, source: &str, position: &Position) -> Option<u32> {
+    /// line, 0-based UTF-16 column), using GLB then LUB on the same line.
+    fn generated_offset(&self, position: &Position) -> Option<u32> {
         let line = position.line.checked_sub(1)?;
-        let generated = self
-            .map
-            .generated_position_for(source, line, position.column)
-            .or_else(|| {
-                self.map.generated_position_for_with_bias(
-                    source,
-                    line,
-                    position.column,
-                    Bias::LeastUpperBound,
-                )
-            })?;
-        let line_start = *self.line_starts.get(generated.line as usize)?;
-        Some(line_start.saturating_add(generated.column))
+        let (gen_line, gen_col) = match self {
+            Self::Unique { script, source } => {
+                let generated = script
+                    .map
+                    .generated_position_for(source, line, position.column)
+                    .or_else(|| {
+                        script.map.generated_position_for_with_bias(
+                            source,
+                            line,
+                            position.column,
+                            Bias::LeastUpperBound,
+                        )
+                    })?;
+                (generated.line, generated.column)
+            }
+            Self::Indexed { entries, .. } => lookup_glb(entries, line, position.column)
+                .or_else(|| lookup_lub(entries, line, position.column))?,
+        };
+        self.offset_of(gen_line, gen_col)
     }
+
+    /// The generated UTF-16 offset of the first mapping in `[start, end_exclusive)`,
+    /// searching across lines so multi-line parameter lists without a trailing
+    /// mapping on the opening line still resolve without snapping backwards.
+    fn generated_offset_lub_in_range(
+        &self,
+        start: &Position,
+        end_exclusive: &Position,
+    ) -> Option<u32> {
+        let start_line = start.line.checked_sub(1)?;
+        let end_line = end_exclusive.line.checked_sub(1)?;
+        if (start_line, start.column) >= (end_line, end_exclusive.column) {
+            return None;
+        }
+        let (gen_line, gen_col) = match self {
+            Self::Unique { script, source } => {
+                let mut found = None;
+                for line in start_line..=end_line {
+                    if line == end_line && end_exclusive.column == 0 && line > start_line {
+                        break;
+                    }
+                    let col = if line == start_line { start.column } else { 0 };
+                    if let Some(generated) = script.map.generated_position_for_with_bias(
+                        source,
+                        line,
+                        col,
+                        Bias::LeastUpperBound,
+                    ) {
+                        found = Some((generated.line, generated.column));
+                        break;
+                    }
+                }
+                found?
+            }
+            Self::Indexed { entries, .. } => lookup_lub_in_range(
+                entries,
+                (start_line, start.column),
+                (end_line, end_exclusive.column),
+            )?,
+        };
+        self.offset_of(gen_line, gen_col)
+    }
+
+    fn offset_of(&self, gen_line: u32, gen_col: u32) -> Option<u32> {
+        let line_starts = match self {
+            Self::Unique { script, .. } => script.line_starts.as_slice(),
+            Self::Indexed { line_starts, .. } => line_starts,
+        };
+        let line_start = *line_starts.get(gen_line as usize)?;
+        Some(line_start.saturating_add(gen_col))
+    }
+}
+
+fn lookup_glb(entries: &[(u32, u32, u32, u32)], line: u32, column: u32) -> Option<(u32, u32)> {
+    let idx = entries
+        .partition_point(|&(orig_line, orig_col, _, _)| (orig_line, orig_col) < (line, column));
+    if let Some(&(orig_line, orig_col, gen_line, gen_col)) = entries.get(idx)
+        && orig_line == line
+        && orig_col == column
+    {
+        return Some((gen_line, gen_col));
+    }
+    let &(orig_line, _, gen_line, gen_col) = entries.get(idx.checked_sub(1)?)?;
+    (orig_line == line).then_some((gen_line, gen_col))
+}
+
+fn lookup_lub(entries: &[(u32, u32, u32, u32)], line: u32, column: u32) -> Option<(u32, u32)> {
+    let idx = entries
+        .partition_point(|&(orig_line, orig_col, _, _)| (orig_line, orig_col) < (line, column));
+    let &(orig_line, orig_col, gen_line, gen_col) = entries.get(idx)?;
+    if orig_line != line {
+        return None;
+    }
+    if orig_col == column {
+        let mut last = idx;
+        while let Some(&(next_line, next_col, _, _)) = entries.get(last + 1) {
+            if next_line != line || next_col != column {
+                break;
+            }
+            last += 1;
+        }
+        let &(_, _, last_gen_line, last_gen_col) = &entries[last];
+        return Some((last_gen_line, last_gen_col));
+    }
+    Some((gen_line, gen_col))
+}
+
+fn lookup_lub_in_range(
+    entries: &[(u32, u32, u32, u32)],
+    start: (u32, u32),
+    end_exclusive: (u32, u32),
+) -> Option<(u32, u32)> {
+    let idx = entries.partition_point(|&(orig_line, orig_col, _, _)| (orig_line, orig_col) < start);
+    let &(orig_line, orig_col, gen_line, gen_col) = entries.get(idx)?;
+    if (orig_line, orig_col) >= end_exclusive {
+        return None;
+    }
+    if (orig_line, orig_col) == start {
+        let mut last = idx;
+        while let Some(&(next_line, next_col, _, _)) = entries.get(last + 1) {
+            if (next_line, next_col) != start {
+                break;
+            }
+            last += 1;
+        }
+        let &(_, _, last_gen_line, last_gen_col) = &entries[last];
+        return Some((last_gen_line, last_gen_col));
+    }
+    Some((gen_line, gen_col))
+}
+
+type PosKey = (u32, u32);
+
+#[derive(Clone, Copy)]
+struct FnSpan {
+    idx: usize,
+    start: PosKey,
+    end: PosKey,
+}
+
+fn pos_key(position: &Position) -> PosKey {
+    (position.line, position.column)
+}
+
+fn sum_views(views: &[&RangeCounts], offset: u32) -> u32 {
+    views
+        .iter()
+        .fold(0u32, |acc, view| acc.saturating_add(view.at(offset)))
+}
+
+/// Assign each mapped statement (sorted by start position) to its innermost
+/// enclosing function in a single sweep, recording the first mapped statement
+/// count for each function.
+fn assign_first_statements(
+    fn_order: &[FnSpan],
+    mapped_statements: &[(PosKey, u32)],
+    fn_count: usize,
+) -> Vec<Option<u32>> {
+    let mut first_stmt = vec![None; fn_count];
+    if fn_count == 0 || mapped_statements.is_empty() {
+        return first_stmt;
+    }
+    let mut pending = fn_order.iter().copied().peekable();
+    let mut active: Vec<FnSpan> = Vec::new();
+    for &(stmt_pos, stmt_count) in mapped_statements {
+        while active.last().is_some_and(|span| span.end <= stmt_pos) {
+            active.pop();
+        }
+        while let Some(&span) = pending.peek() {
+            if span.start > stmt_pos {
+                break;
+            }
+            pending.next();
+            if span.end <= stmt_pos {
+                continue;
+            }
+            active.push(span);
+        }
+        let Some(&top) = active.last() else {
+            continue;
+        };
+        for &span in active.iter().rev() {
+            if span.start != top.start || span.end != top.end {
+                break;
+            }
+            first_stmt[span.idx].get_or_insert(stmt_count);
+        }
+    }
+    first_stmt
+}
+
+/// Fill the statement and function counts of `coverage`, built from the
+/// original source, from the ranges of the generated script. Returns the
+/// statement ids that have no generated code, such as a statement that a
+/// transpiler removed.
+fn apply_counts(
+    coverage: &mut FileCoverage,
+    lookup: &SourceLookup<'_>,
+    views: &[&RangeCounts],
+) -> FxHashSet<String> {
+    let count_at = |position: &Position| -> Option<u32> {
+        Some(sum_views(views, lookup.generated_offset(position)?))
+    };
+
+    let mut unmapped = FxHashSet::default();
+    let mut mapped_statements = Vec::with_capacity(coverage.statement_map.len());
+
+    for (id, location) in &coverage.statement_map {
+        match count_at(&location.start) {
+            Some(count) => {
+                if let Some(slot) = coverage.s.get_mut(id) {
+                    *slot = count;
+                }
+                mapped_statements.push((pos_key(&location.start), count));
+            }
+            None => {
+                unmapped.insert(id.clone());
+            }
+        }
+    }
+    mapped_statements.sort_unstable_by_key(|&(pos, _)| pos);
+
+    let fn_entries: Vec<_> = coverage
+        .fn_map
+        .iter()
+        .map(|(id, entry)| (id.as_str(), entry))
+        .collect();
+    let mut fn_order: Vec<FnSpan> = fn_entries
+        .iter()
+        .enumerate()
+        .map(|(idx, (_, entry))| FnSpan {
+            idx,
+            start: pos_key(&entry.loc.start),
+            end: pos_key(&entry.loc.end),
+        })
+        .collect();
+    fn_order.sort_unstable_by_key(|span| (span.start, std::cmp::Reverse(span.end), span.idx));
+
+    let first_stmt = assign_first_statements(&fn_order, &mapped_statements, fn_entries.len());
+
+    let mut by_decl_start: FxHashMap<PosKey, Vec<usize>> = FxHashMap::default();
+    for (idx, (_, entry)) in fn_entries.iter().enumerate() {
+        by_decl_start
+            .entry(pos_key(&entry.decl.start))
+            .or_default()
+            .push(idx);
+    }
+
+    // Visit functions innermost-first so a curried outer arrow can fall back
+    // to its nested expression-body child's attributed hit count.
+    let mut fn_counts = vec![0u32; fn_entries.len()];
+    for &span in fn_order.iter().rev() {
+        let (_, entry) = fn_entries[span.idx];
+        let nested_body_child = by_decl_start
+            .get(&span.start)
+            .and_then(|ids| ids.iter().copied().find(|&other| other != span.idx));
+        let count = if let Some(child_idx) = nested_body_child {
+            let (_, child) = fn_entries[child_idx];
+            let outer_offset =
+                lookup.generated_offset_lub_in_range(&entry.decl.start, &child.decl.start);
+            let inner_offset =
+                lookup.generated_offset_lub_in_range(&child.decl.start, &child.loc.end);
+            let child_hits = fn_counts[child_idx];
+            match (outer_offset, inner_offset) {
+                (Some(outer), None) => Some(sum_views(views, outer)),
+                (Some(outer), Some(inner)) if outer < inner => Some(sum_views(views, outer)),
+                _ => (child_hits > 0).then_some(child_hits),
+            }
+        } else {
+            first_stmt[span.idx].or_else(|| count_at(&entry.loc.start))
+        };
+        fn_counts[span.idx] = count.unwrap_or(0);
+    }
+
+    for ((id, _), hits) in fn_entries.into_iter().zip(fn_counts) {
+        if let Some(slot) = coverage.f.get_mut(id) {
+            *slot = hits;
+        }
+    }
+    unmapped
 }
 
 struct Original<'a> {
     path: PathBuf,
-    index: u32,
+    indices: Vec<u32>,
     coverage: FileCoverage,
     views: Vec<&'a RangeCounts>,
     bom: bool,
@@ -218,13 +527,20 @@ struct Original<'a> {
 impl<'a> Original<'a> {
     fn read(
         path: PathBuf,
-        index: u32,
-        embedded: Option<&str>,
+        indices: Vec<u32>,
+        contents: &[Option<String>],
         ranges: &'a [RangeSet<'_>],
     ) -> Option<Self> {
         let text = read_source(&path)?;
         let source = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
-        if embedded.is_some_and(|s| s.strip_prefix('\u{FEFF}').unwrap_or(s) != source) {
+        let indices: Vec<u32> = indices
+            .into_iter()
+            .filter(|&index| {
+                let embedded = contents.get(index as usize).and_then(Option::as_deref);
+                embedded.is_none_or(|s| s.strip_prefix('\u{FEFF}').unwrap_or(s) == source)
+            })
+            .collect();
+        if indices.is_empty() {
             return None;
         }
         let bom = source.len() != text.len();
@@ -247,17 +563,12 @@ impl<'a> Original<'a> {
                 .ok()?;
         Some(Self {
             path,
-            index,
+            indices,
             coverage,
             views,
             bom,
         })
     }
-}
-
-fn contains(location: &Location, position: &Position) -> bool {
-    let key = |p: &Position| (p.line, p.column);
-    key(&location.start) <= key(position) && key(position) < key(&location.end)
 }
 
 /// Equal ranges in the same order select the same winner at every offset,
@@ -288,14 +599,23 @@ struct RangeCounts(Vec<(u32, u32)>);
 impl RangeCounts {
     fn new(functions: &[V8FunctionCoverage]) -> Self {
         let mut events = Vec::new();
-        for (index, range) in functions.iter().flat_map(|f| &f.ranges).enumerate() {
-            if range.start_offset >= range.end_offset {
-                continue;
+        for (func_index, function) in functions.iter().enumerate() {
+            for (range_index, range) in function.ranges.iter().enumerate() {
+                if range.start_offset >= range.end_offset {
+                    continue;
+                }
+                // Narrowest range wins; on equal width, a later (more specific)
+                // function beats an earlier module wrapper, while within one
+                // function input order wins.
+                let key = (
+                    range.end_offset - range.start_offset,
+                    std::cmp::Reverse(func_index),
+                    range_index,
+                    range.count,
+                );
+                events.push((range.start_offset, true, key));
+                events.push((range.end_offset, false, key));
             }
-            // The narrowest range wins. Equal widths keep the input order.
-            let key = (range.end_offset - range.start_offset, index, range.count);
-            events.push((range.start_offset, true, key));
-            events.push((range.end_offset, false, key));
         }
         events.sort_unstable_by_key(|event| event.0);
         let mut active = BTreeSet::new();
@@ -308,7 +628,7 @@ impl RangeCounts {
                     active.remove(&key);
                 }
             }
-            let count = active.first().map_or(0, |key| key.2);
+            let count = active.first().map_or(0, |key| key.3);
             counts.push((boundary[0].0, count));
         }
         Self(counts)
@@ -473,5 +793,41 @@ mod tests {
         assert_eq!(ranges.at(50), 0);
         assert_eq!(ranges.at(60), 1);
         assert_eq!(ranges.at(100), 0);
+    }
+
+    #[test]
+    fn empty_line_lengths_entry_is_rejected() {
+        let entry = SourceMapCacheEntry {
+            url: None,
+            line_lengths: Vec::new(),
+            data: serde_json::json!({ "version": 3, "sources": ["a.ts"], "mappings": "AAAA" }),
+        };
+        assert!(GeneratedScript::parse(&entry).is_none());
+    }
+
+    #[test]
+    fn equal_width_later_function_beats_earlier_module_wrapper() {
+        let ranges = RangeCounts::new(&[
+            V8FunctionCoverage {
+                function_name: String::new(),
+                is_block_coverage: true,
+                ranges: vec![V8CoverageRange {
+                    start_offset: 0,
+                    end_offset: 100,
+                    count: 1,
+                }],
+            },
+            V8FunctionCoverage {
+                function_name: "unused".to_string(),
+                is_block_coverage: true,
+                ranges: vec![V8CoverageRange {
+                    start_offset: 0,
+                    end_offset: 100,
+                    count: 0,
+                }],
+            },
+        ]);
+        assert_eq!(ranges.at(0), 0);
+        assert_eq!(ranges.at(50), 0);
     }
 }
