@@ -15,8 +15,9 @@ use serde::{Deserialize, Serialize};
 use crate::audit::{AuditSummary, AuditVerdict};
 use crate::report::format_display_path;
 
-/// Fallow 4 stores total_findings in run and containment counts.
-const STORE_SCHEMA_VERSION: u32 = 4000;
+/// Version 4000 stores total_findings in run and containment counts. Version
+/// 4001 stores the last branch of each worktree.
+const STORE_SCHEMA_VERSION: u32 = 4001;
 
 const MAX_RECORDS: usize = 200;
 
@@ -183,6 +184,9 @@ pub struct ImpactStore {
     archived_containment_count: usize,
     #[serde(default, skip_serializing_if = "FxHashMap::is_empty")]
     pending_by_worktree: FxHashMap<String, PendingContainment>,
+    /// The last observed branch token per worktree key (schema 4001).
+    #[serde(default, skip_serializing_if = "FxHashMap::is_empty")]
+    last_branch_by_worktree: FxHashMap<String, String>,
     /// Per-finding attribution baseline, namespaced by worktree key (schema v4)
     /// so two worktrees of one repo (collapsed to a single store) do not prune
     /// each other's per-file frontier. Inner map is rel-path -> findings.
@@ -275,6 +279,7 @@ impl LegacyFlatStore {
             project_records: self.project_records,
             containment: self.containment,
             archived_containment_count: 0,
+            last_branch_by_worktree: FxHashMap::default(),
             pending_by_worktree: self
                 .pending_containment
                 .into_iter()
@@ -353,14 +358,14 @@ fn repo_basename(common_or_dir: &Path) -> Option<String> {
 pub mod impact_identity;
 #[cfg(test)]
 use impact_identity::identity_paths_from;
-use impact_identity::{project_identity, validate_store_identity};
+use impact_identity::{current_branch_token, project_identity, validate_store_identity};
 
 #[cfg(test)]
 thread_local! {
     /// Per-test override of the user config dir, so parallel tests get isolated
     /// stores (the real config dir is process-global and would collide). Set via
     /// [`with_test_config_dir`]; unset = fall back to the real config dir.
-    static TEST_CONFIG_DIR: std::cell::RefCell<Option<PathBuf>> =
+    pub(crate) static TEST_CONFIG_DIR: std::cell::RefCell<Option<PathBuf>> =
         const { std::cell::RefCell::new(None) };
 
     /// Per-test CI signal for the record gate. Defaults to `false` so the unit
@@ -389,7 +394,10 @@ fn impact_config_dir() -> Option<PathBuf> {
 
 #[path = "impact_history.rs"]
 mod history;
-use history::{StoredResolution, consume_appearance, uncredit_cross_run_moves};
+use history::{
+    StoredResolution, consume_appearance, new_suppression_kinds, remember_partner_suppressions,
+    suppression_key, uncredit_cross_run_moves,
+};
 #[path = "impact_record_gate.rs"]
 mod record_gate;
 use record_gate::record_gate_skips;
@@ -637,6 +645,7 @@ fn apply_audit_record(
     // probe). Refreshed each run so a renamed repo folder updates its label.
     let (_, worktree, label) = project_identity(root);
     store.label = label;
+    store.reconcile_branch(&worktree, current_branch_token(root));
 
     let counts = impact_counts_from_summary(summary);
     let verdict_str = verdict_label(*verdict);
@@ -719,7 +728,9 @@ fn apply_combined_record(
         return Change::Keep(Err(message));
     }
     store.analysis_identity = analysis_identity.clone();
-    store.label = project_identity(root).2;
+    let (_, worktree, label) = project_identity(root);
+    store.label = label;
+    store.reconcile_branch(&worktree, current_branch_token(root));
 
     if store.first_recorded.is_none() {
         store.first_recorded = Some(timestamp.to_owned());
@@ -744,7 +755,6 @@ fn apply_combined_record(
     }
 
     if let Some(attribution) = attribution {
-        let (_, worktree, _) = project_identity(root);
         apply_attribution(store, attribution, &worktree, git_sha, timestamp);
     }
 
@@ -850,16 +860,20 @@ fn apply_attribution(
         &mut appeared_move_keys,
         prior_history_len,
     );
-    update_file_frontier(&mut frontier, &changed, current_findings, current_supps);
+    // The clone step compares the suppressions of this run with the prior
+    // ones, so it runs before the frontier takes the new state.
     classify_clone_disappearances(&mut CloneDisappearancesInput {
         store,
         frontier: &frontier,
+        current_supps: &current_supps,
         clone_frontier: &mut clone_frontier,
         input,
         changed: &changed,
         git_sha,
         timestamp,
     });
+    update_file_frontier(&mut frontier, &changed, current_findings, current_supps);
+    remember_partner_suppressions(&mut frontier, &clone_frontier, input);
     prune_frontier(&mut frontier, root);
     bound_recent_resolved(store);
 
@@ -913,14 +927,9 @@ fn collect_current_state(
     let mut current_supps: FxHashMap<String, FxHashSet<String>> = FxHashMap::default();
     for s in input.suppressions {
         let rel = format_display_path(&s.path, root);
-        if s.range_problem.is_some() || !s.kind_known || !changed.contains(&rel) {
-            continue;
+        if let Some(key) = suppression_key(s).filter(|_| changed.contains(&rel)) {
+            current_supps.entry(rel).or_default().insert(key);
         }
-        let key = s
-            .kind
-            .clone()
-            .unwrap_or_else(|| BLANKET_SUPPRESSION.to_owned());
-        current_supps.entry(rel).or_default().insert(key);
     }
     (current_findings, current_supps)
 }
@@ -990,7 +999,6 @@ fn classify_file_disappearances(input: &mut FileDisappearancesInput<'_>) {
     let current_supps = input.current_supps;
     let git_sha = input.git_sha;
     let timestamp = input.timestamp;
-    let empty_supps = FxHashSet::default();
     // Multiple paths can lose the same symbol. Break ties by path so the
     // credited event is stable when Git lists the files in another order.
     let mut prior_files: Vec<_> = changed
@@ -1002,13 +1010,7 @@ fn classify_file_disappearances(input: &mut FileDisappearancesInput<'_>) {
         let now_ids: FxHashSet<&str> = current_findings
             .get(rel)
             .map_or_default(|fs| fs.iter().map(|f| f.id.as_str()).collect());
-        let now_supps = current_supps.get(rel).unwrap_or(&empty_supps);
-        let prior_supps: FxHashSet<&str> = prior.suppressions.iter().map(String::as_str).collect();
-        let new_supp_kinds: FxHashSet<String> = now_supps
-            .iter()
-            .filter(|k| !prior_supps.contains(k.as_str()))
-            .cloned()
-            .collect();
+        let new_supp_kinds = new_suppression_kinds(frontier, current_supps, rel);
 
         let mut resolved = Vec::new();
         let mut suppressed = 0usize;
@@ -1070,6 +1072,7 @@ fn update_file_frontier(
 struct CloneDisappearancesInput<'a> {
     store: &'a mut ImpactStore,
     frontier: &'a FlatFrontier,
+    current_supps: &'a FxHashMap<String, FxHashSet<String>>,
     clone_frontier: &'a mut FlatCloneFrontier,
     input: &'a AttributionInput<'a>,
     changed: &'a FxHashSet<String>,
@@ -1104,7 +1107,13 @@ fn classify_clone_disappearances(args: &mut CloneDisappearancesInput<'_>) {
         if paths.iter().any(|p| still_duplicated.contains(p)) {
             continue;
         }
-        credit_clone_disappearance(store, frontier, changed, &paths, git_sha, timestamp);
+        let suppressed = paths.iter().any(|p| {
+            covered_by(
+                &new_suppression_kinds(frontier, args.current_supps, p),
+                CODE_DUPLICATION_KIND,
+            )
+        });
+        credit_clone_disappearance(store, suppressed, &paths, git_sha, timestamp);
     }
 
     for (fp, paths) in current {
@@ -1137,33 +1146,15 @@ fn collect_changed_clone_groups(
     current
 }
 
-/// True when a disappeared clone group's changed paths carry a fresh duplication
-/// or blanket suppression in the frontier (conservative: counts as suppressed).
-fn clone_dup_suppressed(
-    frontier: &FlatFrontier,
-    changed: &FxHashSet<String>,
-    paths: &[String],
-) -> bool {
-    paths.iter().any(|p| {
-        changed.contains(p)
-            && frontier.get(p).is_some_and(|f| {
-                f.suppressions
-                    .iter()
-                    .any(|k| k == CODE_DUPLICATION_KIND || k == BLANKET_SUPPRESSION)
-            })
-    })
-}
-
 /// Credit a fully-disappeared clone group as resolved or suppressed on `store`.
 fn credit_clone_disappearance(
     store: &mut ImpactStore,
-    frontier: &FlatFrontier,
-    changed: &FxHashSet<String>,
+    suppressed: bool,
     paths: &[String],
     git_sha: Option<&str>,
     timestamp: &str,
 ) {
-    if clone_dup_suppressed(frontier, changed, paths) {
+    if suppressed {
         store.suppressed_total += 1;
     } else {
         store.resolved_total += 1;

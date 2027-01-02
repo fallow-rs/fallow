@@ -1167,6 +1167,8 @@ fn human_report_names_where_gate_runs_come_from() {
     );
 }
 
+#[path = "impact_branch_tests.rs"]
+mod branch;
 #[path = "impact_store_upgrade_tests.rs"]
 mod store_upgrade;
 
@@ -2288,45 +2290,6 @@ fn record_combined_run_project_records_bounded_at_max() {
         store.project_records.last().unwrap().timestamp,
         "overflow",
         "newest record must be at the tail"
-    );
-}
-
-// ----- clone_dup_suppressed: clone disappearance with suppression -------
-
-#[test]
-#[cfg_attr(miri, ignore)]
-fn suppressed_clone_disappearance_credits_suppressed_not_resolved() {
-    let (_config, dir) = test_env();
-    let root = dir.path();
-    enable(root).unwrap();
-    let a = touch(root, "src/a.ts");
-    let b = touch(root, "src/b.ts");
-    let clone = CloneInput {
-        fingerprint: "dup:suppressed".to_owned(),
-        instance_paths: vec![a.clone(), b.clone()],
-    };
-    run(root, &[&a, &b], vec![], vec![clone], &[], "t0");
-    // Second run: clone disappears AND a blanket suppression appears on `a`.
-    let blanket = ActiveSuppression {
-        path: a.clone(),
-        kind: None,
-        is_file_level: true,
-        reason: None,
-        comment_line: 1,
-        range_end_line: None,
-        range_problem: None,
-        kind_known: true,
-        stale_unchecked: false,
-    };
-    run(root, &[&a, &b], vec![], vec![], &[blanket], "t1");
-    let store = load(root);
-    assert_eq!(
-        store.suppressed_total, 1,
-        "suppressed clone disappearance must count as suppressed"
-    );
-    assert_eq!(
-        store.resolved_total, 0,
-        "suppressed clone must not count as resolved"
     );
 }
 

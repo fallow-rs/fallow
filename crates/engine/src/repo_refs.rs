@@ -954,7 +954,7 @@ fn git_is_ancestor(root: &Path, ancestor: &str, descendant: &str) -> Option<bool
 #[path = "repo_refs_commit.rs"]
 mod commit;
 pub use commit::short_merge_base;
-pub use commit::{head_sha, short_head_sha};
+pub use commit::{current_branch_token_from_git, head_sha, short_head_sha};
 
 /// Resolve a concrete `--changed-workspaces` ref for project-level next steps.
 ///

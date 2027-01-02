@@ -1,3 +1,6 @@
+use fallow_config::PlannedAnalysis;
+use fallow_engine::resolved_run::AnalysisSlot;
+
 use crate::audit::AuditAnalysisSelection;
 use crate::audit::AuditAnalysisSelectionFlags;
 use crate::check::CheckResult;
@@ -35,7 +38,8 @@ pub(super) fn record_combined_cache_state(
 ///   `duplication.enabled: false` is in the config, whatever `--only-analyses` and
 ///   `--skip-analyses` select;
 /// - any scope narrowing (`--changed-since` / `--workspace` /
-///   `--changed-workspaces`): a subset count;
+///   `--changed-workspaces` / a positional path / `workspaces.changedSince`):
+///   a subset count;
 /// - a process-wide diff filter is active (`--diff-file` / `--diff-stdin`,
 ///   read from the shared cache, NOT a `CombinedOptions` field): diff-scoped;
 /// - production mode (global or per-analysis): a different finding denominator
@@ -56,13 +60,35 @@ pub(super) fn is_whole_project_run(
     .records_impact();
     let no_scope_narrowing = opts.changed_since.is_none()
         && opts.workspace.is_none()
-        && opts.changed_workspaces.is_none();
+        && opts.changed_workspaces.is_none()
+        && opts.scope.is_none();
     let no_diff_filter = crate::report::ci::diff_filter::shared_diff_index().is_none();
     let no_production = !opts.flags.contains(CombinedFlags::PRODUCTION)
         && opts.production_dead_code != Some(true)
         && opts.production_health != Some(true)
         && opts.production_duplication != Some(true);
-    all_analyses && no_scope_narrowing && no_diff_filter && no_production
+    all_analyses
+        && no_scope_narrowing
+        && no_diff_filter
+        && no_production
+        && !uses_package_baselines(opts)
+}
+
+/// Whether `workspaces.changedSince` limits the findings of a package to its
+/// changed files.
+fn uses_package_baselines(opts: &CombinedOptions<'_>) -> bool {
+    let AnalysisSlot::Runs(dead_code) = opts.run.analysis(PlannedAnalysis::DeadCode) else {
+        return false;
+    };
+    !opts.flags.contains(CombinedFlags::NO_PACKAGE_BASELINES)
+        && !dead_code.config().workspace_changed_since.is_empty()
+}
+
+/// Whether a baseline hides findings of the run. The run still adds its counts
+/// to the project track, but attribution would read a hidden finding as a
+/// resolved one.
+const fn hides_baselined_findings(opts: &CombinedOptions<'_>) -> bool {
+    opts.baseline.is_some() || opts.health_baseline.is_some() || opts.duplication_baseline.is_some()
 }
 
 /// Best-effort whole-project Impact recording. No-op unless impact is enabled
@@ -94,19 +120,8 @@ pub(super) fn record_combined_impact(
     let duplication = duplication_report.map_or(0, |report| report.clone_groups.len());
     let counts = crate::impact::ImpactCounts::from_combined(dead_code, complexity, duplication);
 
-    let mut findings = crate::impact::collect_dead_code_findings(&check.results);
-    findings.extend(crate::impact::collect_complexity_findings(&health.report));
-    let clones = duplication_report.map(crate::impact::collect_clone_findings);
-    let suppressions = check.results.active_suppressions.as_slice();
-
-    let attribution = crate::impact::AttributionInput {
-        root: opts.root,
-        scope: crate::impact::Scope::WholeProject,
-        findings,
-        clones,
-        suppressions,
-    };
-
+    let attribution = (!hides_baselined_findings(opts))
+        .then(|| attribution_input(opts.root, check, duplication_report, health));
     let analysis_identity = check
         .type_aware_meta
         .as_ref()
@@ -118,7 +133,55 @@ pub(super) fn record_combined_impact(
         super::report_probes::short_head(opts.root).as_deref(),
         env!("CARGO_PKG_VERSION"),
         &crate::vital_signs::chrono_timestamp(),
-        Some(&attribution),
+        attribution.as_ref(),
         &analysis_identity,
     )
+}
+
+fn attribution_input<'a>(
+    root: &'a std::path::Path,
+    check: &'a CheckResult,
+    duplication_report: Option<&fallow_engine::duplication::DuplicationReport>,
+    health: &HealthResult,
+) -> crate::impact::AttributionInput<'a> {
+    let mut findings = crate::impact::collect_dead_code_findings(&check.results);
+    findings.extend(crate::impact::collect_complexity_findings(&health.report));
+    let clones = duplication_report.map(crate::impact::collect_clone_findings);
+    crate::impact::AttributionInput {
+        root,
+        scope: crate::impact::Scope::WholeProject,
+        findings,
+        clones,
+        suppressions: check.results.active_suppressions.as_slice(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::combined::tests::test_combined_options;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn a_path_scope_is_not_a_whole_project_run() {
+        let mut opts = test_combined_options();
+        assert!(is_whole_project_run(&opts, false));
+        opts.scope = Some(PathBuf::from("src"));
+        assert!(!is_whole_project_run(&opts, false));
+    }
+
+    #[test]
+    fn each_baseline_turns_attribution_off() {
+        let file = Some(Path::new("baseline.json"));
+        assert!(!hides_baselined_findings(&test_combined_options()));
+        for (dead_code, health, duplication) in
+            [(file, None, None), (None, file, None), (None, None, file)]
+        {
+            let mut opts = test_combined_options();
+            opts.baseline = dead_code;
+            opts.health_baseline = health;
+            opts.duplication_baseline = duplication;
+            assert!(hides_baselined_findings(&opts));
+        }
+    }
 }

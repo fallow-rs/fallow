@@ -979,7 +979,7 @@ mod tests {
         }
     }
 
-    fn test_combined_options() -> CombinedOptions<'static> {
+    pub(super) fn test_combined_options() -> CombinedOptions<'static> {
         CombinedOptions {
             root: Path::new("."),
             config_path: &TEST_CONFIG_PATH,
