@@ -42,7 +42,8 @@ Options:
   --base <ref>      The ref to rebase onto. The default with --pr is
                     <remote>/<base branch of the pull request>. The
                     default with --branch is <remote>/main.
-  --remote <name>   The remote of the base and the branch (default: origin).
+  --remote <name>   The trusted remote of the base repository (default:
+                    origin). Use --head-remote for forks.
   --head-remote <remote>
                     The remote or URL that holds the branch, when it is not
                     --remote. With --pr, a pull request from a fork that
@@ -58,9 +59,10 @@ Options:
   -h, --help        Show this help.
 
 Git rerere is off for the rebase. The pre-push hook of your checkout runs
-on the push. When the checks pass, the script removes the worktree. After
-a stop or a failed check, the script keeps the worktree and prints its
-path and the next commands.
+on the push for same-repository branches. External (fork) branches skip
+local hooks and fork scripts. When the checks pass, the script removes the
+worktree. After a stop or a failed check, the script keeps the worktree and
+prints its path and the next commands.
 
 After the rebase, the script checks that the result
 is the same as a merge of the branch into the base outside ${MANIFEST}.
@@ -73,25 +75,35 @@ Git 2.38 or later.
 Exit codes: 0 when the rebase and the checks pass, 1 when the rebase stops
 or a check fails, 2 for invalid input or a failed command.`;
 
-const regenerateManifest = (cwd) => (paths) => {
-  const others = paths.filter((path) => path !== MANIFEST);
-  if (others.length > 0) {
-    return { ok: false, reason: `Conflicts outside ${MANIFEST}: ${others.join(", ")}` };
-  }
-  // The generator writes the whole file from the content files, so it does
-  // not read the conflict markers. A failure stops the rebase, so the report
-  // says that the rebase is still in progress.
-  const result = run("node", [GENERATOR, "--write"], { cwd, allowFailure: true });
-  if (result.status !== 0) {
-    const output = `${result.stdout}${result.stderr}`.trim();
-    return {
-      ok: false,
-      reason: `node ${GENERATOR} --write failed (exit ${result.status})\n${output}`,
-    };
-  }
-  git(cwd, ["add", "--", MANIFEST]);
-  return { ok: true };
-};
+const regenerateManifest =
+  (cwd, { external, remote }) =>
+  (paths) => {
+    const others = paths.filter((path) => path !== MANIFEST);
+    if (others.length > 0) {
+      return { ok: false, reason: `Conflicts outside ${MANIFEST}: ${others.join(", ")}` };
+    }
+    if (external) {
+      return {
+        ok: false,
+        reason:
+          `Conflicts on ${MANIFEST} in external branch from ${remote}. ` +
+          `Refusing to execute fork ${GENERATOR}; inspect the worktree and regenerate manually.`,
+      };
+    }
+    // The generator writes the whole file from the content files, so it does
+    // not read the conflict markers. A failure stops the rebase, so the report
+    // says that the rebase is still in progress.
+    const result = run("node", [GENERATOR, "--write"], { cwd, allowFailure: true });
+    if (result.status !== 0) {
+      const output = `${result.stdout}${result.stderr}`.trim();
+      return {
+        ok: false,
+        reason: `node ${GENERATOR} --write failed (exit ${result.status})\n${output}`,
+      };
+    }
+    git(cwd, ["add", "--", MANIFEST]);
+    return { ok: true };
+  };
 
 const CHECKS = [
   { label: `node ${GENERATOR} --check`, command: "node", args: [GENERATOR, "--check"] },
@@ -128,13 +140,21 @@ const shipDocsRebase = (cwd, options, log = console.log) => {
     resolveConflicts: regenerateManifest,
     afterRebase: () => {},
     waitChecks: DOCS_WAIT_CHECKS,
-    // The generator check covers the manifest, so the tree check leaves it out.
-    check: (worktree, rebased) =>
-      checkRebase(worktree, log, options, rebased, {
-        ignored: [MANIFEST],
-        checks: () => CHECKS.flatMap(runCheck(worktree)),
-        passed: [`Checks passed: ${CHECKS.map(({ label }) => label).join(", ")}.`],
-      }),
+    // For trusted branches, the generator check covers the manifest, so the
+    // tree check leaves it out. For external branches, skip fork scripts and
+    // validate the full tree including the manifest.
+    check: (worktree, rebased) => {
+      const external = rebased.remote !== options.remote;
+      return checkRebase(worktree, log, options, rebased, {
+        ignored: external ? [] : [MANIFEST],
+        checks: external ? () => [] : () => CHECKS.flatMap(runCheck(worktree)),
+        passed: external
+          ? [
+              "External branch: skipped fork scripts/public-content.mjs --check and npm test; CI validates the fork.",
+            ]
+          : [`Checks passed: ${CHECKS.map(({ label }) => label).join(", ")}.`],
+      });
+    },
   });
 };
 

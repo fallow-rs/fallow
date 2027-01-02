@@ -14,6 +14,71 @@ const OUTPUT_LIMIT = 64 * 1024 * 1024;
 // the commands at another repository than the working directory.
 const GIT_LOCATION_VARIABLES = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"];
 
+// Every standard hook event of githooks(5). Git 2.54+ runs config-based
+// `hook.<name>.command` hooks even when `core.hooksPath=/dev/null`, so
+// external worktree commands turn off every event explicitly.
+const HOOK_EVENTS = [
+  "applypatch-msg",
+  "pre-applypatch",
+  "post-applypatch",
+  "pre-commit",
+  "pre-merge-commit",
+  "prepare-commit-msg",
+  "commit-msg",
+  "post-commit",
+  "pre-rebase",
+  "post-checkout",
+  "post-merge",
+  "pre-push",
+  "pre-receive",
+  "update",
+  "proc-receive",
+  "post-receive",
+  "post-update",
+  "reference-transaction",
+  "push-to-checkout",
+  "pre-auto-gc",
+  "post-rewrite",
+  "sendemail-validate",
+  "fsmonitor-watchman",
+  "p4-changelist",
+  "p4-prepare-changelist",
+  "p4-post-changelist",
+  "p4-pre-submit",
+  "post-index-change",
+];
+
+const disableHookArgs = (events) => [
+  "-c",
+  "core.hooksPath=/dev/null",
+  ...events.flatMap((event) => ["-c", `hook.${event}.enabled=false`]),
+];
+
+const NO_HOOKS_ARGS = disableHookArgs(HOOK_EVENTS);
+
+const MANUAL_REBASE_HOOK_EVENTS = [
+  "pre-commit",
+  "prepare-commit-msg",
+  "commit-msg",
+  "post-commit",
+  "pre-rebase",
+  "post-checkout",
+  "post-rewrite",
+  "post-index-change",
+  "reference-transaction",
+];
+
+const MANUAL_ABORT_HOOK_EVENTS = ["post-checkout", "post-index-change", "reference-transaction"];
+
+const MANUAL_PUSH_HOOK_EVENTS = ["pre-push", "reference-transaction"];
+
+// Active temporary worktrees for external (fork) branches. Every `git` call
+// executed inside one of these worktrees automatically gets `NO_HOOKS_ARGS`.
+const externalWorktrees = new Set();
+
+const hasNoHooksPrefix = (args) =>
+  args.length >= 2 && args[0] === "-c" && args[1] === "core.hooksPath=/dev/null";
+
 // Settings for every rebase command. A recorded rerere resolution from another
 // branch can resolve a conflict with the wrong value and let the rebase go on
 // without a stop. Git enables rerere when `rr-cache` exists, so turn it off
@@ -54,7 +119,11 @@ const gitEnv = (extra = {}) => {
  * command fails and `allowFailure` is not set.
  */
 export const run = (command, args, { cwd, env, allowFailure = false } = {}) => {
-  const result = spawnSync(command, args, {
+  const effectiveArgs =
+    command === "git" && cwd !== undefined && externalWorktrees.has(cwd) && !hasNoHooksPrefix(args)
+      ? [...NO_HOOKS_ARGS, ...args]
+      : args;
+  const result = spawnSync(command, effectiveArgs, {
     cwd,
     env: gitEnv(env),
     encoding: "utf8",
@@ -65,7 +134,9 @@ export const run = (command, args, { cwd, env, allowFailure = false } = {}) => {
   }
   if (result.status !== 0 && !allowFailure) {
     const output = `${result.stderr}${result.stdout}`.trim();
-    throw new Error(`${command} ${args.join(" ")} failed (exit ${result.status})\n${output}`);
+    throw new Error(
+      `${command} ${effectiveArgs.join(" ")} failed (exit ${result.status})\n${output}`,
+    );
   }
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 };
@@ -560,6 +631,16 @@ export const leasePushArgs = ({ remote, branch, oldTip }) => {
   return ["push", `--force-with-lease=${ref}:${oldTip}`, remote, `HEAD:${ref}`];
 };
 
+/** The `git push` arguments for a manual push, disabling hooks for external remotes. */
+export const manualPushArgs = ({ remote, branch, oldTip, external = false }) =>
+  external
+    ? [
+        ...disableHookArgs(MANUAL_PUSH_HOOK_EVENTS),
+        ...leasePushArgs({ remote, branch, oldTip }),
+        "--no-verify",
+      ]
+    : leasePushArgs({ remote, branch, oldTip });
+
 /** The shell command that runs `git args` in the worktree at `path`. */
 export const worktreeCommand = (path, args) => shellCommand(["git", "-C", path, ...args]);
 
@@ -569,7 +650,10 @@ export const worktreeCommand = (path, args) => shellCommand(["git", "-C", path, 
  * command: a stop after a failed check leaves it out, because the result
  * must not go to the remote.
  */
-const keptWorktreeReport = ({ top, worktree, remote, branch, oldTip }, { push }) => {
+const keptWorktreeReport = (
+  { top, worktree, remote, external = false, branch, oldTip },
+  { push },
+) => {
   let inRebase = false;
   try {
     inRebase = rebaseInProgress(worktree);
@@ -581,21 +665,27 @@ const keptWorktreeReport = ({ top, worktree, remote, branch, oldTip }, { push })
     `The temporary worktree ${worktree} holds the result. Your checkout did not change.`,
   ];
   if (inRebase) {
+    const continueArgs = external
+      ? [...disableHookArgs(MANUAL_REBASE_HOOK_EVENTS), "rebase", "--continue"]
+      : ["rebase", "--continue"];
     lines.push(
       "The rebase is still in progress. Resolve the conflicts in that worktree, then run:",
-      `  ${worktreeCommand(worktree, ["rebase", "--continue"])}`,
+      `  ${worktreeCommand(worktree, continueArgs)}`,
     );
   }
   if (push) {
     lines.push(
       "A push of a result that you changed by hand skips the checks of this script. Check the result first.",
       "Push the result from that worktree with a lease on the old branch tip:",
-      `  ${worktreeCommand(worktree, leasePushArgs({ remote, branch, oldTip }))}`,
+      `  ${worktreeCommand(worktree, manualPushArgs({ remote, branch, oldTip, external }))}`,
     );
   }
   lines.push("To discard the worktree:");
   if (inRebase) {
-    lines.push(`  ${worktreeCommand(worktree, ["rebase", "--abort"])}`);
+    const abortArgs = external
+      ? [...disableHookArgs(MANUAL_ABORT_HOOK_EVENTS), "rebase", "--abort"]
+      : ["rebase", "--abort"];
+    lines.push(`  ${worktreeCommand(worktree, abortArgs)}`);
   }
   lines.push(`  ${worktreeCommand(top, ["worktree", "remove", "--force", worktree])}`);
   return lines.join("\n");
@@ -651,7 +741,7 @@ const waitChecksCommand = ({ script, repo }, { pr, newTip }) =>
 const pushIfAsked = (
   cwd,
   log,
-  { push, remote, branch, base, oldTip, newTip, top, hooks, pr, waitChecks },
+  { push, remote, external = false, branch, base, oldTip, newTip, top, hooks, pr, waitChecks },
 ) => {
   if (!push) {
     return;
@@ -660,14 +750,22 @@ const pushIfAsked = (
     log(`The branch is already on ${base}. Nothing to push.`);
     return;
   }
-  // The pre-push hook of the checkout runs now, and its output shows only
-  // when the push ends.
-  log(`Pushing ${branch}. The pre-push hook of the checkout runs first.`);
+  // For a same-repository branch, the pre-push hook of the checkout runs and
+  // its output shows only when the push ends. For an external remote, hooks
+  // stay off so untrusted fork files do not execute locally.
+  log(
+    external
+      ? `Pushing ${branch} to external remote ${remote} (--no-verify; local hooks skipped, CI validates the fork).`
+      : `Pushing ${branch}. The pre-push hook of the checkout runs first.`,
+  );
   const configured = run("git", ["config", "--get", "core.sshCommand"], {
     cwd,
     allowFailure: true,
   }).stdout.trim();
-  git(cwd, [...hooks, ...leasePushArgs({ remote, branch, oldTip }), "--quiet"], {
+  const pushArgs = external
+    ? [...hooks, ...leasePushArgs({ remote, branch, oldTip }), "--no-verify", "--quiet"]
+    : [...hooks, ...leasePushArgs({ remote, branch, oldTip }), "--quiet"];
+  git(cwd, pushArgs, {
     env: { ...pushSshEnv(process.env, configured), ...pushCargoEnv(process.env, top) },
   });
   log(`Pushed ${branch} with a lease on ${oldTip.slice(0, 12)}.`);
@@ -722,8 +820,8 @@ export const checkRebase = (
  * Rebase the branch of `options` on its base in a temporary worktree, with
  * rerere turned off. The checkout in `cwd` does not change.
  *
- * - `resolveConflicts(worktree)` returns the resolver for the stops of the
- *   rebase (see `rebaseOnto`).
+ * - `resolveConflicts(worktree, { external, remote })` returns the resolver
+ *   for the stops of the rebase (see `rebaseOnto`).
  * - `afterRebase(worktree, refs)` runs after a complete rebase
  *   and before the checks. It can add commits on top of the rebased branch.
  *   `refs` holds `{ oldBase, oldTip, baseTip, upstream, hooks }`. For a
@@ -732,7 +830,7 @@ export const checkRebase = (
  *   merge base of the branch and the base.
  * - `check(worktree, rebased)` runs the checks of the result and returns
  *   the exit code, for example with `checkRebase`. `rebased` holds
- *   `{ branch, oldBase, oldTip, baseTip, upstream, newTip, worktree }`.
+ *   `{ branch, remote, oldBase, oldTip, baseTip, upstream, newTip, worktree }`.
  *
  * - `waitChecks`, when given, is `{ script, repo }` for the wait command
  *   that the push prints (see `waitChecksCommand`). The default is the
@@ -750,20 +848,29 @@ export const shipBranch = (
   { resolveConflicts, afterRebase, check, waitChecks = DEFAULT_WAIT_CHECKS },
 ) => {
   const { branch, remote } = branchHead(options);
+  const external = remote !== options.remote;
   const refs = fetchBranch(cwd, { ...options, headRemote: remote, branch });
-  const hooks = hookConfig(cwd);
+  const hooks = external ? NO_HOOKS_ARGS : hookConfig(cwd);
   const worktree = addWorktree(cwd, refs.oldTip, { branch, hooks });
-  const target = { ...options, ...refs, remote, branch, top: cwd, worktree, hooks };
+  const target = { ...options, ...refs, remote, external, branch, top: cwd, worktree, hooks };
   let pushing = false;
+  if (external) {
+    externalWorktrees.add(worktree);
+  }
   try {
     const range = { onto: refs.baseTip, upstream: refs.upstream ?? refs.baseTip };
-    const rebase = rebaseOnto(worktree, range, resolveConflicts(worktree), hooks);
+    const rebase = rebaseOnto(
+      worktree,
+      range,
+      resolveConflicts(worktree, { external, remote }),
+      hooks,
+    );
     if (!rebase.ok) {
       log(`STOP: ${branch}: ${rebase.reason}`);
       log(keptWorktreeReport(target, { push: true }));
       return 1;
     }
-    afterRebase(worktree, { ...refs, hooks });
+    afterRebase(worktree, { ...refs, external, hooks });
     const newTip = logRebased(worktree, log, { ...options, ...rebase, ...refs, branch });
     const rebased = { ...refs, branch, remote, newTip, worktree };
     const code = check(worktree, rebased);
@@ -780,6 +887,8 @@ export const shipBranch = (
     throw new Error(`${message}\n${keptWorktreeReport(target, { push: pushing })}`, {
       cause: error,
     });
+  } finally {
+    externalWorktrees.delete(worktree);
   }
   removeWorktree(cwd, log, worktree);
   return 0;

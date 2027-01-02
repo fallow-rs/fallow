@@ -758,6 +758,132 @@ test("--head-remote rebases a fork branch and pushes it back to the fork", (t) =
   assert.equal(repo.git("ls-remote", "--heads", "origin", "feat"), "");
 });
 
+const installConfigHooks = (repo, sentinel, events) => {
+  for (const event of events) {
+    repo.git("config", `hook.test-${event}.command`, `echo ${event} >> "${sentinel}" && exit 1`);
+    repo.git("config", `hook.test-${event}.event`, event);
+  }
+};
+
+test("--head-remote skips file-based and config-based git hooks when rebasing and pushing a fork branch", (t) => {
+  const repo = forkRepo(t, {
+    base: { "src/lib.rs": cacheSource(1) },
+    onMain: (r) => r.commit("fix: main cache change", { "src/lib.rs": cacheSource(2) }),
+    onBranch: (r) =>
+      r.commit("fix: branch cache change", {
+        "src/lib.rs": cacheSource(2),
+        "src/other.txt": "other\n",
+      }),
+  });
+  const fork = moveBranchToFork(repo);
+  const hookSentinel = join(repo.root, "hook-ran.sentinel");
+  const events = [
+    "post-checkout",
+    "post-index-change",
+    "pre-commit",
+    "commit-msg",
+    "post-rewrite",
+    "pre-push",
+  ];
+  mkdirSync(join(repo.work, "hooks"));
+  for (const name of events) {
+    const hook = join(repo.work, "hooks", name);
+    writeFileSync(hook, `#!/bin/sh\necho ${name} >> "${hookSentinel}"\nexit 1\n`);
+    chmodSync(hook, 0o755);
+  }
+  repo.git("config", "core.hooksPath", "hooks");
+  installConfigHooks(repo, hookSentinel, events);
+
+  const result = shipRebase(repo, "--head-remote", fork, "--push");
+
+  assert.equal(result.status, 0, result.output);
+  assert.equal(existsSync(hookSentinel), false);
+  assert.match(result.output, /--no-verify; local hooks skipped/u);
+  const tip = newTipOf(result);
+  assert.equal(repo.git("--git-dir", fork, "rev-parse", "refs/heads/feat"), tip);
+  assert.equal(fileAt(repo, tip, "src/lib.rs"), cacheSource(3).trimEnd());
+});
+
+test("--head-remote disables fork hooks during generated-file conflict resolution and in printed commands", (t) => {
+  const repo = forkRepo(t, {
+    base: { "docs/output-schema.json": '{"v":1}\n' },
+    onMain: (r) => r.commit("feat: main schema", { "docs/output-schema.json": '{"v":2}\n' }),
+    onBranch: () => {},
+  });
+  const hookSentinel = join(repo.root, "fork-hook-ran.sentinel");
+  repo.git("switch", "--quiet", "feat");
+  repo.write("docs/output-schema.json", '{"v":3}\n');
+  for (const name of ["post-checkout", "post-index-change", "post-rewrite", "pre-push"]) {
+    const hookPath = join(repo.work, ".githooks", name);
+    repo.write(`.githooks/${name}`, `#!/bin/sh\necho ${name} >> "${hookSentinel}"\nexit 1\n`);
+    chmodSync(hookPath, 0o755);
+  }
+  repo.git("add", "--all");
+  repo.git("commit", "--quiet", "-m", "feat: fork generated conflict with hooks");
+  repo.git("push", "--quiet", "origin", "feat");
+  repo.git("switch", "--quiet", "main");
+  const fork = moveBranchToFork(repo);
+  repo.git("config", "core.hooksPath", ".githooks");
+  installConfigHooks(repo, hookSentinel, ["post-checkout", "post-index-change", "pre-push"]);
+
+  const result = shipRebase(repo, "--head-remote", fork, "--push");
+
+  assert.equal(result.status, 1, result.output);
+  assert.equal(existsSync(hookSentinel), false);
+  assert.match(result.output, /Warning: regeneration runs fork code/u);
+  assert.match(
+    result.output,
+    /-c core\.hooksPath=\/dev\/null -c hook\.pre-push\.enabled=false .* push --force-with-lease=.* --no-verify/u,
+  );
+  // Running the printed push command in the fixture keeps both file and config hooks off.
+  const pushLine = result.output
+    .split("\n")
+    .map((line) => line.trim())
+    .find((line) => line.includes("push --force-with-lease="));
+  assert.notEqual(pushLine, undefined, result.output);
+  execFileSync("sh", ["-c", pushLine], {
+    cwd: repo.work,
+    env: repo.env,
+    encoding: "utf8",
+    stdio: "pipe",
+  });
+  assert.equal(existsSync(hookSentinel), false);
+});
+
+test("--head-remote prints hook-safe recovery commands when a fork rebase stops on conflict", (t) => {
+  const repo = forkRepo(t, {
+    base: { "src/value.txt": "base\n" },
+    onMain: (r) => r.commit("fix: main value", { "src/value.txt": "main\n" }),
+    onBranch: (r) => r.commit("fix: branch value", { "src/value.txt": "branch\n" }),
+  });
+  const fork = moveBranchToFork(repo);
+  const hookSentinel = join(repo.root, "recovery-hook-ran.sentinel");
+  installConfigHooks(repo, hookSentinel, ["post-checkout", "post-index-change", "pre-push"]);
+
+  const result = shipRebase(repo, "--head-remote", fork);
+
+  assert.equal(result.status, 1, result.output);
+  assert.equal(existsSync(hookSentinel), false);
+  assert.match(result.output, /-c core\.hooksPath=\/dev\/null .* rebase --continue/u);
+  assert.match(result.output, /-c core\.hooksPath=\/dev\/null .* rebase --abort/u);
+  assert.match(
+    result.output,
+    /-c core\.hooksPath=\/dev\/null -c hook\.pre-push\.enabled=false .* push --force-with-lease=.* --no-verify/u,
+  );
+  const abortLine = result.output
+    .split("\n")
+    .map((line) => line.trim())
+    .find((line) => line.includes("rebase --abort"));
+  assert.notEqual(abortLine, undefined, result.output);
+  execFileSync("sh", ["-c", abortLine], {
+    cwd: repo.work,
+    env: repo.env,
+    encoding: "utf8",
+    stdio: "pipe",
+  });
+  assert.equal(existsSync(hookSentinel), false);
+});
+
 test("pullRequestHead reads the remote of a fork that allows maintainer edits", () => {
   assert.deepEqual(pullRequestHead("7", { headRefName: "fix/a", isCrossRepository: false }), {
     branch: "fix/a",
@@ -1095,7 +1221,117 @@ test("--if-needed finds an equal cache bump that a merge of main into the branch
 
   const result = shipRebase(repo, "--if-needed");
 
+  assert.equal(result.status, 0, result.output);
   assert.match(result.output, /Rebase needed for feat:/u);
   assert.match(result.output, /GRAPH_CACHE_VERSION 1 -> 2/u);
   assert.doesNotMatch(result.output, /No rebase needed/u);
+  assert.equal(fileAt(repo, newTipOf(result), "src/lib.rs"), cacheSource(3).trimEnd());
+});
+
+test("a lost schema bump fails the rebase after a prior merge of main", (t) => {
+  const repo = forkRepo(t, {
+    base: { "src/check.rs": schemaSource(1) },
+    onMain: (r) => r.commit("feat: main schema change", { "src/check.rs": schemaSource(2) }),
+    onBranch: (r) =>
+      r.commit("feat: branch schema change", {
+        "src/check.rs": schemaSource(2),
+        "src/other.txt": "other\n",
+      }),
+  });
+  repo.git("switch", "--quiet", "feat");
+  repo.git("merge", "--quiet", "--no-edit", "origin/main");
+  repo.git("push", "--quiet", "origin", "feat");
+  repo.git("switch", "--quiet", "main");
+
+  const result = shipRebase(repo);
+
+  assert.equal(result.status, 1, result.output);
+  assert.match(
+    result.output,
+    /Version changes that the rebase lost:\n\s+src\/check\.rs: CHECK_SCHEMA_VERSION 1 -> 2/u,
+  );
+});
+
+test("--upstream restores a stacked cache bump after a merge of main without re-bumping base or parent", (t) => {
+  const parentCache = (version) => `pub const PARENT_CACHE_VERSION: u32 = ${version};\n`;
+  const mainCache = (version) => `pub const MAIN_CACHE_VERSION: u32 = ${version};\n`;
+  const { repo, parentTip } = stackedRepo(t, {
+    base: {
+      "src/lib.rs": cacheSource(1),
+      "src/parent.rs": parentCache(1),
+      "src/main.rs": mainCache(1),
+    },
+    onParent: (r) => r.commit("feat: parent cache", { "src/parent.rs": parentCache(2) }),
+    onChild: (r) =>
+      r.commit("feat: child cache", {
+        "src/lib.rs": cacheSource(2),
+        "src/child.txt": "child\n",
+      }),
+    onMain: (r) =>
+      r.commit("feat: main caches", {
+        "src/lib.rs": cacheSource(2),
+        "src/main.rs": mainCache(2),
+      }),
+  });
+  repo.git("switch", "--quiet", "feat");
+  repo.git("merge", "--quiet", "--no-edit", "origin/main");
+  repo.git("push", "--quiet", "origin", "feat");
+  repo.git("switch", "--quiet", "main");
+
+  const result = shipRebase(repo, "--upstream", parentTip);
+
+  assert.equal(result.status, 0, result.output);
+  const tip = newTipOf(result);
+  assert.equal(fileAt(repo, tip, "src/lib.rs"), cacheSource(3).trimEnd());
+  assert.equal(fileAt(repo, tip, "src/parent.rs"), parentCache(2).trimEnd());
+  assert.equal(fileAt(repo, tip, "src/main.rs"), mainCache(2).trimEnd());
+});
+
+test("a kept bump of a moved cache constant passes checkResult", (t) => {
+  const file = "crates/extract/src/cache/types.rs";
+  const dupes = (version) => `pub const DUPES_CACHE_VERSION: u32 = ${version};\n`;
+  const repo = forkRepo(t, {
+    base: { [file]: dupes(1) },
+    onMain: (r) => r.commit("fix: main change", { "src/other.txt": "main\n" }),
+    onBranch: (r) => r.commit("fix: branch dupes cache bump", { [file]: dupes(2) }),
+  });
+
+  const result = shipRebase(repo);
+
+  assert.equal(result.status, 0, result.output);
+  assert.equal(fileAt(repo, newTipOf(result), file), dupes(2).trimEnd());
+});
+
+test("a cache bump made only in a merge commit is still restored", (t) => {
+  const dualCache = (other, graph) =>
+    [
+      `pub const OTHER_CACHE_VERSION: u32 = ${other};`,
+      "",
+      "fn a() {}",
+      "fn b() {}",
+      "",
+      `pub const GRAPH_CACHE_VERSION: u32 = ${graph};`,
+      "",
+    ].join("\n");
+  const repo = forkRepo(t, {
+    base: { "src/lib.rs": dualCache(1, 1) },
+    onMain: (r) => r.commit("fix: main caches", { "src/lib.rs": dualCache(2, 2) }),
+    onBranch: (r) =>
+      r.commit("fix: branch other cache", {
+        "src/lib.rs": dualCache(2, 1),
+        "src/other.txt": "other\n",
+      }),
+  });
+  repo.git("switch", "--quiet", "feat");
+  repo.git("merge", "--quiet", "--no-ff", "--no-commit", "origin/main");
+  repo.write("src/lib.rs", dualCache(2, 3));
+  repo.git("add", "src/lib.rs");
+  repo.git("commit", "--quiet", "--no-edit");
+  repo.git("push", "--quiet", "origin", "feat");
+  repo.git("switch", "--quiet", "main");
+
+  const result = shipRebase(repo);
+
+  assert.equal(result.status, 0, result.output);
+  assert.equal(fileAt(repo, newTipOf(result), "src/lib.rs"), dualCache(3, 3).trimEnd());
 });

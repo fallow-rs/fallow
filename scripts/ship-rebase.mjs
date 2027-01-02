@@ -12,14 +12,14 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { branchVersionBumps } from "./check-version-bumps.mjs";
+import { branchVersionBumps, normalizeVersionChange } from "./check-version-bumps.mjs";
 import { runCliMain } from "./cli-main.mjs";
 import { contractSurfacePaths } from "./contract-surfaces.mjs";
 import {
   checkRebase,
   fetchShipRefs,
   git,
-  leasePushArgs,
+  manualPushArgs,
   pushCargoEnv,
   run,
   shellCommand,
@@ -72,7 +72,8 @@ Options:
   --base <ref>      The ref to rebase onto. The default with --pr is
                     <remote>/<base branch of the pull request>. The
                     default with --branch is <remote>/main.
-  --remote <name>   The remote of the base and the branch (default: origin).
+  --remote <name>   The trusted remote of the base repository (default:
+                    origin). Use --head-remote for forks.
   --head-remote <remote>
                     The remote or URL that holds the branch, when it is not
                     --remote. With --pr, a pull request from a fork that
@@ -96,7 +97,8 @@ Options:
 The rebase, the checks and the push run in a temporary worktree with a
 detached HEAD, so your checkout and every local branch stay as they are.
 Your checkout can have changes, and it can be on any branch. Git rerere
-is off for the rebase. The pre-push hook of your checkout runs on the push.
+is off for the rebase. The pre-push hook of your checkout runs on the push
+for same-repository branches; external (fork) branches skip local hooks.
 When the checks pass, the script removes the worktree. After a stop or a
 failed check, the script keeps the worktree and prints its path and the
 next commands.
@@ -268,15 +270,54 @@ const bumpConstant = (cwd, file, name) => {
   return true;
 };
 
+const ownVersionBumps = (cwd, { oldBase, baseTip, upstream, oldTip }) => {
+  const bumps = branchVersionBumps(cwd, baseTip, oldTip, upstream === null ? [] : [upstream]);
+  if (upstream !== null) {
+    return bumps;
+  }
+  const seen = versionKeys(bumps);
+  const fromTipDiff = normalizeVersionChanges(versionChanges(cwd, oldBase, oldTip)).filter(
+    (change) => change.to !== null && !seen.has(`${change.file}\0${change.name}`),
+  );
+  return [...bumps, ...fromTipDiff];
+};
+
+/**
+ * Normalize moved constants to their newest `{ file, name }` entry and combine
+ * remove/add pairs from a move so a move without a value change drops out.
+ */
+const normalizeVersionChanges = (changes) => {
+  const merged = new Map();
+  for (const raw of changes) {
+    const change = normalizeVersionChange(raw);
+    const key = `${change.file}\0${change.name}`;
+    const existing = merged.get(key);
+    merged.set(
+      key,
+      existing === undefined
+        ? change
+        : {
+            ...change,
+            from: existing.from ?? change.from,
+            to: existing.to ?? change.to,
+          },
+    );
+  }
+  return [...merged.values()].filter(({ from, to }) => from !== to);
+};
+
 /**
  * A cache bump of the branch that the rebase lost (the base side won a
  * conflict, or the base made the same bump) gets the base value + 1 in a new
  * commit. Two branches must never ship one cache version with two formats.
  * Returns the bumped `{ file, name }` entries.
  */
-const restoreCacheBumps = (cwd, { oldBase, oldTip, baseTip, hooks }) => {
-  const kept = versionKeys(versionChanges(cwd, baseTip, "HEAD"));
-  const bumped = versionChanges(cwd, oldBase, oldTip)
+const restoreCacheBumps = (
+  cwd,
+  { oldBase, oldTip, baseTip, upstream, external = false, hooks },
+) => {
+  const kept = versionKeys(normalizeVersionChanges(versionChanges(cwd, baseTip, "HEAD")));
+  const bumped = ownVersionBumps(cwd, { oldBase, baseTip, upstream, oldTip })
     .filter(isCacheBump)
     .filter(({ file, name }) => !kept.has(`${file}\0${name}`))
     .filter(({ file, name }) => bumpConstant(cwd, file, name));
@@ -288,6 +329,7 @@ const restoreCacheBumps = (cwd, { oldBase, oldTip, baseTip, hooks }) => {
         ...hooks,
         "commit",
         "-s",
+        ...(external ? ["--no-verify"] : []),
         "--quiet",
         "-m",
         "chore: bump cache versions above the base branch",
@@ -303,16 +345,27 @@ const restoreCacheBumps = (cwd, { oldBase, oldTip, baseTip, hooks }) => {
 const formatProblem = (label, lines) =>
   `${label}:\n${lines.map((line) => `    ${line}`).join("\n")}`;
 
-const regenerateSteps = ({ remote, branch, oldTip, worktree }) =>
-  [
+const regenerateSteps = ({ remote, branch, oldTip, worktree, external = false }) => {
+  const statusArgs = external
+    ? ["-c", "core.hooksPath=/dev/null", "-c", "hook.post-index-change.enabled=false", "status"]
+    : ["status"];
+  return [
     `The temporary worktree ${worktree} holds the rebased branch. Regenerate there:`,
-    `  1. ${worktreeCommand(worktree, ["status"])} must be clean. Then, in that directory:`,
+    ...(external
+      ? [
+          "  Warning: regeneration runs fork code (scripts, Cargo build scripts, and package.json). Inspect the fork diff first.",
+        ]
+      : []),
+    `  1. ${worktreeCommand(worktree, statusArgs)} must be clean. Then, in that directory:`,
     `     ${REGENERATE_COMMANDS.map(shellCommand).join(" && ")}`,
-    "  2. Commit the regenerated files.",
+    external
+      ? "  2. Commit the regenerated files with hooks disabled (--no-verify)."
+      : "  2. Commit the regenerated files.",
     "  3. Push the worktree HEAD with a lease on the old branch tip:",
-    `       ${worktreeCommand(worktree, leasePushArgs({ remote, branch, oldTip }))}`,
+    `       ${worktreeCommand(worktree, manualPushArgs({ remote, branch, oldTip, external }))}`,
     "  4. Remove the worktree with the command below.",
   ].join("\n  ");
+};
 
 // A push of the result makes the next run compare the pushed result with
 // itself, so the other problems must be fixed before the push.
@@ -456,8 +509,9 @@ const mergedProblems = (cwd, log, paths, { alone, external, target }) => {
  * Print the report to `log` and return the exit code.
  */
 const checkResult = (cwd, log, options, rebased, state) => {
-  const { oldBase, oldTip, baseTip, newTip } = rebased;
+  const { baseTip, newTip } = rebased;
   const versionsAfter = versionChanges(cwd, baseTip, newTip);
+  const normalizedAfter = normalizeVersionChanges(versionsAfter);
   logVersions(log, options.base, versionsAfter);
   for (const { file, name } of state.bumped) {
     log(`Cache version: ${file}: ${name} set to the base value + 1 in a new commit.`);
@@ -471,11 +525,17 @@ const checkResult = (cwd, log, options, rebased, state) => {
     // the generated files that both sides change.
     hunks: { ignored: [...generated, ...merged], dropLine: isCacheVersionDiffLine },
     checks: (tips, treeProblems) => {
-      const others = checkVersions(versionChanges(cwd, oldBase, oldTip), versionsAfter);
-      const target = { ...tips, remote: rebased.remote, top: state.top, hooks: state.hooks };
+      const others = checkVersions(ownVersionBumps(cwd, rebased), normalizedAfter);
+      const external = rebased.remote !== options.remote;
+      const target = {
+        ...tips,
+        remote: rebased.remote,
+        external,
+        top: state.top,
+        hooks: state.hooks,
+      };
       const alone = treeProblems.length === 0 && others.length === 0;
       const conflicts = conflictProblems(generated, alone, target);
-      const external = rebased.remote !== options.remote;
       return [
         ...conflicts,
         ...others,
@@ -523,7 +583,7 @@ const rebaseReasons = (cwd, { oldBase, oldTip, baseTip }) => {
   reasons.push(
     ...checkVersions(
       branchVersionBumps(cwd, baseTip, oldTip),
-      versionChanges(cwd, baseTip, mergeTree),
+      normalizeVersionChanges(versionChanges(cwd, baseTip, mergeTree)),
     ),
   );
   return reasons;
