@@ -17,7 +17,7 @@ import {
   productionRustSources,
   testRegions,
 } from "./lib/rust-modules.mjs";
-import { stripLiterals } from "./lib/rust-source.mjs";
+import { stripComments, stripLiterals } from "./lib/rust-source.mjs";
 
 export { isTestPredicate, moduleDeclarations, testOnlyFiles } from "./lib/rust-modules.mjs";
 
@@ -52,7 +52,7 @@ const readPatterns = (aliases) => [
 export const findHostReads = (source) => {
   if (!ANY_READ.test(source)) return [];
   const code = stripLiterals(source);
-  const regions = testRegions(code);
+  const regions = testRegions(code, stripComments(source));
   const lines = source.split("\n");
   const aliases = [...code.matchAll(ALIAS_PATTERN)].map((match) => match[1]);
   const reads = [];

@@ -48,7 +48,7 @@ export const findTsconfigReads = (source) => {
   if (!source.includes("compilerOptions")) return [];
   const code = stripLiterals(source);
   const withoutComments = stripComments(source);
-  const regions = testRegions(code);
+  const regions = testRegions(code, withoutComments);
   const lines = source.split("\n");
   const reads = [];
   for (const match of withoutComments.matchAll(KEY_PATTERN)) {

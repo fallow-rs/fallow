@@ -103,5 +103,78 @@ for expected in '.claude/rules/current.md' 'worktrees/current/local.mcp.json'; d
   fi
 done
 
+rm -rf "${FIX:?}/.claude" "${FIX:?}/worktrees"
+
+expect_output() { # description, expected text, actual output
+  if printf '%s\n' "$3" | grep -Fq -- "$2"; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1)); echo "FAIL: $1 (missing: $2)"
+  fi
+}
+
+committed_blocks() { # file name, hidden bytes in printf format, expected label
+  printf "x$2y\n" > "$1"
+  git add -- "$1"
+  for staged in "" --staged; do
+    out=$(python3 scripts/scan-hidden-unicode.py --mode committed $staged 2>&1); rc=$?
+    check "committed $staged blocks $3 in $1" 1 $rc
+    expect_output "committed $staged names $1" "error: $1:1:2: hidden code point ($3)" "$out"
+  done
+  git rm -qf -- "$1"
+}
+committed_blocks alm.md '\xd8\x9c' 'U+061C bidi-override'
+committed_blocks tag.md '\xf3\xa0\x81\x81' 'U+E0041 unicode-tag'
+committed_blocks operator.md '\xe2\x81\xa2' 'U+2062 invisible-operator'
+committed_blocks run.sh '\xe2\x80\x8b' 'U+200B zero-width'
+committed_blocks NOTES.MD '\xe2\x80\x8b' 'U+200B zero-width'
+committed_blocks tool.py '\xe2\x80\x8b' 'U+200B zero-width'
+committed_blocks Dockerfile '\xe2\x80\x8b' 'U+200B zero-width'
+committed_blocks 'two words.md' '\xe2\x80\x8b' 'U+200B zero-width'
+
+python3 scripts/scan-hidden-unicode.py --mode committed --staged >/dev/null 2>&1
+check "staged with an empty index diff" 0 $?
+
+# The commit records the index, so the working tree must not decide the result.
+printf 'bidi\xe2\x80\xaeoverride\n' > partial.md
+git add partial.md
+printf 'clean\n' > partial.md
+python3 scripts/scan-hidden-unicode.py --mode committed --staged >/dev/null 2>&1
+check "staged bidi blocks when the working tree is clean" 1 $?
+git add partial.md
+printf 'bidi\xe2\x80\xaeoverride\n' > partial.md
+python3 scripts/scan-hidden-unicode.py --mode committed --staged >/dev/null 2>&1
+check "staged clean passes when the working tree has bidi" 0 $?
+git rm -qf -- partial.md
+
+# A symlink and a submodule have no blob text. The scan must skip them and still
+# read the regular file after them.
+ln -s clean.md a-link.md
+git add a-link.md
+git update-index --add --cacheinfo "160000,$(git rev-parse HEAD),b-module.md"
+printf 'x\xe2\x80\x8by\n' > c-file.md
+git add c-file.md
+out=$(python3 scripts/scan-hidden-unicode.py --mode committed --staged 2>&1); rc=$?
+check "staged file after a symlink and a submodule blocks" 1 $rc
+expect_output "staged file after a symlink and a submodule" "error: c-file.md:1:2:" "$out"
+
+# Git reports a symlink that becomes a regular file as a type change.
+git reset -q --hard
+ln -s clean.md type.md
+git add type.md && git commit -qm symlink
+git rm -qf -- type.md
+printf 'x\xe2\x80\x8by\n' > type.md
+git add type.md
+python3 scripts/scan-hidden-unicode.py --mode committed --staged >/dev/null 2>&1
+check "staged regular file in place of a symlink blocks" 1 $?
+
+mkdir -p crates/core .agents/skills/demo
+printf 'x\xe2\x80\x8by\n' > crates/core/AGENTS.md
+printf 'x\xe2\x80\x8by\n' > .agents/skills/demo/SKILL.md
+out=$(python3 scripts/scan-hidden-unicode.py --mode agent 2>&1); rc=$?
+check "agent nested instructions and skills block" 1 $rc
+expect_output "agent nested AGENTS.md" "error: crates/core/AGENTS.md:1:2:" "$out"
+expect_output "agent .agents skill" "error: .agents/skills/demo/SKILL.md:1:2:" "$out"
+
 echo "scan-hidden-unicode self-test: $pass passed, $fail failed"
 [ "$fail" = 0 ]

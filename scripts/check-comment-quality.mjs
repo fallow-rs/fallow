@@ -5,6 +5,8 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { stripStrings } from "./lib/rust-source.mjs";
+
 const SOURCE_EXTENSIONS = new Set([
   ".astro",
   ".bash",
@@ -135,7 +137,7 @@ const slashConstructEnd = (line, index) => {
 const skippedConstructEnd = (line, index) => {
   const character = line[index];
   if (character === '"' || character === "'") {
-    return closingDelimiterIndex(line, character, index + 1, true);
+    return closingDelimiterIndex(line, character, index + 1);
   }
   return character === "/" ? slashConstructEnd(line, index) : index;
 };
@@ -153,52 +155,44 @@ const templateOpenerIndex = (line, start) => {
   return -1;
 };
 
-const multilineOpener = (path, line, start) => {
-  const extension = extname(path).toLowerCase();
-  const candidates = [];
-
-  if (JAVASCRIPT_EXTENSIONS.has(extension)) {
-    const index = templateOpenerIndex(line, start);
-    if (index !== -1) {
-      candidates.push({ index, length: 1, delimiter: "`", escaped: true });
-    }
-  }
-
-  if (extension === ".py") {
-    for (const delimiter of ['"""', "'''"]) {
-      const index = line.indexOf(delimiter, start);
-      if (index !== -1) {
-        candidates.push({ index, length: delimiter.length, delimiter, escaped: false });
-      }
-    }
-  }
-
-  if (extension === ".rs") {
-    const rawString = /(?:br|r)(#*)"/gu;
-    rawString.lastIndex = start;
-    for (const match of line.matchAll(rawString)) {
-      if (match.index > 0 && /[A-Za-z0-9_]/u.test(line[match.index - 1])) {
-        continue;
-      }
-      candidates.push({
-        index: match.index,
-        length: match[0].length,
-        delimiter: `"${match[1]}`,
-        escaped: false,
-      });
-      break;
-    }
-  }
-
-  return candidates.toSorted((left, right) => left.index - right.index)[0] ?? null;
+// Returns the index after the string that `quote` opens at `index`, or the line
+// length when the string does not end on this line.
+const quotedEnd = (line, index, quote) => {
+  const close = closingDelimiterIndex(line, quote, index + 1);
+  return close === -1 ? line.length : close + 1;
 };
 
-const closingDelimiterIndex = (line, delimiter, start, escaped) => {
-  let index = line.indexOf(delimiter, start);
-  if (!escaped) {
-    return index;
-  }
+const PYTHON_TRIPLE_QUOTES = ['"""', "'''"];
 
+// A triple quote inside a comment or a quoted string opens nothing.
+const pythonMultilineOpener = (line, start) => {
+  let index = start;
+  while (index < line.length && line[index] !== "#") {
+    const at = index;
+    const delimiter = PYTHON_TRIPLE_QUOTES.find((quote) => line.startsWith(quote, at));
+    if (delimiter !== undefined) {
+      return { index, length: delimiter.length, delimiter };
+    }
+    const character = line[index];
+    index = character === '"' || character === "'" ? quotedEnd(line, index, character) : index + 1;
+  }
+  return null;
+};
+
+const multilineOpener = (path, line, start) => {
+  const extension = extname(path).toLowerCase();
+  if (extension === ".py") {
+    return pythonMultilineOpener(line, start);
+  }
+  if (!JAVASCRIPT_EXTENSIONS.has(extension)) {
+    return null;
+  }
+  const index = templateOpenerIndex(line, start);
+  return index === -1 ? null : { index, length: 1, delimiter: "`" };
+};
+
+const closingDelimiterIndex = (line, delimiter, start) => {
+  let index = line.indexOf(delimiter, start);
   while (index !== -1) {
     let backslashes = 0;
     for (let cursor = index - 1; cursor >= 0 && line[cursor] === "\\"; cursor -= 1) {
@@ -207,13 +201,13 @@ const closingDelimiterIndex = (line, delimiter, start, escaped) => {
     if (backslashes % 2 === 0) {
       return index;
     }
-    index = line.indexOf(delimiter, index + delimiter.length);
+    index = line.indexOf(delimiter, index + 1);
   }
   return index;
 };
 
 const maskMultilineStrings = (path, line, initialState) => {
-  const masked = [...line];
+  const masked = line.split("");
   let state = initialState;
   let cursor = 0;
 
@@ -224,18 +218,18 @@ const maskMultilineStrings = (path, line, initialState) => {
         break;
       }
       const contentStart = opener.index + opener.length;
-      const close = closingDelimiterIndex(line, opener.delimiter, contentStart, opener.escaped);
+      const close = closingDelimiterIndex(line, opener.delimiter, contentStart);
       const end = close === -1 ? line.length : close + opener.delimiter.length;
       masked.fill(" ", opener.index, end);
       if (close === -1) {
-        state = { delimiter: opener.delimiter, escaped: opener.escaped };
+        state = { delimiter: opener.delimiter };
         break;
       }
       cursor = end;
       continue;
     }
 
-    const close = closingDelimiterIndex(line, state.delimiter, cursor, state.escaped);
+    const close = closingDelimiterIndex(line, state.delimiter, cursor);
     const end = close === -1 ? line.length : close + state.delimiter.length;
     masked.fill(" ", cursor, end);
     if (close === -1) {
@@ -246,6 +240,21 @@ const maskMultilineStrings = (path, line, initialState) => {
   }
 
   return { line: masked.join(""), state };
+};
+
+// Returns the lines of `source` with the strings that can hold comment-shaped
+// text blanked. The Rust lexer reads the whole source, because Rust comments
+// and strings of each kind can span lines.
+const maskedLines = (path, source) => {
+  if (extname(path).toLowerCase() === ".rs") {
+    return stripStrings(source).split(/\r?\n/u);
+  }
+  let state = null;
+  return source.split(/\r?\n/u).map((line) => {
+    const masked = maskMultilineStrings(path, line, state);
+    state = masked.state;
+    return masked.line;
+  });
 };
 
 const hasClosingQuote = (line, start, quote) => {
@@ -349,16 +358,41 @@ export const scanSourceText = (path, source) => {
   }
 
   const findings = [];
-  let multilineState = null;
+  const masked = maskedLines(path, source);
   for (const [index, line] of source.split(/\r?\n/u).entries()) {
-    const masked = maskMultilineStrings(path, line, multilineState);
-    multilineState = masked.state;
-    const kind = commentKind(masked.line);
+    const kind = commentKind(masked[index]);
     if (kind !== null) {
       findings.push({ path, line: index + 1, text: line.trim(), kind });
     }
   }
   return findings;
+};
+
+const GIT_ESCAPES = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
+
+const gitEscapeBytes = (escape) => {
+  if (/^[0-7]/u.test(escape)) {
+    return Buffer.of(Number.parseInt(escape, 8));
+  }
+  const control = GIT_ESCAPES[escape];
+  return control === undefined ? Buffer.from(escape) : Buffer.of(control);
+};
+
+// Returns the path of a `+++ ` header. Git ends a path that has a space with a
+// tab, and puts a path with special characters in C quotes. An octal escape is
+// one byte of a UTF-8 sequence, so the bytes decode together.
+const diffHeaderPath = (raw) => {
+  const name = raw.replace(/\t$/u, "");
+  const quoted = name.match(/^"(.*)"$/u);
+  const path =
+    quoted === null
+      ? name
+      : Buffer.concat(
+          Array.from(quoted[1].matchAll(/\\([0-7]{3}|.)|[^\\]+/gu), ([text, escape]) =>
+            escape === undefined ? Buffer.from(text) : gitEscapeBytes(escape),
+          ),
+        ).toString("utf8");
+  return path === "/dev/null" ? null : path.replace(/^b\//u, "");
 };
 
 export const scanUnifiedDiff = (diff) => {
@@ -368,8 +402,7 @@ export const scanUnifiedDiff = (diff) => {
 
   for (const line of diff.split(/\r?\n/u)) {
     if (line.startsWith("+++ ")) {
-      const candidate = line.slice(4);
-      path = candidate === "/dev/null" ? null : candidate.replace(/^b\//u, "");
+      path = diffHeaderPath(line.slice(4));
       continue;
     }
 
@@ -419,7 +452,9 @@ const scanUntrackedFiles = () => {
 };
 
 const scanDiff = (args, readSource) => {
-  const candidates = scanUnifiedDiff(git(["diff", "--no-ext-diff", "--unified=0", ...args]));
+  const candidates = scanUnifiedDiff(
+    git(["-c", "core.quotePath=false", "diff", "--no-ext-diff", "--unified=0", ...args]),
+  );
   const findingLines = new Map();
 
   return candidates.filter((candidate) => {
@@ -621,10 +656,10 @@ const run = () => {
   if (modes[0] === "--all") {
     findings = scanTrackedFiles();
   } else if (modes[0] === "--staged") {
-    findings = scanDiff(["--cached", "--diff-filter=ACMR"], (path) => git(["show", `:${path}`]));
+    findings = scanDiff(["--cached", "--diff-filter=ACMRT"], (path) => git(["show", `:${path}`]));
   } else {
     findings = [
-      ...scanDiff(["HEAD", "--diff-filter=ACMR"], (path) => readFileSync(path, "utf8")),
+      ...scanDiff(["HEAD", "--diff-filter=ACMRT"], (path) => readFileSync(path, "utf8")),
       ...scanUntrackedFiles(),
     ];
   }

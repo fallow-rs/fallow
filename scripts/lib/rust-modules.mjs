@@ -3,10 +3,10 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-import { stripLiterals } from "./rust-source.mjs";
+import { stripComments, stripLiterals } from "./rust-source.mjs";
 
-const CRATE_ROOTS = new Set(["lib.rs", "main.rs", "mod.rs", "build.rs"]);
-const CFG_ATTRIBUTE = /#\[\s*cfg\s*\(([^\]]*)\)\s*\]/g;
+const CRATE_ENTRY_ROOTS = new Set(["lib.rs", "main.rs", "build.rs"]);
+const CFG_ATTRIBUTE = /#\[\s*cfg\s*\(([^\]]*)\)\s*\]/dg;
 const TEST_ITEM =
   /^\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|const|unsafe)\s+)*(?:mod|fn|impl)\b/;
 const MOD_DECLARATION = /((?:#\[[^\]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_]\w*)\s*;/g;
@@ -32,12 +32,13 @@ const splitArguments = (text) => {
 };
 
 const CALL = /^(all|any|not)\s*\(([\s\S]*)\)$/;
-const FEATURE = /^feature\s*=/;
+const FEATURE_TESTING = /^feature\s*=\s*"testing"$/;
 
 /**
  * Returns true when a `cfg(...)` predicate holds only in a test build, for
  * example `test`, `all(test, not(miri))` or `any(test, feature = "testing")`.
- * A `not(test)` item is production code.
+ * A `not(test)` item is production code. So is `any(test, feature = "x")` for
+ * each other feature, because a release build can enable that feature.
  */
 export const isTestPredicate = (predicate) => {
   const text = predicate.trim();
@@ -48,14 +49,22 @@ export const isTestPredicate = (predicate) => {
   if (call[1] === "all") return args.some(isTestPredicate);
   if (call[1] === "any") {
     return (
-      args.some(isTestPredicate) && args.every((arg) => isTestPredicate(arg) || FEATURE.test(arg))
+      args.some(isTestPredicate) &&
+      args.every((arg) => isTestPredicate(arg) || FEATURE_TESTING.test(arg))
     );
   }
   return false;
 };
 
-const hasTestCfg = (attributes) =>
-  [...attributes.matchAll(CFG_ATTRIBUTE)].some((attribute) => isTestPredicate(attribute[1]));
+/**
+ * Returns the `[start, end)` offsets of each test-only `cfg` attribute. `code`
+ * has comments and literals blanked, so an attribute in a string does not
+ * count. `withoutComments` has the same offsets and keeps the feature names.
+ */
+const testCfgAttributes = (code, withoutComments) =>
+  [...code.matchAll(CFG_ATTRIBUTE)]
+    .filter((attribute) => isTestPredicate(withoutComments.slice(...attribute.indices[1])))
+    .map((attribute) => attribute.indices[0]);
 
 const closingBrace = (code, open) => {
   let depth = 0;
@@ -70,18 +79,17 @@ const closingBrace = (code, open) => {
 
 /**
  * Returns the `[start, end)` offsets of each `#[cfg(test)]` module, function
- * or impl block in `code`, a source with comments and literals blanked.
+ * or impl block. `code` is the result of `stripLiterals` for a source, and
+ * `withoutComments` is the result of `stripComments` for the same source.
  */
-export const testRegions = (code) => {
+export const testRegions = (code, withoutComments) => {
   const regions = [];
-  for (const attribute of code.matchAll(CFG_ATTRIBUTE)) {
-    if (!isTestPredicate(attribute[1])) continue;
-    const after = attribute.index + attribute[0].length;
+  for (const [start, after] of testCfgAttributes(code, withoutComments)) {
     if (!TEST_ITEM.test(code.slice(after, after + 300))) continue;
     const open = code.indexOf("{", after);
     const semicolon = code.indexOf(";", after);
     if (open === -1 || (semicolon !== -1 && semicolon < open)) continue;
-    regions.push([attribute.index, closingBrace(code, open)]);
+    regions.push([start, closingBrace(code, open)]);
   }
   return regions;
 };
@@ -99,21 +107,29 @@ export const inRegions = (regions, offset) =>
 export const moduleDeclarations = (source) => {
   if (!MAYBE_MOD_DECLARATION.test(source)) return [];
   const code = stripLiterals(source);
-  const regions = testRegions(code);
+  const withoutComments = stripComments(source);
+  const regions = testRegions(code, withoutComments);
   return [...code.matchAll(MOD_DECLARATION)].map((match) => {
-    const attributes = source.slice(match.index, match.index + match[1].length);
+    const range = [match.index, match.index + match[1].length];
+    const attributes = withoutComments.slice(...range);
     return {
       name: match[2],
       path: PATH_ATTRIBUTE.exec(attributes)?.[1] ?? null,
-      testOnly: hasTestCfg(attributes) || inRegions(regions, match.index),
+      testOnly:
+        testCfgAttributes(match[1], attributes).length > 0 || inRegions(regions, match.index),
     };
   });
 };
 
-const isModuleRoot = (relative) =>
-  CRATE_ROOTS.has(path.posix.basename(relative)) ||
+/** True for a file that Cargo compiles without a `mod` declaration. */
+const isCrateEntryRoot = (relative) =>
+  CRATE_ENTRY_ROOTS.has(path.posix.basename(relative)) ||
   path.posix.basename(path.posix.dirname(relative)) === "bin" ||
   relative.startsWith("fuzz/fuzz_targets/");
+
+/** True for a file whose child modules are in the folder of the file. */
+const isModuleRoot = (relative) =>
+  isCrateEntryRoot(relative) || path.posix.basename(relative) === "mod.rs";
 
 /** Returns the files that a declaration in `relative` can name. */
 const childCandidates = (relative, declaration) => {
@@ -127,15 +143,23 @@ const childCandidates = (relative, declaration) => {
 
 /**
  * Returns the set of files that only a test build compiles: each file that a
- * parent declares under a test `cfg`, and each file below such a file.
+ * parent declares under a test `cfg`, and each file below such a file. A file
+ * that a production declaration also reaches from a crate root is left out.
  */
 export const testOnlyFiles = (sources) => {
   const children = childModules(sources);
-  const queue = [...children.values()]
+  const testRoots = [...children.values()]
     .flat()
     .filter((entry) => entry.testOnly)
     .map((entry) => entry.child);
-  return reachableFiles(children, queue);
+  const testFiles = reachableFiles(children, testRoots, () => true);
+  const productionFiles = reachableFiles(
+    children,
+    [...sources.keys()].filter(isCrateEntryRoot),
+    (entry) => !entry.testOnly,
+  );
+  for (const file of productionFiles) testFiles.delete(file);
+  return testFiles;
 };
 
 /** Maps each file to the files that its `mod name;` declarations name. */
@@ -152,14 +176,20 @@ const childModules = (sources) => {
   return children;
 };
 
-/** Returns the files in `queue` and every file below them in `children`. */
-const reachableFiles = (children, queue) => {
+/**
+ * Returns the files in `roots` and every file below them in `children` that
+ * the entries accepted by `follows` lead to.
+ */
+const reachableFiles = (children, roots, follows) => {
+  const queue = [...roots];
   const reached = new Set();
   while (queue.length > 0) {
     const file = queue.pop();
     if (reached.has(file)) continue;
     reached.add(file);
-    for (const entry of children.get(file) ?? []) queue.push(entry.child);
+    for (const entry of children.get(file) ?? []) {
+      if (follows(entry)) queue.push(entry.child);
+    }
   }
   return reached;
 };

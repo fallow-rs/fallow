@@ -960,6 +960,11 @@ test("Windows cfg detection covers the attribute and macro forms", () => {
     'let normalized = if cfg!(any(target_os = "macos", target_os = "windows")) {',
     "if cfg!(windows) {",
     '#[cfg_attr(windows, ignore = "unix only")]',
+    "#![cfg_attr(\n    not(unix),\n    allow(dead_code)\n)]",
+    "#[cfg(\n    windows,\n)]",
+    "#[cfg(all(not(miri), windows))]",
+    '#[cfg(not(target_family = "unix"))]',
+    "const QUOTE: char = '\"';\n#[cfg(windows)]\nfn f() {}",
   ]) {
     assert.ok(hasWindowsSpecificCode(line), `expected a Windows cfg match: ${line}`);
   }
@@ -968,6 +973,9 @@ test("Windows cfg detection covers the attribute and macro forms", () => {
     "#[cfg(not(windows))]",
     "#[cfg(any(unix, windows))]",
     "// #[cfg(windows)]",
+    "/* outer /* inner */ #[cfg(windows)] */",
+    'const TEXT: &str = "#[cfg(windows)]";',
+    '#[cfg_attr(unix, doc = "windows")]',
   ]) {
     assert.ok(!hasWindowsSpecificCode(line), `expected no Windows cfg match: ${line}`);
   }

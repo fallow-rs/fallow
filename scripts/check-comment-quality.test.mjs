@@ -349,3 +349,75 @@ test("a backtick in a regex literal, string, or comment does not open a template
     [7, 11],
   );
 });
+
+test("a Rust raw string prefix in a comment, string or char literal opens nothing", () => {
+  for (const line of [
+    '// Example: r#"foo',
+    '/* outer /* inner */ r#"foo */',
+    'const S: &str = "r#\\"";',
+    "const QUOTE: char = '\"'; // r#\"foo",
+    "const ESCAPED: char = '\\''; // r#\"foo",
+  ]) {
+    assert.deepEqual(
+      scanSourceText("src/lib.rs", `${line}\n// Here we start.\n`).map(({ line: found }) => found),
+      [2],
+      line,
+    );
+  }
+});
+
+test("a Rust raw string after a char literal or a lifetime hides its content", () => {
+  for (const line of [
+    "f('\"', r#\"",
+    "fn f<'a>(x: &'a str) { g(r#\"",
+    'let c = cr#"',
+    'let b = br#"',
+  ]) {
+    assert.deepEqual(scanSourceText("src/lib.rs", `${line}\n// Here we start.\n"#;\n`), [], line);
+  }
+});
+
+test("a Python triple quote in a comment or a string opens nothing", () => {
+  for (const line of ['# """', 'x = \'"""\'', "x = \"'''\"", "x = 'it\\'s \"\"\"'"]) {
+    assert.deepEqual(
+      scanSourceText("scripts/a.py", `${line}\n# Step 2: build\n`).map(({ line: found }) => found),
+      [2],
+      line,
+    );
+  }
+});
+
+test("diff scan reads quoted paths and paths with a space", () => {
+  const paths = {
+    '"b/dir/caf\\303\\251 file.ts"': "dir/café file.ts",
+    '"b/a\\tb\\"c\\\\d.ts"': 'a\tb"c\\d.ts',
+    "b/dir/two words.ts\t": "dir/two words.ts",
+  };
+  for (const [header, path] of Object.entries(paths)) {
+    const diff = [`+++ ${header}`, "@@ -0,0 +1 @@", "+// Here we start."].join("\n");
+    assert.deepEqual(
+      scanUnifiedDiff(diff).map((finding) => finding.path),
+      [path],
+      header,
+    );
+  }
+});
+
+test("a Rust raw string prefix in a multi-line comment or string opens nothing", () => {
+  for (const block of ['/*\n * Example: r#"foo\n */', 'let s = "hello\nr#"; let t = "foo\n";']) {
+    assert.equal(scanSourceText("src/lib.rs", `${block}\n// Here we start.\n`).length, 1, block);
+  }
+});
+
+test("an escaped quote does not end a Python triple-quoted string", () => {
+  const source = 's = """a \\""" b"""\n# Step 2: build\n';
+  assert.deepEqual(
+    scanSourceText("scripts/a.py", source).map(({ line }) => line),
+    [2],
+  );
+});
+
+test("an emoji before a masked string does not hide the comment after it", () => {
+  const source = "const a = '🦀🦀🦀🦀🦀'; const b = `x`; // Here we start.\n";
+  assert.equal(scanSourceText("src/a.ts", source).length, 1);
+});

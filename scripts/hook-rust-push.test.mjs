@@ -32,6 +32,7 @@ const COPIED = [
   "scripts/hook-rust-push.mjs",
   "scripts/lib/gate-pass.mjs",
   "scripts/lib/rust-inputs.mjs",
+  "scripts/lib/rust-source.mjs",
   "scripts/lib/windows-path-filter.mjs",
 ];
 

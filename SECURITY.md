@@ -238,9 +238,9 @@ The GitHub Action selects the CLI version independently of the Action ref. It us
 
 ## Agent-instruction surface
 
-AI coding agents read instruction files (`CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `.claude/**`, `.codex/**`, MCP config) as trusted context. A dependency install hook, or a pasted "fix", can plant hidden instructions in one of these files for the next agent session to execute. `scripts/scan-hidden-unicode.py` guards two surfaces against this:
+AI coding agents read instruction files (`CLAUDE.md` and `AGENTS.md` in any folder, `.cursorrules`, `.agents/**`, `.claude/**`, `.codex/**`, `.cursor/**`, MCP config) as trusted context. A dependency install hook, or a pasted "fix", can plant hidden instructions in one of these files for the next agent session to execute. `scripts/scan-hidden-unicode.py` guards two surfaces against this:
 
-- **Committed surface (blocking):** the pre-commit hook and a CI step scan tracked text files for zero-width and bidirectional-override code points (emoji ZWJ sequences are allowlisted). These have no legitimate place in source, so a hit fails the commit / CI.
+- **Committed surface (blocking):** the pre-commit hook and a CI step scan tracked text files for zero-width, bidirectional-control, invisible-operator and Unicode Tag code points (emoji ZWJ sequences are allowlisted). The hook reads the staged content, not the working tree. These have no legitimate place in source, so a hit fails the commit / CI.
 - **Local agent surface (advisory):** a Claude Code `SessionStart` hook scans the agent-instruction allowlist, including untracked and gitignored files that never reach a pull request. Hidden code points are reported; on the un-reviewed (untracked) files only, shell-exec injection shapes (`curl | sh`, `base64 -d | sh`, `eval`, `node -e`) are flagged as advisory warnings.
 
 This is defense-in-depth, not a trust boundary: it raises the cost of agent-context poisoning and surfaces the most common shapes, but a determined attacker who can write these files can also edit the hook. Agent-instruction files are untrusted by default; never run a pasted remediation without reading the patch, the URLs, and the package names first.
