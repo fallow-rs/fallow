@@ -156,6 +156,8 @@ pub struct AuditOptions {
     pub runtime_coverage: Option<PathBuf>,
     /// Minimum recorded invocations for a code path to count as hot.
     pub min_invocations_hot: u64,
+    /// Trusted scoped approvals for config-locked guardrail weakenings.
+    pub config_approvals: Vec<crate::diff_risk::approvals::ScopedConfigApproval>,
 }
 
 fallow_types::flag_set! {

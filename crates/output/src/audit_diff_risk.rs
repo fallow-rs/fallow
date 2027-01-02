@@ -231,12 +231,63 @@ pub struct DiffRiskSuppression {
     pub security_without_reason: bool,
 }
 
+/// Trusted source that supplied a scoped config-change approval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum ApprovalSource {
+    /// Passed directly via `--approve-config-change` on the command line.
+    Cli,
+    /// Asserted by the GitHub Action from an `APPROVED` pull request review by a collaborator with write or admin permission.
+    PrReview,
+    /// Supplied by the GitHub Action `approve-config-changes` input.
+    ActionInput,
+}
+
+impl ApprovalSource {
+    /// The stable wire value, the same as the serialized form.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Cli => "cli",
+            Self::PrReview => "pr-review",
+            Self::ActionInput => "action-input",
+        }
+    }
+}
+
+/// A config-locked guardrail weakening that a trusted scoped approval matched.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ApprovedRuleChange {
+    /// Root-relative config path, with forward slashes.
+    pub path: String,
+    /// 1-based head line, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    /// The kind of config weakening that was approved.
+    pub kind: WeakenedTestKind,
+    /// Exact evidence string of the matched weakening (for example `css-token-drift: warn -> off`).
+    pub evidence: String,
+    /// Human-authored reason for approving the change.
+    pub reason: String,
+    /// Trusted source that supplied the approval.
+    pub source: ApprovalSource,
+    /// Approver login asserted by the trusted CI caller when `source` is `pr-review`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approver: Option<String>,
+}
+
 /// The diff-risk section of `fallow audit` JSON.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DiffRiskReport {
     /// Findings, ordered by path, line, rule and kind.
     pub findings: Vec<DiffRiskFinding>,
+    /// Config-locked guardrail weakenings that matched a trusted scoped approval.
+    /// Omitted from JSON when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approved_changes: Vec<ApprovedRuleChange>,
     /// Changes of the gate settings and seals in the config chain. They are
     /// not findings: the audit JSON carries them in the top-level
     /// `policy_changes` array, not in this section.
@@ -375,6 +426,7 @@ impl From<Vec<DiffRiskFinding>> for DiffRiskReport {
     fn from(findings: Vec<DiffRiskFinding>) -> Self {
         Self {
             findings,
+            approved_changes: Vec::new(),
             policy_changes: Vec::new(),
             policy_sources: PolicySources::default(),
             lost_proof_rule: None,
@@ -388,6 +440,12 @@ impl DiffRiskReport {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.findings.is_empty()
+    }
+
+    /// Whether the report has any findings or approved config changes to surface.
+    #[must_use]
+    pub fn has_content(&self) -> bool {
+        !self.findings.is_empty() || !self.approved_changes.is_empty()
     }
 
     /// Whether a finding has `error` severity.

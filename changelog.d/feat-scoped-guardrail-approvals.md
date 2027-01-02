@@ -1,0 +1,2 @@
+### Added
+- Scoped maintainer approvals for config-locked guardrail changes (`--approve-config-change` on `fallow audit`, plus opt-in `allow-pr-approvals` and `approve-config-changes` inputs on the GitHub Action). Matched weakenings clear both `audit-verdict` and `guardrail-weakening` while staying visible in `diff_risk.approved_changes`, human output, Markdown summaries, and sticky PR comments. Agent gate runs (`--gate-marker agent`) reject approvals, and CI workflow edits that add or broaden approval inputs emit `security-check-removed` weakening signals. (#8264)

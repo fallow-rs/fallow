@@ -540,6 +540,26 @@ pub struct AuditArgs {
     #[arg(long, help_heading = "Gates")]
     pub gate_test_files: bool,
 
+    /// Approve one exact config-locked guardrail weakening with a reason:
+    /// `<path> <key> <transition> -- <reason>`. Repeatable.
+    ///
+    /// Matches one exact config path, rule or key, and transition (for example
+    /// `.fallowrc.jsonc css-token-drift warn->off -- noisy color tokens`).
+    /// Matched changes are omitted from blocking findings and recorded in
+    /// `diff_risk.approved_changes`. Rejected when `--gate-marker agent` is set.
+    #[arg(
+        long = "approve-config-change",
+        value_name = "SPEC",
+        help_heading = "Gates"
+    )]
+    pub approve_config_change: Vec<String>,
+
+    /// Path to a JSON array of structured config approvals resolved by a
+    /// trusted CI integration (GitHub Action). Hidden. Rejected when
+    /// `--gate-marker agent` is set.
+    #[arg(long = "approve-config-change-file", value_name = "PATH", hide = true)]
+    pub approve_config_change_file: Option<PathBuf>,
+
     /// Keep complexity findings in test files out of the gate for this
     /// run, also when the config sets `audit.gateTestFiles`.
     #[arg(long, help_heading = "Gates", conflicts_with = "gate_test_files")]

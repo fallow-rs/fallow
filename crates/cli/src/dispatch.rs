@@ -1326,6 +1326,8 @@ struct AuditDispatchArgs {
     fail_on_weakening: Option<Vec<crate::cli_args::WeakeningKindArg>>,
     /// `--gate-test-files` (`Some(true)`) or `--no-gate-test-files`.
     gate_test_files: Option<bool>,
+    /// Validated scoped config-change approvals from CLI or Action handoff file.
+    config_approvals: Vec<fallow_engine::diff_risk::approvals::ScopedConfigApproval>,
     runtime_coverage: Option<PathBuf>,
     min_invocations_hot: u64,
     /// Saved `fallow mutation` report for the `mutation` focus component.
@@ -1489,6 +1491,11 @@ fn run_resolved_audit(
             mark_viewed: &args.mark_viewed,
             walkthrough_file: args.walkthrough_file.as_deref(),
             critical_entries: &args.critical_entries,
+            config_approvals: if args.gate_marker.as_deref() == Some("agent") {
+                &[]
+            } else {
+                &args.config_approvals
+            },
             scope: args.scope.clone(),
         },
         &inputs.run,

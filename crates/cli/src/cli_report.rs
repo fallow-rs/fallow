@@ -498,6 +498,7 @@ fn render_saved_ci_target(
                 config_patterns: &config_patterns,
                 audit_gate: None,
                 evidence: crate::report::ci::pr_comment::RunEvidence::of_run(false, exit_code),
+                approved_changes: &[],
             },
             mutation,
         );
@@ -531,6 +532,7 @@ fn render_saved_ci_target(
         gates: &gates,
         exit_code,
     };
+    let approved_changes = saved_approved_changes(kind, envelope);
     match target {
         ReportTarget::PrComment(_) => {
             crate::report::ci::pr_comment::print_pr_comment_with_mutation(
@@ -547,6 +549,7 @@ fn render_saved_ci_target(
                         kind == EnvelopeKind::Audit && envelope["changed_files_count"] == 0,
                         exit_code,
                     ),
+                    approved_changes: &approved_changes,
                 },
                 mutation,
             )
@@ -561,6 +564,21 @@ fn render_saved_ci_target(
         ),
         _ => unreachable!("saved CI target dispatch only accepts comment and review targets"),
     }
+}
+
+fn saved_approved_changes(
+    kind: EnvelopeKind,
+    envelope: &serde_json::Value,
+) -> Vec<fallow_output::ApprovedRuleChange> {
+    if kind != EnvelopeKind::Audit {
+        return Vec::new();
+    }
+    envelope
+        .get("diff_risk")
+        .and_then(|section| section.get("approved_changes"))
+        .cloned()
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default()
 }
 
 /// The status note a comment body rendered from `envelope` carries.

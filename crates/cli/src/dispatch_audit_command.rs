@@ -28,6 +28,8 @@ pub(super) fn dispatch_audit_command(
         no_fail_on_baseline_growth,
         gate_test_files,
         no_gate_test_files,
+        approve_config_change,
+        approve_config_change_file,
         runtime_coverage,
         min_invocations_hot,
         mutation_report,
@@ -52,14 +54,15 @@ pub(super) fn dispatch_audit_command(
     // graph-snapshot pin are brief-path data).
     let brief = brief || walkthrough_guide || walkthrough || walkthrough_file.is_some();
 
-    let critical_entries = match critical_entry_selectors(&critical_entry, dispatch.output) {
-        Ok(selectors) => selectors,
-        Err(code) => return code,
-    };
-
-    let scope = match crate::scope_path::resolve_command_scope(dispatch.root, dispatch.output, path)
-    {
-        Ok(scope) => scope.map(|resolved| resolved.absolute),
+    let (critical_entries, scope, config_approvals) = match resolve_audit_cli_inputs(
+        dispatch,
+        gate_marker.as_deref(),
+        &critical_entry,
+        path,
+        &approve_config_change,
+        approve_config_change_file.as_deref(),
+    ) {
+        Ok(values) => values,
         Err(code) => return code,
     };
 
@@ -91,6 +94,7 @@ pub(super) fn dispatch_audit_command(
         ),
         fail_on_weakening,
         gate_test_files: (gate_test_files || no_gate_test_files).then_some(gate_test_files),
+        config_approvals,
         runtime_coverage,
         min_invocations_hot,
         mutation_report,
@@ -106,6 +110,32 @@ pub(super) fn dispatch_audit_command(
         return super::audit_staged::dispatch_staged_audit(dispatch, args);
     }
     dispatch_audit(dispatch, &args)
+}
+
+type ResolvedAuditCliInputs = (
+    Vec<String>,
+    Option<std::path::PathBuf>,
+    Vec<fallow_engine::diff_risk::approvals::ScopedConfigApproval>,
+);
+
+fn resolve_audit_cli_inputs(
+    dispatch: &DispatchContext<'_>,
+    gate_marker: Option<&str>,
+    critical_entry: &[String],
+    path: Option<std::path::PathBuf>,
+    approve_config_change: &[String],
+    approve_config_change_file: Option<&std::path::Path>,
+) -> Result<ResolvedAuditCliInputs, ExitCode> {
+    let entries = critical_entry_selectors(critical_entry, dispatch.output)?;
+    let scope = crate::scope_path::resolve_command_scope(dispatch.root, dispatch.output, path)?
+        .map(|resolved| resolved.absolute);
+    let approvals = resolve_config_approvals(
+        gate_marker,
+        approve_config_change,
+        approve_config_change_file,
+        dispatch.output,
+    )?;
+    Ok((entries, scope, approvals))
 }
 
 /// The normalized `--critical-entry` selectors.
@@ -134,4 +164,47 @@ fn critical_entry_selectors(
         }
     }
     Ok(selectors)
+}
+
+/// Parse and validate `--approve-config-change` and `--approve-config-change-file`.
+///
+/// Rejects any config approval when raw `--gate-marker agent` is passed so an
+/// agent gate run cannot approve its own config edit.
+fn resolve_config_approvals(
+    gate_marker: Option<&str>,
+    cli_specs: &[String],
+    approval_file: Option<&std::path::Path>,
+    output: fallow_config::OutputFormat,
+) -> Result<Vec<fallow_engine::diff_risk::approvals::ScopedConfigApproval>, ExitCode> {
+    if cli_specs.is_empty() && approval_file.is_none() {
+        return Ok(Vec::new());
+    }
+    if gate_marker == Some("agent") {
+        return Err(crate::error::emit_input_error(
+            "--approve-config-change cannot be used with --gate-marker agent",
+            output,
+        ));
+    }
+    let mut approvals = Vec::with_capacity(cli_specs.len());
+    for raw in cli_specs {
+        let parsed = fallow_engine::diff_risk::approvals::parse_cli_approval(raw)
+            .map_err(|err| crate::error::emit_input_error(&err, output))?;
+        approvals.push(parsed);
+    }
+    if let Some(path) = approval_file {
+        let content = std::fs::read_to_string(path).map_err(|err| {
+            crate::error::emit_input_error(
+                &format!(
+                    "could not read --approve-config-change-file `{}`: {err}",
+                    path.display()
+                ),
+                output,
+            )
+        })?;
+        let file_approvals =
+            fallow_engine::diff_risk::approvals::parse_approval_file_json(&content)
+                .map_err(|err| crate::error::emit_input_error(&err, output))?;
+        approvals.extend(file_approvals);
+    }
+    Ok(approvals)
 }

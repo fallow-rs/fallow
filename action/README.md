@@ -58,7 +58,7 @@ causes this error.
 |---|---|
 | `fail-on-regression`, `tolerance`, `regression-baseline`, `save-regression-baseline` | combined run, `dead-code`, `architecture` |
 | `only-analyses`, `skip-analyses` | combined run, `audit` |
-| `gate`, `worsened` | `audit` |
+| `gate`, `worsened`, `allow-pr-approvals`, `approve-config-changes` | `audit` |
 | `security-gate` | `security` |
 | `score`, `trend`, `save-snapshot`, `min-score`, `min-severity` | `health` |
 | `coverage`, `coverage-root` | combined run, `health`, `audit` |
@@ -254,5 +254,23 @@ The step runs only for the `pull_request`, `push`, `schedule`, `workflow_dispatc
 ### Bot identity
 
 The markdown comment keeps fallow branding intentionally light. Repository-visible identity such as avatar, bot name, checks, and richer app affordances should come from the GitHub App installation rather than from decorative markdown inside each comment.
+
+## Scoped guardrail approvals (`command: audit`)
+
+When a pull request intentionally weakens a Fallow config guardrail (for example lowering a rule severity, raising a threshold, or adding an entry to `ignorePatterns` or `audit.approvedDependencies`), a maintainer can approve that exact transition without disabling Fallow's guardrails.
+
+### Pull request review directives (`allow-pr-approvals`)
+
+Set `allow-pr-approvals: true` on `pull_request` jobs. A human collaborator with `write` or `admin` repository permission submits an `APPROVED` review on the current head commit containing one or more lines in this form:
+
+```text
+fallow-approve: .fallowrc.jsonc css-token-drift warn->off -- noisy on semantic color tokens
+```
+
+After the maintainer approves, re-run the failed job. Fallow verifies collaborator permissions through the GitHub API, ignores bots and PR authors, requires the latest decisive review state to remain `APPROVED` on the current commit SHA, and records each matched approval in the report and sticky PR comment. Any second unapproved weakening in the same diff still fails the gates.
+
+### Standing or environment-gated approvals (`approve-config-changes`)
+
+For solo maintainers or environment-gated workflows, pass newline-separated `<path> <key> <transition> -- <reason>` lines to `approve-config-changes` from `${{ vars.* }}` or a protected GitHub Environment (or a maintainer-triggered `workflow_dispatch` input). On `pull_request` events, the Action refuses `approve-config-changes` if the diff touches `.github/` or changed files are unavailable. Protect `.github/` with CODEOWNERS or branch rulesets, and never interpolate pull request titles or bodies into `approve-config-changes`.
 
 For full setup and input reference, see the main repository README and the hosted CI integration docs.

@@ -270,9 +270,10 @@ pub use audit_decision_surface::{
     DecisionWithActions, TruncationNote, build_decision_surface_output, suppress_comment,
 };
 pub use audit_diff_risk::{
-    DiffRiskAction, DiffRiskActionType, DiffRiskFinding, DiffRiskLocation, DiffRiskReport,
-    DiffRiskRule, DiffRiskSeverity, DiffRiskSuppression, PolicyChange, PolicyChangeClassification,
-    PolicySources, PolicyWitness, WeakenedTestKind, format_diff_risk_description,
+    ApprovalSource, ApprovedRuleChange, DiffRiskAction, DiffRiskActionType, DiffRiskFinding,
+    DiffRiskLocation, DiffRiskReport, DiffRiskRule, DiffRiskSeverity, DiffRiskSuppression,
+    PolicyChange, PolicyChangeClassification, PolicySources, PolicyWitness, WeakenedTestKind,
+    format_diff_risk_description,
 };
 pub use audit_focus::{ConfidenceFlag, FocusLabel, FocusMap, FocusScore, FocusUnit};
 pub use audit_output::{AuditAttribution, AuditSummary, AuditVerdict};
@@ -535,8 +536,9 @@ pub use list_output::{
     ListJsonEnvelope, ListJsonOutputInput, build_list_json_output, serialize_list_json_output,
 };
 pub use markdown_output::{
-    ComplexityListing, build_diff_risk_markdown, build_duplication_markdown,
-    build_grouped_markdown, build_health_markdown, build_markdown, build_walkthrough_markdown,
+    ComplexityListing, build_approved_rule_changes_markdown, build_diff_risk_markdown,
+    build_duplication_markdown, build_grouped_markdown, build_health_markdown, build_markdown,
+    build_walkthrough_markdown,
 };
 pub use markdown_prose::{
     markdown_code_span, markdown_table_code_span, markdown_table_prose, markdown_table_text,

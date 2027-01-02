@@ -2518,6 +2518,15 @@ source "$DIR/mutation.sh"
 # shellcheck source=exit-code-matrix.sh
 source "$DIR/exit-code-matrix.sh"
 
+# --- Scoped config-change approvals ---
+
+if bash "$DIR/approvals.sh"; then
+  PASSED=$((PASSED + 1))
+else
+  FAILED=$((FAILED + 1))
+  ERRORS+=("approvals.sh failed")
+fi
+
 rm -rf "$RUN_SH_RUNNER_TEMP"
 
 # --- Summary ---

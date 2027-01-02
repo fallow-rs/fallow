@@ -206,6 +206,13 @@ case "$INPUT_COMMAND" in
   audit)
     [ -n "${INPUT_GATE:-}" ] && ARGS+=(--gate "$INPUT_GATE")
     [ -n "${INPUT_WORSENED:-}" ] && ARGS+=(--worsened "$INPUT_WORSENED")
+    APPROVALS_FILE="${STAGING_DIR}/fallow-approvals.json"
+    if ! bash "$(dirname -- "${BASH_SOURCE[0]}")/resolve-approvals.sh" "$APPROVALS_FILE"; then
+      exit 2
+    fi
+    if [ -s "$APPROVALS_FILE" ]; then
+      ARGS+=(--approve-config-change-file "$APPROVALS_FILE")
+    fi
     ;;
   security)
     [ -n "${INPUT_SECURITY_GATE:-}" ] && ARGS+=(--gate "$INPUT_SECURITY_GATE")
@@ -353,6 +360,9 @@ FALLOW_CI_FINDINGS="${INPUT_FINDINGS_GATE:-true}" \
   FALLOW_CI_EXCLUDE_UNTRACKED_PATHS_FILE="${FALLOW_ACTION_ARTIFACTS_MANIFEST:-}" \
   fallow "${ARGS[@]}" "${EXTRA_ARGS[@]}" \
   > "$STAGING_DIR/fallow-results.json" 2> "$STAGING_DIR/fallow-stderr.log" || ANALYSIS_STATUS=$?
+if [ -n "${APPROVALS_FILE:-}" ]; then
+  rm -f -- "$APPROVALS_FILE"
+fi
 if ! publish_staged_output; then
   echo "::error::Fallow could not write its output files to the artifacts directory."
   exit 2
@@ -499,7 +509,14 @@ fi
 
 if [ -s "$STDERR_FILE" ]; then
   while IFS= read -r line; do
-    echo "::debug::$(escape_command_data "$line")"
+    case "$line" in
+      "note: config approval "*)
+        echo "::warning::$(escape_command_data "$line")"
+        ;;
+      *)
+        echo "::debug::$(escape_command_data "$line")"
+        ;;
+    esac
   done < "$STDERR_FILE"
 fi
 

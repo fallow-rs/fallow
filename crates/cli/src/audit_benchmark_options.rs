@@ -51,6 +51,7 @@ pub(super) fn audit_review_benchmark_options<'a>(
         mark_viewed: &[],
         walkthrough_file: None,
         critical_entries: &[],
+        config_approvals: &[],
         scope: None,
     }
 }

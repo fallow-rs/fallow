@@ -107,6 +107,7 @@ pub(super) fn render_audit_summary(env: &Value) -> String {
     out.push_str(&comments);
     out.push_str(&audit_styling_section(env));
     out.push_str(&audit_diff_risk_section(env));
+    out.push_str(&audit_approved_changes_section(env));
     out.push_str(match s(&attribution, "gate") {
         "all" => "*Audit gate: all. Every finding in changed files affects the verdict.*",
         "new-only" if worsened_gates(env) => {
@@ -118,6 +119,21 @@ pub(super) fn render_audit_summary(env: &Value) -> String {
         _ => "*Audit gate: unknown. New-versus-inherited attribution is unavailable.*",
     });
     out
+}
+
+fn audit_approved_changes_section(env: &Value) -> String {
+    let approved: Vec<fallow_output::ApprovedRuleChange> = env
+        .get("diff_risk")
+        .and_then(|section| section.get("approved_changes"))
+        .cloned()
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default();
+    let md = fallow_output::build_approved_rule_changes_markdown(&approved);
+    if md.is_empty() {
+        String::new()
+    } else {
+        format!("{md}\n")
+    }
 }
 
 fn invalid_comment_sections(env: &Value, rows: &mut String) -> String {

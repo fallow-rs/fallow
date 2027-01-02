@@ -442,6 +442,11 @@ pub trait AuditBackend: Sync {
         None
     }
 
+    /// Trusted scoped approvals for config-locked guardrail weakenings.
+    fn config_approvals(&self) -> &[crate::diff_risk::approvals::ScopedConfigApproval] {
+        &[]
+    }
+
     /// Attempt to run HEAD and resolve or compute the base snapshot in memory
     /// without creating a base worktree.
     ///
@@ -691,6 +696,7 @@ fn early_diff_risk<B: AuditBackend>(
             head_clone_groups: Vec::new(),
             config_file: backend.explicit_config_file(),
             supplied_diff: backend.shared_diff().map(|diff| diff.index),
+            config_approvals: backend.config_approvals(),
         },
     ))
 }
@@ -1005,6 +1011,7 @@ pub fn run<B: AuditBackend>(
                         renames: &renames,
                         config_file: backend.explicit_config_file(),
                         supplied_diff: backend.shared_diff().map(|diff| diff.index),
+                        config_approvals: backend.config_approvals(),
                     },
                 )
             });
@@ -1403,6 +1410,7 @@ fn diff_risk_of<A: AuditAnalyses>(
         renames,
         config_file,
         supplied_diff,
+        config_approvals,
     } = scope;
     let view = analyses.view();
     let default_rules = RulesConfig::default();
@@ -1441,6 +1449,7 @@ fn diff_risk_of<A: AuditAnalyses>(
         head_clone_groups,
         config_file,
         supplied_diff,
+        config_approvals,
     })
 }
 
@@ -1453,6 +1462,7 @@ struct DiffRiskScope<'a> {
     renames: &'a [RenamedFile],
     config_file: Option<&'a Path>,
     supplied_diff: Option<&'a fallow_output::DiffIndex>,
+    config_approvals: &'a [crate::diff_risk::approvals::ScopedConfigApproval],
 }
 
 /// Take the snapshot of each inherited base, with its keys on head paths.

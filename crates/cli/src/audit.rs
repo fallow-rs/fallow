@@ -251,6 +251,8 @@ pub struct AuditOptions<'a> {
     /// Normalized `--critical-entry` selectors. The review brief compares the
     /// eager closure of each selected module on base and head.
     pub critical_entries: &'a [String],
+    /// Trusted scoped approvals for config-locked guardrail weakenings.
+    pub config_approvals: &'a [fallow_engine::diff_risk::approvals::ScopedConfigApproval],
 }
 
 impl AuditOptions<'_> {
@@ -1134,6 +1136,7 @@ fn finish_audit_result(
         outcome.base_snapshot.as_ref(),
         &changed_files,
     );
+    output::note_unmatched_config_approvals(opts.config_approvals, &outcome.diff_risk);
     let brief = build_brief(AuditBriefDataInput {
         opts,
         rule_packs: input.rule_packs,

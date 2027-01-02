@@ -411,7 +411,7 @@ fn env_truthy(value: &str) -> bool {
     )
 }
 
-const CONFIG_LOCKED_WEAKENED_TEST_GUIDANCE: &str = "Inline suppression comments cannot suppress this Fallow config change, and `overrides` cannot lower it below the base revision's minimum severity. Restore the base setting, or verify whether the guardrail change is intentional.";
+const CONFIG_LOCKED_WEAKENED_TEST_GUIDANCE: &str = "Inline suppression comments cannot suppress this Fallow config change, and `overrides` cannot lower it below the base revision's minimum severity. Restore the base setting, or have a maintainer approve this exact change through the repository's configured CI approval flow if enabled.";
 
 fn review_guidance_block(finding: &CiFinding) -> Option<String> {
     let rule = crate::explain::rule_by_id(&finding.rule_id)?;

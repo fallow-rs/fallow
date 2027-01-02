@@ -90,6 +90,9 @@ pub struct PrCommentStatus<'a> {
     pub audit_gate: Option<super::review::AuditGatePolicy>,
     /// Whether a run without findings is a pass.
     pub evidence: RunEvidence,
+    /// Scoped maintainer-approved guardrail config changes to surface in the
+    /// sticky PR comment even when there are no blocking findings.
+    pub approved_changes: &'a [fallow_output::ApprovedRuleChange],
 }
 
 /// What a run without findings proves.
@@ -239,6 +242,7 @@ pub fn render_pr_comment_with_status_note(
             config_patterns,
             audit_gate: None,
             evidence: RunEvidence::Complete,
+            approved_changes: &[],
         },
         None,
     )
@@ -254,17 +258,22 @@ fn render_pr_comment_with_mutation(
     status: PrCommentStatus<'_>,
     mutation: Option<&MutationCiView>,
 ) -> String {
+    let approved_md = fallow_output::build_approved_rule_changes_markdown(status.approved_changes);
+    let approved_section = (!approved_md.is_empty()).then_some(approved_md);
     let section = compose_trailing_section(
-        mutation
-            .filter(|view| !mutation_scope_was_empty(view))
-            .map(|view| {
-                let heading = match pr_comment_layout_from_env() {
-                    PrCommentLayout::Compact => MutationHeading::CompactComment,
-                    _ => MutationHeading::Comment,
-                };
-                render_mutation_section(view, heading)
-            }),
-        crate::report::config_pattern_text::markdown_section(status.config_patterns),
+        approved_section,
+        compose_trailing_section(
+            mutation
+                .filter(|view| !mutation_scope_was_empty(view))
+                .map(|view| {
+                    let heading = match pr_comment_layout_from_env() {
+                        PrCommentLayout::Compact => MutationHeading::CompactComment,
+                        _ => MutationHeading::Comment,
+                    };
+                    render_mutation_section(view, heading)
+                }),
+            crate::report::config_pattern_text::markdown_section(status.config_patterns),
+        ),
     );
     let heading = heading_conclusion(conclusion, status.gates);
     render_pr_comment_body(
@@ -521,11 +530,13 @@ fn print_pr_comment_from_ci_findings(
     let envelope = PrCommentEnvelope {
         marker_id: sticky_marker_id_for_command(command),
         body,
-        // A failed enforced gate makes the run not clean even when the diff
-        // filter drops every finding, so the post plan creates a first
-        // comment that says the gate failed. Ungated inherited findings do not
-        // make a passing new-only audit unclean.
+        // A failed enforced gate or a recorded approved guardrail change makes
+        // the comment post even when there are zero active findings, so
+        // reviewers always see the gate failure or the scoped approval record.
+        // Ungated inherited findings do not make a passing new-only audit
+        // unclean.
         is_clean: active_count == 0
+            && status.approved_changes.is_empty()
             && heading_conclusion(Some(conclusion), status.gates)
                 == Some(PrDecisionConclusion::Success),
         details_url: None,

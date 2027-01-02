@@ -107,6 +107,10 @@ const NON_CONTRACT_SUBCOMMAND_FLAGS: &[(&str, &[(&str, &str)])] = &[
     (
         "audit",
         &[
+            (
+                "approve-config-change",
+                "CLI-only scoped maintainer approval for config-locked guardrail changes.",
+            ),
             ("brief", "CLI view selector; MCP/NAPI use kind = brief."),
             ("critical-entry", "CLI-only brief startup-closure input."),
             (

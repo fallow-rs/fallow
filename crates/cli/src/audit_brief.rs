@@ -112,7 +112,7 @@ fn build_brief_subtract_sections(
         dead_code: obj.remove("dead_code"),
         duplication: obj.remove("duplication"),
         complexity: obj.remove("complexity"),
-        diff_risk: (!result.diff_risk.is_empty()).then(|| result.diff_risk.clone()),
+        diff_risk: Some(&result.diff_risk).filter(|r| r.has_content()).cloned(),
     })
 }
 
