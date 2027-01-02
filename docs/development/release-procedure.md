@@ -162,14 +162,23 @@ The steps below publish a stable release. A release candidate
 4. Derive the semantic-version bump from every commit since the prior release
    unless the user supplied an explicit bump. Confirm a major bump before
    mutating versions unless the user explicitly requested it.
-5. Dispatch the reusable release-validation workflow against `main` and require
-   a completed successful result before changing versions or creating a tag.
-   It includes the similar-code sidecar dependency audit, so a new upstream
-   advisory fails here and not after the release dispatch. It also runs the
-   test suite (`arm64-verify`) and the NAPI smoke test (`arm64-napi`) natively
-   on Linux arm64 and Apple Silicon. The release cross-compiles the Linux
-   arm64 binaries and never runs the test suite on them, and no other job runs
-   the suite on Apple Silicon.
+5. Read the result of the last nightly `Release Validation` run on `main`. Do
+   not start a validation round of your own before the release pull request:
+
+   ```bash
+   gh run list -R fallow-rs/fallow --workflow release-validation.yml \
+     --branch main --event schedule --limit 1
+   ```
+
+   Require `success`. Repair each failure on `main` first, because the same
+   failure stops the release pull request. The nightly run includes the
+   similar-code sidecar dependency audit and the CLI size check.
+
+   The complete validation runs on the release pull request (step 9), at the
+   release version. It runs the test suite (`arm64-verify`) and the NAPI smoke
+   test (`arm64-napi`) natively on Linux arm64 and Apple Silicon. The release
+   cross-compiles the Linux arm64 binaries and never runs the test suite on
+   them, and no other job runs the suite on Apple Silicon.
    The Windows checks are six jobs: `Windows tests (1/4)` to
    `Windows tests (4/4)`, `Windows NAPI package` and
    `Windows lint and contracts`.
@@ -250,8 +259,8 @@ The steps below publish a stable release. A release candidate
    Review and validate the candidate generated contract locally. Synchronize
    its merged content after the protected merge. The `Public skills contract`
    job of CI only warns about drift, on the pull request and on `main`. The
-   job with the same name in release validation fails on drift, in the
-   pre-flight and in `release.yml`. Do not bypass that check. The
+   job with the same name in release validation fails on drift, on the
+   release pull request and in `release.yml`. Do not bypass that check. The
    `skills-companion-sync.yml` workflow opens the companion pull request
    when its credential is set.
 
@@ -318,9 +327,85 @@ The steps below publish a stable release. A release candidate
    The pull request starts `pgo-release-profile.yml`, which trains the PGO
    profiles before the release starts. See "Profile from the release pull
    request" under "Profile-guided optimization".
+   The pull request also starts `release-validation.yml`, which runs every
+   validation job on the head commit. Require a successful run, and read
+   "Validation of the release pull request" below.
    Require review and every required pull request check. Do not create the
    version tag yet. The local signed commit is preparation evidence; the
    protected squash merge below creates the actual release SHA.
+
+### Validation of the release pull request
+
+`release-validation.yml` runs on the head commit of a pull request from a
+`chore/release-v*` branch of this repository. It holds no credential. A new push
+cancels the run of the previous head and starts a complete run.
+
+The release accepts this result only for the same files. `validation-plan` in
+`release.yml` runs `scripts/release-validation-plan.mjs`. The script accepts a
+run as proof only when all of these are true:
+
+- it is a run of `release-validation.yml`, and its repository and head
+  repository are this repository;
+- its event is `pull_request` or `workflow_dispatch`;
+- its head commit has the Git tree of the release commit;
+- it has exactly the jobs that the workflow file of the release commit
+  defines, and each job of the last attempt ended with `success`;
+- no newer run on that tree failed, was cancelled or still runs.
+
+A `ledger` or `check_size` run skips most jobs, so it is never a proof. A rerun
+of a failed job counts when it ends with success.
+
+With proof, `validate` runs only `Similar-code sidecar dependency audit` and
+`Public skills contract`. Their result depends on the day and not only on the
+tree. Without proof, or after an API error, `validate` runs every job, which
+adds one validation round to the release.
+
+To get a proof:
+
+1. Keep the branch current with `main` until the merge. When `main` moves, the
+   squash commit has another tree than the tested head.
+2. Wait until every validation job of the last head is green. To repair an
+   infrastructure failure, rerun the failed jobs of that run.
+3. Before the release dispatch, ask the script for its answer. Require
+   `Validation mode: reuse`:
+
+   ```bash
+   GH_TOKEN="$(gh auth token)" node scripts/release-validation-plan.mjs \
+     --repo fallow-rs/fallow --sha "$RELEASE_COMMIT"
+   ```
+
+When the answer is `run`, dispatch the release as usual. The release then
+validates the tree itself. Do not merge another pull request to get a proof.
+
+#### CLI size at the release version
+
+The size jobs measure the CLI at the new version. A version change alone can
+move the size: it changes the symbol hashes, and then the compiler makes other
+choices. In v4.3.0 the default build grew by 45,056 bytes. The check
+fails when a stripped file is more than 4,096 bytes above its budget. Do not
+raise that tolerance, because it would hide real growth in each pull request.
+
+When `CLI size (Linux x86_64 musl)` fails above the budget:
+
+1. Find the cause. Only the version change is the cause when the last nightly
+   size check on `main` passed and no Rust source changed between that commit
+   and the head of the release branch. In all other cases, reduce the size on
+   `main` first.
+2. Download the refreshed budgets. The failed job made them from its own
+   measurement with `--write --update-budgets`:
+
+   ```bash
+   budgets="$(mktemp -d)"
+   gh run download "$VALIDATION_RUN" -R fallow-rs/fallow \
+     --name binary-size --dir "$budgets"
+   cp "$budgets/binary-size.json" benchmarks/ledger/binary-size.json
+   git diff benchmarks/ledger/binary-size.json
+   ```
+
+3. Review each budget change. Commit the file to the release branch, and give
+   the reason in the pull request.
+4. The push starts a complete validation run, because the file is part of the
+   release tree.
 
 ## Publish
 
@@ -368,8 +453,9 @@ The steps below publish a stable release. A release candidate
     and require its validation. Its `source-lock.json` names the actual
     merged SHA, and its source-contract validator checks that exact checkout
     as well as content. The `Public skills contract` job of release validation
-    compares content, so merge the companion update before you dispatch the
-    release workflow. In CI, the same check gives only a warning, so a
+    compares content. It runs in each release, also when the release reuses the
+    validation of the pull request. Merge the companion update before you
+    dispatch the release workflow. In CI, the same check gives only a warning, so a
     green CI run does not prove the synchronization. Before the dispatch, run
     `node scripts/vendor-skills.mjs --check` on the release commit against an
     updated `fallow-skills` checkout, and require exit code 0. Require all
@@ -875,13 +961,13 @@ error names. Then find the cause before the next run.
    | Evidence | For the final release |
    |---|---|
    | PGO profiles | Run again. The version is part of each symbol name, and the release accepts only a profile of the same Git tree. The pull request of `chore/release-vX.Y.Z` starts the training. |
-   | Pre-flight release validation (step 5) | Run again on `main`, before the version change. The dependency audit in it reads the advisories of that day. |
-   | `validate` in `release.yml` | Runs again without an extra step. No input skips it. |
+   | Release validation (step 9) | Runs again on the pull request of `chore/release-vX.Y.Z`. The version change gives another Git tree, so no run of the release candidate is a proof. |
+   | `validate` in `release.yml` | Always runs the dependency audit and the skills contract check. It runs every other job when `validation-plan` finds no proof. No input skips it. |
    | CI on the release commit | Runs again. `release-ci` waits for it. |
    | `release-approval` and the npm 2FA approval | Give both again. |
 
-   To save time, dispatch the pre-flight validation as soon as the last change
-   for the final release is on `main`. Prepare the release notes while it runs.
+   To save time, open the release pull request as soon as its last change is
+   ready. Validation and PGO training then run at the same time.
 5. After the final release is public, remove `next` from each package, so that
    `fallow@next` does not install the old release candidate. No workflow job
    does this. Run this block with an npm login and 2FA. When it stops, run it

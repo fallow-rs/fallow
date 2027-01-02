@@ -1879,11 +1879,77 @@ jobs:
             unsigned-type-aware/fallow-type-aware-*.tar.gz.mldsa65.sig
           if-no-files-found: error
 
+  # Validation runs in full on the release pull request. This job looks for the
+  # result of such a run on the Git tree of the release commit. Without that
+  # proof, or after any error here, the mode is `run`.
+  validation-plan:
+    name: Plan release validation
+    if: ${{ !inputs.auth_check }}
+    needs: release-context
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # Read the runs and the jobs of release-validation.yml.
+      actions: read
+    outputs:
+      mode: ${{ steps.result.outputs.mode }}
+      run-id: ${{ steps.result.outputs.run-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        continue-on-error: true
+        with:
+          version: 11.25.0
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        continue-on-error: true
+        with:
+          node-version: '26'
+
+      # The script reads the job names of the workflow file with js-yaml.
+      - name: Install the YAML parser
+        continue-on-error: true
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Find a validation run of the release tree
+        id: plan
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/release-validation-plan.mjs --sha "$GITHUB_SHA"
+
+      - name: Decide the validation mode
+        id: result
+        shell: bash
+        env:
+          PLAN_OUTCOME: ${{ steps.plan.outcome }}
+          PLAN_MODE: ${{ steps.plan.outputs.mode }}
+          PLAN_RUN_ID: ${{ steps.plan.outputs.run-id }}
+        run: |
+          mode=run
+          run_id=""
+          if [ "$PLAN_OUTCOME" = success ] && [ "$PLAN_MODE" = reuse ] && [[ "$PLAN_RUN_ID" =~ ^[0-9]+$ ]]; then
+            mode=reuse
+            run_id="$PLAN_RUN_ID"
+          fi
+          echo "mode=${mode}" >> "$GITHUB_OUTPUT"
+          echo "run-id=${run_id}" >> "$GITHUB_OUTPUT"
+
+  # In `reuse` mode, only the checks that depend on the day run:
+  # `similar-code-audit` and `skills-contract`. The job itself always runs. A
+  # skipped `validate` would make GitHub skip each publication job after
+  # `release-verified`, because a skip passes through the whole `needs` chain.
   validate:
     name: Release validation
     if: ${{ !inputs.auth_check }}
-    needs: release-context
+    needs: [release-context, validation-plan]
     uses: ./.github/workflows/release-validation.yml
+    with:
+      day_checks_only: ${{ needs.validation-plan.outputs.mode == 'reuse' }}
     permissions:
       contents: read
 
@@ -2179,11 +2245,30 @@ jobs:
   release-verified:
     name: Release verified
     if: ${{ !inputs.auth_check }}
-    needs: [release-ci, build, build-napi, sign, validate, similar-code-conformance, musl-smoke, type-aware-bundle-sign]
+    needs: [release-ci, build, build-napi, sign, validation-plan, validate, similar-code-conformance, musl-smoke, type-aware-bundle-sign]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions: {}
     steps:
+      # The one place that accepts a validation result. `reuse` names the run
+      # that tested the release tree, and `validate` then ran the day checks.
+      # In `run` mode, `validate` ran every job.
+      - name: Require the validation of the release tree
+        shell: bash
+        env:
+          PLAN_MODE: ${{ needs.validation-plan.outputs.mode }}
+          PLAN_RUN_ID: ${{ needs.validation-plan.outputs.run-id }}
+          VALIDATE_RESULT: ${{ needs.validate.result }}
+        run: |
+          case "${PLAN_MODE}/${PLAN_RUN_ID:+proof}/${VALIDATE_RESULT}" in
+            reuse/proof/success)
+              echo "Run ${PLAN_RUN_ID} validated the release tree, and the day checks passed" ;;
+            run//success)
+              echo "This run validated the release tree" ;;
+            *)
+              echo "::error::No validation of the release tree: mode '${PLAN_MODE}', run '${PLAN_RUN_ID}', validate '${VALIDATE_RESULT}'"
+              exit 1 ;;
+          esac
       - run: echo "Release artifacts and cross-platform checks passed"
 
   # Build the npm publish tree (versioned package.json files, binaries, NAPI
