@@ -31,7 +31,8 @@ const OUTSIDE_TEXT = 'export const value = "text-of-the-other-file";\n';
 
 const withLayout = (callback) => {
   const base = mkdtempSync(path.join(tmpdir(), "fallow-read-scope-"));
-  const root = path.join(base, "project");
+  // The path of the project contains the name of the package `dep`.
+  const root = path.join(base, "dep-project");
   const outside = path.join(base, "elsewhere");
   mkdirSync(path.join(root, ".git"), { recursive: true });
   mkdirSync(path.join(root, "src"), { recursive: true });

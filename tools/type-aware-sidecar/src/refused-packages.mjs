@@ -33,7 +33,9 @@ const canNamePackage = (text, name) =>
  * The compiler can include a `@types` package without a specifier.
  */
 const canUsePackage = (project, { name, holder }) => {
-  if (JSON.stringify(projectCompilerOptions(project)).includes(name)) return true;
+  // The options also hold absolute paths, and the project path can contain the name.
+  const options = JSON.stringify(projectCompilerOptions(project));
+  if (canNamePackage(options, name) || options.includes(`node_modules/${name}`)) return true;
   const files = project.program.getSourceFileNames().filter((file) => isWithin(holder, file));
   return (
     files.some(() => name.startsWith(TYPES_SCOPE)) ||
