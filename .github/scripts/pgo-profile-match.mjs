@@ -17,9 +17,9 @@
 // training build. Without it, the Apple linker removes the records of unused
 // functions.
 
-import { appendFileSync, readFileSync, realpathSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { appendFileSync, readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
+import { isDirectInvocation } from "./cli-entry.mjs";
 
 export const MISSING_FUNCTION = /no profile data available for function/u;
 // All six PGO legs of v4.0.1 had 0 missing functions of ~153k profile functions.
@@ -73,12 +73,6 @@ export const main = (argv = process.argv.slice(2)) => {
   return failure === null ? 0 : 1;
 };
 
-// import.meta.url holds the real path, encoded as a URL. Compare it with the
-// same form of argv[1], so a symlink, a space or a Windows path still runs main.
-const isEntryPoint = () =>
-  process.argv[1] !== undefined &&
-  import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
-
-if (isEntryPoint()) {
+if (isDirectInvocation(import.meta.url)) {
   process.exitCode = main();
 }

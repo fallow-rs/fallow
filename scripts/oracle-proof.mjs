@@ -19,6 +19,7 @@ import { permutation } from "./oracle-proof/permutation.mjs";
 import { surfaceDifferential } from "./oracle-proof/surface-differential.mjs";
 import { unicodeSpans } from "./oracle-proof/unicode-spans.mjs";
 import { platform } from "./oracle-proof/platform.mjs";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 /** The registered oracles, by name. */
 export const ORACLES = Object.freeze({
@@ -256,6 +257,6 @@ export const main = (argv = process.argv.slice(2)) => {
   return exit;
 };
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isDirectInvocation(import.meta.url)) {
   process.exitCode = main();
 }

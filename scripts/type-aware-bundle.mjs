@@ -18,6 +18,7 @@ import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "n
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SIDECAR_DIR = join(ROOT, "tools", "type-aware-sidecar");
@@ -388,10 +389,7 @@ const parseArgs = (args) => {
   return options;
 };
 
-const isDirectInvocation =
-  process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-
-if (isDirectInvocation) {
+if (isDirectInvocation(import.meta.url)) {
   const options = parseArgs(process.argv.slice(2));
   mkdirSync(options.out, { recursive: true });
   for (const { platform, arch } of options.platforms) {

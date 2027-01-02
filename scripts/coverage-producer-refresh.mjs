@@ -42,6 +42,7 @@ import {
   sha256,
 } from "./coverage-producer-conformance.mjs";
 import { cargoFallowBin } from "./cargo-target.mjs";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CORPUS_ROOT = resolve(REPO_ROOT, "tests/coverage-producer-corpus");
@@ -408,9 +409,7 @@ export const main = async (
   return 1;
 };
 
-const isMain =
-  process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMain) {
+if (isDirectInvocation(import.meta.url)) {
   try {
     process.exitCode = await main();
   } catch (error) {

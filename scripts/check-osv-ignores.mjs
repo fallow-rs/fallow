@@ -7,18 +7,11 @@
 // The scan uses an empty config file, because `--no-ignore` does not bypass
 // the IgnoredVulns entries. `PackageOverrides` entries are out of scope.
 import { execFileSync, spawnSync } from "node:child_process";
-import {
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 import { parseIgnoredVulns } from "./lib/osv-toml.mjs";
 
 export const LOCKFILE_NAMES = [
@@ -122,15 +115,4 @@ const main = () => {
   console.log(`All IgnoredVulns entries match an advisory (${tomlFiles.length} files checked).`);
 };
 
-const isDirectRun = () => {
-  try {
-    return (
-      process.argv[1] !== undefined &&
-      realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
-    );
-  } catch {
-    return false;
-  }
-};
-
-if (isDirectRun()) main();
+if (isDirectInvocation(import.meta.url)) main();

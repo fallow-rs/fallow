@@ -17,7 +17,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 /** The projects of the benchmark, at pinned commits, with their targets. */
 export const PROJECTS = [
@@ -259,7 +259,7 @@ const main = () => {
   return results.some((result) => failedRun(result, options.check)) ? 1 : 0;
 };
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isDirectInvocation(import.meta.url)) {
   try {
     process.exitCode = main();
   } catch (error) {

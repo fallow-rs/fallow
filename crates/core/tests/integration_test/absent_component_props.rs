@@ -2149,3 +2149,106 @@ fn vue_dynamic_tag_escape_paths_abstain() {
         "self-render via <component :is> must abstain"
     );
 }
+
+#[test]
+fn vue_listeners_models_and_kebab_v_bind_supply_declared_props() {
+    let vue = serde_json::json!({"vue": "*"});
+    let props_of = |app: &str, notice: &str| -> Vec<String> {
+        analyze_project(
+            vue.clone(),
+            "src/App.vue",
+            &[("src/App.vue", app), ("src/Notice.vue", notice)],
+        )
+        .absent_component_props
+        .into_iter()
+        .map(|f| f.prop.prop_name)
+        .collect()
+    };
+
+    // #8224: Vue listeners map to `onXxx` props; `.once`/`.capture`/`.passive` change the key.
+    let retry_notice = "<script setup lang='ts'>const props = defineProps<{ onRetry?: () => string }>();</script><template><span>{{ props.onRetry?.() ?? 'missing' }}</span></template>";
+    for markup in [
+        "@retry=\"retry\"",
+        "v-on:retry=\"retry\"",
+        "v-on=\"{ retry }\"",
+        "v-on=\"handlers\"",
+        ":on-retry=\"retry\"",
+        "@retry.stop=\"retry\"",
+    ] {
+        let app = format!(
+            "<script setup lang='ts'>import Notice from './Notice.vue'; const retry = () => 'ok'; const handlers = {{ retry }};</script><template><Notice {markup} /></template>"
+        );
+        assert!(props_of(&app, retry_notice).is_empty(), "{markup}");
+    }
+    for markup in [
+        "",
+        "@retry.once=\"retry\"",
+        "@retry.capture=\"retry\"",
+        "@retry.passive=\"retry\"",
+    ] {
+        let app = format!(
+            "<script setup lang='ts'>import Notice from './Notice.vue'; const retry = () => 'ok';</script><template><Notice {markup} /></template>"
+        );
+        assert_eq!(props_of(&app, retry_notice), ["onRetry"], "{markup}");
+    }
+
+    // #8225: Vue `v-model` supplies `onUpdate:*` and modifier props only when modifiers exist.
+    let model_notice = "<script setup lang='ts'>const props = defineProps<{ modelValue?: string; modelModifiers?: { trim?: boolean }; 'onUpdate:modelValue'?: (v: string) => void }>();</script><template><span>{{ props.modelValue }}{{ props.modelModifiers?.trim }}{{ props['onUpdate:modelValue']?.('x') }}</span></template>";
+    let trim_app = "<script setup lang='ts'>import Notice from './Notice.vue'; import { ref } from 'vue'; const text = ref('');</script><template><Notice v-model.trim='text' /></template>";
+    assert!(props_of(trim_app, model_notice).is_empty());
+    let plain_app = "<script setup lang='ts'>import Notice from './Notice.vue'; import { ref } from 'vue'; const text = ref('');</script><template><Notice v-model='text' /></template>";
+    assert_eq!(props_of(plain_app, model_notice), ["modelModifiers"]);
+
+    let named_model = "<script setup lang='ts'>const props = defineProps<{ firstName?: string; firstNameModifiers?: { trim?: boolean }; 'onUpdate:firstName'?: (v: string) => void }>();</script><template><span>{{ props.firstName }}{{ props.firstNameModifiers?.trim }}{{ props['onUpdate:firstName']?.('x') }}</span></template>";
+    let named_trim = "<script setup lang='ts'>import Notice from './Notice.vue'; import { ref } from 'vue'; const text = ref('');</script><template><Notice v-model:first-name.trim='text' /></template>";
+    assert!(props_of(named_trim, named_model).is_empty());
+    let named_plain = "<script setup lang='ts'>import Notice from './Notice.vue'; import { ref } from 'vue'; const text = ref('');</script><template><Notice v-model:first-name='text' /></template>";
+    assert_eq!(props_of(named_plain, named_model), ["firstNameModifiers"]);
+
+    // #8226: Statically known Vue `v-bind` objects normalize kebab-case keys.
+    let detail_notice = "<script setup lang='ts'>const props = defineProps<{ showDetail?: boolean }>();</script><template><span>{{ props.showDetail }}</span></template>";
+    for markup in [
+        "v-bind=\"{ 'show-detail': true }\"",
+        "v-bind=\"options\"",
+        "v-bind=\"{ showDetail: true }\"",
+        ":show-detail=\"true\"",
+    ] {
+        let app = format!(
+            "<script setup lang='ts'>import Notice from './Notice.vue'; const options = {{ 'show-detail': true }};</script><template><Notice {markup} /></template>"
+        );
+        assert!(props_of(&app, detail_notice).is_empty(), "{markup}");
+    }
+    let omit_app = "<script setup lang='ts'>import Notice from './Notice.vue';</script><template><Notice /></template>";
+    assert_eq!(props_of(omit_app, detail_notice), ["showDetail"]);
+
+    // Dynamic listeners, opaque `v-on`, and dynamic `v-model` abstain only on their target,
+    // leaving sibling components isolated.
+    let sibling = "<script setup lang='ts'>const props = defineProps<{ detail?: boolean }>();</script><template><span>{{ props.detail }}</span></template>";
+    for dynamic_markup in [
+        "@[dyn]=\"retry\"",
+        "v-on=\"opaque\"",
+        "v-model:[dyn].trim=\"text\"",
+    ] {
+        let app = format!(
+            "<script setup lang='ts'>import Notice from './Notice.vue'; import Sibling from './Sibling.vue'; const retry = () => 'ok';</script><template><Notice {dynamic_markup} /><Sibling /></template>"
+        );
+        let findings: Vec<_> = analyze_project(
+            vue.clone(),
+            "src/App.vue",
+            &[
+                ("src/App.vue", &app),
+                ("src/Notice.vue", retry_notice),
+                ("src/Sibling.vue", sibling),
+            ],
+        )
+        .absent_component_props
+        .into_iter()
+        .map(|f| (f.prop.component_name, f.prop.prop_name))
+        .collect();
+        assert_eq!(
+            findings,
+            vec![("Sibling".to_string(), "detail".to_string())],
+            "{dynamic_markup}"
+        );
+    }
+}

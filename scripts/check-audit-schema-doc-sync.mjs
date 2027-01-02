@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const AUDIT_SOURCE_PATH = "crates/output/src/root_envelopes.rs";
@@ -209,6 +210,6 @@ const main = () => {
   process.exitCode = result.status;
 };
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isDirectInvocation(import.meta.url)) {
   main();
 }

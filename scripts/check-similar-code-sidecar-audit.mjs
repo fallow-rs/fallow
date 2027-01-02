@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const POLICY_PATH = resolve(REPO_ROOT, "tools/similar-code-sidecar/audit-allowlist.json");
@@ -277,4 +278,4 @@ const main = () => {
   }
 };
 
-if (resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) main();
+if (isDirectInvocation(import.meta.url)) main();

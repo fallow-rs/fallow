@@ -33,9 +33,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 import { RELEASED_SKILLS_ROOT, releasedSkillNames } from "./released-skills.mjs";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const TARGET_SKILLS_ROOT = join("fallow", "skills");
@@ -349,7 +350,7 @@ export const main = (argv = process.argv.slice(2)) => {
   return code;
 };
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isDirectInvocation(import.meta.url)) {
   try {
     process.exitCode = main();
   } catch (error) {

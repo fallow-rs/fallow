@@ -287,6 +287,11 @@ test("ignore-scripts cannot bypass the lint script guard", () => {
     join(REPO_ROOT, "scripts", "cli-main.mjs"),
     join(checkout, "scripts", "cli-main.mjs"),
   );
+  mkdirSync(join(checkout, "scripts", "lib"), { recursive: true });
+  copyFileSync(
+    join(REPO_ROOT, "scripts", "lib", "cli-entry.mjs"),
+    join(checkout, "scripts", "lib", "cli-entry.mjs"),
+  );
 
   try {
     const result = runNpmIgnoringScripts(checkout);

@@ -1,7 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 // The pull request path filter of pgo-validate.yml lists these two files, but
 // most of their edits cannot change a PGO build: a version bump, a dependency
@@ -140,8 +139,7 @@ const detect = () => {
   }
 };
 
-const started = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (started) {
+if (isDirectInvocation(import.meta.url)) {
   const line = `run=${detect()}\n`;
   process.stdout.write(line);
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, line);

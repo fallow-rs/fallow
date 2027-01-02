@@ -1,7 +1,6 @@
-import { existsSync, realpathSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const API_ORIGIN = "https://api.github.com";
 const AVATAR_ORIGIN = "https://avatars.githubusercontent.com";
@@ -161,11 +160,7 @@ export const generateContributors = async ({
   await writeFile(path.join(outputDirectory, "CONTRIBUTORS.md"), markdown);
 };
 
-if (
-  process.argv[1] &&
-  existsSync(process.argv[1]) &&
-  realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])
-) {
+if (isDirectInvocation(import.meta.url)) {
   generateContributors({
     repository: process.env.GITHUB_REPOSITORY,
     token: process.env.GH_TOKEN || process.env.GITHUB_TOKEN,

@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 
-import fs, { realpathSync } from "node:fs";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const CODE_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u;
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -137,17 +138,7 @@ const main = () => {
   console.log(path.relative(REPO_ROOT, targetPath));
 };
 
-// `process.argv[1]` keeps symlinks while Node realpaths the ESM entry, so
-// compare real paths. An unresolvable value means this module was imported.
-const realPathOrNull = (value) => {
-  try {
-    return value === undefined ? null : realpathSync(value);
-  } catch {
-    return null;
-  }
-};
-
-if (realPathOrNull(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+if (isDirectInvocation(import.meta.url)) {
   try {
     main();
   } catch (error) {

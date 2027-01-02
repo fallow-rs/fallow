@@ -320,7 +320,7 @@ test("the check exits 1 for drift and 2 for a source that it cannot publish", ()
   const baseReference = "The released command contract.\n";
   const candidateReference = "The candidate command contract adds a documented fix.\n";
   const scriptFiles = Object.fromEntries(
-    ["vendor-skills.mjs", "released-skills.mjs"].map((name) => [
+    ["vendor-skills.mjs", "released-skills.mjs", "lib/cli-entry.mjs"].map((name) => [
       `scripts/${name}`,
       readFileSync(new URL(name, import.meta.url), "utf8"),
     ]),

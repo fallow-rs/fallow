@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { cargoFallowBin, cargoTargetDir } from "./cargo-target.mjs";
 import { parseOptions } from "./lib/options.mjs";
 import { addWorktree, git, removeWorktree, runLogged } from "./lib/worktree.mjs";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(SCRIPT_DIR, "..");
@@ -654,7 +655,7 @@ const main = () => {
   }
 };
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isDirectInvocation(import.meta.url)) {
   try {
     main();
   } catch (error) {

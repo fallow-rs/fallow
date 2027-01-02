@@ -7,10 +7,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 import { cargoFallowBin } from "./cargo-target.mjs";
-import { runCliMain } from "./cli-main.mjs";
+import { isDirectInvocation, runCliMain } from "./cli-main.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -1172,6 +1172,6 @@ export const runSecurityCorpus = (options) => {
 
 export const main = (argv = process.argv.slice(2)) => runSecurityCorpus(parseArgs(argv));
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+if (isDirectInvocation(import.meta.url)) {
   runCliMain(main);
 }

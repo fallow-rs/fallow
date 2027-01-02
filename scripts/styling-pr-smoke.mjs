@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { cargoFallowBin } from "./cargo-target.mjs";
 import { fallowStylingFindings } from "./lib/fallow-report.mjs";
-import { runCliMain } from "./cli-main.mjs";
+import { isDirectInvocation, runCliMain } from "./cli-main.mjs";
 import { parseOptions, parsePositiveInt } from "./lib/options.mjs";
 import { parseJsonReport, resolveFallowBin, runTool } from "./lib/tool-run.mjs";
 
@@ -511,6 +511,6 @@ const main = () => {
   return 0;
 };
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isDirectInvocation(import.meta.url)) {
   runCliMain(main);
 }

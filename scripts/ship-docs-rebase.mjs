@@ -7,10 +7,10 @@
 // any other conflict. Run it from a checkout of the documentation repository.
 
 import { existsSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { runCliMain } from "./cli-main.mjs";
+import { isDirectInvocation, runCliMain } from "./cli-main.mjs";
 import { checkRebase, git, run, shipBranch, shipMain } from "./ship-git.mjs";
 
 const MANIFEST = "public-content-manifest.json";
@@ -158,6 +158,6 @@ const shipDocsRebase = (cwd, options, log = console.log) => {
   });
 };
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isDirectInvocation(import.meta.url)) {
   runCliMain(shipMain(USAGE, shipDocsRebase));
 }

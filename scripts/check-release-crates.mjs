@@ -6,9 +6,9 @@
 //
 // Usage: node scripts/check-release-crates.mjs
 
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const WORKFLOW = new URL("../.github/workflows/release.yml", import.meta.url);
 const INDEX = "https://index.crates.io";
@@ -77,7 +77,7 @@ const main = async () => {
   return checkCrates(readFileSync(WORKFLOW, "utf8"));
 };
 
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isDirectInvocation(import.meta.url)) {
   try {
     process.exitCode = await main();
   } catch (error) {

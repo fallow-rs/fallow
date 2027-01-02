@@ -23,10 +23,10 @@
 // The release-ci job in release.yml does the wait for the results.
 
 import { spawnSync } from "node:child_process";
-import { appendFileSync, realpathSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 /**
  * Workflows that must have a successful run on the release SHA. Most of them
@@ -509,16 +509,6 @@ export const verifyReleaseCi = async (
   return reportResult(options, evaluation, log);
 };
 
-// `process.argv[1]` keeps symlinks while Node realpaths the ESM entry, so
-// compare real paths. An unresolvable value means this module was imported.
-const realPathOrNull = (value) => {
-  try {
-    return value === undefined ? null : realpathSync(value);
-  } catch {
-    return null;
-  }
-};
-
 /** Returns the defaults, or throws when no token exists. */
 const requireDefaults = () => {
   const defaults = resolveDefaults();
@@ -527,7 +517,7 @@ const requireDefaults = () => {
   throw new Error(`set GITHUB_TOKEN or GH_TOKEN${hint}`);
 };
 
-if (realPathOrNull(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+if (isDirectInvocation(import.meta.url)) {
   try {
     const { token, repo } = requireDefaults();
     process.exitCode = await verifyReleaseCi(parseArguments(process.argv.slice(2), { repo }), {

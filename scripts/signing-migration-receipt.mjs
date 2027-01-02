@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createPublicKey, verify } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const ANCHOR = "g05v13Mz5u7fd5NHxxCstAPS2CNNVZ9e18h+VSreC9E=";
 
@@ -98,7 +98,7 @@ const validateProof = (receipt, expected) => {
   return { verified: true, ...source, signing_public_key: ANCHOR };
 };
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isDirectInvocation(import.meta.url)) {
   try {
     const mode = process.argv[2];
     assert.ok(mode === "export" || mode === "verify", "Use export or verify");

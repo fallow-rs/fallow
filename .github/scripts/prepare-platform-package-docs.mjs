@@ -13,7 +13,8 @@
 
 import { copyFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { isDirectInvocation } from "./cli-entry.mjs";
 
 const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const SCOPE = "@fallow-cli/";
@@ -180,7 +181,7 @@ export const preparePlatformPackageDocs = ({
   return { dirs, drift };
 };
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+if (isDirectInvocation(import.meta.url)) {
   const args = new Set(process.argv.slice(2));
   const check = args.has("--check");
   const { dirs, drift } = preparePlatformPackageDocs({ check, license: args.has("--license") });

@@ -5,9 +5,9 @@
 // to every file when ci.yml is staged, so a gap shows before the push. It
 // reads the index, not the working tree.
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
-import { runCliMain } from "./cli-main.mjs";
+import { isDirectInvocation, runCliMain } from "./cli-main.mjs";
 import { gitReader, pathList, readBlobs, stagedChanges } from "./lib/staged.mjs";
 import {
   hasWindowsSpecificCode,
@@ -81,6 +81,6 @@ const main = () => {
   return gaps.length === 0 ? 0 : 1;
 };
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isDirectInvocation(import.meta.url)) {
   runCliMain(main);
 }

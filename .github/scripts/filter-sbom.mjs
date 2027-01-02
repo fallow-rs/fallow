@@ -31,8 +31,8 @@
 
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { isDirectInvocation } from "./cli-entry.mjs";
 
 // A `cargo tree --format '{p}'` line is `<name> v<version>`, optionally
 // followed by a source path, `(proc-macro)` or `(*)`.
@@ -286,7 +286,7 @@ const main = (args) => {
   return 0;
 };
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+if (isDirectInvocation(import.meta.url)) {
   try {
     process.exitCode = main(process.argv.slice(2));
   } catch (error) {

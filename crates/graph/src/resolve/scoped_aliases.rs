@@ -13,6 +13,11 @@ use rustc_hash::FxHashMap;
 use super::fallbacks::alias_match_remainder;
 use super::types::ScopedPathAlias;
 
+#[cfg(test)]
+std::thread_local! {
+    static ALIAS_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The scoped path aliases of one resolver run, with an index that the first
 /// lookup builds.
 #[derive(Default)]
@@ -126,6 +131,13 @@ impl Index {
             .flat_map(|dir| {
                 lists.iter().flat_map(move |entries| {
                     let start = entries.partition_point(|entry| entry.dir < dir);
+                    #[cfg(test)]
+                    let matched = entries[start..]
+                        .iter()
+                        .take_while(|entry| entry.dir == dir)
+                        .count();
+                    #[cfg(test)]
+                    ALIAS_LOOKUPS.with(|count| count.set(count.get() + matched + 1));
                     entries[start..]
                         .iter()
                         .take_while(move |entry| entry.dir == dir)
@@ -155,6 +167,8 @@ impl<'a> ScopedAliases<'a> {
 
     /// All aliases in declaration order.
     pub(super) fn iter(&self) -> std::slice::Iter<'a, ScopedPathAlias> {
+        #[cfg(test)]
+        ALIAS_LOOKUPS.with(|count| count.set(count.get() + self.aliases.len()));
         self.aliases.iter()
     }
 
@@ -183,6 +197,8 @@ impl<'a> ScopedAliases<'a> {
             let index = self.index();
             index.positions_in_scope(&index.matching_keys(specifier), path)
         };
+        #[cfg(test)]
+        ALIAS_LOOKUPS.with(|count| count.set(count.get() + positions.len()));
         self.at(positions)
             .filter(move |alias| alias_match_remainder(specifier, &alias.prefix).is_some())
     }
@@ -332,5 +348,145 @@ mod tests {
         assert!(!index.is_shared("", "@a", "pkg/a/src"));
         assert!(!index.is_shared("pkg", "@a", "pkg/b/src"));
         assert!(!index.is_shared("pkg/b", "@b", "pkg/b/src"));
+    }
+
+    /// Issue #8183: when `N` packages each inherit `N` tsconfig path aliases,
+    /// resolving one alias import and one external import per package must
+    /// scale linearly with `N` instead of scanning all `N * N` scoped aliases.
+    #[test]
+    fn inherited_alias_lookups_scale_linearly_with_package_count() {
+        let root = Path::new("/repo");
+        let measure = |packages: usize| -> usize {
+            let mut aliases = Vec::with_capacity(packages * packages);
+            for pkg in 0..packages {
+                let scope = format!("libs/pkg-{pkg:03}");
+                for target in 0..packages {
+                    aliases.push(alias(
+                        &scope,
+                        &format!("@mono/pkg-{target:03}$"),
+                        &format!("libs/pkg-{target:03}/src/index.ts"),
+                    ));
+                }
+            }
+            let index = ScopedAliases::new(root, &aliases);
+            let before = ALIAS_LOOKUPS.with(std::cell::Cell::get);
+            for pkg in 0..packages {
+                let file = root.join(format!("libs/pkg-{pkg:03}/src/use.ts"));
+                let next = (pkg + 1) % packages;
+                let specifier = format!("@mono/pkg-{next:03}");
+                let found: Vec<_> = index.matching(&file, &specifier).collect();
+                assert_eq!(found.len(), 1, "expected one alias match for {specifier}");
+                assert_eq!(
+                    found[0].replacement,
+                    format!("libs/pkg-{next:03}/src/index.ts")
+                );
+                assert!(
+                    index.matching(&file, "react").next().is_none(),
+                    "bare external package must not match scoped aliases"
+                );
+            }
+            ALIAS_LOOKUPS.with(std::cell::Cell::get) - before
+        };
+
+        let small = measure(10);
+        let large = measure(40);
+        // Linear work grows by 4, while scanning all `N * N` aliases grows by 64.
+        assert!(
+            small > 0 && large <= 5 * small,
+            "scoped alias lookups grew super-linearly: {small} -> {large} checks"
+        );
+    }
+
+    /// Issue #8183: verify the resolver call site (`applicable_path_aliases`)
+    /// uses the scoped alias index instead of scanning `iter()`.
+    #[cfg(not(miri))]
+    #[test]
+    fn applicable_path_aliases_scale_linearly_with_package_count() {
+        use rustc_hash::{FxHashMap, FxHashSet};
+
+        use super::super::fallbacks::applicable_path_aliases;
+        use super::super::package_manifests::PackageManifests;
+        use super::super::react_native;
+        use super::super::specifier;
+        use super::super::style_context::{StyleResolvers, StylesheetIds};
+        use super::super::types::{CanonicalizeCache, ResolveContext, TsconfigCache};
+
+        let root = Path::new("/repo");
+        let resolver = specifier::create_resolver(root, &[], &[]);
+        let script_resolver = specifier::create_script_resolver(&resolver);
+        let style_resolvers = StyleResolvers::new(&[], &[]);
+        let stylesheet_ids = StylesheetIds::default();
+        let extensions = react_native::build_extensions(&[]);
+        let path_to_id = FxHashMap::default();
+        let raw_path_to_id = FxHashMap::default();
+        let workspace_roots = FxHashMap::default();
+        let package_manifests = PackageManifests::default();
+        let condition_names = react_native::build_condition_names(&[], &[]);
+        let tsconfig_errors = std::sync::Mutex::new(FxHashSet::default());
+        let tsconfig_cache = TsconfigCache::default();
+        let canonicalize_cache = CanonicalizeCache::default();
+
+        let measure = |packages: usize| -> usize {
+            let mut aliases = Vec::with_capacity(packages * packages);
+            for pkg in 0..packages {
+                let scope = format!("libs/pkg-{pkg:03}");
+                for target in 0..packages {
+                    aliases.push(alias(
+                        &scope,
+                        &format!("@mono/pkg-{target:03}$"),
+                        &format!("libs/pkg-{target:03}/src/index.ts"),
+                    ));
+                }
+            }
+            let scoped_path_aliases = ScopedAliases::new(root, &aliases);
+            let ctx = ResolveContext {
+                resolver: &resolver,
+                script_resolver: &script_resolver,
+                style_resolvers: &style_resolvers,
+                stylesheet_ids: &stylesheet_ids,
+                extensions: &extensions,
+                path_to_id: &path_to_id,
+                raw_path_to_id: &raw_path_to_id,
+                workspace_roots: &workspace_roots,
+                package_manifests: &package_manifests,
+                has_deno_import_maps: false,
+                condition_names: &condition_names,
+                path_aliases: &[],
+                scoped_path_aliases: &scoped_path_aliases,
+                scss_include_paths: &[],
+                style_load_paths: &[],
+                static_dir_mappings: &[],
+                framework_static_dir_mappings: &[],
+                root,
+                canonical_fallback: None,
+                tsconfig_errors: &tsconfig_errors,
+                tsconfig_cache: &tsconfig_cache,
+                canonicalize_cache: &canonicalize_cache,
+            };
+
+            let before = ALIAS_LOOKUPS.with(std::cell::Cell::get);
+            for pkg in 0..packages {
+                let file = root.join(format!("libs/pkg-{pkg:03}/src/use.ts"));
+                let next = (pkg + 1) % packages;
+                let spec = format!("@mono/pkg-{next:03}");
+                let found = applicable_path_aliases(&ctx, &file, &spec);
+                assert_eq!(
+                    found,
+                    vec![(
+                        format!("@mono/pkg-{next:03}$").as_str(),
+                        format!("libs/pkg-{next:03}/src/index.ts").as_str()
+                    )]
+                );
+                assert!(applicable_path_aliases(&ctx, &file, "react").is_empty());
+            }
+            ALIAS_LOOKUPS.with(std::cell::Cell::get) - before
+        };
+
+        let small = measure(10);
+        let large = measure(40);
+        assert!(
+            small > 0 && large <= 5 * small,
+            "resolver applicable_path_aliases grew super-linearly: {small} -> {large} checks"
+        );
     }
 }

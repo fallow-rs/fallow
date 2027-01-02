@@ -1,3 +1,5 @@
+export { isDirectInvocation } from "./lib/cli-entry.mjs";
+
 export const runCliMain = (main) => {
   try {
     process.exitCode = main();

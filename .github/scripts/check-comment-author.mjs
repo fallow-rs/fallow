@@ -9,8 +9,7 @@
 //
 // Run: node .github/scripts/check-comment-author.mjs
 
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { isDirectInvocation } from "./cli-entry.mjs";
 
 const BRANDED_AUTHOR = "fallow-cloud[bot]";
 const FALLBACK_AUTHOR = "github-actions[bot]";
@@ -60,6 +59,6 @@ export const main = (env = process.env) => {
   return 0;
 };
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isDirectInvocation(import.meta.url)) {
   process.exitCode = main();
 }

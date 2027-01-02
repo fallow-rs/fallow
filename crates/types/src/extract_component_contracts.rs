@@ -122,14 +122,12 @@ pub struct ComponentInvocation {
 }
 
 /// An event name in the form that compares across its spellings. Vue finds the
-/// listener `@my-event` for `emit("myEvent")`, and reads a dot in a template
-/// listener as the start of a modifier.
+/// listener `@my-event` for `emit("myEvent")`. Template directive parsing strips
+/// dot modifiers before calling this function so literal dots in event names
+/// stay intact.
 #[must_use]
 pub fn normalized_event_name(name: &str) -> String {
-    name.split('.')
-        .next()
-        .unwrap_or(name)
-        .chars()
+    name.chars()
         .filter(|character| *character != '-')
         .flat_map(char::to_lowercase)
         .collect()

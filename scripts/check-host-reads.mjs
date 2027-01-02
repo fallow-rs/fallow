@@ -6,9 +6,9 @@
 // test code. Clippy `disallowed-methods` cannot match on the argument of
 // `std::env::var_os`, so a text check does it.
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
-import { runCliMain } from "./cli-main.mjs";
+import { isDirectInvocation, runCliMain } from "./cli-main.mjs";
 import { parseOptions } from "./lib/options.mjs";
 import {
   allowedByMarker,
@@ -96,6 +96,6 @@ export const main = (args = process.argv.slice(2)) => {
   return 1;
 };
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isDirectInvocation(import.meta.url)) {
   runCliMain(main);
 }

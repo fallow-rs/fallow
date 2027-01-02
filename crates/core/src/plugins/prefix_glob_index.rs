@@ -6,6 +6,16 @@ use std::sync::Arc;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
+#[cfg(test)]
+std::thread_local! {
+    static GLOB_EVALS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn glob_evals_for_test() -> usize {
+    GLOB_EVALS.with(std::cell::Cell::get)
+}
+
 /// A glob before the index compiles it.
 pub struct IndexGlob {
     /// The glob text, relative to the project root.
@@ -187,6 +197,8 @@ impl PrefixGlobIndex {
         let mut collect = |prefix: &str, rest: &str| {
             if let Some(group) = self.groups.get(prefix) {
                 for chunk in group.chunks.iter() {
+                    #[cfg(test)]
+                    GLOB_EVALS.with(|evals| evals.set(evals.get() + chunk.members.len()));
                     for hit in chunk.set.matches(rest) {
                         hits.push(group.rule_indexes[chunk.members[hit]]);
                     }
@@ -336,6 +348,42 @@ pub mod tests {
         assert_eq!(index.matches("packages/b/src/x/y.test.ts"), vec![2]);
         assert!(index.matches("packages/c/vite.config.ts").is_empty());
         assert!(index.matches("vite.config.ts").is_empty());
+    }
+
+    /// Issue #5196: many workspaces with the same plugin rules must share one
+    /// compiled glob set per suffix shape instead of compiling one per package.
+    #[test]
+    fn workspace_glob_sets_stay_shared_at_scale() {
+        let workspace_count = 80_usize;
+        let globs: Vec<IndexGlob> = (0..workspace_count)
+            .flat_map(|ws| {
+                [
+                    "app/**/page.tsx",
+                    "app/**/layout.tsx",
+                    "pages/**/*.{ts,tsx}",
+                ]
+                .iter()
+                .map(move |pattern| entry_glob(&format!("packages/pkg{ws:03}/{pattern}")))
+            })
+            .collect();
+
+        let index = PrefixGlobIndex::build(globs, "test pattern");
+        let distinct_sets: rustc_hash::FxHashSet<*const [super::GlobChunk]> = index
+            .groups
+            .values()
+            .map(|group| std::sync::Arc::as_ptr(&group.chunks))
+            .collect();
+
+        assert_eq!(
+            index.groups.len(),
+            workspace_count * 2,
+            "each workspace creates one app group and one pages group"
+        );
+        assert_eq!(
+            distinct_sets.len(),
+            2,
+            "all workspaces must share the two compiled glob sets instead of compiling one per workspace"
+        );
     }
 
     #[test]
