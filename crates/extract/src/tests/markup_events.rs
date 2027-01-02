@@ -170,3 +170,99 @@ fn vue_lang_like_attributes_keep_emit_findings() {
         assert_eq!(used_emit_names(&info), vec!["a"], "{open}");
     }
 }
+
+/// The expected events are those that `compileScript` of `@vue/compiler-sfc`
+/// 3.5.48 declares for the same type. `false` marks a type with a part that
+/// gives no event there or that the scan cannot read. The one exception is a
+/// type parameter with the name of an alias: TypeScript reads the parameter,
+/// and Vue reads the alias.
+#[test]
+fn vue_define_emits_reads_the_event_names_that_vue_declares() {
+    let cases: &[(&str, &str, &[&str], bool)] = &[
+        ("", r#"(e: "a" | "b") => void"#, &["a", "b"], true),
+        ("", r#"{ (e: "a" | "b"): void }"#, &["a", "b"], true),
+        ("", r#"(e: | "a") => void"#, &["a"], true),
+        ("", r#"(e?: "a" | "a") => void"#, &["a"], true),
+        (
+            "",
+            r#"{ (e: "a" | "b"): void; (e: "b" | "c"): void; (e: "a", id: string): void }"#,
+            &["a", "b", "c"],
+            true,
+        ),
+        (
+            r#"type Name = "a" | "b";"#,
+            "(e: Name) => void",
+            &["a", "b"],
+            true,
+        ),
+        (
+            r#"type Name = "a" | "b"; export type More = Name | "c";"#,
+            "{ (e: More): void; (e: Name): void }",
+            &["a", "b", "c"],
+            true,
+        ),
+        ("", r#"(e: "a" | string) => void"#, &["a"], false),
+        ("", r#"(e: "a" | `b`) => void"#, &["a"], false),
+        ("", r#"(e: "a" | ("b" | "c")) => void"#, &["a"], false),
+        ("", r#"(e: "a" & "b") => void"#, &[], false),
+        ("", r#"(...e: ["a" | "b"]) => void"#, &[], false),
+        (
+            r#"type Name = "a" | "b"; type Other = Name;"#,
+            "(e: Other) => void",
+            &[],
+            false,
+        ),
+        (
+            r#"type Name<T> = T | "b";"#,
+            r#"(e: Name<"a">) => void"#,
+            &[],
+            false,
+        ),
+        (
+            r#"type Name = "a" | "b";"#,
+            "<Name extends string>(e: Name) => void",
+            &[],
+            false,
+        ),
+        (
+            r#"import type { Name } from "./names";"#,
+            r#"(e: Name | "a") => void"#,
+            &["a"],
+            false,
+        ),
+        (
+            r#"interface Name { a: "a" }"#,
+            r#"(e: Name | "a") => void"#,
+            &["a"],
+            false,
+        ),
+    ];
+    for (types, emits, expected, complete) in cases {
+        let info = vue_emits(&format!(
+            "<script setup lang=\"ts\">{types}\nconst emit = defineEmits<{emits}>();</script>"
+        ));
+        let names: Vec<&str> = info
+            .component_emits()
+            .iter()
+            .map(|emit| emit.name.as_str())
+            .collect();
+        assert_eq!(names, *expected, "{types} {emits}");
+        assert_eq!(
+            !info.has_unharvestable_emits(),
+            *complete,
+            "{types} {emits}"
+        );
+    }
+}
+
+#[test]
+fn vue_define_emits_union_points_at_each_event_name() {
+    let source = "<script setup lang=\"ts\">const emit = defineEmits<(e:\n  | 'a'\n  | 'b') => void>();</script>";
+    let info = vue_emits(source);
+    let positions: Vec<&str> = info
+        .component_emits()
+        .iter()
+        .map(|emit| &source[emit.span_start as usize..][..3])
+        .collect();
+    assert_eq!(positions, ["'a'", "'b'"]);
+}
