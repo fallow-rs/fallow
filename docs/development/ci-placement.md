@@ -371,7 +371,8 @@ save one. `scripts/workflow-policy.test.mjs` checks this rule.
 `PGO Fixture Cache` saves the training fixtures, not a Rust cache, and only
 when the entry is gone. Two Rust cache entries that a daily `Release Validation`
 run restored were gone before the next daily run. So this workflow looks up
-its entries every six hours.
+its entries every six hours. A lookup counts as a use of the entry. The five
+entries take 2.8 GB of the cache limit.
 
 The `Check` jobs used the target cache of mr-boxington (mbx) 2.0 from
 2026-12-04 to 2026-12-07. Each save on `main` made the entry larger: it grew
