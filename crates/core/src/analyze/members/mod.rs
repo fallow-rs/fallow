@@ -1757,7 +1757,7 @@ fn namespace_import_targets<'r>(
 /// Project files that an imported binding names through a namespace re-export
 /// (`export * as Ns from "./x"`), also behind a chain of named re-exports.
 fn namespace_re_export_targets(graph: &ModuleGraph, key: &ExportKey) -> Vec<FileId> {
-    export_key_with_origins(graph, key)
+    let mut targets: Vec<FileId> = export_key_with_origins(graph, key)
         .iter()
         .filter_map(|origin| {
             graph
@@ -1771,7 +1771,10 @@ fn namespace_re_export_targets(graph: &ModuleGraph, key: &ExportKey) -> Vec<File
             })
         })
         .map(|edge| edge.source_file)
-        .collect()
+        .collect();
+    targets.sort_unstable_by_key(|id| id.0);
+    targets.dedup();
+    targets
 }
 
 /// Resolves the root of a dotted receiver `Ns.Class` to the project files

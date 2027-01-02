@@ -255,9 +255,24 @@ fn scan_mustaches(
             continue;
         }
         let inner = &body[after_open..close];
-        scan_mustache_inner(inner, imported_bindings, locals, usage);
+        scan_mustache_inner(inner, imported_bindings, locals, usage, 0);
         index = close + close_token.len();
     }
+}
+
+/// Maximum nesting depth for parenthesized Glimmer sub-expressions.
+const MAX_GLIMMER_SUBEXPR_DEPTH: usize = 32;
+
+/// Strip leading `key=` named-argument prefixes iteratively without splitting
+/// inside a parenthesized sub-expression or literal value.
+fn strip_named_arg_prefixes(mut token: &str) -> &str {
+    while !token.starts_with('(') && !is_literal(token) {
+        let Some((_key, value)) = token.split_once('=') else {
+            break;
+        };
+        token = value;
+    }
+    token
 }
 
 /// Tokenize the contents of one `{{ ... }}` (or one `( ... )` sub-expression)
@@ -267,7 +282,11 @@ fn scan_mustache_inner(
     imported_bindings: &FxHashSet<String>,
     locals: &[String],
     usage: &mut TemplateUsage,
+    depth: usize,
 ) {
+    if depth >= MAX_GLIMMER_SUBEXPR_DEPTH {
+        return;
+    }
     let inner = inner.trim_matches(|c: char| c.is_whitespace() || c == '~');
     if inner.is_empty() {
         return;
@@ -279,7 +298,7 @@ fn scan_mustache_inner(
         .unwrap_or(inner);
 
     for token in TokenSplitter::new(inner) {
-        credit_token(token, imported_bindings, locals, usage);
+        credit_token(token, imported_bindings, locals, usage, depth);
     }
 }
 
@@ -288,29 +307,19 @@ fn credit_token(
     imported_bindings: &FxHashSet<String>,
     locals: &[String],
     usage: &mut TemplateUsage,
+    depth: usize,
 ) {
     let token = token.trim();
-    if token.is_empty() {
+    if token.is_empty() || is_literal(token) {
         return;
     }
-
-    if BUILTIN_KEYWORDS.contains(&token) {
+    let token = strip_named_arg_prefixes(token).trim();
+    if token.is_empty() || is_literal(token) || BUILTIN_KEYWORDS.contains(&token) {
         return;
     }
 
     if let Some(stripped) = token.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
-        scan_mustache_inner(stripped, imported_bindings, locals, usage);
-        return;
-    }
-
-    if let Some((_key, value)) = token.split_once('=')
-        && !value.is_empty()
-    {
-        credit_token(value, imported_bindings, locals, usage);
-        return;
-    }
-
-    if is_literal(token) {
+        scan_mustache_inner(stripped, imported_bindings, locals, usage, depth + 1);
         return;
     }
 
@@ -489,7 +498,7 @@ pub fn collect_argument_reads(body: &str) -> (FxHashSet<String>, bool, bool) {
         let end = start + relative_end;
         let inner = body[start..end].trim_matches(['~', ' ']);
         if !inner.starts_with('!') {
-            argument_tokens(inner, &mut names, &mut incomplete, &mut dynamic);
+            argument_tokens(inner, &mut names, &mut incomplete, &mut dynamic, 0);
         }
         cursor = end + 2;
     }
@@ -501,7 +510,12 @@ fn argument_tokens(
     names: &mut FxHashSet<String>,
     incomplete: &mut bool,
     dynamic: &mut bool,
+    depth: usize,
 ) {
+    if depth >= MAX_GLIMMER_SUBEXPR_DEPTH {
+        *incomplete = true;
+        return;
+    }
     for token in TokenSplitter::new(inner) {
         let token = token.trim_matches(['~', '{', '}', '#', '/']);
         if matches!(token, "component" | "yield" | "outlet") {
@@ -510,15 +524,28 @@ fn argument_tokens(
         if is_literal(token) {
             continue;
         }
-        if let Some(inner) = token
+        let token = strip_named_arg_prefixes(token).trim_matches(['~', '{', '}', '#', '/']);
+        if token.is_empty() {
+            continue;
+        }
+        if matches!(token, "component" | "yield" | "outlet") {
+            *dynamic = true;
+        }
+        if is_literal(token) {
+            continue;
+        }
+        if let Some(sub) = token
             .strip_prefix('(')
             .and_then(|token| token.strip_suffix(')'))
         {
-            argument_tokens(inner, names, incomplete, dynamic);
+            argument_tokens(sub, names, incomplete, dynamic, depth + 1);
             continue;
         }
-        if let Some((_, value)) = token.split_once('=') {
-            argument_tokens(value, names, incomplete, dynamic);
+        if token.starts_with('(') {
+            // An unclosed sub-expression (for example when `}}` appears inside
+            // a string literal) cannot be scanned reliably; mark incomplete so
+            // arguments inside it are not reported as unused.
+            *incomplete = true;
             continue;
         }
         if token == "this.args" {
@@ -785,5 +812,47 @@ mod tests {
         let usage = usage_for("<template>{{foo}} <Bar /></template>", &[]);
         assert!(usage.used_bindings.is_empty());
         assert!(usage.member_accesses.is_empty());
+    }
+
+    #[test]
+    fn named_arg_with_subexpression_and_repeated_equals_stays_bounded() {
+        let usage = usage_for(
+            "<template>{{outer foo=(myHelper bar=baz) label=\"x=leaked\" kw=let}}</template>",
+            &["outer", "myHelper", "baz", "leaked", "let"],
+        );
+        assert!(usage.used_bindings.contains("outer"));
+        assert!(usage.used_bindings.contains("myHelper"));
+        assert!(usage.used_bindings.contains("baz"));
+        assert!(!usage.used_bindings.contains("leaked"));
+        assert!(!usage.used_bindings.contains("let"));
+
+        let (names, incomplete, dynamic) = collect_argument_reads(
+            "{{outer foo=(myHelper @first bar=@second) \"x=@leaked\" dyn=component}}",
+        );
+        assert!(names.contains("first"));
+        assert!(names.contains("second"));
+        assert!(!names.contains("leaked"));
+        assert!(!incomplete);
+        assert!(dynamic);
+
+        let repeated_eq = "=".repeat(20_000);
+        let template = format!("<template>{{{{{repeated_eq}}}}}</template>");
+        let usage = usage_for(&template, &["helper"]);
+        assert!(usage.used_bindings.is_empty());
+        let (eq_names, eq_incomplete, _) =
+            collect_argument_reads(&format!("{{{{{repeated_eq}}}}}"));
+        assert!(eq_names.is_empty());
+        assert!(!eq_incomplete);
+
+        let deep_parens = format!("{}{}", "(".repeat(2_000), ")".repeat(2_000));
+        let (deep_names, deep_incomplete, _) =
+            collect_argument_reads(&format!("{{{{{deep_parens}}}}}"));
+        assert!(deep_names.is_empty());
+        assert!(deep_incomplete);
+
+        // An unclosed sub-expression (such as a string containing `}}`) must
+        // mark the scan incomplete rather than silently dropping reads inside it.
+        let (_, truncated_incomplete, _) = collect_argument_reads(r#"{{foo (bar y=@baz x="}}")}}"#);
+        assert!(truncated_incomplete);
     }
 }

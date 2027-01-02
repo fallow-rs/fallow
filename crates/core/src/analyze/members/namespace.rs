@@ -98,16 +98,16 @@ pub(super) fn credit_namespace_member_uses(
         } else {
             let mut targets = Vec::new();
             let mut whole_files = Vec::new();
-            walk_namespace_path(
+            let hit_limit = walk_namespace_path(
                 graph,
                 &namespace_files,
                 &namespace_use.path,
                 &mut targets,
                 &mut whole_files,
             );
-            // The namespace object itself escapes: every export of the
-            // target module can be read.
-            if namespace_use.whole {
+            // The namespace object itself escapes, or the walk hit the hop limit:
+            // credit every export of the target module so live members stay used.
+            if namespace_use.whole || hit_limit {
                 credit_whole_modules(graph, &whole_files, &EVERY_MEMBER_USE, accessed_members);
             }
             targets
@@ -128,32 +128,60 @@ pub(super) fn credit_namespace_member_uses(
     credit_augmented_namespace_members(graph, indexes, accessed_members);
 }
 
+/// Upper bound on namespace re-export hops followed along one dotted path.
+const MAX_NAMESPACE_PATH_SEGMENTS: usize = 64;
+
 /// Follow the dotted `path` from the namespace object of each file of `files`.
 /// A segment that names `export * as inner from './x'` continues in the module
 /// that `inner` names. `targets` gets each export that the path reaches with
 /// the rest of the path. `whole_files` gets each module whose namespace object
-/// the full path names.
+/// the full path names. Returns `true` when the walk stopped at
+/// `MAX_NAMESPACE_PATH_SEGMENTS`.
 pub(super) fn walk_namespace_path<'p>(
     graph: &ModuleGraph,
     files: &[FileId],
     path: &'p str,
     targets: &mut Vec<(ExportKey, &'p str)>,
     whole_files: &mut Vec<FileId>,
-) {
-    if path.is_empty() {
-        whole_files.extend(files);
-        return;
-    }
-    let (export_name, rest) = path.split_once('.').unwrap_or((path, ""));
-    for file_id in files {
-        let key = ExportKey::new(*file_id, export_name);
-        let inner = namespace_re_export_targets(graph, &key);
-        if inner.is_empty() {
-            targets.push((key, rest));
-        } else {
-            walk_namespace_path(graph, &inner, rest, targets, whole_files);
+) -> bool {
+    let mut frontier: Vec<FileId> = files.to_vec();
+    frontier.sort_unstable_by_key(|id| id.0);
+    frontier.dedup();
+    let mut remaining = path;
+    let mut depth = 0usize;
+
+    while !frontier.is_empty() {
+        if remaining.is_empty() {
+            whole_files.extend(frontier);
+            return false;
         }
+        if depth >= MAX_NAMESPACE_PATH_SEGMENTS {
+            // Credit remaining frontier modules as whole namespace escapes when
+            // a path hits the hop limit so live members are not dropped.
+            whole_files.extend(frontier);
+            return true;
+        }
+        let (export_name, rest) = remaining.split_once('.').unwrap_or((remaining, ""));
+        let mut next_seen: FxHashSet<FileId> = FxHashSet::default();
+        let mut next_frontier: Vec<FileId> = Vec::new();
+        for file_id in frontier {
+            let key = ExportKey::new(file_id, export_name);
+            let inner = namespace_re_export_targets(graph, &key);
+            if inner.is_empty() {
+                targets.push((key, rest));
+            } else {
+                for target in inner {
+                    if next_seen.insert(target) {
+                        next_frontier.push(target);
+                    }
+                }
+            }
+        }
+        frontier = next_frontier;
+        remaining = rest;
+        depth += 1;
     }
+    false
 }
 
 /// Credit the exports of the import edges that bind no local name:

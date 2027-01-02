@@ -197,7 +197,7 @@ pub fn install(ctx: &Ctx, request: Request, existing_setup: bool) -> Option<Step
         Ok(()) => row(StepStatus::Written).path(ctx, &path).detail(format!(
             "{}{}",
             written_detail(&missing),
-            unreadable_parent_note(&settings)
+            unreadable_parent_note(&ctx.root, &settings)
         )),
         Err(WriteError::NotEditable(message)) => row(StepStatus::Skipped)
             .path(ctx, &path)
@@ -319,12 +319,13 @@ fn written_detail(missing: &[AgentGuardrailGate]) -> String {
 }
 
 /// The weakening gate compares its own setting with the base config. It cannot
-/// read a package or a URL, so it fails the change that adds the setting.
-fn unreadable_parent_note(settings: &Settings) -> String {
+/// read a package, a URL, or a path outside the project scope, so it fails the
+/// change that adds the setting.
+fn unreadable_parent_note(root: &Path, settings: &Settings) -> String {
     settings
         .path
         .as_deref()
-        .map_or_default(fallow_engine::diff_risk::unreadable_config_sources)
+        .map_or_default(|path| fallow_engine::diff_risk::unreadable_config_sources(root, path))
         .first()
         .map_or_default(|entry| {
             format!(

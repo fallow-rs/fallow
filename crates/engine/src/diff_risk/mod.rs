@@ -674,15 +674,26 @@ fn policy_sources(
 }
 
 /// The `extends` entries in the chain of `config` that a comparison cannot
-/// read, such as an `npm:` package. Empty when the chain does not resolve.
+/// read, such as an `npm:` package or a path outside the project scope.
+/// Empty when the chain does not resolve.
 #[must_use]
-pub fn unreadable_config_sources(config: &Path) -> Vec<String> {
-    let mut read = |path: &Path| match std::fs::read_to_string(path) {
+pub fn unreadable_config_sources(root: &Path, config: &Path) -> Vec<String> {
+    let scope_base = fallow_config::project_scope_base(root);
+    let config_path: std::borrow::Cow<'_, Path> = if config.is_absolute() {
+        std::borrow::Cow::Borrowed(config)
+    } else {
+        std::borrow::Cow::Owned(root.join(config))
+    };
+    let mut read = |path: &Path| match fallow_io::read_guard::read_to_string_inside(
+        &scope_base,
+        path,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+    ) {
         Ok(text) => ConfigRead::Content(text),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => ConfigRead::Missing,
+        Err(error) if error.is_not_found() => ConfigRead::Missing,
         Err(_) => ConfigRead::Unreadable,
     };
-    config_chain::ConfigChain::resolve_file(config, &mut read)
+    config_chain::ConfigChain::resolve_file(&config_path, &mut read)
         .map_or_default(|chain| chain.opaque_entries().to_vec())
 }
 
@@ -1652,5 +1663,37 @@ mod tests {
             actions[0].comment.as_deref(),
             Some("/* fallow-ignore-next-line added-suppression */")
         );
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn unreadable_config_sources_refuses_escape_outside_project_scope() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().join("project");
+        std::fs::create_dir_all(&root).expect("mkdir");
+        let outside = dir.path().join("outside.json");
+        std::fs::write(&outside, "{}").expect("outside");
+        let config = root.join(".fallowrc.json");
+        std::fs::write(&config, r#"{ "extends": "../outside.json" }"#).expect("config");
+
+        let expected = vec![outside.to_string_lossy().into_owned()];
+        let opaque = unreadable_config_sources(&root, &config);
+        assert_eq!(opaque, expected);
+        // Relative config path is anchored against `root`.
+        assert_eq!(
+            unreadable_config_sources(&root, Path::new(".fallowrc.json")),
+            expected
+        );
+
+        // Positive control: a monorepo workspace config extending the repo root config stays readable.
+        let repo = dir.path().join("repo");
+        let app = repo.join("packages/app");
+        std::fs::create_dir_all(repo.join(".git")).expect("git dir");
+        std::fs::create_dir_all(&app).expect("app dir");
+        std::fs::write(repo.join(".fallowrc.json"), "{}").expect("repo config");
+        let app_config = app.join(".fallowrc.json");
+        std::fs::write(&app_config, r#"{ "extends": "../../.fallowrc.json" }"#)
+            .expect("app config");
+        assert!(unreadable_config_sources(&app, &app_config).is_empty());
     }
 }

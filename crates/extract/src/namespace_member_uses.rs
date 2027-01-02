@@ -1192,6 +1192,7 @@ fn record_jsdoc_typeof_uses(
                 let q = after_import.trim_start();
                 if let Some(quote) = q.as_bytes().first().filter(|&&b| b == b'\'' || b == b'"')
                     && let Some(end) = q[1..].find(*quote as char)
+                    && end > 0
                 {
                     let specifier = &q[1..=end];
                     chains.insert((
@@ -1532,6 +1533,19 @@ mod tests {
                  registered.push(Dir);\n"
             ),
             ["Dir||true"]
+        );
+    }
+
+    #[test]
+    fn empty_jsdoc_typeof_import_does_not_panic() {
+        assert_eq!(
+            uses(
+                "/** @type {typeof import(\"\")} */\n\
+                 /** @type {typeof import('')} */\n\
+                 /** @type {typeof import('./valid')} */\n\
+                 export const x = 1;\n"
+            ),
+            ["import(./valid)|(type-query)|false"]
         );
     }
 }

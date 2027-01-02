@@ -160,3 +160,27 @@ fn the_end_of_stdin_inside_a_frame_is_a_failure() {
         }
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_argv_does_not_panic_on_version_flag() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let output = Command::new(env!("CARGO_BIN_EXE_fallow-lsp"))
+        .arg(OsStr::from_bytes(&[0xff, 0xfe]))
+        .arg("--version")
+        .output()
+        .expect("run fallow-lsp with non-UTF-8 arg");
+    assert!(
+        output.status.success(),
+        "expected exit 0, got {:?}: stderr={}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.starts_with("fallow-lsp "),
+        "expected version output, got {stdout:?}"
+    );
+}

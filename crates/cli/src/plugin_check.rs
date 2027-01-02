@@ -350,27 +350,43 @@ fn entry_path_exists(root: &Path, entry: &str) -> bool {
     })
 }
 
+/// Maximum number of brace groups expanded recursively in one pattern.
+const MAX_BRACE_DEPTH: usize = 8;
+/// Maximum number of concrete strings emitted by [`expand_braces`].
+const MAX_BRACE_EXPANSIONS: usize = 256;
+
 /// Expand `{a,b}` brace groups into their cartesian product. `index.{ts,tsx}`
-/// yields `index.ts`, `index.tsx`; a pattern with no braces yields itself.
+/// yields `index.ts`, `index.tsx`; a pattern with no braces or one that exceeds
+/// the depth or expansion limit yields itself.
 pub fn expand_braces(pattern: &str) -> Vec<String> {
+    expand_braces_bounded(pattern, 0).unwrap_or_else(|| vec![pattern.to_string()])
+}
+
+fn expand_braces_bounded(pattern: &str, depth: usize) -> Option<Vec<String>> {
     let Some(open) = pattern.find('{') else {
-        return vec![pattern.to_string()];
+        return Some(vec![pattern.to_string()]);
     };
     let Some(close_offset) = pattern[open..].find('}') else {
-        return vec![pattern.to_string()];
+        return Some(vec![pattern.to_string()]);
     };
+    if depth >= MAX_BRACE_DEPTH {
+        return None;
+    }
     let close = open + close_offset;
     let prefix = &pattern[..open];
     let options = &pattern[open + 1..close];
     let suffix = &pattern[close + 1..];
-    let tails = expand_braces(suffix);
+    let tails = expand_braces_bounded(suffix, depth + 1)?;
     let mut out = Vec::new();
     for option in options.split(',') {
         for tail in &tails {
+            if out.len() >= MAX_BRACE_EXPANSIONS {
+                return None;
+            }
             out.push(format!("{prefix}{option}{tail}"));
         }
     }
-    out
+    Some(out)
 }
 
 /// A human-readable description of why an inactive plugin did not activate.
@@ -599,6 +615,24 @@ mod tests {
                 "b/index.tsx".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn expand_braces_bounds_depth_and_expansion_count() {
+        let deep = "{}".repeat(50_000);
+        assert_eq!(expand_braces(&deep), vec![deep]);
+
+        let wide_nested = "{a,b}".repeat(30);
+        assert_eq!(expand_braces(&wide_nested), vec![wide_nested]);
+
+        let many_options = format!(
+            "{{{}}}",
+            (0..300)
+                .map(|i| format!("o{i}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        assert_eq!(expand_braces(&many_options), vec![many_options]);
     }
 
     #[test]

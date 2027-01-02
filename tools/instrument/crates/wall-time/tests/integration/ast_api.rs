@@ -131,3 +131,78 @@ fn errors_are_those_of_the_options_or_of_the_instrumenter() {
     assert!(matches!(inner, InstrumentError::InvalidCoverageVariable(_)));
     assert_eq!(error.to_string(), inner.to_string());
 }
+
+/// A `using` declaration in a `switch` case belongs to the whole `CaseBlock`,
+/// so a `return` after fallthrough to a later case must not wrap a promise
+/// with the sync settlement helper, while a `return` after the `switch` still
+/// does.
+#[test]
+fn sync_switch_using_fallthrough_preserves_finally_depth() {
+    use oxc_ast::ast::{Statement, VariableDeclarationKind};
+
+    let source = "\
+function withFallthrough(x) {
+  switch (x) {
+    case 1:
+      let r = resource();
+    case 2:
+      return later(1);
+  }
+}
+function afterSwitch(x) {
+  switch (x) {
+    case 1:
+      let r = resource();
+      break;
+  }
+  return later(1);
+}";
+    let allocator = Allocator::default();
+    let mut parsed = Parser::new(&allocator, source, SourceType::cjs()).parse();
+    assert!(!parsed.diagnostics.has_errors());
+    // Promote `let r = resource()` inside each switch case to `using` so the
+    // AST matches a CaseBlock resource declaration directly.
+    for stmt in &mut parsed.program.body {
+        if let Statement::FunctionDeclaration(func) = stmt
+            && let Some(body) = &mut func.body
+            && let Some(Statement::SwitchStatement(sw)) = body.statements.first_mut()
+            && let Some(first_case) = sw.cases.first_mut()
+            && let Some(Statement::VariableDeclaration(decl)) = first_case.consequent.first_mut()
+        {
+            decl.kind = VariableDeclarationKind::Using;
+        }
+    }
+    let scoping = SemanticBuilder::new()
+        .build(&parsed.program)
+        .semantic
+        .into_scoping();
+    let result = instrument_program(
+        &allocator,
+        &mut parsed.program,
+        scoping,
+        SourceFile {
+            text: source,
+            filename: "switch-using.js",
+        },
+        &InstrumentOptions::default(),
+        EVERY_CALL,
+    )
+    .expect("instrument switch-using AST");
+    let code = print(&parsed.program, result.scoping, source);
+    let fallthrough_start = code
+        .find("function withFallthrough")
+        .expect("withFallthrough in output");
+    let after_start = code
+        .find("function afterSwitch")
+        .expect("afterSwitch in output");
+    let fallthrough_body = &code[fallthrough_start..after_start];
+    let after_body = &code[after_start..];
+    assert!(
+        !fallthrough_body.contains("_tr("),
+        "return after switch-case using fallthrough must not use sync settlement rewrite:\n{fallthrough_body}"
+    );
+    assert!(
+        after_body.contains("_tr("),
+        "return after switch scope exits must still use sync settlement rewrite:\n{after_body}"
+    );
+}

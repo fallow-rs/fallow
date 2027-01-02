@@ -829,6 +829,23 @@ impl<'a> VisitMut<'a> for SyncBodyRewriter<'_, 'a> {
         self.visit_scope(it);
     }
 
+    fn visit_switch_statement(&mut self, it: &mut SwitchStatement<'a>) {
+        self.visit_expression(&mut it.discriminant);
+        let depth = self.finally_depth;
+        for case in &mut it.cases {
+            if let Some(test) = &mut case.test {
+                self.visit_expression(test);
+            }
+            for stmt in &mut case.consequent {
+                if matches!(stmt, Statement::VariableDeclaration(decl) if is_resource(decl.kind)) {
+                    self.finally_depth += 1;
+                }
+                self.visit_statement(stmt);
+            }
+        }
+        self.finally_depth = depth;
+    }
+
     fn visit_for_statement(&mut self, it: &mut ForStatement<'a>) {
         let depth = usize::from(matches!(
             &it.init,
