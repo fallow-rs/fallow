@@ -553,9 +553,11 @@ fn strip_yaml_comments_lowercase(src: &str) -> String {
     out
 }
 
-/// Detect removed security CI steps: a line that invokes a security scanner
-/// or an audit step, present in base and gone in head. The caller scopes the
-/// scan to CI files.
+/// Detect removed security CI steps and workflow-level Fallow approval
+/// tampering: a line that invokes a security scanner or an audit step present
+/// in base and gone in head, or a workflow edit that enables
+/// `allow-pr-approvals`, adds or changes `approve-config-changes`, or adds
+/// `--approve-config-change`. The caller scopes the scan to CI files.
 #[must_use]
 pub fn detect_removed_security_steps(base: &str, head: &str) -> Vec<String> {
     const SECURITY_TOKENS: &[&str] = &[
@@ -573,18 +575,180 @@ pub fn detect_removed_security_steps(base: &str, head: &str) -> Vec<String> {
     ];
     let base_clean = strip_yaml_comments_lowercase(base);
     let head_clean = strip_yaml_comments_lowercase(head);
-    SECURITY_TOKENS
+    let mut findings: Vec<String> = SECURITY_TOKENS
         .iter()
         .filter(|token| base_clean.matches(**token).count() > head_clean.matches(**token).count())
         .map(|token| format!("{token} step removed"))
-        .collect()
+        .collect();
+
+    let base_yaml = fallow_config::yaml::parse(base).ok();
+    let head_yaml = fallow_config::yaml::parse(head).ok();
+
+    if workflow_enables_pr_approvals(
+        base_yaml.as_ref(),
+        head_yaml.as_ref(),
+        &base_clean,
+        &head_clean,
+    ) {
+        findings.push("allow-pr-approvals enabled in CI workflow".to_owned());
+    }
+    if workflow_adds_approve_config_changes(
+        base_yaml.as_ref(),
+        head_yaml.as_ref(),
+        &base_clean,
+        &head_clean,
+    ) {
+        findings.push("approve-config-changes modified in CI workflow".to_owned());
+    }
+    if workflow_adds_approve_cli_flag(&base_clean, &head_clean) {
+        findings.push("--approve-config-change added in CI workflow".to_owned());
+    }
+
+    findings
 }
 
-/// Whether a path looks like a CI workflow file, where a removed security
-/// step is meaningful.
+/// Recursively collect every value assigned to `target_key` (case-insensitive)
+/// across all YAML mappings in `node`.
+fn collect_yaml_key_values<'a>(
+    node: fallow_config::yaml::YamlNode<'a>,
+    target_key: &str,
+    out: &mut Vec<fallow_config::yaml::YamlNode<'a>>,
+) {
+    if let Some(mapping) = node.as_mapping() {
+        for (k, v) in mapping.iter() {
+            if k.scalar_text()
+                .is_some_and(|key| key.eq_ignore_ascii_case(target_key))
+            {
+                out.push(v);
+            }
+            collect_yaml_key_values(v, target_key, out);
+        }
+    } else if let Some(seq) = node.as_sequence() {
+        for item in seq {
+            collect_yaml_key_values(item, target_key, out);
+        }
+    }
+}
+
+/// Treat any `allow-pr-approvals` value other than literal `false`, empty
+/// string, or null as enabled (covering `true`, `"true"`, `${{ true }}`, etc.).
+fn yaml_value_enables_pr_approvals(node: fallow_config::yaml::YamlNode<'_>) -> bool {
+    if node.is_null() {
+        return false;
+    }
+    if let Some(b) = node.as_bool() {
+        return b;
+    }
+    if let Some(text) = node.scalar_text() {
+        let trimmed = text.trim();
+        return !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("false");
+    }
+    true
+}
+
+fn yaml_node_fingerprint(node: fallow_config::yaml::YamlNode<'_>) -> String {
+    if let Some(text) = node.scalar_text() {
+        return text.trim().to_ascii_lowercase();
+    }
+    if node.is_null() {
+        return "null".to_owned();
+    }
+    format!("{node:?}")
+}
+
+fn workflow_enables_pr_approvals(
+    base_yaml: Option<&fallow_config::yaml::YamlDocument>,
+    head_yaml: Option<&fallow_config::yaml::YamlDocument>,
+    base_clean: &str,
+    head_clean: &str,
+) -> bool {
+    if let Some(head_doc) = head_yaml {
+        let mut head_vals = Vec::new();
+        collect_yaml_key_values(head_doc.root(), "allow-pr-approvals", &mut head_vals);
+        let head_enabled: Vec<String> = head_vals
+            .into_iter()
+            .filter(|v| yaml_value_enables_pr_approvals(*v))
+            .map(yaml_node_fingerprint)
+            .collect();
+        if head_enabled.is_empty() {
+            return false;
+        }
+        let base_enabled: Vec<String> = base_yaml.map_or_else(Vec::new, |base_doc| {
+            let mut vals = Vec::new();
+            collect_yaml_key_values(base_doc.root(), "allow-pr-approvals", &mut vals);
+            vals.into_iter()
+                .filter(|v| yaml_value_enables_pr_approvals(*v))
+                .map(yaml_node_fingerprint)
+                .collect()
+        });
+        return head_enabled.len() > base_enabled.len()
+            || head_enabled.iter().any(|val| !base_enabled.contains(val));
+    }
+    // Fallback for malformed YAML on head: treat any new mention as enabled.
+    head_clean.matches("allow-pr-approvals").count()
+        > base_clean.matches("allow-pr-approvals").count()
+}
+
+fn normalized_approval_lines_from_yaml(
+    doc: &fallow_config::yaml::YamlDocument,
+) -> FxHashSet<String> {
+    let mut vals = Vec::new();
+    collect_yaml_key_values(doc.root(), "approve-config-changes", &mut vals);
+    let mut lines = FxHashSet::default();
+    for val in vals {
+        if val.is_null() {
+            continue;
+        }
+        let text = val
+            .scalar_text()
+            .map_or_else(|| format!("{val:?}"), str::to_owned);
+        for raw_line in text.lines() {
+            let trimmed = raw_line.trim();
+            if !trimmed.is_empty() && !trimmed.starts_with('#') {
+                lines.insert(trimmed.to_owned());
+            }
+        }
+    }
+    lines
+}
+
+fn workflow_adds_approve_config_changes(
+    base_yaml: Option<&fallow_config::yaml::YamlDocument>,
+    head_yaml: Option<&fallow_config::yaml::YamlDocument>,
+    base_clean: &str,
+    head_clean: &str,
+) -> bool {
+    if let Some(head_doc) = head_yaml {
+        let head_lines = normalized_approval_lines_from_yaml(head_doc);
+        if head_lines.is_empty() {
+            return false;
+        }
+        let base_lines = base_yaml.map_or_default(normalized_approval_lines_from_yaml);
+        return head_lines.iter().any(|line| !base_lines.contains(line));
+    }
+    head_clean.matches("approve-config-changes").count()
+        > base_clean.matches("approve-config-changes").count()
+}
+
+fn workflow_adds_approve_cli_flag(base_clean: &str, head_clean: &str) -> bool {
+    let collect = |src: &str| -> FxHashSet<String> {
+        src.lines()
+            .map(str::trim)
+            .filter(|line| line.contains("--approve-config-change"))
+            .map(str::to_owned)
+            .collect()
+    };
+    let base_lines = collect(base_clean);
+    let head_lines = collect(head_clean);
+    head_lines.iter().any(|line| !base_lines.contains(line))
+}
+
+/// Whether a path looks like a CI workflow or composite action file, where a
+/// removed security step or approval-input edit is meaningful.
 #[must_use]
 pub fn is_ci_file(rel_path: &str) -> bool {
     rel_path.contains(".github/workflows/")
+        || rel_path.contains(".github/actions/")
         || rel_path.ends_with(".gitlab-ci.yml")
         || rel_path.ends_with(".gitlab-ci.yaml")
 }
@@ -768,8 +932,70 @@ mod tests {
     #[test]
     fn file_classifiers() {
         assert!(is_ci_file(".github/workflows/ci.yml"));
+        assert!(is_ci_file(".github/actions/audit/action.yml"));
         assert!(is_ci_file(".gitlab-ci.yml"));
         assert!(!is_ci_file("src/app.ts"));
+    }
+
+    #[test]
+    fn workflow_approval_tampering_is_flagged() {
+        let base = "      - uses: fallow-rs/fallow@v4\n        with:\n          command: audit\n";
+        let enable_pr = "      - uses: fallow-rs/fallow@v4\n        with:\n          command: audit\n          allow-pr-approvals: true\n";
+        assert_eq!(
+            detect_removed_security_steps(base, enable_pr),
+            vec!["allow-pr-approvals enabled in CI workflow".to_owned()]
+        );
+
+        let add_input = "      - uses: fallow-rs/fallow@v4\n        with:\n          command: audit\n          approve-config-changes: |\n            .fallowrc.json css-token-drift warn->off -- sneaky\n";
+        assert_eq!(
+            detect_removed_security_steps(base, add_input),
+            vec!["approve-config-changes modified in CI workflow".to_owned()]
+        );
+
+        let add_flag = "      - run: fallow audit --approve-config-change '.fallowrc.json css-token-drift warn->off -- sneaky'\n";
+        assert_eq!(
+            detect_removed_security_steps("      - run: fallow audit\n", add_flag),
+            vec!["--approve-config-change added in CI workflow".to_owned()]
+        );
+
+        // Unchanged workflow or comment-only mention does not fire.
+        assert!(detect_removed_security_steps(enable_pr, enable_pr).is_empty());
+        assert!(detect_removed_security_steps(add_input, add_input).is_empty());
+        let commented = "      - uses: fallow-rs/fallow@v4\n        # allow-pr-approvals: true\n";
+        assert!(detect_removed_security_steps(base, commented).is_empty());
+
+        // Quoted keys, expressions, block scalars, flow maps, and flag replacements are caught.
+        let quoted_pr = "      - uses: fallow-rs/fallow@v4\n        with:\n          \"allow-pr-approvals\": true\n";
+        assert_eq!(
+            detect_removed_security_steps(base, quoted_pr),
+            vec!["allow-pr-approvals enabled in CI workflow".to_owned()]
+        );
+        let expr_pr = "      - uses: fallow-rs/fallow@v4\n        with:\n          allow-pr-approvals: ${{ true }}\n";
+        assert_eq!(
+            detect_removed_security_steps(base, expr_pr),
+            vec!["allow-pr-approvals enabled in CI workflow".to_owned()]
+        );
+        let flow_pr = "      - uses: fallow-rs/fallow@v4\n        with: { command: audit, allow-pr-approvals: true }\n";
+        assert_eq!(
+            detect_removed_security_steps(base, flow_pr),
+            vec!["allow-pr-approvals enabled in CI workflow".to_owned()]
+        );
+        let folded_pr = "      - uses: fallow-rs/fallow@v4\n        with:\n          allow-pr-approvals: >-\n            true\n";
+        assert_eq!(
+            detect_removed_security_steps(base, folded_pr),
+            vec!["allow-pr-approvals enabled in CI workflow".to_owned()]
+        );
+        let replace_flag_base = "      - run: fallow audit --approve-config-change '.fallowrc.json css-token-drift warn->off -- a'\n";
+        let replace_flag_head = "      - run: fallow audit --approve-config-change '.fallowrc.json css-broken-reference warn->off -- b'\n";
+        assert_eq!(
+            detect_removed_security_steps(replace_flag_base, replace_flag_head),
+            vec!["--approve-config-change added in CI workflow".to_owned()]
+        );
+
+        // Removing one of two existing approvals is stricter and must not fire.
+        let two_approvals = "      - uses: fallow-rs/fallow@v4\n        with:\n          approve-config-changes: |\n            .fallowrc.json css-token-drift warn->off -- a\n            .fallowrc.json health.maxFileLines 300->500 -- b\n";
+        let one_approval = "      - uses: fallow-rs/fallow@v4\n        with:\n          approve-config-changes: |\n            .fallowrc.json css-token-drift warn->off -- a\n";
+        assert!(detect_removed_security_steps(two_approvals, one_approval).is_empty());
     }
 
     #[test]

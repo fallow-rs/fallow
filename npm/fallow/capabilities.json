@@ -6382,6 +6382,19 @@
           ]
         },
         {
+          "name": "--approve-config-change",
+          "type": "string",
+          "required": false,
+          "description": "Approve one exact config-locked guardrail weakening with a reason: `<path> <key> <transition> -- <reason>`. Repeatable",
+          "long_description": "Approve one exact config-locked guardrail weakening with a reason: `<path> <key> <transition> -- <reason>`. Repeatable.\n\nMatches one exact config path, rule or key, and transition (for example `.fallowrc.jsonc css-token-drift warn->off -- noisy color tokens`). Matched changes are omitted from blocking findings and recorded in `diff_risk.approved_changes`. Rejected when `--gate-marker agent` is set."
+        },
+        {
+          "name": "--approve-config-change-file",
+          "type": "string",
+          "required": false,
+          "description": "Path to a JSON array of structured config approvals resolved by a trusted CI integration (GitHub Action). Hidden. Rejected when `--gate-marker agent` is set"
+        },
+        {
           "name": "--no-gate-test-files",
           "type": "bool",
           "required": false,

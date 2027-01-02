@@ -219,6 +219,7 @@ pub(super) fn audit_options_from_params(
         show_cascade: params.show_cascade.unwrap_or(false),
         runtime_coverage: non_empty_path(params.runtime_coverage.as_deref()),
         min_invocations_hot: params.min_invocations_hot.unwrap_or(100),
+        config_approvals: Vec::new(),
     })
 }
 

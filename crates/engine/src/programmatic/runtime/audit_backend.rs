@@ -391,6 +391,9 @@ impl<H: AuditHost> AuditBackend for PreparedAudit<'_, H> {
     ) -> InMemoryBaseResult<H::Analyses, H::CacheKey, H::Error> {
         self.host.run_head_with_in_memory_base(input)
     }
+    fn config_approvals(&self) -> &[crate::diff_risk::approvals::ScopedConfigApproval] {
+        &self.options.config_approvals
+    }
 }
 
 impl<H> PreparedAudit<'_, H> {

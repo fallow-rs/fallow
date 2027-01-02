@@ -358,6 +358,14 @@ inputs:
   worsened:
     description: 'Use command: audit. Effect of an inherited complexity finding that got worse under gate new-only: warn (default) gives at least a warn verdict, error counts it like an introduced finding, off reports only the growth of an exceeded metric as worsened.'
     required: false
+  allow-pr-approvals:
+    description: 'Use command: audit on pull_request events. Opt in to read `fallow-approve: <path> <key> <transition> -- <reason>` lines from APPROVED reviews on the current head commit by human collaborators with write or admin permission. After a maintainer approves, re-run the failed job.'
+    required: false
+    default: 'false'
+  approve-config-changes:
+    description: 'Use command: audit. Newline-separated scoped config-change approvals (`<path> <key> <transition> -- <reason>`), intended to be populated from `${{ vars.* }}` or a protected GitHub Environment. Refused on pull_request events when the diff touches `.github/` or changed files are unavailable. Do not interpolate PR title or body into this input.'
+    required: false
+    default: ''
   security-gate:
     description: 'Use command: security. Regression gate: new fails on candidates introduced on changed lines, newly-reachable fails on existing candidates that became reachable from entry points.'
     required: false
@@ -583,6 +591,8 @@ runs:
         INPUT_SAVE_REGRESSION_BASELINE: ${{ inputs.save-regression-baseline }}
         INPUT_GATE: ${{ inputs.gate }}
         INPUT_WORSENED: ${{ inputs.worsened }}
+        INPUT_ALLOW_PR_APPROVALS: ${{ inputs.allow-pr-approvals }}
+        INPUT_APPROVE_CONFIG_CHANGES: ${{ inputs.approve-config-changes }}
         INPUT_SECURITY_GATE: ${{ inputs.security-gate }}
         INPUT_ARGS: ${{ inputs.args }}
       run: |
@@ -676,6 +686,8 @@ runs:
         INPUT_DIFF_FILE: ${{ inputs.diff-file }}
         INPUT_ARTIFACTS_DIR: ${{ inputs.artifacts-dir }}
         PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        PR_AUTHOR_LOGIN: ${{ github.event.pull_request.user.login }}
         MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
         EVENT_NAME: ${{ github.event_name }}
@@ -763,6 +775,8 @@ runs:
         INPUT_CHANGED_SINCE: ${{ inputs.changed-since }}
         INPUT_AUTO_CHANGED_SINCE: ${{ inputs.auto-changed-since }}
         PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        PR_AUTHOR_LOGIN: ${{ github.event.pull_request.user.login }}
         MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
         EVENT_NAME: ${{ github.event_name }}
@@ -792,6 +806,8 @@ runs:
         INPUT_TYPE_AWARE: ${{ inputs.type-aware }}
         INPUT_GATE: ${{ inputs.gate }}
         INPUT_WORSENED: ${{ inputs.worsened }}
+        INPUT_ALLOW_PR_APPROVALS: ${{ inputs.allow-pr-approvals }}
+        INPUT_APPROVE_CONFIG_CHANGES: ${{ inputs.approve-config-changes }}
         INPUT_SECURITY_GATE: ${{ inputs.security-gate }}
         INPUT_FAIL_ON_REGRESSION: ${{ inputs.fail-on-regression }}
         INPUT_TOLERANCE: ${{ inputs.tolerance }}

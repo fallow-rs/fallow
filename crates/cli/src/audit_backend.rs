@@ -21,6 +21,7 @@ impl AuditOptions<'_> {
             worsened: Some(self.worsened),
             fail_on_findings: Some(self.fail_on_findings.is_on()),
             gate_test_files: Some(self.flags.contains(AuditFlags::GATE_TEST_FILES)),
+            config_approvals: self.config_approvals.to_vec(),
             ..Default::default()
         }
     }

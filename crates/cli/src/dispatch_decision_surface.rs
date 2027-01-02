@@ -64,6 +64,7 @@ pub(super) fn decision_surface_audit_options<'a>(
         mark_viewed: &[],
         walkthrough_file: None,
         critical_entries: &[],
+        config_approvals: &[],
         scope: None,
     }
 }
@@ -87,6 +88,7 @@ pub(super) fn decision_surface_audit_args(max_decisions: usize) -> AuditDispatch
         fail_on_findings: super::FlagOverride::Inherit,
         fail_on_weakening: None,
         gate_test_files: None,
+        config_approvals: Vec::new(),
         runtime_coverage: None,
         min_invocations_hot: 0,
         mutation_report: None,

@@ -36701,6 +36701,13 @@
             "$ref": "#/definitions/DiffRiskFinding"
           },
           "description": "Findings, ordered by path, line, rule and kind."
+        },
+        "approved_changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ApprovedRuleChange"
+          },
+          "description": "Config-locked guardrail weakenings that matched a trusted scoped approval.\nOmitted from JSON when empty."
         }
       },
       "required": [
@@ -57701,6 +57708,73 @@
         "actions"
       ],
       "description": "Wire-shape envelope for an [`AbsentComponentListener`] finding. There is no\nautomatic fix: the finding can be a missing handler in a caller."
+    },
+    "ApprovedRuleChange": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Root-relative config path, with forward slashes."
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based head line, when known."
+        },
+        "kind": {
+          "description": "The kind of config weakening that was approved.",
+          "$ref": "#/definitions/WeakenedTestKind"
+        },
+        "evidence": {
+          "type": "string",
+          "description": "Exact evidence string of the matched weakening (for example `css-token-drift: warn -> off`)."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Human-authored reason for approving the change."
+        },
+        "source": {
+          "description": "Trusted source that supplied the approval.",
+          "$ref": "#/definitions/ApprovalSource"
+        },
+        "approver": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Approver login asserted by the trusted CI caller when `source` is `pr-review`."
+        }
+      },
+      "required": [
+        "path",
+        "kind",
+        "evidence",
+        "reason",
+        "source"
+      ],
+      "description": "A config-locked guardrail weakening that a trusted scoped approval matched."
+    },
+    "ApprovalSource": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "cli",
+          "description": "Passed directly via `--approve-config-change` on the command line."
+        },
+        {
+          "type": "string",
+          "const": "pr-review",
+          "description": "Asserted by the GitHub Action from an `APPROVED` pull request review by a collaborator with write or admin permission."
+        },
+        {
+          "type": "string",
+          "const": "action-input",
+          "description": "Supplied by the GitHub Action `approve-config-changes` input."
+        }
+      ],
+      "description": "Trusted source that supplied a scoped config-change approval."
     },
     "FindingLocation": {
       "type": "object",

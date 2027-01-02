@@ -1254,40 +1254,93 @@ pub use duplication::build_duplication_markdown;
 mod health;
 pub use health::{ComplexityListing, build_health_markdown};
 
-/// Markdown section for the diff-risk findings of `fallow audit`: one table
-/// row for each finding. Every finding is introduced by the change and can set
-/// the verdict, so the table has no cap. Empty when there is no finding.
+/// Markdown table for scoped maintainer-approved guardrail config changes.
+/// Empty when `approved` is empty.
 #[must_use]
-pub fn build_diff_risk_markdown(report: &crate::DiffRiskReport) -> String {
-    if report.findings.is_empty() {
+pub fn build_approved_rule_changes_markdown(approved: &[crate::ApprovedRuleChange]) -> String {
+    if approved.is_empty() {
         return String::new();
     }
-    let count = report.findings.len();
-    let mut out = format!("## Fallow: {count} diff-risk finding{}\n\n", plural(count));
-    out.push_str("| Location | Rule | Severity | Evidence |\n");
-    out.push_str("|:---------|:-----|:---------|:---------|\n");
-    for finding in &report.findings {
-        let location = finding.line.map_or_else(
-            || finding.path.clone(),
-            |line| format!("{}:{line}", finding.path),
-        );
-        let rule = finding.kind.map_or_else(
-            || markdown_table_code_span(finding.rule.code()),
-            |kind| {
+    let count = approved.len();
+    let mut out = format!(
+        "### Approved guardrail change{} ({count})\n\n",
+        plural(count)
+    );
+    out.push_str("| Location | Change | Reason | Source |\n");
+    out.push_str("|:---------|:-------|:-------|:-------|\n");
+    for item in approved {
+        let location = item
+            .line
+            .map_or_else(|| item.path.clone(), |line| format!("{}:{line}", item.path));
+        let source = item.approver.as_deref().map_or_else(
+            || markdown_table_code_span(item.source.code()),
+            |approver| {
                 format!(
-                    "{} / {}",
-                    markdown_table_code_span(finding.rule.code()),
-                    markdown_table_code_span(kind.code())
+                    "{} by {}",
+                    markdown_table_code_span(item.source.code()),
+                    markdown_table_code_span(&format!("@{approver}"))
                 )
             },
         );
         let _ = writeln!(
             out,
-            "| {} | {rule} | {} | {} |",
+            "| {} | {} | {} | {source} |",
             markdown_table_code_span(&location),
-            finding.severity.code(),
-            markdown_table_code_span(&finding.evidence),
+            markdown_table_code_span(&item.evidence),
+            crate::markdown_table_prose(&item.reason),
         );
+    }
+    out
+}
+
+/// Markdown section for the diff-risk findings and approved guardrail changes
+/// of `fallow audit`. Empty when there is neither a finding nor an approved
+/// change.
+#[must_use]
+pub fn build_diff_risk_markdown(report: &crate::DiffRiskReport) -> String {
+    if !report.has_content() {
+        return String::new();
+    }
+    let mut out = String::new();
+    if !report.findings.is_empty() {
+        let count = report.findings.len();
+        let _ = writeln!(
+            out,
+            "## Fallow: {count} diff-risk finding{}\n",
+            plural(count)
+        );
+        out.push_str("| Location | Rule | Severity | Evidence |\n");
+        out.push_str("|:---------|:-----|:---------|:---------|\n");
+        for finding in &report.findings {
+            let location = finding.line.map_or_else(
+                || finding.path.clone(),
+                |line| format!("{}:{line}", finding.path),
+            );
+            let rule = finding.kind.map_or_else(
+                || markdown_table_code_span(finding.rule.code()),
+                |kind| {
+                    format!(
+                        "{} / {}",
+                        markdown_table_code_span(finding.rule.code()),
+                        markdown_table_code_span(kind.code())
+                    )
+                },
+            );
+            let _ = writeln!(
+                out,
+                "| {} | {rule} | {} | {} |",
+                markdown_table_code_span(&location),
+                finding.severity.code(),
+                markdown_table_code_span(&finding.evidence),
+            );
+        }
+    }
+    let approved_md = build_approved_rule_changes_markdown(&report.approved_changes);
+    if !approved_md.is_empty() {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(&approved_md);
     }
     out
 }

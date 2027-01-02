@@ -323,7 +323,7 @@ fn print_audit_human(result: &AuditResult, quiet: bool, explain: bool, output: O
             })
     });
 
-    let has_diff_risk = !result.diff_risk.is_empty();
+    let has_diff_risk = result.diff_risk.has_content();
 
     if has_check_findings || has_health_findings || has_dupe_groups || has_styling || has_diff_risk
     {
@@ -387,10 +387,53 @@ pub fn print_audit_findings(result: &AuditResult, quiet: bool, explain: bool, sh
     print_audit_diff_risk_section(result, show_headers);
 }
 
+/// Warn on stderr for each supplied config approval that did not match any
+/// config-locked guardrail weakening in this diff, naming any actual
+/// weakening on the same path so typos are immediately actionable.
+pub(super) fn note_unmatched_config_approvals(
+    approvals: &[fallow_engine::diff_risk::approvals::ScopedConfigApproval],
+    diff_risk: &fallow_output::DiffRiskReport,
+) {
+    if approvals.is_empty() {
+        return;
+    }
+    for approval in approvals {
+        let matched = diff_risk
+            .approved_changes
+            .iter()
+            .any(|record| approval.matches(&record.path, &record.evidence));
+        if matched {
+            continue;
+        }
+        let nearest = diff_risk
+            .findings
+            .iter()
+            .filter(|finding| {
+                finding.rule == fallow_output::DiffRiskRule::WeakenedTest
+                    && finding.actions.is_empty()
+                    && fallow_engine::diff_risk::approvals::normalize_config_path(&finding.path)
+                        == approval.path
+            })
+            .find_map(|finding| {
+                let (ev_key, _) =
+                    fallow_engine::diff_risk::approvals::split_evidence(&finding.evidence)?;
+                (ev_key == approval.key).then_some(finding.evidence.as_str())
+            });
+        let detail = nearest.map_or_else(
+            || "no matching config weakening was found in this diff".to_owned(),
+            |actual| format!("actual weakening on `{}` is `{actual}`", approval.path),
+        );
+        fallow_output::host::error_emit::write_stderr_line(format_args!(
+            "note: config approval `{}` did not match ({detail})",
+            approval.target_display()
+        ));
+    }
+}
+
 /// Diff-risk section: one line for each finding, with its rule, location and
 /// evidence. The rules report facts about the change itself.
 fn print_audit_diff_risk_section(result: &AuditResult, show_headers: bool) {
-    if result.diff_risk.is_empty() {
+    if !result.diff_risk.has_content() {
         return;
     }
     match result.output {
@@ -441,7 +484,7 @@ fn print_audit_workspace_changes_section(result: &AuditResult, show_headers: boo
 
 /// The human lines of the diff-risk section, without color.
 fn diff_risk_lines(report: &fallow_output::DiffRiskReport) -> Vec<String> {
-    report
+    let mut lines: Vec<String> = report
         .findings
         .iter()
         .map(|finding| {
@@ -459,7 +502,24 @@ fn diff_risk_lines(report: &fallow_output::DiffRiskReport) -> Vec<String> {
                 finding.evidence
             )
         })
-        .collect()
+        .collect();
+    for approved in &report.approved_changes {
+        let location = approved.line.map_or_else(
+            || approved.path.clone(),
+            |line| format!("{}:{line}", approved.path),
+        );
+        let source = approved.approver.as_deref().map_or_else(
+            || approved.source.code().to_owned(),
+            |approver| format!("{}, by @{approver}", approved.source.code()),
+        );
+        lines.push(format!(
+            "  {location}  approved ({})  {} -- {} [{source}]",
+            approved.kind.code(),
+            approved.evidence,
+            approved.reason
+        ));
+    }
+    lines
 }
 
 fn print_audit_dead_code_section(

@@ -3101,6 +3101,7 @@ fn audit_base_snapshot_cache_rejects_mismatched_key() {
         mark_viewed: &[],
         walkthrough_file: None,
         critical_entries: &[],
+        config_approvals: &[],
         scope: None,
     };
     let key = AuditBaseSnapshotCacheKey {
@@ -3173,6 +3174,7 @@ fn audit_base_snapshot_cache_key_includes_extended_config() {
         mark_viewed: &[],
         walkthrough_file: None,
         critical_entries: &[],
+        config_approvals: &[],
         scope: None,
     };
 
@@ -3255,6 +3257,7 @@ fn audit_gate_all_skips_base_snapshot() {
         mark_viewed: &[],
         walkthrough_file: None,
         critical_entries: &[],
+        config_approvals: &[],
         scope: None,
     };
 
@@ -3357,6 +3360,7 @@ fn audit_gate_new_only_skips_base_snapshot_for_docs_only_diff() {
         mark_viewed: &[],
         walkthrough_file: None,
         critical_entries: &[],
+        config_approvals: &[],
         scope: None,
     };
 
@@ -3460,6 +3464,7 @@ fn audit_reuses_dead_code_parse_for_health_when_production_matches() {
         mark_viewed: &[],
         walkthrough_file: None,
         critical_entries: &[],
+        config_approvals: &[],
         scope: None,
     };
 
@@ -3554,6 +3559,7 @@ fn audit_new_only_does_not_gate_reshaped_clone_group_without_added_lines() {
         mark_viewed: &[],
         walkthrough_file: None,
         critical_entries: &[],
+        config_approvals: &[],
         scope: None,
     };
 
@@ -3723,6 +3729,7 @@ fn audit_new_only_still_gates_pasted_clone_as_introduced() {
         mark_viewed: &[],
         walkthrough_file: None,
         critical_entries: &[],
+        config_approvals: &[],
         scope: None,
     };
 
@@ -3840,6 +3847,7 @@ fn audit_duplication_falls_back_to_own_discovery_when_health_off() {
         mark_viewed: &[],
         walkthrough_file: None,
         critical_entries: &[],
+        config_approvals: &[],
         scope: None,
     };
 
@@ -3934,6 +3942,7 @@ fn audit_gate_new_only_inherits_pre_existing_duplicates_in_focused_files() {
         mark_viewed: &[],
         walkthrough_file: None,
         critical_entries: &[],
+        config_approvals: &[],
         scope: None,
     };
 
@@ -4080,6 +4089,7 @@ export function App() {
         mark_viewed: &[],
         walkthrough_file: None,
         critical_entries: &[],
+        config_approvals: &[],
         scope: None,
     };
 
@@ -4167,6 +4177,7 @@ fn audit_base_uses_new_explicit_config_without_hard_failure() {
         mark_viewed: &[],
         walkthrough_file: None,
         critical_entries: &[],
+        config_approvals: &[],
         scope: None,
     };
 
@@ -4251,6 +4262,7 @@ fn audit_duplication_only_materializes_groups_touching_changed_files() {
         mark_viewed: &[],
         walkthrough_file: None,
         critical_entries: &[],
+        config_approvals: &[],
         scope: None,
     };
 
@@ -4417,6 +4429,7 @@ fn audit_envelope_states_a_failed_type_aware_completeness_gate() {
         mark_viewed: &[],
         walkthrough_file: None,
         critical_entries: &[],
+        config_approvals: &[],
         scope: None,
     };
     let mut result = execute_audit(&opts).expect("audit should execute");

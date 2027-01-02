@@ -2893,6 +2893,10 @@ export type DiffRiskSeverity = ("error" | "warn")
  */
 export type DiffRiskActionType = ("suppress-line" | "suppress-file" | "suppress-in-config")
 /**
+ * Trusted source that supplied a scoped config-change approval.
+ */
+export type ApprovalSource = ("cli" | "pr-review" | "action-input")
+/**
  * How a change of a gate setting, a seal or a policy affects the gates.
  */
 export type PolicyChangeClassification = ("relaxed" | "edited" | "unknown")
@@ -11992,6 +11996,11 @@ export interface DiffRiskReport {
  * Findings, ordered by path, line, rule and kind.
  */
 findings: DiffRiskFinding[]
+/**
+ * Config-locked guardrail weakenings that matched a trusted scoped approval.
+ * Omitted from JSON when empty.
+ */
+approved_changes?: ApprovedRuleChange[]
 }
 /**
  * One diff-risk finding.
@@ -12092,6 +12101,33 @@ reason?: (string | null)
  * only: it does not change the severity of the finding.
  */
 security_without_reason: boolean
+}
+/**
+ * A config-locked guardrail weakening that a trusted scoped approval matched.
+ */
+export interface ApprovedRuleChange {
+/**
+ * Root-relative config path, with forward slashes.
+ */
+path: string
+/**
+ * 1-based head line, when known.
+ */
+line?: (number | null)
+kind: WeakenedTestKind
+/**
+ * Exact evidence string of the matched weakening (for example `css-token-drift: warn -> off`).
+ */
+evidence: string
+/**
+ * Human-authored reason for approving the change.
+ */
+reason: string
+source: ApprovalSource
+/**
+ * Approver login asserted by the trusted CI caller when `source` is `pr-review`.
+ */
+approver?: (string | null)
 }
 /**
  * One change of a gate setting, of the seal of a config source, or of a

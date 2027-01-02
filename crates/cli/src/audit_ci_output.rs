@@ -64,6 +64,7 @@ pub(super) fn print_audit_pr_comment(
             config_patterns: audit_config_patterns(result),
             audit_gate: Some(audit_gate_policy(result)),
             evidence: RunEvidence::of_run(result.changed_files_count == 0, 0),
+            approved_changes: &result.diff_risk.approved_changes,
         },
     )
 }

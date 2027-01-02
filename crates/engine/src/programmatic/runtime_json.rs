@@ -815,7 +815,10 @@ pub(super) fn audit_sections(
         dead_code,
         duplication,
         complexity,
-        diff_risk: (!output.diff_risk.is_empty()).then(|| output.diff_risk.clone()),
+        diff_risk: output
+            .diff_risk
+            .has_content()
+            .then(|| output.diff_risk.clone()),
     })
 }
 

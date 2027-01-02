@@ -126,6 +126,7 @@ fn test_audit_options<'a>(
         mark_viewed: &[],
         walkthrough_file: None,
         critical_entries: &[],
+        config_approvals: &[],
         scope: None,
     }
 }

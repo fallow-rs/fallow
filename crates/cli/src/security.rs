@@ -590,6 +590,7 @@ fn print_security_github(
                     config_patterns: &output.workspace_diagnostics,
                     audit_gate: None,
                     evidence: crate::report::ci::pr_comment::RunEvidence::of_run(false, exit_code),
+                    approved_changes: &[],
                 },
                 None,
             );

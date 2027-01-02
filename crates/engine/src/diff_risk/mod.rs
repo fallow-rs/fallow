@@ -24,6 +24,7 @@
 //! The pass also finds the unique constraints that the change removes from the
 //! schema (`removed_uniques`). They are weakening signals, not findings.
 
+pub mod approvals;
 pub mod clones;
 mod config_chain;
 pub use config_chain::{any_glob_touched, head_code_touched_by};
@@ -138,6 +139,8 @@ pub(crate) struct DiffRiskInput<'a> {
     /// The diff that the user supplies (`--diff-file`, `--diff-stdin`).
     /// `dropped-mapped-column` reports only on the files of this diff.
     pub supplied_diff: Option<&'a fallow_output::DiffIndex>,
+    /// Trusted scoped approvals for config-locked guardrail weakenings.
+    pub config_approvals: &'a [approvals::ScopedConfigApproval],
 }
 
 /// The instance locations of a clone group, relative to `root`.
@@ -274,9 +277,10 @@ pub(crate) fn detect_with_policy(
         detect_diverged_clones(input, &mut base, base_groups, &files, &mut raw);
     }
 
-    let findings = finalize(input, &files, raw);
+    let (findings, approved_changes) = finalize(input, &files, raw);
     let report = DiffRiskReport {
         findings,
+        approved_changes,
         policy_changes: config.policy_changes,
         policy_sources: config.policy_sources,
         lost_proof_rule: config.lost_proof_rule,
@@ -1135,7 +1139,7 @@ fn finalize(
     input: &DiffRiskInput<'_>,
     files: &[FileTexts],
     raw: Vec<RawFinding>,
-) -> Vec<DiffRiskFinding> {
+) -> (Vec<DiffRiskFinding>, Vec<fallow_output::ApprovedRuleChange>) {
     let mut suppressions: FxHashMap<&str, Vec<Suppression>> = FxHashMap::default();
     let head_exists: FxHashMap<&str, bool> = files
         .iter()
@@ -1149,6 +1153,7 @@ fn finalize(
             );
         }
     }
+    let mut approved_changes = Vec::new();
     let mut findings: Vec<DiffRiskFinding> = raw
         .into_iter()
         .filter_map(|finding| {
@@ -1161,8 +1166,26 @@ fn finalize(
             };
             // A finding with a base severity floor reports a change of the
             // config that judges it. A head comment or a head override cannot
-            // hide it, so it offers no suppression action.
+            // hide it, so it offers no suppression action. Only a trusted
+            // scoped approval matching the exact path and evidence can waive
+            // it, and matched approvals are recorded visibly on the report.
             let fixed_by_base = finding.min_severity.is_some();
+            if fixed_by_base
+                && finding.rule == DiffRiskRule::WeakenedTest
+                && let Some(kind) = finding.kind
+                && let Some(approval) = input
+                    .config_approvals
+                    .iter()
+                    .find(|approval| approval.matches(&finding.path, &finding.evidence))
+            {
+                approved_changes.push(approval.to_record(
+                    finding.path,
+                    finding.line,
+                    kind,
+                    finding.evidence,
+                ));
+                return None;
+            }
             let head_list = suppressions.get(finding.path.as_str());
             if !fixed_by_base
                 && head_list.is_some_and(|list| is_suppressed(list, finding.rule, finding.line))
@@ -1210,7 +1233,14 @@ fn finalize(
             .then(a.kind.cmp(&b.kind))
             .then(a.evidence.cmp(&b.evidence))
     });
-    findings
+    fallow_types::sort_rows(&mut approved_changes, |a, b| {
+        a.path
+            .cmp(&b.path)
+            .then(a.line.cmp(&b.line))
+            .then(a.kind.cmp(&b.kind))
+            .then(a.evidence.cmp(&b.evidence))
+    });
+    (findings, approved_changes)
 }
 
 /// The comment markers of a file type, `None` when the file cannot hold a
