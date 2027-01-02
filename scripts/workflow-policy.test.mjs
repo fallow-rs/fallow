@@ -3605,6 +3605,7 @@ test("release builds every Rust binary with the PGO config and nothing else", ()
 });
 
 const PGO_TRAIN_ACTION = ".github/actions/pgo-train/action.yml";
+const PGO_FIXTURES_ACTION = ".github/actions/pgo-fixtures/action.yml";
 
 /** Returns the steps of a composite action. */
 const actionSteps = (action) => action.split(/^\s{4}- (?=name: |uses: )/mu).slice(1);
@@ -3634,9 +3635,10 @@ test("the PGO training action trains one target as the release build needs", () 
   assert.doesNotMatch(action, /link-dead-code/u);
   assert.match(action, /-p fallow-multicall --config target\/pgo-generate\.toml/u);
   assert.match(action, /scripts\/pgo-train\.sh/u);
-  assert.match(action, /download-fixtures\.mjs --only preact,fastify,zod,vue-core,svelte/u);
-  // node_modules of the fixtures hold native packages for one OS and CPU.
-  assert.match(action, PGO_FIXTURE_KEY);
+  assert.match(
+    step("Provide training fixtures"),
+    /uses: \.\/\.github\/actions\/pgo-fixtures\n\s+with:\n\s+mode: \$\{\{ inputs\.save-cache == 'false' && 'restore' \|\| 'restore-and-save' \}\}\n/u,
+  );
   // A composite action cannot read secrets. Keep it free of credentials.
   assert.doesNotMatch(action, /secrets\.|github\.token|id-token/u);
   // Only the profile leaves a training runner, plus the instrumented binary
@@ -3656,7 +3658,7 @@ test("the PGO training action trains one target as the release build needs", () 
   assert.match(instrumentedUpload, /if: inputs\.stage == 'build'\n/u);
   assert.match(instrumentedUpload, /retention-days: 1\n/u);
   assert.match(step("Download instrumented binary"), /if: inputs\.stage == 'train'\n/u);
-  for (const name of ["Train PGO profile", "Fetch training fixtures", "Upload PGO profile"]) {
+  for (const name of ["Train PGO profile", "Provide training fixtures", "Upload PGO profile"]) {
     assert.match(step(name), /if: inputs\.stage != 'build'\n/u, `${name} skips the build stage`);
   }
   const instrumentedBuild = step("Build instrumented multicall binary");
@@ -3672,6 +3674,45 @@ test("the PGO training action trains one target as the release build needs", () 
   );
   // An unknown stage would skip every step and pass without a profile.
   assert.match(step("Check PGO training inputs"), /build-and-train \| build \| train\) ;;/u);
+});
+
+test("one action holds the key, the path and the download of the PGO fixture cache", () => {
+  const action = readWorkflow(PGO_FIXTURES_ACTION);
+  const steps = parseWorkflow(action, PGO_FIXTURES_ACTION).runs.steps;
+  const step = (name) => steps.find((candidate) => candidate.name === name);
+  const restore = step("Restore training fixtures");
+  const save = step("Save training fixtures");
+
+  // node_modules of the fixtures hold native packages for one OS and CPU.
+  assert.match(action, PGO_FIXTURE_KEY);
+  assert.match(restore.uses, /^actions\/cache\/restore@/u);
+  assert.equal(restore.with["lookup-only"], "${{ inputs.mode == 'warm' }}");
+  assert.match(save.uses, /^actions\/cache\/save@/u);
+  assert.equal(save.with.path, restore.with.path);
+  assert.equal(save.with.key, "${{ steps.restore.outputs.cache-primary-key }}");
+  assert.equal(
+    save.if,
+    "inputs.mode != 'restore' && steps.restore.outputs.cache-hit != 'true'",
+    "a pull request never saves, and a hit needs no save",
+  );
+  const fetch = step("Fetch training fixtures");
+  assert.equal(
+    fetch.run,
+    "node benchmarks/download-fixtures.mjs --only preact,fastify,zod,vue-core,svelte",
+  );
+  assert.equal(fetch.if, "inputs.mode != 'warm' || steps.restore.outputs.cache-hit != 'true'");
+  // An unknown mode would save a cache from a pull request.
+  assert.match(step("Check fixture inputs").run, /^\s*restore \| restore-and-save \| warm\) ;;$/mu);
+  assert.doesNotMatch(action, /secrets\.|github\.token|id-token/u);
+
+  // A second key could differ from this one, and a training leg would miss.
+  const others = [
+    ...listWorkflowFiles().map((file) => join(".github/workflows", file)),
+    ...listCompositeActionFiles(),
+  ].filter((file) => file !== PGO_FIXTURES_ACTION);
+  for (const file of others) {
+    assert.doesNotMatch(readWorkflow(file), /key: .*pgo-train-fixtures/u, `${file} copies the key`);
+  }
 });
 
 /** Returns the `with` inputs of the one pgo-train call in a job. */
@@ -4014,6 +4055,7 @@ test("no PGO workflow sets a global RUSTFLAGS that drops the Windows stack flags
     ".github/workflows/pgo-validate.yml",
     ".github/workflows/pgo-release-profile.yml",
     PGO_TRAIN_ACTION,
+    PGO_FIXTURES_ACTION,
   ]) {
     const workflow = readWorkflow(file);
     // RUSTFLAGS and CARGO_ENCODED_RUSTFLAGS replace the target rustflags from
@@ -4046,6 +4088,7 @@ test("pgo-validate gates PGO on the held-out fixtures for the PGO paths", async 
     "benchmarks/download-fixtures.mjs",
     ".github/actions/setup-rust/**",
     ".github/actions/pgo-train/**",
+    ".github/actions/pgo-fixtures/**",
     ".cargo/config.toml",
     ".github/workflows/pgo-validate.yml",
     ".github/workflows/release.yml",

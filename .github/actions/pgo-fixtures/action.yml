@@ -1,0 +1,70 @@
+name: Provide PGO training fixtures
+description: >-
+  Restore the pinned public training fixtures from the Actions cache, or
+  download them, for the PGO training legs and the job that keeps the cache.
+
+# This action is the only place with the path, the key and the download
+# command of the fixture cache. .github/actions/pgo-train reads the cache and
+# pgo-fixture-cache.yml fills it, so both must use this action.
+#
+# `mode` selects the work:
+# - `restore`: put the fixtures on disk. Never save a cache.
+# - `restore-and-save`: put the fixtures on disk. Save them after a miss.
+# - `warm`: only check that the cache has the key. Download and save the
+#   fixtures after a miss.
+
+inputs:
+  mode:
+    description: '`restore`, `restore-and-save`, or `warm`'
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Check fixture inputs
+      shell: bash
+      env:
+        FIXTURE_MODE: ${{ inputs.mode }}
+      run: |
+        case "$FIXTURE_MODE" in
+          restore | restore-and-save | warm) ;;
+          *)
+            echo "::error::Unknown fixture mode '${FIXTURE_MODE}'"
+            exit 1
+            ;;
+        esac
+
+    # node_modules of the fixtures hold native packages for one OS and CPU.
+    - name: Restore training fixtures
+      id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: benchmarks/fixtures/real-world
+        key: pgo-train-fixtures-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('benchmarks/download-fixtures.mjs') }}
+        lookup-only: ${{ inputs.mode == 'warm' }}
+
+    # The training script also needs Node, so only a warm cache skips it.
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      if: inputs.mode != 'warm' || steps.restore.outputs.cache-hit != 'true'
+      with:
+        node-version: '26'
+
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      if: inputs.mode != 'warm' || steps.restore.outputs.cache-hit != 'true'
+      with:
+        # pnpm 10 and later switch to the packageManager version of each project.
+        version: 12.6.0
+
+    # The script skips each fixture that the cache restored.
+    - name: Fetch training fixtures
+      if: inputs.mode != 'warm' || steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      run: node benchmarks/download-fixtures.mjs --only preact,fastify,zod,vue-core,svelte
+
+    # The save runs before the training, so the cache holds only the download.
+    - name: Save training fixtures
+      if: inputs.mode != 'restore' && steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: benchmarks/fixtures/real-world
+        key: ${{ steps.restore.outputs.cache-primary-key }}

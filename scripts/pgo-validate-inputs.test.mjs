@@ -143,6 +143,7 @@ test("other filter paths, unreadable files and unknown shapes run the comparison
     "scripts/pgo-train.sh",
     ".github/actions/setup-rust/action.yml",
     ".github/actions/pgo-train/action.yml",
+    ".github/actions/pgo-fixtures/action.yml",
     ".cargo/config.toml",
     "rust-toolchain.toml",
     ".github/workflows/pgo-validate.yml",
