@@ -363,7 +363,7 @@ inputs:
     required: false
     default: 'false'
   approve-config-changes:
-    description: 'Use command: audit. Newline-separated scoped config-change approvals (`<path> <key> <transition> -- <reason>`), intended to be populated from `${{ vars.* }}` or a protected GitHub Environment. Refused on pull_request events when the diff touches `.github/` or changed files are unavailable. Do not interpolate PR title or body into this input.'
+    description: 'Use command: audit. Newline-separated scoped config-change approvals (`<path> <key> <transition> -- <reason>`), intended to be populated from repository variables (`vars.*`) or a protected GitHub Environment. Refused on pull_request events when the diff touches `.github/` or changed files are unavailable. Do not interpolate PR title or body into this input.'
     required: false
     default: ''
   security-gate:
