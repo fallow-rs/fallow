@@ -77,6 +77,12 @@ const placesOf = ({ file, name }) =>
     places.some((place) => place.file === file && place.name === name),
   );
 
+/** Map a moved constant to its newest `{ file, name }` entry in `MOVED_VERSIONS`. */
+export const normalizeVersionChange = (change) => {
+  const places = placesOf(change);
+  return places === undefined ? change : { ...change, ...places.at(-1) };
+};
+
 /** The value of a moved constant at `ref`. The newest place wins. */
 const movedValue = (cwd, ref, places) => {
   for (const place of places.toReversed()) {
@@ -117,13 +123,15 @@ when <head> has the same value as <base> for such a constant. <head>
 defaults to HEAD.`;
 
 /**
- * The net version changes of the non-merge commits in `base..head`: the
- * first old value and the last new value of each constant. A merge of the
- * base into the branch moves the merge base past an equal bump, so the
- * merge base cannot show the bumps of the branch.
+ * The net version changes of the non-merge commits reachable from `head` and
+ * not from `base` or `extraExcludes`: the first old value and the last new
+ * value of each constant. A merge of the base into the branch moves the
+ * merge base past an equal bump, so the merge base cannot show the bumps of
+ * the branch.
  */
-export const branchVersionBumps = (cwd, base, head) => {
-  const commits = git(cwd, ["rev-list", "--no-merges", "--reverse", `${base}..${head}`])
+export const branchVersionBumps = (cwd, base, head, extraExcludes = []) => {
+  const excludes = [base, ...extraExcludes].filter(Boolean);
+  const commits = git(cwd, ["rev-list", "--no-merges", "--reverse", head, "--not", ...excludes])
     .split("\n")
     .filter((commit) => commit !== "");
   const net = new Map();

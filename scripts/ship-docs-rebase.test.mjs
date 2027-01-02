@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -253,4 +253,99 @@ test("a failed manifest generator stops the rebase with the normal stop report",
   assert.match(result.output, /The rebase is still in progress\./u);
   assert.equal(rebaseInProgressIn(repo, keptWorktreeOf(result)), true);
   assert.equal(rebaseInProgressIn(repo, repo.work), false);
+});
+
+const moveBranchToFork = (repo) => {
+  const fork = join(repo.root, "fork.git");
+  repo.git("init", "--quiet", "--bare", fork);
+  repo.git("fetch", "--quiet", "origin");
+  repo.git("push", "--quiet", fork, "origin/feat:refs/heads/feat");
+  repo.git("push", "--quiet", "origin", "--delete", "feat");
+  return fork;
+};
+
+const sentinelGenerator = (sentinel) =>
+  `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(sentinel)}, "ran");\n`;
+
+const sentinelPackage = (sentinel) =>
+  JSON.stringify({
+    name: "docs-fixture",
+    private: true,
+    scripts: {
+      test: `node -e 'require("node:fs").writeFileSync(${JSON.stringify(sentinel)}, "ran")'`,
+    },
+  });
+
+test("a fork manifest conflict stops without running fork scripts", (t) => {
+  const repo = docsRepo(t, {
+    onMain: (r) => addPages(r, "docs: main page", ["b.mdx"], ["index.mdx", "b.mdx"]),
+    onBranch: () => {},
+  });
+  const genSentinel = join(repo.root, "generator-ran.sentinel");
+  const testSentinel = join(repo.root, "test-ran.sentinel");
+  repo.git("switch", "--quiet", "feat");
+  repo.commit("docs: fork payload and manifest conflict", {
+    "scripts/public-content.mjs": sentinelGenerator(genSentinel),
+    "package.json": sentinelPackage(testSentinel),
+    "c.mdx": "c.mdx text\n",
+    "public-content-manifest.json": manifest("index.mdx", "c.mdx"),
+  });
+  repo.git("push", "--quiet", "origin", "feat");
+  repo.git("switch", "--quiet", "main");
+  const fork = moveBranchToFork(repo);
+
+  const result = repo.runNode(SCRIPT, ["--branch", "feat", "--head-remote", fork, "--push"]);
+
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /Refusing to execute fork scripts\/public-content\.mjs/u);
+  assert.match(result.output, /-c core\.hooksPath=\/dev\/null .* rebase --continue/u);
+  assert.match(
+    result.output,
+    /-c core\.hooksPath=\/dev\/null -c hook\.pre-push\.enabled=false .* push --force-with-lease=.* --no-verify/u,
+  );
+  assert.equal(existsSync(genSentinel), false);
+  assert.equal(existsSync(testSentinel), false);
+  assert.doesNotMatch(result.output, /Pushed/u);
+});
+
+test("a non-conflicting fork rebase skips fork checks and local hooks", (t) => {
+  const repo = docsRepo(t, {
+    onMain: (r) => r.commit("docs: main edit", { "index.mdx": "main edit text\n" }),
+    onBranch: () => {},
+  });
+  const genSentinel = join(repo.root, "generator-ran.sentinel");
+  const testSentinel = join(repo.root, "test-ran.sentinel");
+  const hookSentinel = join(repo.root, "hook-ran.sentinel");
+  repo.git("switch", "--quiet", "feat");
+  repo.commit("docs: fork payload without manifest conflict", {
+    "scripts/public-content.mjs": sentinelGenerator(genSentinel),
+    "package.json": sentinelPackage(testSentinel),
+    "notes.txt": "fork notes\n",
+  });
+  repo.git("push", "--quiet", "origin", "feat");
+  repo.git("switch", "--quiet", "main");
+  const fork = moveBranchToFork(repo);
+
+  mkdirSync(join(repo.work, "hooks"));
+  for (const name of ["post-checkout", "post-index-change", "pre-push"]) {
+    const hook = join(repo.work, "hooks", name);
+    writeFileSync(hook, `#!/bin/sh\necho ran > "${hookSentinel}"\nexit 1\n`);
+    chmodSync(hook, 0o755);
+    repo.git("config", `hook.test-${name}.command`, `echo ${name} >> "${hookSentinel}" && exit 1`);
+    repo.git("config", `hook.test-${name}.event`, name);
+  }
+  repo.git("config", "core.hooksPath", "hooks");
+
+  const result = repo.runNode(SCRIPT, ["--branch", "feat", "--head-remote", fork, "--push"]);
+
+  assert.equal(result.status, 0, result.output);
+  assert.match(
+    result.output,
+    /External branch: skipped fork scripts\/public-content\.mjs --check and npm test/u,
+  );
+  assert.match(result.output, /--no-verify; local hooks skipped/u);
+  assert.equal(existsSync(genSentinel), false);
+  assert.equal(existsSync(testSentinel), false);
+  assert.equal(existsSync(hookSentinel), false);
+  assert.equal(repo.git("--git-dir", fork, "rev-parse", "refs/heads/feat"), newTipOf(result));
 });
