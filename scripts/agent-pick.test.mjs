@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -25,6 +26,8 @@ import {
   parseCodexOutput,
   parseGeminiOutput,
   parseOpencodeOutput,
+  prepareClaudeRun,
+  prepareCodexRun,
   prepareGeminiRun,
   prepareOpencodeRun,
 } from "./agent-pick/agents.mjs";
@@ -324,6 +327,64 @@ test("opencode and gemini runners isolate host config, skills and environment", 
   }
 });
 
+test("claude and codex runners strip host secrets and symlink only OAuth credentials", () => {
+  const root = mkdtempSync(join(tmpdir(), "agent-pick-claude-codex-"));
+  try {
+    const fakeHome = join(root, "host-home");
+    mkdirSync(join(fakeHome, ".claude"), { recursive: true });
+    mkdirSync(join(fakeHome, ".codex"), { recursive: true });
+    writeFileSync(join(fakeHome, ".claude", ".credentials.json"), '{"oauth":"ok"}');
+    writeFileSync(join(fakeHome, ".claude", "settings.json"), '{"hooks":"secret"}');
+    writeFileSync(join(fakeHome, ".codex", "auth.json"), '{"token":"ok"}');
+    writeFileSync(join(fakeHome, ".codex", "config.toml"), 'model = "custom"\n');
+
+    const hostEnv = {
+      PATH: "/usr/bin",
+      HOME: fakeHome,
+      ANTHROPIC_API_KEY: "anthropic-test",
+      OPENAI_API_KEY: "openai-test",
+      GITHUB_TOKEN: "ghp_secret",
+      GH_TOKEN: "gho_secret",
+      NPM_TOKEN: "npm_secret",
+      AWS_SECRET_ACCESS_KEY: "aws_secret",
+      CLAUDE_CONFIG_DIR: join(fakeHome, ".claude"),
+      CODEX_HOME: join(fakeHome, ".codex"),
+      FALLOW_LICENSE: "license_secret",
+    };
+
+    const claudeEnv = prepareClaudeRun(join(root, "run-claude"), hostEnv);
+    assert.equal(claudeEnv.ANTHROPIC_API_KEY, "anthropic-test");
+    assert.equal(claudeEnv.GITHUB_TOKEN, undefined);
+    assert.equal(claudeEnv.GH_TOKEN, undefined);
+    assert.equal(claudeEnv.NPM_TOKEN, undefined);
+    assert.equal(claudeEnv.AWS_SECRET_ACCESS_KEY, undefined);
+    assert.equal(claudeEnv.CLAUDE_CONFIG_DIR, undefined);
+    assert.equal(claudeEnv.CODEX_HOME, undefined);
+    assert.equal(claudeEnv.FALLOW_LICENSE, undefined);
+    assert.equal(
+      lstatSync(join(claudeEnv.HOME, ".claude", ".credentials.json")).isSymbolicLink(),
+      true,
+    );
+    assert.equal(existsSync(join(claudeEnv.HOME, ".claude", "settings.json")), false);
+
+    const codexEnv = prepareCodexRun(join(root, "run-codex"), hostEnv);
+    assert.equal(codexEnv.OPENAI_API_KEY, "openai-test");
+    assert.equal(codexEnv.GITHUB_TOKEN, undefined);
+    assert.equal(codexEnv.GH_TOKEN, undefined);
+    assert.equal(codexEnv.NPM_TOKEN, undefined);
+    assert.equal(codexEnv.AWS_SECRET_ACCESS_KEY, undefined);
+    assert.equal(codexEnv.CLAUDE_CONFIG_DIR, undefined);
+    assert.equal(codexEnv.CODEX_HOME, undefined);
+    assert.equal(codexEnv.FALLOW_LICENSE, undefined);
+    assert.equal(lstatSync(join(codexEnv.HOME, ".codex", "auth.json")).isSymbolicLink(), true);
+    assert.equal(existsSync(join(codexEnv.HOME, ".codex", "config.toml")), false);
+    assert.equal(typeof AGENTS.claude.prepare, "function");
+    assert.equal(typeof AGENTS.codex.prepare, "function");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("the options reject an unknown agent, an unknown prompt and a bad run count", () => {
   assert.match(
     parseOptions(["--agents", "unsupported-agent"], PROMPTS).error,
@@ -361,6 +422,12 @@ test("an output directory under a symlinked .plans folder counts as ignored", ()
     // A folder name that starts with two dots is still inside the repository.
     assert.match(checkOutDir(join(repo, "..cache", "x"), repo).error, /does not ignore/u);
     assert.match(checkOutDir(repo, repo).error, /^\. is inside/u);
+    // An external symlink pointing into a tracked repo folder is refused.
+    mkdirSync(join(repo, "tracked"));
+    symlinkSync(join(repo, "tracked"), join(root, "outside-link"));
+    assert.match(checkOutDir(join(root, "outside-link", "out"), repo).error, /does not ignore/u);
+    // A dash-prefixed folder name cannot be parsed as a git check-ignore option.
+    assert.match(checkOutDir(join(repo, "-v", "out"), repo).error, /does not ignore/u);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

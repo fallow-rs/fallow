@@ -7,4 +7,5 @@ services:
     volumes:
       - .:/workspace
     user: "${UID:-1000}:${GID:-1000}"
+    environment: ["HOME=/tmp"]
     restart: "no"

@@ -1399,3 +1399,69 @@ test("Grok Build uses the current product name across the workspace", () => {
   });
   assert.deepEqual(violations, []);
 });
+
+test("Docker build context, base toolchain pin, and Dependabot stay aligned", () => {
+  const toolchain = readFileSync("rust-toolchain.toml", "utf8");
+  const channel = toolchain.match(/^channel\s*=\s*"([^"]+)"/mu)?.[1];
+  assert.ok(channel, "rust-toolchain.toml must pin a channel");
+
+  const dockerfileDev = readFileSync("Dockerfile.dev", "utf8");
+  const rustBaseMatch = dockerfileDev.match(
+    /^FROM rust:([^-\s]+)-bookworm@sha256:[0-9a-f]{64} AS builder$/mu,
+  );
+  assert.ok(rustBaseMatch, "Dockerfile.dev must pin rust:<channel>-bookworm by sha256 digest");
+  assert.equal(
+    rustBaseMatch[1],
+    channel,
+    "Dockerfile.dev rust base tag must match rust-toolchain.toml channel",
+  );
+  assert.match(
+    dockerfileDev,
+    /^RUN cargo build --release --locked --bin fallow$/mu,
+    "Dockerfile.dev must pass --locked to cargo build",
+  );
+
+  const dockerfile = readFileSync("Dockerfile", "utf8");
+  assert.match(
+    dockerfile,
+    /curl --proto '=https' --tlsv1\.2\b/u,
+    "Dockerfile must enforce HTTPS and TLS >= 1.2 on curl downloads",
+  );
+
+  const compose = readFileSync("examples/docker/compose.yaml", "utf8");
+  assert.match(compose, /HOME=\/tmp/u, "examples/docker/compose.yaml must set HOME=/tmp");
+
+  const dependabot = readFileSync(".github/dependabot.yml", "utf8");
+  const dockerUpdate = dependabot
+    .split(/(?=^  - package-ecosystem: )/mu)
+    .find((candidate) => candidate.includes("package-ecosystem: docker"));
+  assert.ok(dockerUpdate, "missing Dependabot docker update");
+  assert.match(
+    dockerUpdate,
+    /^\s+- dependency-name:\s*"?rust"?$/mu,
+    "Dependabot docker update must ignore rust so Dockerfile.dev stays locked to rust-toolchain.toml",
+  );
+
+  const dockerignoreLines = readFileSync(".dockerignore", "utf8")
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  assert.equal(
+    dockerignoreLines.some((line) => line.includes("npm/fallow/skills")),
+    false,
+    ".dockerignore must not exclude npm/fallow/skills (embedded at compile time)",
+  );
+  for (const required of [".plans", ".internal", ".cargo/*", "!.cargo/config.toml", ".env"]) {
+    assert.ok(dockerignoreLines.includes(required), `.dockerignore must contain ${required}`);
+  }
+  assert.equal(
+    dockerignoreLines.includes(".plans/"),
+    false,
+    ".dockerignore must use .plans without a trailing slash so symlinked .plans is ignored",
+  );
+  assert.equal(
+    dockerignoreLines.includes(".internal/"),
+    false,
+    ".dockerignore must use .internal without a trailing slash",
+  );
+});

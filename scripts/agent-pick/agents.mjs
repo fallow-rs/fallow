@@ -345,6 +345,58 @@ export const prepareGeminiRun = (runDir, baseEnv = process.env) => {
 };
 
 /**
+ * Prepare isolated Claude Code directories inside `runDir` while symlinking
+ * only the host OAuth credential file (`~/.claude/.credentials.json` on Linux),
+ * so subscription auth keeps working without exposing host secrets or configs.
+ */
+export const prepareClaudeRun = (runDir, baseEnv = process.env) => {
+  const homeDir = join(runDir, "claude-home");
+  const claudeDir = join(homeDir, ".claude");
+  const xdgConfig = join(runDir, "claude-xdg", "config");
+  const xdgData = join(runDir, "claude-xdg", "data");
+  const xdgState = join(runDir, "claude-xdg", "state");
+  const xdgCache = join(runDir, "claude-xdg", "cache");
+  for (const dir of [claudeDir, xdgConfig, xdgData, xdgState, xdgCache]) {
+    mkdirSync(dir, { recursive: true });
+  }
+  const hostClaudeDir = baseEnv.CLAUDE_CONFIG_DIR || join(baseEnv.HOME || homedir(), ".claude");
+  symlinkIfPresent(join(hostClaudeDir, ".credentials.json"), join(claudeDir, ".credentials.json"));
+  return buildIsolatedEnv(baseEnv, {
+    HOME: homeDir,
+    XDG_CONFIG_HOME: xdgConfig,
+    XDG_DATA_HOME: xdgData,
+    XDG_STATE_HOME: xdgState,
+    XDG_CACHE_HOME: xdgCache,
+  });
+};
+
+/**
+ * Prepare isolated Codex CLI directories inside `runDir` while symlinking only
+ * the host OAuth credential file (`~/.codex/auth.json`), so subscription auth
+ * keeps working without leaking host tokens, hooks, or custom configs.
+ */
+export const prepareCodexRun = (runDir, baseEnv = process.env) => {
+  const homeDir = join(runDir, "codex-home");
+  const codexDir = join(homeDir, ".codex");
+  const xdgConfig = join(runDir, "codex-xdg", "config");
+  const xdgData = join(runDir, "codex-xdg", "data");
+  const xdgState = join(runDir, "codex-xdg", "state");
+  const xdgCache = join(runDir, "codex-xdg", "cache");
+  for (const dir of [codexDir, xdgConfig, xdgData, xdgState, xdgCache]) {
+    mkdirSync(dir, { recursive: true });
+  }
+  const hostCodexDir = baseEnv.CODEX_HOME || join(baseEnv.HOME || homedir(), ".codex");
+  symlinkIfPresent(join(hostCodexDir, "auth.json"), join(codexDir, "auth.json"));
+  return buildIsolatedEnv(baseEnv, {
+    HOME: homeDir,
+    XDG_CONFIG_HOME: xdgConfig,
+    XDG_DATA_HOME: xdgData,
+    XDG_STATE_HOME: xdgState,
+    XDG_CACHE_HOME: xdgCache,
+  });
+};
+
+/**
  * The supported agents. `args` receives the run directory, which holds the
  * fixture project in `fixture/` and is a safe place for CLI side files.
  * `prepare` (optional) stages isolated config and returns the child env.
@@ -353,6 +405,7 @@ export const prepareGeminiRun = (runDir, baseEnv = process.env) => {
 export const AGENTS = {
   claude: {
     binary: "claude",
+    prepare: (runDir, baseEnv) => prepareClaudeRun(runDir, baseEnv),
     args: () => [
       "-p",
       "--output-format",
@@ -375,6 +428,7 @@ export const AGENTS = {
   },
   codex: {
     binary: "codex",
+    prepare: (runDir, baseEnv) => prepareCodexRun(runDir, baseEnv),
     args: (runDir) => [
       "exec",
       // The read-only sandbox blocks file writes and network for every

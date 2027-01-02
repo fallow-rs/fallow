@@ -128,6 +128,10 @@ test("policy check uses the actual cargo dependency tree contract", () => {
         args.includes("tools/similar-code-sidecar/Cargo.toml") ||
           args.some((arg) => arg.endsWith("tools/similar-code-sidecar/Cargo.toml")),
       );
+      assert.ok(args.includes("--locked"), "cargo tree must pass --locked");
+      const targetIndex = args.indexOf("--target");
+      assert.notEqual(targetIndex, -1, "cargo tree must pass --target");
+      assert.equal(args[targetIndex + 1], "all", "cargo tree must inspect --target all");
       assert.deepEqual(args.slice(-4, -1), ["--prefix", "depth", "-i"]);
       const packageName = args.at(-1);
       inspected.push(packageName);

@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, relative, resolve, sep } from "node:path";
+import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -51,7 +52,36 @@ const sleep = (durationMs) => new Promise((accept) => setTimeout(accept, duratio
 const assertHttpsUrl = (value, label) => {
   const url = new URL(value);
   assert.equal(url.protocol, "https:", `${label} must use HTTPS`);
+  assert.equal(url.username, "", `${label} must not embed credentials`);
+  assert.equal(url.password, "", `${label} must not embed credentials`);
   return url.href;
+};
+
+/** Follow at most `maxHops` redirects manually, enforcing HTTPS without credentials on every hop. */
+export const fetchHttpsBounded = async (url, options = {}, maxHops = 5) => {
+  let currentUrl = assertHttpsUrl(url, "request URL");
+  for (let hop = 0; hop <= maxHops; hop += 1) {
+    const response = await fetch(currentUrl, {
+      ...options,
+      redirect: "manual",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel();
+      if (hop === maxHops) {
+        throw new Error(`${url} exceeded maximum redirect count (${maxHops})`);
+      }
+      const location = response.headers.get("location");
+      assert.ok(
+        location,
+        `${currentUrl} returned HTTP ${response.status} without a Location header`,
+      );
+      currentUrl = assertHttpsUrl(new URL(location, currentUrl).href, "redirect target");
+      continue;
+    }
+    return response;
+  }
+  throw new Error(`${url} exceeded maximum redirect count (${maxHops})`);
 };
 
 const assertExactTargets = (targets, label) => {
@@ -247,8 +277,10 @@ export const retry = async (label, operation, options = {}) => {
 };
 
 export const fetchJson = async (url, options = {}) => {
-  const response = await fetch(url, {
+  const safeUrl = assertHttpsUrl(url, "metadata URL");
+  const response = await fetch(safeUrl, {
     ...options,
+    redirect: "error",
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   if (!response.ok) {
@@ -292,13 +324,39 @@ const queryOpenVsx = async (version) => {
   return downloads;
 };
 
-const downloadToFile = async (url, destination) => {
-  const response = await fetch(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+export const downloadToFile = async (url, destination, maxBytes) => {
+  const response = await fetchHttpsBounded(url);
   if (!response.ok || !response.body) {
     await response.body?.cancel();
     throw new Error(`${url} returned HTTP ${response.status}`);
   }
-  await pipeline(response.body, createWriteStream(destination));
+  const contentLength = response.headers.get("content-length");
+  if (
+    maxBytes !== undefined &&
+    contentLength !== null &&
+    /^\d+$/u.test(contentLength.trim()) &&
+    Number(contentLength) > maxBytes
+  ) {
+    await response.body.cancel();
+    throw new Error(`${url} exceeds maximum download size (${maxBytes} bytes)`);
+  }
+  let totalBytes = 0;
+  const limiter = new Transform({
+    transform(chunk, _encoding, callback) {
+      totalBytes += chunk.length;
+      if (maxBytes !== undefined && totalBytes > maxBytes) {
+        callback(new Error(`${url} exceeds maximum download size (${maxBytes} bytes)`));
+        return;
+      }
+      callback(null, chunk);
+    },
+  });
+  try {
+    await pipeline(Readable.fromWeb(response.body), limiter, createWriteStream(destination));
+  } catch (error) {
+    rmSync(destination, { force: true });
+    throw error;
+  }
 };
 
 const walkFiles = (root) => {
@@ -323,6 +381,9 @@ const walkFiles = (root) => {
 export const computePayload = (extractedRoot) => {
   const extensionRoot = join(extractedRoot, "extension");
   assert.ok(existsSync(extensionRoot), "VSIX is missing its extension payload");
+  const extensionStat = lstatSync(extensionRoot);
+  assert.equal(extensionStat.isSymbolicLink(), false, "VSIX extension root must not be a symlink");
+  assert.equal(extensionStat.isDirectory(), true, "VSIX extension root must be a directory");
   const records = walkFiles(extensionRoot)
     .map((path) => {
       const content = readFileSync(path);
@@ -346,7 +407,11 @@ const manifestAttributes = (manifest) => {
 
 /** Compare one extracted registry download with the prepared semantic payload. */
 export const verifyExtractedPayload = (extractedRoot, entry) => {
-  const manifest = readFileSync(join(extractedRoot, "extension.vsixmanifest"), "utf8");
+  const manifestPath = join(extractedRoot, "extension.vsixmanifest");
+  const manifestStat = lstatSync(manifestPath);
+  assert.equal(manifestStat.isSymbolicLink(), false, "VSIX manifest must not be a symlink");
+  assert.equal(manifestStat.isFile(), true, "VSIX manifest must be a regular file");
+  const manifest = readFileSync(manifestPath, "utf8");
   const identity = manifestAttributes(manifest);
   assert.equal(identity.get("Publisher"), PUBLISHER, `${entry.target} publisher mismatch`);
   assert.equal(identity.get("Id"), EXTENSION_NAME, `${entry.target} extension name mismatch`);
@@ -357,13 +422,20 @@ export const verifyExtractedPayload = (extractedRoot, entry) => {
     `${entry.target} manifest target mismatch`,
   );
 
-  const packageJson = JSON.parse(
-    readFileSync(join(extractedRoot, "extension", "package.json"), "utf8"),
+  const extensionRoot = resolve(extractedRoot, "extension");
+  const extensionStat = lstatSync(extensionRoot);
+  assert.equal(extensionStat.isSymbolicLink(), false, "VSIX extension root must not be a symlink");
+  assert.equal(extensionStat.isDirectory(), true, "VSIX extension root must be a directory");
+  const packageJsonPath = join(extensionRoot, "package.json");
+  assert.equal(
+    lstatSync(packageJsonPath).isSymbolicLink(),
+    false,
+    "VSIX package.json must not be a symlink",
   );
+  const packageJson = JSON.parse(readFileSync(packageJsonPath, "utf8"));
   assert.equal(packageJson.publisher, PUBLISHER, `${entry.target} package publisher mismatch`);
   assert.equal(packageJson.name, EXTENSION_NAME, `${entry.target} package name mismatch`);
   assert.equal(packageJson.version, entry.version, `${entry.target} package version mismatch`);
-  const extensionRoot = resolve(extractedRoot, "extension");
   for (const record of [
     ...entry.backends.map(({ executable, mode }) => ({ path: executable, mode })),
     ...entry.sidecar,
@@ -373,8 +445,10 @@ export const verifyExtractedPayload = (extractedRoot, entry) => {
       filePath.startsWith(`${extensionRoot}${sep}`),
       `${record.path} escapes the extension`,
     );
+    const fileStat = lstatSync(filePath);
+    assert.equal(fileStat.isSymbolicLink(), false, `${record.path} must not be a symlink`);
     assert.equal(
-      statSync(filePath).mode & 0o777,
+      fileStat.mode & 0o777,
       record.mode,
       `${entry.target} archived mode mismatch for ${record.path}`,
     );
@@ -386,7 +460,56 @@ export const verifyExtractedPayload = (extractedRoot, entry) => {
   );
 };
 
-const extractVsix = (archive, destination) => {
+const validateArchiveEntries = (archive) => {
+  const namesResult = spawnSync("unzip", ["-Z", "-1", archive], { encoding: "utf8" });
+  assert.equal(namesResult.status, 0, `could not list ${basename(archive)}: ${namesResult.stderr}`);
+  const entries = namesResult.stdout.split(/\r?\n/u).filter(Boolean);
+  assert.ok(entries.length > 0, `${basename(archive)} is empty`);
+  for (const entry of entries) {
+    assert.equal(entry.includes("\0"), false, `unsafe archive entry in ${basename(archive)}`);
+    assert.equal(
+      entry.startsWith("/") || entry.startsWith("\\") || /^[A-Za-z]:/u.test(entry),
+      false,
+      `archive entry has an absolute path: ${entry}`,
+    );
+    assert.equal(
+      entry.split(/[/\\]/u).includes(".."),
+      false,
+      `archive entry traverses parent directory: ${entry}`,
+    );
+  }
+
+  const modeResult = spawnSync("unzip", ["-Z", "-s", archive], { encoding: "utf8" });
+  assert.equal(
+    modeResult.status,
+    0,
+    `could not inspect modes of ${basename(archive)}: ${modeResult.stderr}`,
+  );
+  const modeLines = modeResult.stdout
+    .split(/\r?\n/u)
+    .filter(
+      (line) =>
+        line.length > 0 &&
+        !line.startsWith("Archive:") &&
+        !line.startsWith("Zip file size:") &&
+        !/^\d+\s+files?,/u.test(line),
+    );
+  assert.equal(
+    modeLines.length,
+    entries.length,
+    `unexpected unzip -Z -s entry count for ${basename(archive)}`,
+  );
+  for (const line of modeLines) {
+    const typeChar = line[0];
+    assert.ok(
+      typeChar === "-" || typeChar === "?" || typeChar === "d",
+      `archive contains unsupported entry mode (${line.split(/\s+/u)[0]}): ${line}`,
+    );
+  }
+};
+
+export const extractVsix = (archive, destination) => {
+  validateArchiveEntries(archive);
   const result = spawnSync("unzip", ["-q", archive, "-d", destination], { encoding: "utf8" });
   assert.equal(result.status, 0, `could not extract ${basename(archive)}: ${result.stderr}`);
 };
@@ -398,9 +521,10 @@ const verifyDownload = async (registry, url, entry, temporaryRoot, retryOptions)
       const archive = join(temporaryRoot, `${registry}-${entry.target}-${attempt}.vsix`);
       const extractedRoot = join(temporaryRoot, `${registry}-${entry.target}-${attempt}`);
       try {
-        await downloadToFile(url, archive);
+        const maxBytes = getVsixVariant(entry.target).maxBytes;
+        await downloadToFile(url, archive, maxBytes);
         assert.ok(
-          statSync(archive).size <= getVsixVariant(entry.target).maxBytes,
+          statSync(archive).size <= maxBytes,
           `${registry} ${entry.target} exceeds its VSIX size limit`,
         );
         extractVsix(archive, extractedRoot);

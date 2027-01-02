@@ -7,10 +7,19 @@
 // The scan uses an empty config file, because `--no-ignore` does not bypass
 // the IgnoredVulns entries. `PackageOverrides` entries are out of scope.
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+
+import { parseIgnoredVulns } from "./lib/osv-toml.mjs";
 
 export const LOCKFILE_NAMES = [
   "Cargo.lock",
@@ -27,12 +36,8 @@ const NO_PACKAGES_EXIT_CODE = 128;
 const NO_PACKAGES_MESSAGE = "No package sources found";
 
 /** Return the `id` of each `[[IgnoredVulns]]` entry in an osv-scanner.toml. */
-export const parseIgnoredIds = (toml) =>
-  toml
-    .split(/^\[\[IgnoredVulns\]\]\s*$/mu)
-    .slice(1)
-    .map((block) => /^id\s*=\s*"([^"]+)"/mu.exec(block)?.[1])
-    .filter((id) => id !== undefined);
+export const parseIgnoredIds = (toml, sourceLabel) =>
+  parseIgnoredVulns(toml, sourceLabel).map((entry) => entry.id);
 
 const entryIds = (entry) => [entry.id, ...(entry.ids ?? []), ...(entry.aliases ?? [])];
 
@@ -74,12 +79,12 @@ const scanLockfile = (lockfile, emptyConfig) => {
 const main = () => {
   const tomlFiles = execFileSync(
     "git",
-    ["ls-files", "--", "**/osv-scanner.toml", "osv-scanner.toml"],
+    ["ls-files", "-z", "--", "**/osv-scanner.toml", "osv-scanner.toml"],
     {
       encoding: "utf8",
     },
   )
-    .split("\n")
+    .split("\0")
     .filter(Boolean)
     .toSorted();
 
@@ -90,7 +95,7 @@ const main = () => {
   const problems = [];
   try {
     for (const file of tomlFiles) {
-      const ignoredIds = parseIgnoredIds(readFileSync(file, "utf8"));
+      const ignoredIds = parseIgnoredIds(readFileSync(file, "utf8"), file);
       if (ignoredIds.length === 0) continue;
       const lockfiles = LOCKFILE_NAMES.map((name) => join(dirname(file), name)).filter((path) =>
         existsSync(path),
@@ -117,4 +122,15 @@ const main = () => {
   console.log(`All IgnoredVulns entries match an advisory (${tomlFiles.length} files checked).`);
 };
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) main();
+const isDirectRun = () => {
+  try {
+    return (
+      process.argv[1] !== undefined &&
+      realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
+    );
+  } catch {
+    return false;
+  }
+};
+
+if (isDirectRun()) main();

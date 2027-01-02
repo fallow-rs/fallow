@@ -481,3 +481,75 @@ test("colab controller streams output, downloads partial results on exec failure
   assert.equal(existsSync(join(failOut, "colab-sessions.json")), false);
   assert.equal(existsSync(join(failOut, "results.jsonl")), true);
 });
+
+test("colab-fieldwork verifies Ed25519 signatures, embeds the release key, and confines clones", () => {
+  const npmVerifier = readFileSync(join(REPO_ROOT, "npm/fallow/scripts/verify-binary.js"), "utf8");
+  const npmKeyMatch = npmVerifier.match(
+    /const EMBEDDED_PUBLIC_KEY = Buffer\.from\(\[([\s\S]*?)\]\);/u,
+  );
+  assert.ok(npmKeyMatch, "missing EMBEDDED_PUBLIC_KEY in npm verifier");
+  const npmKeyBytes = npmKeyMatch[1]
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map(Number);
+
+  const dir = makeTempDir("fallow-colab-fieldwork-sec-");
+  const probe = spawnSync(
+    "python3",
+    [
+      "-c",
+      `import importlib.util, json, pathlib, subprocess, sys
+spec = importlib.util.spec_from_file_location("colab_fieldwork", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+work = pathlib.Path(sys.argv[2])
+expected_key = bytes(json.loads(sys.argv[3]))
+assert mod.FALLOW_ED25519_PUBLIC_KEY == expected_key, "embedded key mismatch"
+
+# Generate an ephemeral Ed25519 keypair and test signature verification.
+priv = work / "priv.pem"
+pub_der = work / "pub.der"
+payload = work / "fallow-linux-x64-gnu"
+sig = work / "fallow-linux-x64-gnu.sig"
+payload.write_bytes(b"binary-content")
+subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", str(priv)], check=True)
+subprocess.run(["openssl", "pkey", "-in", str(priv), "-pubout", "-outform", "DER", "-out", str(pub_der)], check=True)
+raw_pub = pub_der.read_bytes()[-32:]
+subprocess.run(["openssl", "pkeyutl", "-sign", "-inkey", str(priv), "-rawin", "-in", str(payload), "-out", str(sig)], check=True)
+mod.verify_ed25519_signature(payload, sig, raw_pub)
+
+# Tampered binary must fail closed.
+payload.write_bytes(b"tampered-content")
+try:
+    mod.verify_ed25519_signature(payload, sig, raw_pub)
+    raise AssertionError("expected tampered binary to fail verification")
+except RuntimeError:
+    pass
+
+# Wrong signature length must fail closed.
+sig.write_bytes(b"short")
+try:
+    mod.verify_ed25519_signature(payload, sig, raw_pub)
+    raise AssertionError("expected short signature to fail verification")
+except RuntimeError:
+    pass
+
+# clone_repo must reject invalid repo names, non-GitHub URLs, and work_root escapes.
+work_root = work / "work"
+work_root.mkdir()
+ok, _, err = mod.clone_repo({"repo": "../evil/repo", "url": "https://github.com/../evil/repo.git"}, work_root / "x", work_root=work_root)
+assert not ok and "invalid repo name" in err
+ok, _, err = mod.clone_repo({"repo": "acme/app", "url": "file:///etc/passwd"}, work_root / "acme__app", work_root=work_root)
+assert not ok and "unexpected clone URL" in err
+ok, _, err = mod.clone_repo({"repo": "acme/app", "url": "https://github.com/acme/app.git"}, work / "outside", work_root=work_root)
+assert not ok and "escapes work root" in err
+`,
+      SCRIPT,
+      dir,
+      JSON.stringify(npmKeyBytes),
+    ],
+    { cwd: REPO_ROOT, encoding: "utf8", timeout: 30_000 },
+  );
+  assert.equal(probe.status, 0, probe.stderr);
+});
