@@ -2505,6 +2505,14 @@ fn vue_slot_outlet_decodes_html_character_references() {
             <slot name="row&#45;label" />
             <slot name="hex&#x2d;id" />
             <slot name="&#100;efault" />
+            <slot name="a&amp;amp;b" />
+            <slot name="a&tilde;b&eacute;" />
+            <slot name="a&AMP;b&lowbar;c" />
+            <slot name="a&amp-b&ampc&#45d&copy" />
+            <slot name="a&;b&#;c&#x;d&" />
+            <slot name="a&#0;b&#xD800;c&#99999999999;d" />
+            <slot name="a&hyphen;b" />
+            <slot name="a&#128;b" />
         </span></template>"#,
         "Notice.vue",
     );
@@ -2519,11 +2527,27 @@ fn vue_slot_outlet_decodes_html_character_references() {
         .iter()
         .map(|outlet| outlet.name.as_str())
         .collect();
-    assert_eq!(outlet_names, vec!["r&d", "row-label", "hex-id"]);
+    // Vue 3.5 compiles the same names. An outlet with a reference that has no
+    // known value (`&hyphen;` is U+2010, `&#128;` is the euro sign) is absent.
+    assert_eq!(
+        outlet_names,
+        vec![
+            "r&d",
+            "row-label",
+            "hex-id",
+            "a&amp;b",
+            "a\u{2DC}b\u{E9}",
+            "a&b_c",
+            "a&-b&ampc-d\u{A9}",
+            "a&;b&#;c&#x;d&",
+            "a\u{FFFD}b\u{FFFD}c\u{FFFD}d",
+        ]
+    );
 
     let caller = parse_sfc(
         r#"<script setup lang="ts">import Notice from './Notice.vue';</script>
-        <template><Notice><span slot="r&amp;d">legacy</span></Notice></template>"#,
+        <template><Notice><span slot="r&amp;d">legacy</span></Notice>
+        <Notice><span slot="a&hyphen;b">legacy</span></Notice></template>"#,
         "App.vue",
     );
     let contracts = caller
@@ -2534,6 +2558,7 @@ fn vue_slot_outlet_decodes_html_character_references() {
         contracts.invocations[0].filled_slots.as_deref(),
         Some(&["r&d".to_string()][..])
     );
+    assert_eq!(contracts.invocations[1].filled_slots, None);
 }
 
 /// Issue #5064: the semantic shadow check also runs for an SFC script block,
