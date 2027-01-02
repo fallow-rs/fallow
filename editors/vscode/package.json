@@ -1351,7 +1351,7 @@
     "@types/mocha": "10.0.10",
     "@vscode/test-electron": "4.0.0",
     "@vscode/vsce": "4.1.1",
-    "json-schema-to-typescript": "16.0.0",
+    "json-schema-to-typescript": "17.0.2",
     "mocha": "11.8.2",
     "rolldown": "1.6.0",
     "ovsx": "1.5.0",
