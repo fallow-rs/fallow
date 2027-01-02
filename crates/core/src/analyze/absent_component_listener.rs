@@ -99,12 +99,20 @@ fn listened_events(module: &ModuleInfo, callers: &[Consumer<'_>]) -> Option<FxHa
             return None;
         }
         listened.extend(caller.listened_events?.iter().cloned());
-        listened.extend(caller.supplied.iter().filter_map(|prop| {
-            let event = prop.strip_prefix("on")?;
-            Some(normalized_event_name(
-                event.strip_suffix("Once").unwrap_or(event),
-            ))
-        }));
+        for prop in caller.supplied {
+            let Some(event) = prop.strip_prefix("on") else {
+                continue;
+            };
+            if event.as_bytes().first().is_none_or(u8::is_ascii_lowercase) {
+                continue;
+            }
+            listened.insert(normalized_event_name(event));
+            if let Some(base) = event.strip_suffix("Once")
+                && !base.is_empty()
+            {
+                listened.insert(normalized_event_name(base));
+            }
+        }
     }
     // A component without the Vue 3 model event can use the Vue 2 `model`
     // option or a mixin to select the event of a plain `v-model`.

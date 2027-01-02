@@ -128,7 +128,7 @@ fn event_names_compare_without_case_and_hyphens() {
         ("myEvent", "@my-event=\"onReset\""),
         ("my-event", "@myEvent=\"onReset\""),
         ("my-event", "@my-event=\"onReset\""),
-        ("row.saved", "@row.saved=\"onReset\""),
+        ("save.done", "v-bind=\"{ 'onSave.done': onReset }\""),
         ("update:modelValue", "v-model=\"value\""),
         ("update:modelValue", "v-model.trim=\"value\""),
         ("update:modelValue", "@update:model-value=\"onReset\""),
@@ -155,6 +155,43 @@ fn event_names_compare_without_case_and_hyphens() {
         ),
         ["update:modelValue"]
     );
+}
+
+#[test]
+fn click_button_modifiers_and_literal_dots_or_once_names() {
+    // #8231: `@click.right` listens to `contextmenu` and `@click.middle` to `mouseup`.
+    for (event, binding, expected) in [
+        ("contextmenu", "@click.right=\"onReset\"", vec![]),
+        ("contextmenu", "v-on:click.right=\"onReset\"", vec![]),
+        ("contextmenu", "@contextmenu=\"onReset\"", vec![]),
+        ("click", "@click.right=\"onReset\"", vec!["click"]),
+        ("mouseup", "@click.middle=\"onReset\"", vec![]),
+        ("mouseup", "v-on:click.middle=\"onReset\"", vec![]),
+        ("mouseup", "@mouseup=\"onReset\"", vec![]),
+        ("click", "@click.middle=\"onReset\"", vec!["click"]),
+        ("click", "@click.left=\"onReset\"", vec![]),
+        // #8232: preserve literal dots in event names and credit literal `Once` suffix.
+        ("save.done", "@save=\"onReset\"", vec!["save.done"]),
+        (
+            "save.done",
+            "v-bind=\"{ 'onSave.fail': onReset }\"",
+            vec!["save.done"],
+        ),
+        ("save.done", "v-bind=\"{ 'onSave.done': onReset }\"", vec![]),
+        ("refreshOnce", ":onRefreshOnce=\"onReset\"", vec![]),
+        ("refreshOnce", "@refresh-once=\"onReset\"", vec![]),
+        ("refresh", "@refresh.once=\"onReset\"", vec![]),
+        ("refreshOnce", "", vec!["refreshOnce"]),
+        ("click", ":onclick=\"onReset\"", vec!["click"]),
+        ("click", ":onClick=\"onReset\"", vec![]),
+    ] {
+        let template = format!("<Notice {binding} />");
+        assert_eq!(
+            with_app(&template, &emits(event)),
+            expected,
+            "{event} {binding}"
+        );
+    }
 }
 
 /// In Vue 2, the component selects the event of a plain `v-model`.

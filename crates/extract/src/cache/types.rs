@@ -91,7 +91,10 @@ use crate::MemberKind;
 /// and the components that their own module uses as a run-time value.
 /// 4117: record each event of a `defineEmits` union of string literals, and
 /// record an event that more than one signature names only once.
-pub const CACHE_VERSION: u32 = 4117;
+/// 4118: record Vue listener, model modifier, and normalized v-bind object
+/// prop supplies, remap click.right and click.middle listeners, and keep
+/// literal dots in normalized event names.
+pub const CACHE_VERSION: u32 = 4118;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the

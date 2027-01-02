@@ -223,7 +223,7 @@ pub(super) fn kebab_to_camel_case(source: &str) -> String {
     camel
 }
 
-fn uppercase_first(source: &str) -> String {
+pub(super) fn uppercase_first(source: &str) -> String {
     let mut chars = source.chars();
     let Some(first) = chars.next() else {
         return String::new();

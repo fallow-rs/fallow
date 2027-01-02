@@ -2950,13 +2950,22 @@ whole slots object does not.
 that a Vue component declares and emits, when no reachable caller listens to
 it. An event without an emission stays with `unused-component-emit`.
 
-- The event names compare without letter case and hyphens, and without
-  modifiers. `@update:modelValue` and `@update:model-value` are one listener.
-- `v-model`, `v-model:arg`, `:prop.sync` and an `onEvent` prop are listeners.
-  Code that calls `$on` or `$once` can hold any instance, so its static event
-  name is a listener for every component. A local `const` initialized with a
-  string literal counts like the literal itself, including in an array of
-  names. An unknown name stops the rule.
+- Vue template bindings supply synthetic props to `absent-component-prop` too:
+  `@event` and `v-on:event` supply the camelCase `onEvent` key (with `Once`,
+  `Capture`, and `Passive` suffixes in modifier order), known `v-on` objects
+  supply `onKey` props, `v-model` supplies `onUpdate:*` plus `modelModifiers`
+  or `<arg>Modifiers` when modifiers are present, and known `v-bind` objects
+  normalize kebab-case keys to camelCase.
+- Event names compare without letter case and hyphens, while literal dots stay
+  intact. Template directives split dot modifiers before normalization and
+  remap `@click.right` to `contextmenu` and `@click.middle` to `mouseup`.
+- `v-model`, `v-model:arg`, `:prop.sync`, and an `onEvent` prop (with a
+  non-lowercase character after `on`) are listeners. A handler prop ending in
+  `Once` credits both the literal `*Once` event and the base event. Code that
+  calls `$on` or `$once` can hold any instance, so its static event name is a
+  listener for every component. A local `const` initialized with a string
+  literal counts like the literal itself, including in an array of names. An
+  unknown name stops the rule.
 - `v-on="object"`, `@="object"`, a dynamic argument and an object spread with
   unknown keys make the listeners of the caller unknown.
 - A component can clone its slot content and add listeners, as `cloneVNode`
