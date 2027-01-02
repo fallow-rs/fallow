@@ -43,6 +43,7 @@ mod angular_text;
 pub mod component_contracts;
 mod component_slots;
 pub mod glimmer;
+mod html_entities;
 mod non_html_text;
 mod recovery;
 mod scanners;
@@ -51,6 +52,7 @@ mod shared;
 mod svelte;
 mod svelte_listeners;
 mod vue;
+mod vue_scope;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 

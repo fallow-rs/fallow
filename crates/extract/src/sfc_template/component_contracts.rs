@@ -1,9 +1,14 @@
 //! Caller facts from the shared quote-aware markup scanner.
 
 use super::component_slots::SlotScan;
+use super::html_entities::decode_html_attribute;
 use super::recovery::RecoveryScanner;
 use super::scanners::is_html_tag_start;
 use super::shared::{ParsedAttr, ParsedTag, kebab_to_camel_case, parse_tag_attrs, uppercase_first};
+use super::vue_scope::{
+    VueScopeStack, VueTagBindings, dynamic_directive_arg, is_vue_native_tag, is_vue_slot_directive,
+    parse_vue_for_attr, parse_vue_slot_attr,
+};
 use crate::js_text::JsText;
 use fallow_types::extract::{
     ComponentContractFacts, ComponentFramework, ComponentInvocation, ComponentReference,
@@ -22,8 +27,7 @@ pub fn collect(
     let mut facts = ComponentContractFacts::default();
     let mut scanner = RecoveryScanner::new(source);
     let interpolation = interpolation_brace_len(framework);
-    let mut vue_binding_exprs: Vec<String> = Vec::new();
-    let mut slots = SlotScan::default();
+    let mut vue = VueTracker::default();
     let mut cursor = 0;
     while cursor < source.len() {
         let Some(relative) = source[cursor..]
@@ -32,7 +36,7 @@ pub fn collect(
             break;
         };
         let start = cursor + relative;
-        if source.as_bytes()[start] == b'{' && slots.is_in_pre() {
+        if source.as_bytes()[start] == b'{' && vue.slots.is_in_pre() {
             cursor = start + 1;
             continue;
         }
@@ -49,7 +53,7 @@ pub fn collect(
         cursor = end;
         if let Some(name) = tag.strip_prefix("</") {
             if framework == ComponentFramework::Vue {
-                slots.close_tag(name.trim_end_matches('>').trim(), start, source, &mut facts);
+                vue.close_tag(name.trim_end_matches('>').trim(), start, source, &mut facts);
             }
             continue;
         }
@@ -65,57 +69,128 @@ pub fn collect(
                 .map_or(source.len(), |end| cursor + end + closing.len());
             continue;
         }
-        if framework == ComponentFramework::Vue {
-            collect_vue_tag_bindings(&parsed.attrs, &mut vue_binding_exprs);
-            if slots.is_outside_root_tags() && is_unreadable_vue_template(&parsed) {
-                facts.has_unreadable_vue_markup = true;
-                facts.incomplete_frameworks.push(framework);
-            }
-        }
-        collect_attribute_escapes(&parsed.attrs, names, framework, &mut facts);
-        if framework == ComponentFramework::Vue && slots.is_text_tag(&parsed) {
-            slots.open_tag(&parsed, start, cursor, None, &mut facts);
+        let Some(vue_tag_bindings) =
+            vue.prepare_open_tag(&parsed, (start, cursor), names, framework, &mut facts)
+        else {
             continue;
-        }
+        };
         let dynamic = is_dynamic_tag(name, &parsed.attrs, framework);
         if dynamic {
             collect_dynamic_tag(&parsed, framework, start as u32 + offset, &mut facts);
         }
-        let Some(target) = resolve_tag(
+        let invocation = resolve_tag(
             name,
             imports,
             aliases,
             framework,
             start as u32 + offset,
             &mut facts,
-        ) else {
-            if framework == ComponentFramework::Vue {
-                slots.open_tag(&parsed, start, cursor, None, &mut facts);
-                if name == "textarea" && !parsed.self_closing {
-                    cursor = textarea_end(source, cursor);
-                }
-            }
-            continue;
-        };
-        let markup = Markup {
-            source,
-            framework,
-            bindings,
-            vue_binding_exprs: &vue_binding_exprs,
-        };
-        let span = (start as u32 + offset, cursor);
-        facts
-            .invocations
-            .push(read_invocation(&markup, &parsed, span, target, dynamic));
+        )
+        .map(|target| {
+            let markup = Markup {
+                source,
+                framework,
+                bindings,
+                vue_active_locals: vue.scopes.active_bindings(),
+                vue_tag_v_for_locals: &vue_tag_bindings.v_for,
+                vue_tag_slot_scope_locals: &vue_tag_bindings.slot_scope,
+            };
+            facts.invocations.push(read_invocation(
+                &markup,
+                &parsed,
+                (start as u32 + offset, cursor),
+                target,
+                dynamic,
+            ));
+            facts.invocations.len() - 1
+        });
         if framework == ComponentFramework::Vue {
-            let invocation = facts.invocations.len() - 1;
-            slots.open_tag(&parsed, start, cursor, Some(invocation), &mut facts);
+            cursor = vue.finish_open_tag(
+                &parsed,
+                (start, cursor),
+                source,
+                invocation,
+                vue_tag_bindings,
+                &mut facts,
+            );
         }
     }
     if framework == ComponentFramework::Vue {
-        facts.slots = Some(slots.finish(offset, &mut facts.invocations));
+        facts.slots = Some(vue.slots.finish(offset, &mut facts.invocations));
     }
     facts
+}
+
+/// Vue slot and binding-scope state maintained while scanning one template.
+#[derive(Default)]
+struct VueTracker {
+    slots: SlotScan,
+    scopes: VueScopeStack,
+}
+
+impl VueTracker {
+    fn close_tag(
+        &mut self,
+        name: &str,
+        start: usize,
+        source: &str,
+        facts: &mut ComponentContractFacts,
+    ) {
+        self.slots.close_tag(name, start, source, facts);
+        self.scopes.close_tag(name);
+    }
+
+    fn prepare_open_tag(
+        &mut self,
+        parsed: &ParsedTag,
+        (start, cursor): (usize, usize),
+        names: ScriptNames<'_>,
+        framework: ComponentFramework,
+        facts: &mut ComponentContractFacts,
+    ) -> Option<VueTagBindings> {
+        if framework != ComponentFramework::Vue {
+            collect_attribute_escapes(&parsed.attrs, names, framework, facts);
+            return Some(VueTagBindings::default());
+        }
+        if self.slots.is_outside_root_tags() && is_unreadable_vue_template(parsed) {
+            facts.has_unreadable_vue_markup = true;
+            facts.incomplete_frameworks.push(framework);
+        }
+        if self.slots.is_text_tag(parsed) {
+            self.slots.open_tag(parsed, start, cursor, None, facts);
+            self.scopes.open_tag(parsed, Vec::new());
+            return None;
+        }
+        Some(collect_vue_tag_bindings_and_escapes(
+            &parsed.attrs,
+            names,
+            self.scopes.active_bindings(),
+            facts,
+        ))
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Updates both open-tag stacks and advances past raw textarea text"
+    )]
+    fn finish_open_tag(
+        &mut self,
+        parsed: &ParsedTag,
+        (start, cursor): (usize, usize),
+        source: &str,
+        invocation: Option<usize>,
+        bindings: VueTagBindings,
+        facts: &mut ComponentContractFacts,
+    ) -> usize {
+        self.slots
+            .open_tag(parsed, start, cursor, invocation, facts);
+        self.scopes.open_tag(parsed, bindings.into_subtree_locals());
+        if invocation.is_none() && parsed.name == "textarea" && !parsed.self_closing {
+            textarea_end(source, cursor)
+        } else {
+            cursor
+        }
+    }
 }
 
 /// The position of the closing tag after `start`. Vue reads the content of a
@@ -138,7 +213,9 @@ struct Markup<'a> {
     source: &'a str,
     framework: ComponentFramework,
     bindings: &'a [fallow_types::extract::ComponentSpreadBinding],
-    vue_binding_exprs: &'a [String],
+    vue_active_locals: &'a [String],
+    vue_tag_v_for_locals: &'a [String],
+    vue_tag_slot_scope_locals: &'a [String],
 }
 
 /// The caller for a component tag. `span_start` is its position in the
@@ -169,7 +246,14 @@ fn read_invocation(
     // Template scope and dynamic aliases require the framework's compiler.
     // Retaining caller uncertainty prevents a shadowed tag from proving absence.
     let shadowed = binding.is_some_and(|binding| {
-        template_binding_may_shadow(framework, source, binding, markup.vue_binding_exprs)
+        template_binding_may_shadow(
+            framework,
+            source,
+            binding,
+            markup.vue_active_locals,
+            markup.vue_tag_v_for_locals,
+            markup.vue_tag_slot_scope_locals,
+        )
     });
     unknown_props |= shadowed;
     if framework == ComponentFramework::Svelte && !tag.self_closing {
@@ -297,20 +381,65 @@ fn collect_expression_escapes(
     names: ScriptNames<'_>,
     facts: &mut ComponentContractFacts,
 ) {
+    collect_expression_escapes_with_locals(expression, names, &[], facts);
+}
+
+/// An escape for each import or component alias that `expression` names,
+/// skipping names shadowed by active template locals.
+fn collect_expression_escapes_with_locals(
+    expression: &str,
+    names: ScriptNames<'_>,
+    shadowed_locals: &[&[String]],
+    facts: &mut ComponentContractFacts,
+) {
     let words: Vec<_> = expression
         .split(|character: char| {
             !character.is_ascii_alphanumeric() && character != '_' && character != '$'
         })
         .collect();
+    let is_shadowed = |ident: &str| {
+        shadowed_locals
+            .iter()
+            .any(|scope| scope.iter().any(|local| local == ident))
+    };
     for alias in names.aliases {
-        if words.contains(&alias.local.as_str()) {
+        if !is_shadowed(&alias.local) && words.contains(&alias.local.as_str()) {
             facts.escapes.push(alias.target.clone());
         }
     }
     for import in names.imports {
-        if !import.local_name().is_empty() && words.contains(&import.local_name()) {
+        let local = import.local_name();
+        if !local.is_empty() && !is_shadowed(local) && words.contains(&local) {
             facts.escapes.push(ComponentReference::Import {
-                local: import.local_name().to_owned(),
+                local: local.to_owned(),
+                span_start: import.span.start,
+            });
+        }
+    }
+}
+
+fn push_escaped_ident(
+    ident: &str,
+    names: ScriptNames<'_>,
+    shadowed_locals: &[&[String]],
+    facts: &mut ComponentContractFacts,
+) {
+    if ident.is_empty()
+        || shadowed_locals
+            .iter()
+            .any(|scope| scope.iter().any(|local| local == ident))
+    {
+        return;
+    }
+    for alias in names.aliases {
+        if alias.local == ident {
+            facts.escapes.push(alias.target.clone());
+        }
+    }
+    for import in names.imports {
+        if import.local_name() == ident {
+            facts.escapes.push(ComponentReference::Import {
+                local: ident.to_owned(),
                 span_start: import.span.start,
             });
         }
@@ -345,7 +474,7 @@ fn is_vue_2_component_tag(tag: &ParsedTag) -> bool {
                 && attr
                     .value
                     .as_deref()
-                    .is_some_and(|value| value.starts_with("vue:"))
+                    .is_some_and(|value| decode_html_attribute(value).starts_with("vue:"))
         })
 }
 
@@ -370,7 +499,8 @@ fn named_dynamic_component(tag: &ParsedTag, span_start: u32) -> Option<Component
         .attrs
         .iter()
         .find(|attr| matches!(attr.name.as_str(), "is" | ":is" | "v-bind:is"))?;
-    let value = attr.value.as_deref()?.trim();
+    let decoded = decode_html_attribute(attr.value.as_deref()?);
+    let value = decoded.trim();
     let quoted = value.trim_matches(['\'', '"', '`']);
     // A native element needs the prefix: `<tr is="vue:Notice">`.
     let name = quoted.strip_prefix("vue:").unwrap_or(quoted);
@@ -402,62 +532,118 @@ fn is_unreadable_vue_template(tag: &ParsedTag) -> bool {
         && tag.attrs.iter().any(|attr| match attr.name.as_str() {
             "src" => true,
             "lang" => attr.value.as_deref().is_some_and(|lang| {
-                let lang = lang.trim();
+                let decoded = decode_html_attribute(lang);
+                let lang = decoded.trim();
                 !lang.is_empty() && !lang.eq_ignore_ascii_case("html")
             }),
             _ => false,
         })
 }
 
-fn collect_vue_tag_bindings(attrs: &[ParsedAttr], bindings: &mut Vec<String>) {
-    for attr in attrs {
-        let Some(value) = attr.value.as_deref() else {
+fn collect_vue_tag_bindings_and_escapes(
+    attrs: &[ParsedAttr],
+    names: ScriptNames<'_>,
+    outer_bindings: &[String],
+    facts: &mut ComponentContractFacts,
+) -> VueTagBindings {
+    let mut tag_bindings = VueTagBindings::default();
+    collect_vue_for_bindings(attrs, names, outer_bindings, &mut tag_bindings, facts);
+    collect_vue_slot_bindings(attrs, names, outer_bindings, &mut tag_bindings, facts);
+    collect_vue_attr_escapes(attrs, names, outer_bindings, &tag_bindings, facts);
+    tag_bindings
+}
+
+fn collect_vue_for_bindings(
+    attrs: &[ParsedAttr],
+    names: ScriptNames<'_>,
+    outer_bindings: &[String],
+    tag_bindings: &mut VueTagBindings,
+    facts: &mut ComponentContractFacts,
+) {
+    for attr in attrs.iter().filter(|attr| attr.name == "v-for") {
+        let Some((parsed, rhs)) = parse_vue_for_attr(attr) else {
             continue;
         };
-        let name = attr.name.as_str();
-        if name == "v-for" {
-            if let Some(lhs) = vue_for_binding_lhs(value) {
-                bindings.push(lhs.to_string());
-            }
-        } else if name == "v-slot" || name.starts_with("v-slot:") || name.starts_with('#') {
-            bindings.push(value.to_string());
+        for ident in &parsed.expr_refs {
+            push_escaped_ident(ident, names, &[outer_bindings], facts);
+        }
+        if let Some(rhs) = rhs {
+            collect_expression_escapes_with_locals(&rhs, names, &[outer_bindings], facts);
+        }
+        tag_bindings.v_for.extend(parsed.bound);
+    }
+}
+
+fn collect_vue_slot_bindings(
+    attrs: &[ParsedAttr],
+    names: ScriptNames<'_>,
+    outer_bindings: &[String],
+    tag_bindings: &mut VueTagBindings,
+    facts: &mut ComponentContractFacts,
+) {
+    for attr in attrs
+        .iter()
+        .filter(|attr| is_vue_slot_directive(&attr.name))
+    {
+        if let Some(arg_expr) = dynamic_directive_arg(&attr.name) {
+            collect_expression_escapes_with_locals(
+                arg_expr,
+                names,
+                &[outer_bindings, &tag_bindings.v_for],
+                facts,
+            );
+        }
+        let Some(parsed) = parse_vue_slot_attr(attr) else {
+            continue;
+        };
+        for ident in &parsed.expr_refs {
+            push_escaped_ident(ident, names, &[outer_bindings, &tag_bindings.v_for], facts);
+        }
+        if attr.name == "slot-scope" {
+            tag_bindings.slot_scope.extend(parsed.bound);
+        } else {
+            tag_bindings.v_slot.extend(parsed.bound);
         }
     }
 }
 
-/// Extract the binding pattern on the left side of `in` or `of` in a Vue `v-for` value.
-fn vue_for_binding_lhs(value: &str) -> Option<&str> {
-    let bytes = value.as_bytes();
-    let mut depth = 0usize;
-    let mut index = 0usize;
-    while index < bytes.len() {
-        match bytes[index] {
-            b'(' | b'[' | b'{' => depth += 1,
-            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
-            b' ' | b'\t' | b'\n' | b'\r' if depth == 0 => {
-                let mut kw_start = index;
-                while bytes.get(kw_start).is_some_and(u8::is_ascii_whitespace) {
-                    kw_start += 1;
-                }
-                let rest = &value[kw_start..];
-                for kw in ["in", "of"] {
-                    if let Some(after) = rest.strip_prefix(kw)
-                        && after
-                            .as_bytes()
-                            .first()
-                            .is_some_and(u8::is_ascii_whitespace)
-                    {
-                        return Some(value[..index].trim());
-                    }
-                }
-                index = kw_start;
-                continue;
-            }
-            _ => {}
+/// Collect escapes from non-binding Vue expression attributes.
+/// `v-if`/`v-else-if` run outside `v-for` in Vue 3, so they see only outer
+/// bindings. `v-slot`/`#` locals apply only to children, while `v-for` and
+/// Vue 2 `slot-scope` locals also apply to this tag.
+fn collect_vue_attr_escapes(
+    attrs: &[ParsedAttr],
+    names: ScriptNames<'_>,
+    outer_bindings: &[String],
+    tag_bindings: &VueTagBindings,
+    facts: &mut ComponentContractFacts,
+) {
+    let tag_locals = [
+        outer_bindings,
+        &tag_bindings.v_for,
+        &tag_bindings.slot_scope,
+    ];
+    for attr in attrs {
+        if attr.name == "v-for" || is_vue_slot_directive(&attr.name) {
+            continue;
         }
-        index += 1;
+        if let Some(arg_expr) = dynamic_directive_arg(&attr.name) {
+            collect_expression_escapes_with_locals(arg_expr, names, &tag_locals, facts);
+        }
+        let raw_value = attr.value.as_deref().unwrap_or(&attr.name);
+        let expression = raw_value.contains('{')
+            || attr.name.starts_with([':', '@'])
+            || attr.name.starts_with("v-");
+        if !expression {
+            continue;
+        }
+        let value = decode_html_attribute(raw_value);
+        if matches!(attr.name.as_str(), "v-if" | "v-else-if") {
+            collect_expression_escapes_with_locals(&value, names, &[outer_bindings], facts);
+        } else {
+            collect_expression_escapes_with_locals(&value, names, &tag_locals, facts);
+        }
     }
-    None
 }
 
 fn contains_identifier_token(source: &str, ident: &str) -> bool {
@@ -473,15 +659,19 @@ fn template_binding_may_shadow(
     framework: ComponentFramework,
     source: &str,
     local: &str,
-    vue_binding_exprs: &[String],
+    vue_active_locals: &[String],
+    vue_tag_v_for_locals: &[String],
+    vue_tag_slot_scope_locals: &[String],
 ) -> bool {
     if local.is_empty() {
         return false;
     }
     match framework {
-        ComponentFramework::Vue => vue_binding_exprs
+        ComponentFramework::Vue => vue_active_locals
             .iter()
-            .any(|expr| contains_identifier_token(expr, local)),
+            .chain(vue_tag_v_for_locals.iter())
+            .chain(vue_tag_slot_scope_locals.iter())
+            .any(|bound| bound == local),
         ComponentFramework::Svelte => {
             source.contains("{#snippet")
                 || svelte_tag_declares(source, local)
@@ -556,31 +746,40 @@ fn is_dynamic_tag(name: &str, attrs: &[ParsedAttr], framework: ComponentFramewor
         })
 }
 
+pub(super) fn parse_ts_program<T>(
+    wrapped: &str,
+    inspect: impl FnOnce(&oxc_ast::ast::Program<'_>) -> Option<T>,
+) -> Option<T> {
+    if !crate::nesting::fragment_within_limits(wrapped) {
+        return None;
+    }
+    let allocator = oxc_allocator::Allocator::default();
+    let parsed = oxc_parser::Parser::new(&allocator, wrapped, oxc_span::SourceType::ts()).parse();
+    if parsed.fatal_error || !parsed.diagnostics.is_empty() {
+        return None;
+    }
+    inspect(&parsed.program)
+}
+
 fn parse_ts_expression<T>(
     source: &str,
     inspect: impl FnOnce(&oxc_ast::ast::Expression<'_>) -> Option<T>,
 ) -> Option<T> {
     let wrapped = format!("({source});");
-    if !crate::nesting::fragment_within_limits(&wrapped) {
-        return None;
-    }
-    let allocator = oxc_allocator::Allocator::default();
-    let parsed = oxc_parser::Parser::new(&allocator, &wrapped, oxc_span::SourceType::ts()).parse();
-    if parsed.fatal_error || !parsed.diagnostics.is_empty() {
-        return None;
-    }
-    let oxc_ast::ast::Statement::ExpressionStatement(statement) = parsed.program.body.first()?
-    else {
-        return None;
-    };
-    inspect(&statement.expression)
+    parse_ts_program(&wrapped, |program| {
+        let oxc_ast::ast::Statement::ExpressionStatement(statement) = program.body.first()? else {
+            return None;
+        };
+        inspect(&statement.expression)
+    })
 }
 
 fn vue_is_attr_is_native_only(attr_name: &str, value: &str) -> bool {
+    let decoded = decode_html_attribute(value);
     if attr_name == "is" {
-        return is_native_html_or_svg_tag(value.trim());
+        return is_native_html_or_svg_tag(decoded.trim());
     }
-    parse_ts_expression(value, |expr| Some(expr_is_native_tag_only(expr))).unwrap_or(false)
+    parse_ts_expression(&decoded, |expr| Some(expr_is_native_tag_only(expr))).unwrap_or(false)
 }
 
 fn expr_is_native_tag_only(expr: &oxc_ast::ast::Expression<'_>) -> bool {
@@ -604,149 +803,8 @@ fn expr_is_native_tag_only(expr: &oxc_ast::ast::Expression<'_>) -> bool {
     }
 }
 
-const NATIVE_HTML_OR_SVG_TAGS: &[&str] = &[
-    "a",
-    "abbr",
-    "address",
-    "area",
-    "article",
-    "aside",
-    "audio",
-    "b",
-    "base",
-    "bdi",
-    "bdo",
-    "blockquote",
-    "body",
-    "br",
-    "button",
-    "canvas",
-    "caption",
-    "cite",
-    "code",
-    "col",
-    "colgroup",
-    "data",
-    "datalist",
-    "dd",
-    "del",
-    "details",
-    "dfn",
-    "dialog",
-    "div",
-    "dl",
-    "dt",
-    "em",
-    "embed",
-    "fieldset",
-    "figcaption",
-    "figure",
-    "footer",
-    "form",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "head",
-    "header",
-    "hgroup",
-    "hr",
-    "html",
-    "i",
-    "iframe",
-    "img",
-    "input",
-    "ins",
-    "kbd",
-    "label",
-    "legend",
-    "li",
-    "link",
-    "main",
-    "map",
-    "mark",
-    "menu",
-    "meta",
-    "meter",
-    "nav",
-    "noscript",
-    "object",
-    "ol",
-    "optgroup",
-    "option",
-    "output",
-    "p",
-    "picture",
-    "pre",
-    "progress",
-    "q",
-    "rp",
-    "rt",
-    "ruby",
-    "s",
-    "samp",
-    "script",
-    "search",
-    "section",
-    "select",
-    "small",
-    "source",
-    "span",
-    "strong",
-    "style",
-    "sub",
-    "summary",
-    "sup",
-    "table",
-    "tbody",
-    "td",
-    "template",
-    "textarea",
-    "tfoot",
-    "th",
-    "thead",
-    "time",
-    "title",
-    "tr",
-    "track",
-    "u",
-    "ul",
-    "var",
-    "video",
-    "wbr",
-    "svg",
-    "g",
-    "path",
-    "circle",
-    "rect",
-    "line",
-    "polyline",
-    "polygon",
-    "ellipse",
-    "text",
-    "tspan",
-    "defs",
-    "use",
-    "symbol",
-    "clipPath",
-    "mask",
-    "linearGradient",
-    "radialGradient",
-    "stop",
-    "filter",
-    "foreignObject",
-];
-
 pub(super) fn is_native_html_or_svg_tag(tag: &str) -> bool {
-    NATIVE_HTML_OR_SVG_TAGS.contains(&tag)
-}
-
-/// Whether Vue renders the tag as an element. Vue does not know the `search`
-/// element.
-fn is_vue_native_tag(name: &str) -> bool {
-    name != "search" && is_native_html_or_svg_tag(name)
+    is_vue_native_tag(tag)
 }
 
 pub(super) fn is_vue_builtin_component(name: &str) -> bool {
@@ -857,11 +915,10 @@ fn vue_object_supply(
     supplied: &mut Vec<String>,
     map_key: impl Fn(&str) -> Option<String>,
 ) -> bool {
-    let Some(keys) = attr
-        .value
-        .as_deref()
-        .and_then(|value| spread_keys(value, bindings, source))
-    else {
+    let Some(keys) = attr.value.as_deref().and_then(|value| {
+        let decoded = decode_html_attribute(value);
+        spread_keys(&decoded, bindings, source)
+    }) else {
         return true;
     };
     for key in keys {
@@ -1188,8 +1245,8 @@ fn resolve_tag<'a>(
     anchor: u32,
     facts: &mut ComponentContractFacts,
 ) -> Option<TagTarget<'a>> {
-    // Vue renders `<dialog>` as an element, also when the file imports a
-    // component with the name `Dialog`.
+    // Vue renders native HTML, SVG, and MathML tags as elements even when the
+    // file imports a component with the same name (such as `Dialog`).
     if framework == ComponentFramework::Vue && is_vue_native_tag(name) {
         return None;
     }

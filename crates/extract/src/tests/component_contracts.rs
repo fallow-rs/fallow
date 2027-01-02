@@ -580,3 +580,126 @@ fn component_contract_vue_listeners_models_and_kebab_objects() {
         ["modelModifiers", "modelValue", "onUpdate:modelValue"]
     );
 }
+
+#[test]
+fn component_contract_vue_scoped_bindings() {
+    // #8228: destructuring keys and sibling loop/slot variables stay scoped.
+    let scoped = "<script setup lang='ts'>\n\
+        import Notice from './Notice.vue';\n\
+        const rows = [{ Notice: 'item' }];\n\
+        </script><template>\n\
+        <span v-for=\"{ Notice: label } in rows\">{{ label }}</span>\n\
+        <span v-for=\"Notice in rows\" :title=\"Notice.Notice\">{{ Notice.Notice }}</span>\n\
+        <input v-for=\"Notice in rows\" :value=\"Notice.Notice\">\n\
+        <div v-slot=\"{ Notice }\">{{ Notice }}</div>\n\
+        <Notice />\n\
+        <span v-for=\"Notice in rows\"><Notice /></span>\n\
+        <Notice v-for=\"Notice in rows\" />\n\
+        <div v-slot=\"{ Notice }\"><Notice /></div>\n\
+        </template>";
+    let info = parse_at_path("Scoped.vue", scoped);
+    let facts = info.component_contracts.as_deref().expect("contracts");
+    assert!(facts.escapes.is_empty(), "{:?}", facts.escapes);
+    assert_eq!(facts.invocations.len(), 4);
+    assert!(!facts.invocations[0].unknown_props, "sibling <Notice />");
+    assert!(
+        facts.invocations[1].unknown_props,
+        "nested v-for <Notice />"
+    );
+    assert!(facts.invocations[2].unknown_props, "self v-for <Notice />");
+    assert!(
+        facts.invocations[3].unknown_props,
+        "nested v-slot <Notice />"
+    );
+
+    // Default value referencing an imported component still records an escape.
+    let default_escape = "<script setup>\n\
+        import Notice from './Notice.vue';\n\
+        </script><template><span v-for=\"{ label = Notice } in rows\">{{ label }}</span><Notice /></template>";
+    let escape_facts = parse_at_path("DefaultEscape.vue", default_escape)
+        .component_contracts
+        .expect("contracts");
+    assert!(
+        escape_facts.escapes.iter().any(
+            |target| matches!(target, ComponentReference::Import { local, .. } if local == "Notice")
+        ),
+        "{:?}",
+        escape_facts.escapes
+    );
+
+    // Same-tag `v-slot` does not shadow sibling props on that tag, and `v-if` runs
+    // outside `v-for` in Vue 3, so both still record escapes for `Notice`.
+    for (file, source) in [
+        (
+            "VSlotOwnAttrEscape.vue",
+            "<script setup>\nimport Notice from './Notice.vue';\n</script><template><Wrapper v-slot=\"{ Notice }\" :view=\"Notice\">{{ Notice }}</Wrapper><Notice /></template>",
+        ),
+        (
+            "VIfBeforeVForEscape.vue",
+            "<script setup>\nimport Notice from './Notice.vue';\n</script><template><Wrapper v-if=\"has(Notice)\" v-for=\"Notice in rows\" /><Notice /></template>",
+        ),
+    ] {
+        let facts = parse_at_path(file, source)
+            .component_contracts
+            .expect("contracts");
+        assert!(
+            facts.escapes.iter().any(
+                |target| matches!(target, ComponentReference::Import { local, .. } if local == "Notice")
+            ),
+            "{file}: {:?}",
+            facts.escapes
+        );
+    }
+
+    // Vue 2 `slot-scope` shadows its own tag.
+    let slot_scope_self = "<script setup>\n\
+        import Notice from './Notice.vue';\n\
+        </script><template><Notice slot-scope=\"{ Notice }\" /></template>";
+    let slot_scope_facts = parse_at_path("SlotScopeSelf.vue", slot_scope_self)
+        .component_contracts
+        .expect("contracts");
+    assert!(slot_scope_facts.invocations[0].unknown_props);
+}
+
+#[test]
+fn component_contract_vue_native_and_encoded_selectors() {
+    // #8229: full SVG/MathML tags and HTML-encoded native `:is` selectors stay non-dynamic.
+    let native_selectors = "<script setup>\n\
+        import Notice from './Notice.vue';\n\
+        </script><template>\n\
+        <Notice />\n\
+        <svg><component is=\"textPath\" /><component is=\"feGaussianBlur\" /></svg>\n\
+        <math><component is=\"mfrac\" /></math>\n\
+        <component :is=\"&apos;button&apos;\" />\n\
+        <component :is=\"&quot;textPath&quot;\" />\n\
+        <component :is=\"&#39;button&#39;\" />\n\
+        <component :is=\"&#x27;feGaussianBlur&#x27;\" />\n\
+        </template>";
+    let native_facts = parse_at_path("NativeSelectors.vue", native_selectors)
+        .component_contracts
+        .expect("contracts");
+    assert!(
+        native_facts.incomplete_frameworks.is_empty(),
+        "{:?}",
+        native_facts.incomplete_frameworks
+    );
+    assert_eq!(native_facts.invocations.len(), 1);
+    assert!(!native_facts.invocations[0].unknown_props);
+
+    // Encoded component selector still marks Vue incomplete and targets Notice.
+    let encoded_component = "<script setup>\n\
+        import Notice from './Notice.vue';\n\
+        </script><template><Notice /><component :is=\"&apos;Notice&apos;\" detail /></template>";
+    let encoded_facts = parse_at_path("EncodedComponent.vue", encoded_component)
+        .component_contracts
+        .expect("contracts");
+    assert!(
+        encoded_facts
+            .incomplete_frameworks
+            .contains(&ComponentFramework::Vue)
+    );
+    assert!(encoded_facts.invocations.iter().any(|caller| {
+        caller.unknown_props
+            && matches!(&caller.target, ComponentReference::Import { local, .. } if local == "Notice")
+    }));
+}

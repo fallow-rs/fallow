@@ -102,7 +102,11 @@ use crate::MemberKind;
 /// component tags, because only Vue 2 renders a component there.
 /// 4122: store the exact source position of each security fact in Vue, Svelte
 /// and Astro markup expressions, and the markup anchor of each sink.
-pub const CACHE_VERSION: u32 = 4122;
+/// 4123: scope Vue v-for and v-slot bindings to their element subtrees,
+/// extract bound identifiers instead of destructuring keys, decode HTML
+/// character references in Vue contract attributes, and match Vue's complete
+/// HTML, SVG, and MathML native tag tables.
+pub const CACHE_VERSION: u32 = 4123;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
