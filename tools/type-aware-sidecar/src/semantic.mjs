@@ -1,7 +1,7 @@
 import { accessorPairExists, countsAsAccessorUse } from "./accessor-direction.mjs";
 import { hasAttachedComment } from "./attached-comment.mjs";
 import { declarationEditGuard } from "./edit-guard.mjs";
-import { ast, createApi as createBackendApi } from "./backend.mjs";
+import { ast, createApi as createBackendApi, isInferredProject, sync } from "./backend.mjs";
 import {
   collectOptionalContractDeclarations,
   optionalContractDeclaration,
@@ -66,10 +66,12 @@ import {
 } from "./namespace-uses.mjs";
 import {
   isLiteralMemberName,
+  patternOfKey,
   qualifierExpression,
   referenceValueSymbol,
   shorthandReferenceSymbols,
 } from "./shorthand-references.mjs";
+import { isUntypedMemberRead } from "./unresolved-uses.mjs";
 import {
   isFileInScope,
   isInTypeQuery,
@@ -102,11 +104,14 @@ import {
 import { confirmedPrivateLeakIds } from "./private-type-leaks.mjs";
 import { actionForReason } from "./gap-reasons.mjs";
 
+const { TypeFlags } = sync;
 const {
   isCallExpression,
   isClassDeclaration,
   isClassExpression,
+  isComputedPropertyName,
   isDecorator,
+  isElementAccessExpression,
   isExportDeclaration,
   isExportSpecifier,
   isIdentifier,
@@ -114,6 +119,7 @@ const {
   isImportSpecifier,
   isImportTypeNode,
   isNamespaceImport,
+  isObjectBindingPattern,
   isPropertyAccessExpression,
   isStringLiteralLikeNode,
 } = ast;
@@ -429,10 +435,15 @@ const recordSymbolUse = (root, state, project, entry, node, namespace, viaContra
   if (!isExactExportReference(state, project, entry, node)) return;
   if (viaContract && (isSuperAccess(node) || isInTypeQuery(node))) return;
   if (!countsAsAccessorUse(entry.resolved.declaration, node, { viaContract })) return;
+  const fileIdentity = sourceFileIdentity(node.getSourceFile());
+  const use = semanticUse(root, node, namespace);
+  const siteKey = `${fileIdentity}\0${use.line}\0${use.col}\0${namespace}`;
+  const recordedSites = state.recordedUseSitesByQuery.get(entry.query.id);
+  if (recordedSites.has(siteKey)) return;
+  recordedSites.add(siteKey);
   const evidence = state.evidenceByQuery.get(entry.query.id);
   state.totalByQuery.set(entry.query.id, state.totalByQuery.get(entry.query.id) + 1);
-  state.directFilesByQuery.get(entry.query.id).add(sourceFileIdentity(node.getSourceFile()));
-  const use = semanticUse(root, node, namespace);
+  state.directFilesByQuery.get(entry.query.id).add(fileIdentity);
   if (use.via.length > 0) {
     state.aliasHopTotalByQuery.set(
       entry.query.id,
@@ -503,6 +514,95 @@ const surfaceEntriesForNode = (state, project, node, namespace) => {
   return entries;
 };
 
+const isErrorType = (type) => {
+  if (!type) return false;
+  if (type.isErrorType?.()) return true;
+  if ((type.flags & TypeFlags.Union) !== 0) {
+    return (type.getTypes?.() ?? []).some((member) => member?.isErrorType?.());
+  }
+  return false;
+};
+
+const errorTypeCheckNodes = (node) => {
+  const parent = node.parent;
+  if (isPropertyAccessExpression(parent) && parent.name === node) return [parent];
+  if (
+    isElementAccessExpression(parent) &&
+    parent.argumentExpression === node &&
+    isLiteralMemberName(node)
+  ) {
+    return [parent];
+  }
+  const pattern = patternOfKey(node);
+  if (pattern && isObjectBindingPattern(pattern)) {
+    const bindingElement = isComputedPropertyName(parent) ? parent.parent : parent;
+    return bindingElement?.name ? [bindingElement.name, pattern] : [pattern];
+  }
+  return [];
+};
+
+// In a project with resolved imports, an unresolved member read whose access
+// or destructured source has an error type means the call failed to typecheck
+// (for example due to conflicting ambient declarations). Defer the uncertainty
+// until every project has scanned so a confirmed use in another project wins.
+const recordErrorTypedMemberReads = (
+  state,
+  project,
+  projectEntries,
+  nodes,
+  readSymbols,
+  inScope,
+) => {
+  if (projectEntries.size === 0 || state.hiddenUses.tracksMemberReads(project, state)) return;
+  const checks = [];
+  const checkNodes = [];
+  nodes.forEach((node, index) => {
+    if (!state.classMemberEntriesByName.has(node.text)) return;
+    if (!isUntypedMemberRead(node, readSymbols[index])) return;
+    const targets = errorTypeCheckNodes(node);
+    if (targets.length === 0) return;
+    const start = checkNodes.length;
+    checkNodes.push(...targets);
+    checks.push({ node, start, end: checkNodes.length });
+  });
+  if (checks.length === 0) return;
+  let types;
+  try {
+    types = project.checker.getTypeAtLocation(checkNodes);
+  } catch {
+    types = null;
+  }
+  const bucket = inScope ? state.inScopeErrorTypedEntries : state.outOfScopeErrorTypedEntries;
+  for (const { node, start, end } of checks) {
+    const hasError = types === null || types.slice(start, end).some((type) => isErrorType(type));
+    if (!hasError) continue;
+    for (const entry of state.classMemberEntriesByName.get(node.text) ?? []) {
+      if (projectEntries.has(entry)) bucket.add(entry);
+    }
+  }
+};
+
+const hasDecidingContract = (entry) =>
+  entry.resolved.frameworkContractRelations.length > 0 ||
+  entry.resolved.contractRelations.some((relation) => relation.relation !== "optional-contract");
+
+const applyDeferredErrorTypedMemberReads = (state) => {
+  for (const entry of state.inScopeErrorTypedEntries) {
+    if (state.totalByQuery.get(entry.query.id) > 0 || hasDecidingContract(entry)) continue;
+    recordSymbolUncertainty(state, entry, "unresolved-types", true);
+  }
+  for (const entry of state.outOfScopeErrorTypedEntries) {
+    if (
+      state.inScopeErrorTypedEntries.has(entry) ||
+      state.totalByQuery.get(entry.query.id) > 0 ||
+      hasDecidingContract(entry)
+    ) {
+      continue;
+    }
+    recordSymbolUncertainty(state, entry, "unresolved-types", false);
+  }
+};
+
 const scanSymbolUseFile = (root, state, project, sourceFile, names, inScope) => {
   const projectEntries = classMemberEntrySetForProject(state, project);
   const fileNames = isJavaScriptFile(sourceFile) ? undefined : names;
@@ -522,6 +622,7 @@ const scanSymbolUseFile = (root, state, project, sourceFile, names, inScope) => 
   const symbols = project.checker.getSymbolAtLocation(nodes);
   const references = shorthandReferenceSymbols(project, nodes, symbols, state);
   state.hiddenUses.recordMemberReads(project, nodes, references.symbols, state);
+  recordErrorTypedMemberReads(state, project, projectEntries, nodes, references.symbols, inScope);
   references.unresolved.forEach((node) =>
     recordNameUncertainty(state, projectEntries, node, inScope),
   );
@@ -548,62 +649,17 @@ const scanSymbolUseFile = (root, state, project, sourceFile, names, inScope) => 
   });
 };
 
-const replaySharedFileUncertainties = (state, project, sourceFile, names, inScope) => {
-  const hasExportWork =
-    (state.exportEntriesByProject.get(project)?.size ?? 0) > 0 || state.exportedNames.size > 0;
-  const projectEntries = classMemberEntrySetForProject(state, project);
-  const tracksMemberReads = state.hiddenUses.tracksMemberReads(project, state);
-  if (!hasExportWork && projectEntries.size === 0 && !tracksMemberReads) return;
-  const fileNames = isJavaScriptFile(sourceFile) ? undefined : names;
-  const nodes = [];
-  visit(sourceFile, (node) => {
-    if (hasExportWork) {
-      recordDynamicImportUncertainty(state, project, node, state.moduleIdentityOf, inScope);
-    }
-    if (projectEntries.size > 0) {
-      recordStringDispatchedMemberAccess(state, projectEntries, node, inScope);
-      recordComputedMemberAccess(state, project, projectEntries, node, inScope);
-    }
-    if (isIdentifierReference(node, fileNames) || isElementReference(node, state.candidateNames)) {
-      nodes.push(node);
-    }
-  });
-  if (nodes.length === 0) return;
-  const symbols = project.checker.getSymbolAtLocation(nodes);
-  if (projectEntries.size > 0 || tracksMemberReads) {
-    const references = shorthandReferenceSymbols(project, nodes, symbols, state);
-    state.hiddenUses.recordMemberReads(project, nodes, references.symbols, state);
-    references.unresolved.forEach((node) =>
-      recordNameUncertainty(state, projectEntries, node, inScope),
-    );
-  }
-  if (hasExportWork) {
-    nodes.forEach((node, index) =>
-      recordNamespaceUse(state, project, node, symbols[index], inScope),
-    );
-  }
-};
-
 const scanSymbolUseProjects = (root, state, projects, names) => {
   const scannedFiles = new Set();
-  let sourceScanCount = 0;
   for (const project of projects) {
     for (const sourceFile of projectSourceFiles(project)) {
       const fileIdentity = sourceFileIdentity(sourceFile);
       const inScope = isFileInScope(state, fileIdentity);
-      if (scannedFiles.has(fileIdentity)) {
-        const skipped = state.skippedSharedFilesByProject.get(project) ?? [];
-        skipped.push(sourceFile);
-        state.skippedSharedFilesByProject.set(project, skipped);
-        replaySharedFileUncertainties(state, project, sourceFile, names, inScope);
-        continue;
-      }
       scannedFiles.add(fileIdentity);
-      sourceScanCount += 1;
       scanSymbolUseFile(root, state, project, sourceFile, names, inScope);
     }
   }
-  return sourceScanCount;
+  return scannedFiles.size;
 };
 
 const batchSymbolUseEvidence = (
@@ -625,8 +681,9 @@ const batchSymbolUseEvidence = (
   resolvedQueries.forEach((entry) => registerSymbolTargets(root, state, entry));
   const names = referenceNames(scanProjects, [...state.candidateNames, ...state.targetNames]);
   const sourceScanCount = scanSymbolUseProjects(root, state, scanProjects, names);
-  resolveStructuralMemberUses(root, state, location, classMemberEntrySetForProject);
+  resolveStructuralMemberUses(root, state, location);
   recordDeclarationEmitUses(root, scanProjects, state, resolvedQueries, location);
+  applyDeferredErrorTypedMemberReads(state);
   return {
     evidenceByQuery: state.evidenceByQuery,
     totalByQuery: state.totalByQuery,
@@ -640,9 +697,23 @@ const batchSymbolUseEvidence = (
   };
 };
 
-const selectProjectForSymbol = (snapshot, explicitProjects, absolutePath, allowDefaultFallback) =>
-  explicitProjects.find((project) => project.program.getSourceFile(absolutePath)) ??
-  (allowDefaultFallback ? snapshot.getDefaultProjectForFile(absolutePath) : undefined);
+const selectProjectForSymbol = (snapshot, explicitProjects, absolutePath, allowDefaultFallback) => {
+  if (allowDefaultFallback) {
+    const defaultProject = snapshot.getDefaultProjectForFile(absolutePath);
+    if (
+      defaultProject &&
+      !isInferredProject(defaultProject) &&
+      defaultProject.program.getSourceFile(absolutePath)
+    ) {
+      return defaultProject;
+    }
+    return (
+      explicitProjects.find((project) => project.program.getSourceFile(absolutePath)) ??
+      defaultProject
+    );
+  }
+  return explicitProjects.find((project) => project.program.getSourceFile(absolutePath));
+};
 
 const symbolResolutionError = (query, reasonCode, action, projects = [], failedProjects = []) => ({
   error: unavailable(query, reasonCode, action, projects, failedProjects),
@@ -1552,6 +1623,7 @@ const executeSemanticAnalysis = ({
   });
   const semanticProjects = states
     .filter((state) => state.status === "complete")
+    .toSorted((left, right) => compareText(left.config, right.config))
     .map((state) => state.project);
   const scopeFileIdentities =
     scopeFiles === null ? null : new Set(scopeFiles.map((file) => canonicalFileIdentity(file)));

@@ -8,6 +8,10 @@ const REASON_ACTIONS = new Map([
     "Inspect interface, inherited, and virtual call sites before changing this implementation.",
   ],
   [
+    "unresolved-types",
+    "Repair type errors or unresolved imports affecting member accesses on this declaration and retry.",
+  ],
+  [
     "dynamic-member-access",
     "Replace or review computed, reflective, and string-dispatched member access before retrying.",
   ],
@@ -73,10 +77,11 @@ export const REASON_PRIORITY = new Map([
   ["accessor-pair", 9],
   ["overload-set", 10],
   ["abstract-declaration", 11],
-  ["dynamic-member-access", 12],
-  ["virtual-dispatch", 13],
-  ["dynamic-behavior", 14],
-  ["evidence-limit", 15],
+  ["unresolved-types", 12],
+  ["dynamic-member-access", 13],
+  ["virtual-dispatch", 14],
+  ["dynamic-behavior", 15],
+  ["evidence-limit", 16],
 ]);
 
 export const actionForReason = (reasonCode) =>

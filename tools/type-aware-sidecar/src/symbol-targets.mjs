@@ -56,7 +56,9 @@ export const symbolUseBatchState = (resolvedQueries, evidenceLimit, scopeFileIde
     projectsWithUnknownDynamicAccess: new Set(),
     projectsWithOutOfScopeUnknownDynamicAccess: new Set(),
     structuralAccessSites: [],
-    skippedSharedFilesByProject: new Map(),
+    recordedUseSitesByQuery: new Map(resolvedQueries.map(({ query }) => [query.id, new Set()])),
+    inScopeErrorTypedEntries: new Set(),
+    outOfScopeErrorTypedEntries: new Set(),
     scopeFileIdentities,
     evidenceLimit,
   };
@@ -124,6 +126,7 @@ const OUT_OF_SCOPE_EDIT_BLOCKER = new Map([
   ["dynamic-behavior", "out-of-scope-dynamic-behavior"],
   ["dynamic-member-access", "out-of-scope-dynamic-member-access"],
   ["virtual-dispatch", "out-of-scope-virtual-dispatch"],
+  ["unresolved-types", "unresolved-types"],
 ]);
 
 export const isFileInScope = (state, fileIdentity) =>

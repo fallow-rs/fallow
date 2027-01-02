@@ -402,20 +402,20 @@ export const recordDeclarationEmitUses = (root, projects, state, resolvedQueries
   if (targets.size === 0) return;
   const patterns = [...targets.values()].filter(({ name }) => name).map(emitNamePattern);
   const targetFiles = [...targets.values()].map(({ fileName }) => fileName);
-  const scannedFiles = new Set();
+  const reported = new Set();
   for (const project of projects) {
     if (!emitsDeclarations(root, project)) continue;
     const exportedSymbols = exportedSymbolsOf(project);
     const closure = importClosure(project, targetFiles);
     for (const sourceFile of projectSourceFiles(project)) {
-      if (!closure.has(sourceFile.fileName) || scannedFiles.has(sourceFile.fileName)) continue;
-      scannedFiles.add(sourceFile.fileName);
-      const reported = new Set();
+      if (!closure.has(sourceFile.fileName)) continue;
+      const fileIdentity = sourceFileIdentity(sourceFile);
       walkFile(project, exportedSymbols, sourceFile, patterns, (declaration, holder) => {
         const key = stableDeclarationKey(declaration, "type");
         const target = targets.get(key);
-        if (!target || reported.has(key)) return;
-        reported.add(key);
+        const reportKey = `${fileIdentity}\0${key}`;
+        if (!target || reported.has(reportKey)) return;
+        reported.add(reportKey);
         target.record(holder);
       });
     }

@@ -197,7 +197,7 @@ export const createUnresolvedUses = (root, states, packages) => {
 // The key of a pattern reads a property of the source. A key without a rename
 // also has the symbol of its own binding, so only a second symbol shows that
 // the property is known.
-const isUntypedMemberRead = (node, symbols) => {
+export const isUntypedMemberRead = (node, symbols) => {
   if (patternOfKey(node)) {
     return symbols.length === 1 && (symbols[0] === undefined || !isRenamingKey(node));
   }

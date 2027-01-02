@@ -840,7 +840,15 @@ unrelated class, an object literal, an unproved generic instantiation, or a hit
 safety budget, Fallow keeps the finding, abstains with `virtual-dispatch`, and
 withholds `closed_world_eligible` and automatic removal. Ordinary semantic diagnostics do
 not invalidate an exact declaration match, so Fallow does not request a
-separate full semantic diagnostic pass before scanning. It also avoids
+separate full semantic diagnostic pass before scanning. Every complete project
+scans shared source files in canonical config order, so project order never
+changes the verdict. When a project has resolved imports and an unresolved
+member read fails to typecheck with TypeScript's error type, Fallow does not
+emit a `complete` negative assertion for a matching class member. If no other
+project confirms a use or contract, the query abstains with `unresolved-types`
+and withholds automatic removal. When that error-typed read occurs only outside
+the active `--production` scope, Fallow records the `unresolved-types` edit
+blocker instead. It also avoids
 TypeScript's project-wide global diagnostic pass, which eagerly checks the
 whole program without adding confidence to an exact declaration match. Fallow
 scopes a literal dynamic import to its resolved module. A non-literal
