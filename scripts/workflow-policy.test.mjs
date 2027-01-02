@@ -3862,6 +3862,69 @@ test("release builds every Rust binary with the PGO config and nothing else", ()
   assert.match(aarch64MuslNapiSteps[0], /--cross-compile\b/u);
 });
 
+// The fallow-multicall link of an ARM64 Linux leg needs more memory than the
+// runner has. Without the swap file, the leg passes or fails by the runner.
+test("only the ARM64 Linux release builds add swap, before the first Cargo call", () => {
+  const { jobs } = readParsedWorkflow(".github/workflows/release.yml");
+  const { build } = jobs;
+  const swapTargets = ["aarch64-unknown-linux-gnu", "aarch64-unknown-linux-musl"];
+  const swapCondition = "contains(matrix.target, 'aarch64-unknown-linux')";
+  const legs = build.strategy.matrix.include;
+  const selected = legs.filter(({ target }) => target.includes("aarch64-unknown-linux"));
+  assert.deepEqual(selected.map(({ target }) => target).toSorted(), swapTargets);
+
+  const swaponSteps = build.steps.filter(({ run }) => /\bswapon\b/u.test(run ?? ""));
+  const report = build.steps.find(({ run }) => /memory\.swap\.peak/u.test(run ?? ""));
+  assert.ok(report, "the memory report step must exist");
+  const swapSteps = swaponSteps.filter((step) => step !== report);
+  assert.equal(swapSteps.length, 1, "one step adds swap");
+  const [swap] = swapSteps;
+  assert.equal(swap.if, swapCondition);
+  assert.equal(swap["continue-on-error"], undefined, "a leg without swap must fail");
+  assert.match(swap.run, /^set -euo pipefail\n/u);
+  assert.doesNotMatch(swap.run, /\|\|/u, "a failed swap command must fail the step");
+  assert.match(swap.run, /fallocate -l 16G "\$swap_file"/u);
+  // setup-rust makes the first Cargo call.
+  const firstCargo = build.steps.findIndex(
+    ({ run, uses }) => /\bcargo\b/u.test(run ?? "") || uses === "./.github/actions/setup-rust",
+  );
+  assert.ok(firstCargo !== -1 && build.steps.indexOf(swap) < firstCargo);
+
+  assert.equal(report.if, `${swapCondition} && (success() || failure())`);
+  assert.doesNotMatch(
+    report.run.replaceAll(/\bswapon --show\b/gu, ""),
+    /\bswapon\b/u,
+    "the report step only reads swap state",
+  );
+  const lastCargo = build.steps.findLastIndex(({ run }) => /\bcargo \w*build\b/u.test(run ?? ""));
+  assert.ok(build.steps.indexOf(report) > lastCargo, "the report follows the last build");
+
+  // `swapon` needs these two options in a container. No other leg or job gets
+  // container options.
+  assert.deepEqual(build.container, {
+    image: "${{ matrix.container }}",
+    options: "${{ matrix.container_options }}",
+  });
+  assert.deepEqual(
+    legs
+      .filter((leg) => "container_options" in leg)
+      .map((leg) => [leg.target, leg.container_options]),
+    [["aarch64-unknown-linux-gnu", "--cap-add SYS_ADMIN --security-opt seccomp=unconfined"]],
+  );
+  for (const [name, job] of Object.entries(jobs)) {
+    if (name === "build") continue;
+    const containers = [job.container, ...Object.values(job.services ?? {})];
+    for (const container of containers) {
+      assert.equal(container?.options, undefined, `${name} must not set container options`);
+    }
+    assert.doesNotMatch(
+      JSON.stringify(job),
+      /--privileged|--cap-add|--security-opt|\bswapon\b/u,
+      `${name} must not add a container privilege or swap`,
+    );
+  }
+});
+
 const PGO_TRAIN_ACTION = ".github/actions/pgo-train/action.yml";
 
 /** Returns the steps of a composite action. */

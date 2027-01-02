@@ -656,7 +656,10 @@ jobs:
     # runner. The limit covers a runner that is 3 times slower. See "macOS
     # build time" in the release procedure.
     timeout-minutes: 180
-    container: ${{ matrix.container }}
+    # A leg without `container` runs on the runner itself.
+    container:
+      image: ${{ matrix.container }}
+      options: ${{ matrix.container_options }}
     permissions:
       contents: read
     strategy:
@@ -691,6 +694,10 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-26.04
             container: rust:1.97.1-bullseye@sha256:33e0cd779c556a248ac05acabb695c1da0cffaccc1796da507451482ac94d277
+            # `swapon` needs this capability, and the default seccomp profile
+            # of Docker denies the call also with the capability. See "Job
+            # boundaries" in docs/development/release-security.md.
+            container_options: --cap-add SYS_ADMIN --security-opt seccomp=unconfined
             binary: fallow
             multicall_binary: fallow-multicall
             lsp_binary: fallow-lsp
@@ -732,6 +739,31 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # The fallow-multicall link of an ARM64 Linux leg needs up to 19 GiB of
+      # memory and swap together. The runner has about 16 GiB of memory and
+      # 3 GiB of swap, so without this file the kernel can kill rustc. Some
+      # runners have 300 MiB less memory than others, so a leg without the
+      # file passes or fails by the runner that it gets. Thus a failed swap
+      # setup fails the leg. The file is next to the checkout, because the
+      # kernel refuses a swap file on the overlay file system of a container.
+      - name: Add swap for the ARM64 Linux links
+        if: contains(matrix.target, 'aarch64-unknown-linux')
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'echo "::error::The 16 GiB swap file is not active. The fallow-multicall link can run out of memory without it."' ERR
+          sudo=""
+          if command -v sudo >/dev/null 2>&1; then
+            sudo="sudo"
+          fi
+          swap_file="$(dirname "$GITHUB_WORKSPACE")/build-swap"
+          $sudo fallocate -l 16G "$swap_file"
+          $sudo chmod 600 "$swap_file"
+          $sudo mkswap "$swap_file"
+          $sudo swapon "$swap_file"
+          free -m
+          swapon --show
 
       - uses: ./.github/actions/setup-rust
         with:
@@ -959,6 +991,18 @@ jobs:
       - name: Build local similar-code provider (aarch64-musl via zig)
         if: matrix.target == 'aarch64-unknown-linux-musl'
         run: cargo zigbuild --locked --manifest-path tools/similar-code-sidecar/Cargo.toml --target-dir target --release --target ${{ matrix.target }}
+
+      # `memory.swap.peak` is the most swap that the build used, in bytes.
+      # `oom_kill` in `memory.events` counts the processes that the kernel
+      # killed. The step also runs after a failed build.
+      - name: Report the memory of the ARM64 Linux links
+        if: contains(matrix.target, 'aarch64-unknown-linux') && (success() || failure())
+        shell: bash
+        run: |
+          free -m || true
+          swapon --show || true
+          group="/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup || true)"
+          grep -s . "$group"/memory.peak "$group"/memory.swap.peak "$group"/memory.events || true
 
       # The CLI binary that this job ships is a copy of the multicall binary.
       # Each step below checks, packs or uploads that copy. The removal keeps

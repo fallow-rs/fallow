@@ -57,6 +57,24 @@ The Open VSX graph overrides its VSCE packaging dependency to the same reviewed
 version used for Marketplace, avoiding its older vulnerable secret-scanning
 graph. Publication uses prepared VSIX files, with no packaging step.
 
+The `aarch64-unknown-linux-gnu` leg of `build` is the only release job with
+container options: `--cap-add SYS_ADMIN --security-opt seccomp=unconfined`.
+Its swap step calls `swapon`. The kernel requires `CAP_SYS_ADMIN` for that
+call, and the default seccomp profile of Docker denies it also with the
+capability. The options are narrower than `--privileged`: the AppArmor profile
+of Docker and the device limits stay. They do not widen what the job can
+reach:
+
+- The `build` job has no credential. Its token can only read a public
+  repository.
+- The Linux legs without a container run on the same kind of virtual machine,
+  where each step can use `sudo`.
+- The runner mounts the Docker socket of the virtual machine in each job
+  container. So a step in a container can control that machine also without
+  the options.
+
+A policy test refuses container options on each other leg and job.
+
 ## VSIX publisher authorization
 
 The `release` environment variables `VSCE_AUTH_MODE` and `OVSX_AUTH_MODE`
