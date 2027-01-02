@@ -2460,10 +2460,9 @@ jobs:
           RESULTS: ${{ toJSON(needs.*.result) }}
         run: |
           set -euo pipefail
-          results=$(jq -r '.[]' <<<"$RESULTS")
-          for result in $results; do
-            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
-              echo "::error::Job failed with result: $result"
-              exit 1
-            fi
-          done
+          # An empty or malformed list also fails, because it proves nothing.
+          if ! jq -e 'type == "array" and length > 0 and all(. == "success" or . == "skipped")' <<<"$RESULTS" >/dev/null; then
+            echo "::error::A needed job did not pass. Results:"
+            printf '%s\n' "$RESULTS"
+            exit 1
+          fi

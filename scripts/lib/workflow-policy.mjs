@@ -211,7 +211,7 @@ export const checkPullRequestTriggers = (workflows, allowedPullRequestWorkflows)
 
 /**
  * Verifies Dependabot auto-merge uses `pull_request` on `main`, checks actor plus PR author,
- * grants the job only `pull-requests: read`, and runs no repository code.
+ * grants the job only `pull-requests: read`, and does not check out the repository.
  */
 export const checkDependabotAutoMerge = (doc, filename) => {
   const violations = [];

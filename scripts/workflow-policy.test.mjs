@@ -4322,7 +4322,8 @@ test("pgo-validate gates PGO on the held-out fixtures for the PGO paths", async 
   // A failed detector leaves the output empty, so only a proven "false" skips.
   const { runInNewContext } = await import("node:vm");
   const trainCondition = train.match(/^ {4}if: \$\{\{ (.+) \}\}$/mu)?.[1];
-  assert.ok(trainCondition, "the train job has a condition");
+  // Without always(), a failed detector skips the job.
+  assert.ok(trainCondition?.startsWith("always() && !cancelled() && "), "the train job condition");
   const trains = ({ event = "pull_request", actor, author, branch = "", run = "true" }) =>
     runInNewContext(trainCondition, {
       always: () => true,
@@ -4345,7 +4346,8 @@ test("pgo-validate gates PGO on the held-out fixtures for the PGO paths", async 
   assert.equal(trains({ actor: bot, author: "other", branch: cargoBranch }), true);
   assert.equal(trains({ actor: "maintainer", author: bot, branch: cargoBranch }), true);
   for (const event of ["schedule", "workflow_dispatch"]) {
-    assert.equal(trains({ event, actor: "maintainer" }), true, event);
+    // These events carry no pull request.
+    assert.equal(trains({ event, actor: bot, branch: cargoBranch }), true, event);
   }
   assert.equal(trains({ actor: "other", author: "other", run: "" }), true);
   assert.equal(trains({ actor: "other", author: "other", run: "false" }), false);
@@ -4576,7 +4578,7 @@ test("ordinary main prose skips heavy CI while detection failures reach the aggr
   const aggregate = indentedBlock(workflow, "ci-ok", 2);
   assert.match(aggregate, /needs: \[changes,/u);
   assert.match(aggregate, /if: always\(\)/u);
-  assert.match(aggregate, /result.*!=.*success.*&&.*result.*!=.*skipped/u);
+  assert.match(aggregate, /all\(\. == "success" or \. == "skipped"\)/u);
   for (const name of ["typos", "js-lint"]) {
     assert.doesNotMatch(indentedBlock(workflow, name, 2), /main-full/u);
   }
@@ -5205,6 +5207,14 @@ test("CI aggregate ignores optional selector failure while real Check failure pr
   assert.match(step, /^ {8}env:\n {10}RESULTS: \$\{\{ toJSON\(needs\.\*\.result\) \}\}$/mu);
   const script = stepScript(aggregate, "All checks passed");
   assert.doesNotMatch(script, /\$\{\{/u, "the script reads the results from the environment");
+  const aggregateStatus = (results) =>
+    spawnSync("bash", ["-c", script], {
+      encoding: "utf8",
+      env: { ...process.env, RESULTS: results },
+    }).status;
+  for (const results of ["", "[]", "null", "{", '[""]', '["success",""]', '["success skipped"]']) {
+    assert.notEqual(aggregateStatus(results), 0, `results: ${results}`);
+  }
   // A pull-request-only job is skipped on every push, so a skip must pass.
   for (const job of ["check", ...PULL_REQUEST_ONLY_JOBS]) {
     assert.ok(names.includes(job), `${job} must reach CI`);
@@ -5215,11 +5225,8 @@ test("CI aggregate ignores optional selector failure while real Check failure pr
       ["cancelled", false],
     ]) {
       const outcomes = names.map((name) => (name === job ? result : "success"));
-      const run = spawnSync("bash", ["-c", script], {
-        encoding: "utf8",
-        env: { ...process.env, RESULTS: JSON.stringify(outcomes) },
-      });
-      assert.equal(run.status === 0, success, `${job} ${result}: ${run.stderr}`);
+      const status = aggregateStatus(JSON.stringify(outcomes));
+      assert.equal(status === 0, success, `${job} ${result}`);
     }
   }
   const rustPaths = listedPaths(indentedBlock(indentedBlock(workflow, "changes", 2), "rust", 12));
@@ -6262,6 +6269,17 @@ test("Dependabot auto-merge accepts only a proven minor or patch update", async 
 test("Dependabot auto-merge leaves a pull request with a long squash header alone", (t) => {
   const workflow = readWorkflow(".github/workflows/dependabot-auto-merge.yml");
   const script = stepScript(indentedBlock(workflow, "auto-merge", 2), "Enable auto-merge");
+  const { env } = parseWorkflow(workflow).jobs["auto-merge"].steps.find(
+    ({ name }) => name === "Enable auto-merge",
+  );
+  assert.deepEqual(env, {
+    PR_URL: "${{ github.event.pull_request.html_url }}",
+    PR_TITLE: "${{ github.event.pull_request.title }}",
+    PR_NUMBER: "${{ github.event.pull_request.number }}",
+    PR_COMMITS: "${{ github.event.pull_request.commits }}",
+    GH_REPO: "${{ github.repository }}",
+    GH_TOKEN: "${{ steps.app.outputs.token || secrets.GITHUB_TOKEN }}",
+  });
   const bin = mkdtempSync(join(tmpdir(), "fallow-auto-merge-"));
   t.after(() => rmSync(bin, { recursive: true, force: true }));
   const log = join(bin, "log");
@@ -6315,6 +6333,10 @@ test("the crate publish job restores no cache and reads the pinned toolchain", (
   const job = indentedBlock(readWorkflow(".github/workflows/release.yml"), "publish-crates", 2);
   assert.doesNotMatch(job, /uses: .*(?:setup-rust|rust-cache|actions\/cache)/u);
   assert.match(job, /toolchain: \$\{\{ steps\.resolve_rust\.outputs\.toolchain \}\}/u);
+  assert.match(
+    job,
+    /- name: Resolve Rust toolchain from rust-toolchain\.toml\n {8}id: resolve_rust$/mu,
+  );
   const script = stepScript(job, "Resolve Rust toolchain from rust-toolchain.toml");
   const cwd = mkdtempSync(join(tmpdir(), "fallow-toolchain-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
