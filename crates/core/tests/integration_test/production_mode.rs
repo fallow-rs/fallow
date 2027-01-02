@@ -334,3 +334,83 @@ fn non_production_mode_follows_indirection_into_dev_scripts() {
         "an unreferenced control dependency must still be reported, got {unused:?}"
     );
 }
+
+#[test]
+fn cloudflare_cf_keeps_only_configured_workers_in_both_modes() {
+    let root = fixture_path("cloudflare-cf");
+    for mut config in [create_config(root.clone()), create_production_config(root)] {
+        config.force_include_entry_exports();
+        let results = crate::run(&config).expect("Cloudflare analysis");
+        let unused: Vec<_> = results.unused_files.iter().map(|f| &f.file.path).collect();
+        assert_eq!(
+            unused.len(),
+            1,
+            "production={}: {unused:?}",
+            config.production()
+        );
+        assert!(unused[0].ends_with("src/worker.ts"), "{unused:?}");
+        assert!(
+            results.unused_exports.is_empty(),
+            "unexpected unused exports: {:?}",
+            results.unused_exports
+        );
+        assert!(
+            results.unused_dependencies.is_empty(),
+            "{:?}",
+            results.unused_dependencies
+        );
+    }
+}
+
+#[test]
+fn cloudflare_cf_does_not_read_an_ignored_config_when_another_is_active() {
+    let root = fixture_path("cloudflare-cf");
+    let ignored = FallowConfig {
+        production: true.into(),
+        ignore_patterns: vec!["cloudflare.config.ts".to_owned()],
+        ..Default::default()
+    }
+    .resolve(root.clone(), OutputFormat::Human, 4, true, true, None);
+    let mut production_ignored = create_production_config(root);
+    production_ignored.production_ignore = vec!["cloudflare.config.ts".to_owned()];
+    for config in [ignored, production_ignored] {
+        let results = crate::run(&config).expect("Cloudflare analysis");
+        let unused: Vec<_> = results.unused_files.iter().map(|f| &f.file.path).collect();
+        assert_eq!(unused.len(), 2, "{unused:?}");
+        assert!(
+            unused.iter().any(|p| p.ends_with("src/api.ts")),
+            "{unused:?}"
+        );
+        assert!(
+            unused.iter().any(|p| p.ends_with("src/worker.ts")),
+            "{unused:?}"
+        );
+    }
+}
+
+#[test]
+fn cloudflare_cf_needs_a_config_even_when_cf_is_installed() {
+    let root = fixture_path("cloudflare-cf");
+    let mut config = create_production_config(root);
+    config.production_ignore = vec!["workers/**".to_owned()];
+    let with_root = crate::run(&config).expect("root config alone");
+    assert_eq!(with_root.unused_files.len(), 1);
+    assert!(
+        with_root.unused_files[0]
+            .file
+            .path
+            .ends_with("src/worker.ts")
+    );
+
+    config
+        .production_ignore
+        .push("cloudflare.config.ts".to_owned());
+    let without_root = crate::run(&config).expect("no active config");
+    assert_eq!(without_root.unused_files.len(), 2);
+    assert!(
+        without_root
+            .unused_files
+            .iter()
+            .any(|f| f.file.path.ends_with("src/api.ts"))
+    );
+}

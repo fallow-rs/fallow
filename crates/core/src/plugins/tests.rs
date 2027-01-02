@@ -312,6 +312,7 @@ fn all_builtin_plugins_have_activation_signals() {
         "github-action",
         "n8n",
         "gnome-shell-extension",
+        "cloudflare-cli",
         "mkdocs",
     ];
     let plugins = registry::builtin::create_builtin_plugins();

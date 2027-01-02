@@ -33,6 +33,7 @@ pub(super) const RUNTIME_ENTRY_POINT_PLUGINS: &[&str] = &[
     "angular",
     "astro",
     "browser-extension",
+    "cloudflare-cli",
     "convex",
     "docusaurus",
     "egg",

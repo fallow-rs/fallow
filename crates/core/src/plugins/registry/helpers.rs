@@ -688,6 +688,9 @@ pub fn discover_config_files<'a>(
     let expanded_by_plugin: Vec<ExpandedPluginPatterns<'a, '_>> = config_matchers
         .iter()
         .filter_map(|(plugin, _)| {
+            if plugin.discovered_configs_only() {
+                return None;
+            }
             let mut patterns = Vec::new();
             for pat in plugin.config_patterns() {
                 if !production_mode && is_source_ext_root_pattern(pat) {

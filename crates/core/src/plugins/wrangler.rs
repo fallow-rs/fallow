@@ -53,7 +53,7 @@ pub fn is_config_file(path: &Path) -> bool {
 }
 
 /// The paths that plugins match: the discovered source files and each
-/// discovered Wrangler config. A config can be the only file of its folder and
+/// discovered Wrangler or cf config. A config can be the only file of its folder and
 /// name a worker elsewhere, so a search next to source files does not find it.
 /// A config that `ignorePatterns` excludes names no entry point.
 pub fn plugin_file_paths(
@@ -62,7 +62,7 @@ pub fn plugin_file_paths(
     config_candidates: &[PathBuf],
 ) -> Vec<PathBuf> {
     let configs = config_candidates.iter().filter(|path| {
-        is_config_file(path)
+        (is_config_file(path) || path.ends_with(super::cloudflare_cli::CONFIG))
             && path
                 .strip_prefix(&config.root)
                 .is_ok_and(|relative| !config.ignore_patterns.is_match(relative))
