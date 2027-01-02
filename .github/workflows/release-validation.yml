@@ -81,8 +81,9 @@ jobs:
           sudo apt-get install -y musl-tools binutils time
           cargo install cargo-bloat --version 0.12.1 --locked
 
-      # Fat LTO with full debug information can exceed runner memory. The
-      # default build fills 23 GiB of swap, and the kernel kills it above that.
+      # fallow-core and fallow-engine compile at the same time with full debug
+      # information. Together they need up to 13 GiB of swap above the memory
+      # limit of the build.
       - name: Add swap for the linker
         run: |
           sudo fallocate -l 36G /swap-ledger

@@ -66,6 +66,11 @@ each library with `opt --strip-debug`. On one commit, the stripped size of
 both builds is equal with and without this step. At most six group totals
 change, each by 16 bytes or less. `cargo-bloat` reads only the symbol table.
 
+The measurement fails when Cargo compiles libraries and the wrapper strips
+none of them. The size build uses the folder `binary-size` below the target
+folder. Cargo does not rebuild a library when the wrapper changes, so a shared
+folder would mix stripped libraries into a `release-debug` profiling build.
+
 | Build | LTO input | Runs | Peak swap | Build time |
 |---|---|---:|---:|---:|
 | Default | With debug information | 1 | 22.6 GiB | 65 min |
@@ -73,11 +78,16 @@ change, each by 16 bytes or less. `cargo-bloat` reads only the symbol table.
 | Minimal | With debug information | 1 | 19.5 GiB | 45 min |
 | Minimal | Without debug information | 2 | 11.5 and 11.5 GiB | 18 and 24 min |
 
-The runs without debug information had
-[no Rust cache](https://github.com/fallow-rs/fallow/actions/runs/53214838633).
+The rows with debug information come from
+[this validation run](https://github.com/fallow-rs/fallow/actions/runs/53195116190).
+The other rows come from
+[this probe run](https://github.com/fallow-rs/fallow/actions/runs/53214838633),
+which had no Rust cache.
+
 The job adds a 36 GiB swap file. `fallow-core` and `fallow-engine` compile at
-the same time and use most of the remaining swap. With one Cargo job, the
-default build uses no swap, but takes 35 minutes.
+the same time and use most of the remaining swap.
+[With one Cargo job](https://github.com/fallow-rs/fallow/actions/runs/53210289348/job/164777327894),
+the default build uses no swap, but takes 35 minutes.
 
 When the kernel kills a build process, the job fails at once. The error
 annotation names the memory limit, the peak memory and the peak swap. A
