@@ -2304,3 +2304,83 @@ fn an_is_attribute_on_a_native_element_follows_the_vue_version() {
     let vue_2 = serde_json::json!({"vue": "^2.7.16"});
     assert_eq!(props_of(vue_2, ""), ["detail"]);
 }
+
+#[test]
+fn vue_scoped_bindings_and_svg_or_encoded_native_selectors_preserve_absent_props() {
+    let vue = serde_json::json!({"vue": "3.5.48"});
+    let notice = "<script setup lang='ts'>const props = defineProps<{ detail?: boolean }>();</script><template><span>{{ props.detail ? 'full' : 'short' }}</span></template>";
+    let props_of = |app: &str| -> Vec<String> {
+        analyze_project(
+            vue.clone(),
+            "src/App.vue",
+            &[("src/App.vue", app), ("src/Notice.vue", notice)],
+        )
+        .absent_component_props
+        .into_iter()
+        .map(|f| f.prop.prop_name)
+        .collect()
+    };
+
+    // #8228: destructuring property keys and sibling loop/slot locals keep Notice.detail.
+    for markup in [
+        r#"<span v-for="{ Notice: label } in rows">{{ label }}</span><Notice />"#,
+        r#"<span v-for="row in rows">{{ row.Notice }}</span><Notice />"#,
+        r#"<span v-for="Notice in rows">{{ Notice.Notice }}</span><Notice />"#,
+        r#"<span v-for="Notice in rows" :title="Notice.Notice">x</span><Notice />"#,
+        r#"<input v-for="Notice in rows" :value="Notice.Notice"><Notice />"#,
+        r#"<div v-slot="{ Notice: label }"><Notice />{{ label }}</div>"#,
+        r#"<div v-slot="{ Notice }">{{ Notice }}</div><Notice />"#,
+    ] {
+        let app = format!(
+            "<script setup lang='ts'>import Notice from './Notice.vue'; const rows = [{{ Notice: 'item' }}];</script><template>{markup}</template>"
+        );
+        assert_eq!(props_of(&app), ["detail"], "{markup}");
+    }
+
+    // Conservative controls for #8228: shadowing inside the binding scope, same-tag
+    // `v-slot`/`v-if` escapes, Vue 2 `slot-scope`, and default-value escapes.
+    for markup in [
+        r#"<span v-for="Notice in rows"><Notice /></span>"#,
+        r#"<span v-for="{ Notice } in rows"><Notice /></span>"#,
+        r#"<Notice v-for="Notice in rows" />"#,
+        r#"<Notice slot-scope="{ Notice }" />"#,
+        r#"<div v-slot="{ Notice }"><Notice /></div>"#,
+        r#"<div v-slot="{ Notice }" :view="Notice">{{ Notice }}</div><Notice />"#,
+        r#"<span v-if="has(Notice)" v-for="Notice in rows" /><Notice />"#,
+        r#"<span v-for="{ label = Notice } in rows">{{ label }}</span><Notice />"#,
+    ] {
+        let app = format!(
+            "<script setup lang='ts'>import Notice from './Notice.vue'; const rows = [{{ Notice: 'item' }}];</script><template>{markup}</template>"
+        );
+        assert!(props_of(&app).is_empty(), "{markup}");
+    }
+
+    // #8229: full SVG/MathML tags and HTML-encoded native `:is` selectors keep Notice.detail.
+    for markup in [
+        r#"<svg><component is="textPath" /></svg>"#,
+        r#"<svg><component is="feGaussianBlur" /></svg>"#,
+        r#"<svg><component is="tspan" /></svg>"#,
+        r#"<math><component is="mfrac" /></math>"#,
+        r#"<component :is="&apos;button&apos;" />"#,
+        r#"<component :is="&quot;textPath&quot;" />"#,
+        r#"<component :is="&#39;button&#39;" />"#,
+        r#"<component :is="&#x27;feGaussianBlur&#x27;" />"#,
+        r#"<component :is="'button'" />"#,
+    ] {
+        let app = format!(
+            "<script setup lang='ts'>import Notice from './Notice.vue';</script><template><Notice />{markup}</template>"
+        );
+        assert_eq!(props_of(&app), ["detail"], "{markup}");
+    }
+
+    // Conservative controls for #8229: component selectors still clear Notice.detail.
+    for markup in [
+        r#"<component :is="Notice" detail />"#,
+        r#"<component :is="&apos;Notice&apos;" detail />"#,
+    ] {
+        let app = format!(
+            "<script setup lang='ts'>import Notice from './Notice.vue';</script><template><Notice />{markup}</template>"
+        );
+        assert!(props_of(&app).is_empty(), "{markup}");
+    }
+}

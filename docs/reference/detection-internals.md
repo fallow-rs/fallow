@@ -2931,6 +2931,11 @@ Both rules apply the same narrower block for a dynamic Vue `<component :is>` tag
   treated as unknown.
 - Unreadable Vue markup (`<template lang="pug">`, `<template src>`,
   `vue.compile`, or a malformed tag) still makes every Vue component ineligible.
+- Static `<component is>` and `<component :is>` selectors decode HTML character
+  references in attribute values and recognize Vue's full HTML, SVG, and MathML
+  native tag sets without treating them as dynamic component selectors.
+- Vue `v-for` and `v-slot` shadowing tracks only bound identifiers (not
+  destructuring property keys) and scopes each binding to the element subtree.
 
 Almost every Vue application has a dynamic tag. A block on every component
 would leave both rules without findings.
