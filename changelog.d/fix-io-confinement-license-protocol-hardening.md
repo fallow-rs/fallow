@@ -1,9 +1,9 @@
 ### Security
 
 - **Fallow refuses more paths that lead outside the project.** On Windows, a
-  link to a network share or to another volume can no longer make Fallow open
-  that location. On all systems, a cache path with `..` cannot leave its base
-  directory. Fallow reads an audit snapshot only from the temporary directory.
+  project file read stops at a link to a network share or to another volume,
+  before Fallow opens the target. On all systems, a cache path with `..` cannot
+  leave its base directory. Fallow reads an audit snapshot only from the temporary directory.
 - **License checks have strict limits.** Fallow refuses a license token that is
   too large, has an unknown `typ`, or uses a `crit` header. License files and
   piped tokens have a size limit, and `fallow license` does not write through a
