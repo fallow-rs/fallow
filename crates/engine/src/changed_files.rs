@@ -241,11 +241,10 @@ pub fn resolve_git_toplevel(cwd: &Path) -> Result<PathBuf, ChangedFilesError> {
 
 /// Resolve the canonical git common directory for `cwd`.
 pub fn resolve_git_common_dir(cwd: &Path) -> Result<PathBuf, ChangedFilesError> {
-    let output = spawn_output(&mut git_command(
-        cwd,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    ))
-    .map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
+    let mut command = git_command(cwd, &["rev-parse", "--git-common-dir"]);
+    let dir = run_in_resolved_dir(&mut command, cwd);
+    let output =
+        spawn_output(&mut command).map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -264,7 +263,7 @@ pub fn resolve_git_common_dir(cwd: &Path) -> Result<PathBuf, ChangedFilesError> 
         ));
     }
 
-    let path = PathBuf::from(trimmed);
+    let path = absolute_git_path(&dir, trimmed);
     Ok(dunce::canonicalize(&path).unwrap_or(path))
 }
 
@@ -283,6 +282,7 @@ pub fn resolve_git_common_dir(cwd: &Path) -> Result<PathBuf, ChangedFilesError> 
 pub fn resolve_git_hooks_dir(cwd: &Path) -> Result<PathBuf, ChangedFilesError> {
     let mut command = crate::git_process::git_command_with_repository_hooks(cwd);
     command.args(["rev-parse", "--git-path", "hooks"]);
+    let dir = run_in_resolved_dir(&mut command, cwd);
     let output =
         spawn_output(&mut command).map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
     if !output.status.success() {
@@ -300,9 +300,8 @@ pub fn resolve_git_hooks_dir(cwd: &Path) -> Result<PathBuf, ChangedFilesError> {
             "git rev-parse --git-path hooks printed {trimmed:?}"
         )));
     }
-    let base = dunce::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
     Ok(fallow_io::path_guard::lexically_normalized(
-        &base.join(trimmed),
+        &dir.join(trimmed),
     ))
 }
 
@@ -322,16 +321,10 @@ pub fn resolve_git_hooks_dir(cwd: &Path) -> Result<PathBuf, ChangedFilesError> {
 pub fn resolve_git_common_dir_and_toplevel(
     cwd: &Path,
 ) -> Result<(PathBuf, PathBuf), ChangedFilesError> {
-    let output = spawn_output(&mut git_command(
-        cwd,
-        &[
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-common-dir",
-            "--show-toplevel",
-        ],
-    ))
-    .map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
+    let mut command = git_command(cwd, &["rev-parse", "--git-common-dir", "--show-toplevel"]);
+    let dir = run_in_resolved_dir(&mut command, cwd);
+    let output =
+        spawn_output(&mut command).map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -354,7 +347,7 @@ pub fn resolve_git_common_dir_and_toplevel(
         ));
     };
     let canonical = |line: &str| {
-        let path = PathBuf::from(line);
+        let path = absolute_git_path(&dir, line);
         dunce::canonicalize(&path).unwrap_or(path)
     };
     if common.is_empty() || toplevel.is_empty() {
@@ -372,6 +365,10 @@ pub use committed::{committed_changed_files_since, try_get_committed_renamed_fil
 #[path = "changed_files_report.rs"]
 mod report;
 pub use report::retain_findings_in_files;
+
+#[path = "changed_files_git_path.rs"]
+mod git_path;
+pub(crate) use git_path::{absolute_git_path, run_in_resolved_dir};
 
 #[path = "changed_files_excluded.rs"]
 mod excluded;
@@ -1908,6 +1905,24 @@ mod tests {
                 resolve_git_common_dir_and_toplevel(cwd).expect("combined probe");
             assert_eq!(common, resolve_git_common_dir(cwd).expect("common dir"));
             assert_eq!(toplevel, resolve_git_toplevel(cwd).expect("toplevel"));
+        }
+    }
+
+    /// Git prints the common dir relative to the target of a linked `cwd`.
+    #[cfg(unix)]
+    #[test]
+    fn the_common_dir_of_a_symlinked_subdirectory_is_in_the_repository() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let base = dunce::canonicalize(temp.path()).expect("canonical tempdir");
+        let repo = base.join("repo");
+        let nested = repo.join("packages/app");
+        std::fs::create_dir_all(&nested).expect("nested dir");
+        run_git(&repo, &["init", "--quiet"]);
+        let link = base.join("link");
+        std::os::unix::fs::symlink(&nested, &link).expect("symlink");
+        for cwd in [&repo, &nested, &link] {
+            let common = resolve_git_common_dir(cwd).expect("common dir");
+            assert_eq!(common, repo.join(".git"), "{}", cwd.display());
         }
     }
 
