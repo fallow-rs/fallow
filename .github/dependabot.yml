@@ -204,6 +204,9 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
+    ignore:
+      # Dockerfile.dev's rust base image must stay locked to rust-toolchain.toml.
+      - dependency-name: "rust"
 
   - package-ecosystem: github-actions
     directory: /

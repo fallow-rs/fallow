@@ -11,6 +11,7 @@ structured JSONL and Markdown triage report, and terminates the VM.
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime as dt
 import json
 import os
@@ -19,8 +20,9 @@ import shutil
 import signal
 import subprocess
 import sys
-import tarfile
+import tempfile
 import time
+import urllib.parse
 import urllib.request
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -74,6 +76,21 @@ WORKAROUND_KEYS = (
 REPO_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 RELEASE_TAG_RE = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9._-]+)?$")
 SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9._-]+)?$")
+
+# 32-byte Ed25519 release signing public key (identical to EMBEDDED_PUBLIC_KEY
+# in npm/fallow/scripts/verify-binary.js and BINARY_SIGNING_PUBLIC_KEY in
+# editors/vscode/src/download.ts).
+FALLOW_ED25519_PUBLIC_KEY = bytes(
+    [
+        131, 78, 111, 215, 115, 51, 230, 238, 223, 119, 147, 71, 199, 16, 172, 180,
+        3, 210, 216, 35, 77, 85, 159, 94, 215, 200, 126, 85, 42, 222, 11, 209,
+    ]
+)
+ED25519_SPKI_HEADER = bytes(
+    [0x30, 0x2A, 0x30, 0x05, 0x06, 0x03, 0x2B, 0x65, 0x70, 0x03, 0x21, 0x00]
+)
+ED25519_SIG_BYTES = 64
+MAX_FALLOW_BINARY_BYTES = 200 * 1024 * 1024
 
 
 def is_runbook_target(path: Path) -> bool:
@@ -369,8 +386,115 @@ def discover_manifest(
 # ---------------------------------------------------------------------------
 
 
+def _assert_https_url(url: str) -> str:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise ValueError(f"URL must use HTTPS: {url!r}")
+    if parsed.username or parsed.password:
+        raise ValueError(f"URL must not embed credentials: {url!r}")
+    return url
+
+
+class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        _assert_https_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def download_https_bounded(url: str, dest: Path, max_bytes: int, timeout: int = 60) -> None:
+    """Download an HTTPS resource into `dest` with a strict size limit and timeout."""
+    _assert_https_url(url)
+    opener = urllib.request.build_opener(_HttpsOnlyRedirectHandler())
+    req = urllib.request.Request(url, headers={"User-Agent": "fallow-colab-fieldwork"})
+    written = 0
+    try:
+        with opener.open(req, timeout=timeout) as resp, dest.open("wb") as out:
+            _assert_https_url(resp.geturl())
+            content_length = resp.headers.get("Content-Length")
+            if content_length and content_length.strip().isdigit() and int(content_length) > max_bytes:
+                raise RuntimeError(f"Download from {url} exceeds {max_bytes} bytes")
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > max_bytes:
+                    raise RuntimeError(f"Download from {url} exceeds {max_bytes} bytes")
+                out.write(chunk)
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
+
+
+def verify_ed25519_signature(
+    binary_path: Path,
+    sig_path: Path,
+    raw_public_key: bytes = FALLOW_ED25519_PUBLIC_KEY,
+) -> None:
+    """Verify a raw 64-byte Ed25519 signature for `binary_path`, failing closed."""
+    if len(raw_public_key) != 32:
+        raise ValueError(f"Expected 32-byte Ed25519 public key, got {len(raw_public_key)}")
+    sig_bytes = sig_path.read_bytes()
+    if len(sig_bytes) != ED25519_SIG_BYTES:
+        raise RuntimeError(
+            f"Expected {ED25519_SIG_BYTES}-byte Ed25519 signature at {sig_path}, got {len(sig_bytes)} bytes"
+        )
+    spki_b64 = base64.b64encode(ED25519_SPKI_HEADER + raw_public_key).decode("ascii")
+
+    if shutil.which("node"):
+        verify_script = (
+            'const fs = require("node:fs"), crypto = require("node:crypto");'
+            'const key = crypto.createPublicKey({ key: Buffer.from(process.argv[1], "base64"), format: "der", type: "spki" });'
+            "const data = fs.readFileSync(process.argv[2]);"
+            "const sig = fs.readFileSync(process.argv[3]);"
+            "if (sig.length !== 64 || !crypto.verify(null, data, key, sig)) process.exit(1);"
+        )
+        res = subprocess.run(
+            ["node", "-e", verify_script, spki_b64, str(binary_path), str(sig_path)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if res.returncode != 0:
+            detail = (res.stderr or res.stdout).strip()[:300]
+            raise RuntimeError(f"Ed25519 signature verification failed for {binary_path}: {detail}")
+        return
+
+    if shutil.which("openssl"):
+        with tempfile.TemporaryDirectory(prefix="fallow-ed25519-") as tmp_dir:
+            pub_pem = Path(tmp_dir) / "release-pub.pem"
+            pub_pem.write_text(
+                f"-----BEGIN PUBLIC KEY-----\n{spki_b64}\n-----END PUBLIC KEY-----\n",
+                encoding="ascii",
+            )
+            res = subprocess.run(
+                [
+                    "openssl",
+                    "pkeyutl",
+                    "-verify",
+                    "-pubin",
+                    "-inkey",
+                    str(pub_pem),
+                    "-rawin",
+                    "-in",
+                    str(binary_path),
+                    "-sigfile",
+                    str(sig_path),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            if res.returncode != 0:
+                detail = (res.stderr or res.stdout).strip()[:300]
+                raise RuntimeError(f"Ed25519 signature verification failed for {binary_path}: {detail}")
+        return
+
+    raise RuntimeError("Cannot verify Ed25519 signature: neither openssl nor node is available")
+
+
 def install_fallow_binary(spec: str, bin_dir: Path, label: str) -> Path:
-    """Install a fallow binary from a local path or GitHub release tag."""
+    """Install a fallow binary from a local path or verified GitHub release tag."""
     local_candidate = Path(spec)
     if local_candidate.is_file():
         local_candidate.chmod(0o755)
@@ -384,25 +508,22 @@ def install_fallow_binary(spec: str, bin_dir: Path, label: str) -> Path:
     if binary.is_file():
         return binary
 
-    url = f"https://github.com/fallow-rs/fallow/releases/download/{spec}/fallow-x86_64-unknown-linux-gnu.tar.gz"
-    tgz = bin_dir / f"fallow-{label}-{spec}.tar.gz"
-    print(f"[setup] Downloading {url}", flush=True)
-    urllib.request.urlretrieve(url, tgz)
+    base_url = f"https://github.com/fallow-rs/fallow/releases/download/{spec}"
+    bin_url = f"{base_url}/fallow-linux-x64-gnu"
+    sig_url = f"{base_url}/fallow-linux-x64-gnu.sig"
+    tmp_bin = bin_dir / f".fallow-{label}-{spec}.tmp"
+    tmp_sig = bin_dir / f".fallow-{label}-{spec}.sig"
+    print(f"[setup] Downloading {bin_url} and signature", flush=True)
     try:
-        with tarfile.open(tgz, "r:gz") as tf:
-            for member in tf.getmembers():
-                if member.isfile() and Path(member.name).name == "fallow":
-                    extracted = tf.extractfile(member)
-                    if extracted is None:
-                        raise RuntimeError(f"Could not extract fallow from {tgz}")
-                    binary.write_bytes(extracted.read())
-                    binary.chmod(0o755)
-                    break
+        download_https_bounded(bin_url, tmp_bin, max_bytes=MAX_FALLOW_BINARY_BYTES, timeout=60)
+        download_https_bounded(sig_url, tmp_sig, max_bytes=ED25519_SIG_BYTES, timeout=60)
+        verify_ed25519_signature(tmp_bin, tmp_sig)
+        tmp_bin.chmod(0o755)
+        tmp_bin.replace(binary)
     finally:
-        tgz.unlink(missing_ok=True)
+        tmp_sig.unlink(missing_ok=True)
+        tmp_bin.unlink(missing_ok=True)
 
-    if not binary.is_file():
-        raise RuntimeError(f"Archive from {url} did not contain a fallow binary")
     ver = subprocess.run([str(binary), "--version"], capture_output=True, text=True, check=True)
     print(f"[setup] Installed {label}: {ver.stdout.strip()}", flush=True)
     return binary
@@ -712,19 +833,42 @@ def run_knip_probe(knip_bin: Path, repo_dir: Path, timeout: int = 90) -> dict[st
     }
 
 
-def clone_repo(entry: dict[str, Any], repo_dir: Path) -> tuple[bool, int, str]:
+def _is_strictly_inside(path: Path, root: Path) -> bool:
+    resolved_root = root.resolve()
+    resolved_path = path.resolve()
+    return resolved_path != resolved_root and resolved_path.is_relative_to(resolved_root)
+
+
+def clone_repo(entry: dict[str, Any], repo_dir: Path, work_root: Path | None = None) -> tuple[bool, int, str]:
+    repo = str(entry.get("repo", ""))
+    if not validate_repo_name(repo):
+        return False, 0, f"invalid repo name: {repo!r}"
+    expected_url = f"https://github.com/{repo}.git"
+    if str(entry.get("url", "")) != expected_url:
+        return False, 0, f"unexpected clone URL for {repo}"
+    if work_root is not None and not _is_strictly_inside(repo_dir, work_root):
+        return False, 0, f"clone destination escapes work root: {repo_dir}"
     if repo_dir.exists():
         shutil.rmtree(repo_dir, ignore_errors=True)
     rc, _, stderr, ms = run_subprocess_isolated(
         [
             "git",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.symlinks=false",
+            "-c",
+            "protocol.file.allow=never",
             "clone",
             "--depth",
             "1",
             "--single-branch",
             "--no-tags",
             "--quiet",
-            str(entry["url"]),
+            "--",
+            expected_url,
             str(repo_dir),
         ],
         timeout=90,
@@ -744,23 +888,31 @@ def scan_repo_fallow(
     repo = str(entry["repo"])
     local_path = entry.get("local_path")
     cleanup_dir = False
-    if local_path:
-        repo_dir = Path(local_path)
-    else:
-        slug = repo.replace("/", "__")
-        repo_dir = work_root / slug
-        cleanup_dir = True
-
     record: dict[str, Any] = {
         "repo": repo,
         "cohort": entry["cohort"],
         "config_paths_discovered": entry.get("config_paths", []),
     }
 
+    if local_path:
+        repo_dir = Path(local_path)
+    else:
+        if not validate_repo_name(repo):
+            record["status"] = "clone_error"
+            record["error"] = f"invalid repo name: {repo!r}"
+            return record, None
+        slug = repo.replace("/", "__")
+        repo_dir = work_root / slug
+        if not _is_strictly_inside(repo_dir, work_root):
+            record["status"] = "clone_error"
+            record["error"] = f"clone destination escapes work root: {repo_dir}"
+            return record, None
+        cleanup_dir = True
+
     retained_dir: Path | None = None
     try:
         if not local_path:
-            ok_clone, clone_ms, clone_err = clone_repo(entry, repo_dir)
+            ok_clone, clone_ms, clone_err = clone_repo(entry, repo_dir, work_root=work_root)
             record["clone_ms"] = clone_ms
             if not ok_clone:
                 record["status"] = "clone_error"
@@ -862,7 +1014,7 @@ def scan_repo_fallow(
         record["error"] = str(exc)[:300]
         return record, None
     finally:
-        if cleanup_dir and retained_dir is None:
+        if cleanup_dir and retained_dir is None and _is_strictly_inside(repo_dir, work_root):
             shutil.rmtree(repo_dir, ignore_errors=True)
 
 

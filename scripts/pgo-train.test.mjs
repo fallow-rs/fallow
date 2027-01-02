@@ -40,7 +40,8 @@ test("training creates a missing output directory before it resolves the output 
 // %p with one fixed ID, because Windows can give a new process the ID of an
 // earlier process.
 const FAKE_BIN = `#!/usr/bin/env node
-const { appendFileSync } = require("node:fs");
+const { appendFileSync, readFileSync } = require("node:fs");
+const path = require("node:path");
 const mode = process.argv[2];
 const writeProfile = () => {
   if (process.env.FAKE_NO_PROFILE === mode) return;
@@ -59,6 +60,14 @@ const send = (message) => {
   process.stdout.write(lsp ? \`Content-Length: \${Buffer.byteLength(body)}\\r\\n\\r\\n\${body}\` : \`\${body}\\n\`);
 };
 const answer = (message) => {
+  if (lsp && message.method === "initialize") {
+    const configPath = message.params?.initializationOptions?.configPath;
+    const config = JSON.parse(readFileSync(configPath, "utf8"));
+    if (path.basename(config?.cache?.dir ?? "") !== "lsp-cache") {
+      process.stderr.write(\`unexpected lsp-config cache.dir: \${JSON.stringify(config)}\\n\`);
+      process.exit(9);
+    }
+  }
   if (message.method === "exit") {
     writeProfile();
     process.exit(0);
@@ -149,6 +158,18 @@ test("training stops when a session writes no raw profile", () => {
     const result = trainWith({ FAKE_NO_PROFILE: "mcp-server" });
     assert.equal(result.status, 1);
     assert.match(result.stderr, /mcp-server session wrote no raw profile/u);
+  });
+});
+
+test("training writes valid escaped JSON for LSP config when TMPDIR contains quotes", () => {
+  withTrainingSetup(({ trainWith }) => {
+    const quotedTmp = mkdtempSync(join(tmpdir(), 'pgo-train-"quoted"-'));
+    try {
+      const result = trainWith({ TMPDIR: quotedTmp });
+      assert.equal(result.status, 0, result.stderr);
+    } finally {
+      rmSync(quotedTmp, { recursive: true, force: true });
+    }
   });
 });
 

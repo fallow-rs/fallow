@@ -43,5 +43,24 @@ git rm -q conflict.txt && git add midline.txt
 sh "$CHECK" --staged >/dev/null 2>&1
 check "staged mid-line marker" 0 $?
 
+# Bare CRLF conflict markers must be detected in both staged and committed modes.
+printf '%s\r\nours\r\n=======\r\ntheirs\r\n%s\r\n' "$start" "$end" > crlf.txt
+git add crlf.txt
+sh "$CHECK" --staged >/dev/null 2>&1
+check "staged CRLF bare conflict" 1 $?
+git commit -qm "crlf conflict"
+sh "$CHECK" >/dev/null 2>&1
+check "committed CRLF bare conflict" 1 $?
+
+# git grep failure outside a git repository must exit non-zero (>= 2).
+OUTSIDE="$(mktemp -d)"
+trap 'rm -rf "$FIX" "$OUTSIDE"' EXIT
+(cd "$OUTSIDE" && sh "$CHECK" >/dev/null 2>&1)
+rc=$?
+if [ "$rc" -lt 2 ]; then
+  fail=1
+  echo "FAIL: non-git directory should fail with exit >= 2 (got $rc)"
+fi
+
 if [ "$fail" -ne 0 ]; then exit 1; fi
 echo "check-conflict-markers self-test passed"

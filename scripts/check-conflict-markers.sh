@@ -7,15 +7,21 @@
 # Usage: sh scripts/check-conflict-markers.sh [--staged]
 #   --staged  check the lines that the index adds (pre-commit hook)
 #   default   check every tracked file (CI)
-pattern='^(<{7}|>{7}|\|{7})( |$)'
+pattern='^(<{7}|>{7}|\|{7})([[:space:]]|$)'
 
 if [ "${1:-}" = "--staged" ]; then
-  hits=$(git diff --cached -U0 --no-color --no-ext-diff --diff-filter=ACMR \
+  diff_out=$(git diff --cached -U0 --no-color --no-ext-diff --diff-filter=ACMR) || exit "$?"
+  hits=$(printf '%s\n' "$diff_out" \
     | grep -E '^(\+\+\+ |\+)' \
     | awk '/^\+\+\+ /{file=substr($0, 7); next} {print file ": " substr($0, 2)}' \
-    | grep -E ": (<{7}|>{7}|\|{7})( |$)")
+    | grep -E ": (<{7}|>{7}|\|{7})([[:space:]]|$)")
 else
-  hits=$(git grep -n -I -E "$pattern" -- . 2>/dev/null)
+  rc=0
+  hits=$(git grep -n -I -E "$pattern" -- .) || rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "git grep failed (exit $rc)" >&2
+    exit "$rc"
+  fi
 fi
 
 if [ -n "$hits" ]; then

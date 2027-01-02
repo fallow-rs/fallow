@@ -88,7 +88,7 @@ mkdir -p "$RAW" "$WORK/out"
 # with an absolute `cache.dir` instead.
 export FALLOW_CACHE_DIR="$WORK/cache"
 LSP_CONFIG="$WORK/lsp-config.json"
-printf '{ "cache": { "dir": "%s" } }\n' "$WORK/lsp-cache" >"$LSP_CONFIG"
+node -e 'const fs = require("node:fs"), path = require("node:path"); fs.writeFileSync(process.argv[1], JSON.stringify({ cache: { dir: path.resolve(process.argv[2], "lsp-cache") } }) + "\n");' "$LSP_CONFIG" "$WORK"
 # Files newer than this marker show a write into a fixture.
 START_MARKER="$WORK/start"
 touch "$START_MARKER"

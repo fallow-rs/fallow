@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -13,6 +22,9 @@ import {
 import {
   EXPECTED_TARGETS,
   computePayload,
+  downloadToFile,
+  extractVsix,
+  fetchHttpsBounded,
   fetchJson,
   marketplaceDownloads,
   openVsxDownload,
@@ -269,3 +281,115 @@ test("node scripts/vscode-public-verify.mjs runs main and reads the artifact dir
     rmSync(artifactDir, { force: true, recursive: true });
   }
 });
+
+test("fetchHttpsBounded enforces HTTPS, credential rejection, and hop limits", async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    await assert.rejects(
+      fetchHttpsBounded("https://user:pass@example.invalid/a.vsix"),
+      /must not embed credentials/u,
+    );
+
+    globalThis.fetch = async () =>
+      new Response(null, {
+        status: 302,
+        headers: { location: "http://example.invalid/down.vsix" },
+      });
+    await assert.rejects(fetchHttpsBounded("https://example.invalid/a.vsix"), /must use HTTPS/u);
+
+    let hops = 0;
+    globalThis.fetch = async () => {
+      hops += 1;
+      return new Response(null, {
+        status: 302,
+        headers: { location: `https://example.invalid/hop-${hops}.vsix` },
+      });
+    };
+    await assert.rejects(
+      fetchHttpsBounded("https://example.invalid/start.vsix", {}, 2),
+      /exceeded maximum redirect count/u,
+    );
+    assert.equal(hops, 3);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("downloadToFile aborts and unlinks files exceeding maxBytes", async () => {
+  const originalFetch = globalThis.fetch;
+  await withTemporaryDirectory(async (root) => {
+    const dest = join(root, "oversize.vsix");
+    try {
+      globalThis.fetch = async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new Uint8Array(64));
+              controller.enqueue(new Uint8Array(64));
+              controller.close();
+            },
+          }),
+          { status: 200 },
+        );
+      await assert.rejects(
+        downloadToFile("https://example.invalid/oversize.vsix", dest, 100),
+        /exceeds maximum download size/u,
+      );
+      assert.equal(existsSync(dest), false, "partial oversized file must be unlinked");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+test(
+  "extractVsix rejects path traversal and symlink entries before extraction",
+  { skip: process.platform === "win32" && "unzip -Z test uses python3 zipfile + POSIX unzip" },
+  () =>
+    withTemporaryDirectory((root) => {
+      const makeZip = (name, script) => {
+        const archive = join(root, name);
+        const res = spawnSync("python3", ["-c", script, archive], { encoding: "utf8" });
+        assert.equal(res.status, 0, res.stderr);
+        return archive;
+      };
+
+      const traversalArchive = makeZip(
+        "traversal.vsix",
+        `import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as zf:
+    zf.writestr("../escape.txt", "boom")
+`,
+      );
+      assert.throws(
+        () => extractVsix(traversalArchive, join(root, "out-traversal")),
+        /traverses parent directory/u,
+      );
+
+      const symlinkArchive = makeZip(
+        "symlink.vsix",
+        `import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as zf:
+    info = zipfile.ZipInfo("extension/link")
+    info.create_system = 3
+    info.external_attr = (0o120777 << 16)
+    zf.writestr(info, "/etc/passwd")
+`,
+      );
+      assert.throws(
+        () => extractVsix(symlinkArchive, join(root, "out-symlink")),
+        /unsupported entry mode/u,
+      );
+    }),
+);
+
+test("computePayload rejects symlinked extension root", () =>
+  withTemporaryDirectory((root) => {
+    const outside = join(root, "outside");
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(outside, "package.json"), "{}");
+    const extracted = join(root, "extracted");
+    mkdirSync(extracted, { recursive: true });
+    symlinkSync(outside, join(extracted, "extension"));
+    assert.throws(() => computePayload(extracted), /must not be a symlink/u);
+  }));
