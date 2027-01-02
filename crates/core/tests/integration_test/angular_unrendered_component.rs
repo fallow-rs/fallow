@@ -72,3 +72,161 @@ fn dynamic_component_render_abstains_entire_project() {
         "a project with dynamic component render must abstain entirely: {flagged:?}"
     );
 }
+
+fn write_files(root: &std::path::Path, files: &[(&str, &str)]) {
+    for (rel, content) in files {
+        let path = root.join(rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("create parent dir");
+        }
+        std::fs::write(path, content).expect("write fixture file");
+    }
+}
+
+const DIALOG_VALUE_USE_FIXTURE: &[(&str, &str)] = &[
+    (
+        "package.json",
+        r#"{"name":"angular-dialog-value-use","private":true,"dependencies":{"@angular/core":"^19.0.0","@angular/platform-browser":"^19.0.0"}}"#,
+    ),
+    (
+        "src/add-issue-modal.component.ts",
+        r#"import { Component } from "@angular/core";
+@Component({ selector: "add-issue-modal", template: "<div>add</div>" })
+export class AddIssueModalComponent {}
+"#,
+    ),
+    (
+        "src/search-drawer.component.ts",
+        r#"import { Component } from "@angular/core";
+@Component({ selector: "search-drawer", template: "<div>search</div>" })
+export class SearchDrawerComponent {}
+"#,
+    ),
+    (
+        "src/dialog.component.ts",
+        r#"import { Component } from "@angular/core";
+@Component({ selector: "app-dialog", template: "<div>dialog</div>" })
+export class DialogComponent {}
+"#,
+    ),
+    (
+        "src/same-file-host-modal.component.ts",
+        r#"import { Component } from "@angular/core";
+@Component({ selector: "app-same-file-host-modal", template: "<div>modal</div>" })
+export class SameFileHostModalComponent {}
+"#,
+    ),
+    (
+        "src/orphan-ngmodule.component.ts",
+        r#"import { Component } from "@angular/core";
+@Component({ selector: "app-orphan-ngmodule", template: "<div>orphan</div>" })
+export class OrphanNgModuleComponent {}
+"#,
+    ),
+    (
+        "src/orphan-typed.component.ts",
+        r#"import { Component } from "@angular/core";
+@Component({ selector: "app-orphan-typed", template: "<div>orphan typed</div>" })
+export class OrphanTypedComponent {}
+"#,
+    ),
+    (
+        "src/orphan-barrel.component.ts",
+        r#"import { Component } from "@angular/core";
+@Component({ selector: "app-orphan-barrel", template: "<div>orphan barrel</div>" })
+export class OrphanBarrelComponent {}
+"#,
+    ),
+    (
+        "src/barrel.ts",
+        r#"export { OrphanBarrelComponent } from "./orphan-barrel.component";"#,
+    ),
+    (
+        "src/project.module.ts",
+        r#"import { NgModule } from "@angular/core";
+import { AddIssueModalComponent } from "./add-issue-modal.component";
+import { SearchDrawerComponent } from "./search-drawer.component";
+import { DialogComponent } from "./dialog.component";
+import { OrphanNgModuleComponent } from "./orphan-ngmodule.component";
+import { OrphanBarrelComponent } from "./barrel";
+@NgModule({
+  declarations: [AddIssueModalComponent, SearchDrawerComponent, DialogComponent, OrphanNgModuleComponent, OrphanBarrelComponent],
+  exports: [OrphanNgModuleComponent],
+})
+export class ProjectModule {}
+"#,
+    ),
+    (
+        "src/navbar-left.component.ts",
+        r#"import { Component } from "@angular/core";
+import { AddIssueModalComponent } from "./add-issue-modal.component";
+import { SearchDrawerComponent as Drawer } from "./search-drawer.component";
+import { DialogComponent } from "./dialog.component";
+import { SameFileHostModalComponent } from "./same-file-host-modal.component";
+import { OrphanTypedComponent } from "./orphan-typed.component";
+@Component({ selector: "app-local-modal", template: "<div>local</div>" })
+class LocalModalComponent {}
+@Component({
+  selector: "navbar-left",
+  imports: [SameFileHostModalComponent, OrphanTypedComponent],
+  template: `<button (click)="open()">Open</button>`,
+})
+export class NavbarLeftComponent {
+  typedOnly?: OrphanTypedComponent;
+  private _modalService: any;
+  private _drawerService: any;
+  private _dialog: any;
+  open() {
+    this._modalService.create({ nzContent: AddIssueModalComponent, nzClosable: false });
+    this._drawerService.create({ nzContent: Drawer });
+    this._dialog.open(DialogComponent);
+    this._modalService.create({ nzContent: SameFileHostModalComponent });
+    this._dialog.open(LocalModalComponent);
+  }
+}
+"#,
+    ),
+    (
+        "src/app.component.ts",
+        r#"import { Component } from "@angular/core";
+import { NavbarLeftComponent } from "./navbar-left.component";
+import { ProjectModule } from "./project.module";
+@Component({ selector: "app-root", imports: [NavbarLeftComponent, ProjectModule], template: `<navbar-left />` })
+export class AppComponent {}
+"#,
+    ),
+    (
+        "src/main.ts",
+        r#"import { bootstrapApplication } from "@angular/platform-browser";
+import { AppComponent } from "./app.component";
+bootstrapApplication(AppComponent);
+"#,
+    ),
+];
+
+#[test]
+fn abstains_on_angular_components_used_as_values_outside_metadata() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let root = dir.path();
+    write_files(root, DIALOG_VALUE_USE_FIXTURE);
+
+    let config = create_config(root.to_path_buf());
+    let results = crate::run(&config).expect("analysis should succeed");
+    let mut flagged: Vec<String> = results
+        .unrendered_components
+        .iter()
+        .filter(|u| u.component.framework == "angular")
+        .map(|u| u.component.component_name.clone())
+        .collect();
+    flagged.sort();
+
+    assert_eq!(
+        flagged,
+        vec![
+            "OrphanBarrelComponent".to_string(),
+            "OrphanNgModuleComponent".to_string(),
+            "OrphanTypedComponent".to_string(),
+        ],
+        "components used as values outside Angular metadata must abstain; metadata-only orphans must still be flagged: {flagged:?}"
+    );
+}

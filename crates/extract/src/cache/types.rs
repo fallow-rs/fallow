@@ -84,7 +84,9 @@ use crate::MemberKind;
 /// and mark non-relative `require.context` calls as opaque module loads.
 /// 4113: record the events that each Vue caller listens to, the component that
 /// receives a tag as a slot child, and the events of `$on` calls.
-pub const CACHE_VERSION: u32 = 4113;
+/// 4114: record Angular metadata-only import refs and same-file component value
+/// uses so dialog/drawer service calls abstain from `unrendered-component`.
+pub const CACHE_VERSION: u32 = 4114;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
@@ -141,7 +143,7 @@ assert_cached_type_size!(super::conversion::Payload, 360);
 assert_cached_type_size!(super::conversion::FlagPayload, 32);
 assert_cached_type_size!(fallow_types::extract::SecurityFacts, 152);
 assert_cached_type_size!(fallow_types::extract::BoundaryFacts, 120);
-assert_cached_type_size!(fallow_types::extract::AngularFacts, 152);
+assert_cached_type_size!(fallow_types::extract::AngularFacts, 176);
 assert_cached_type_size!(fallow_types::extract::SfcComponentFacts, 160);
 assert_cached_type_size!(fallow_types::extract::TemplateFacts, 96);
 assert_cached_type_size!(fallow_types::extract::RouteLoaderFacts, 32);

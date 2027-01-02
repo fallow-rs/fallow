@@ -1627,6 +1627,30 @@ pub(crate) struct ModuleInfoExtractor {
     /// `bootstrap: [...]`). Copied onto `ModuleInfo.angular_entry_component_refs`
     /// (the Angular `unrendered-component` entry-point abstain).
     angular_entry_component_refs: Vec<String>,
+    /// Local names of non-type-only imports in an Angular module that have no
+    /// runtime value reference outside Angular metadata (`imports`, `declarations`,
+    /// `exports`). Copied onto `ModuleInfo.angular_metadata_only_refs`.
+    angular_metadata_only_refs: Vec<String>,
+    /// Nesting depth inside TypeScript type positions (`TSType`, interface heritage).
+    ts_type_depth: u32,
+    /// Nesting depth inside `@Component`/`@NgModule`/`@Directive`/`@Pipe`
+    /// decorator calls. Working state, not persisted.
+    angular_decorator_depth: u32,
+    /// Nesting depth inside `imports`/`declarations`/`exports` properties of
+    /// Angular metadata decorators. Working state, not persisted.
+    angular_metadata_registration_depth: u32,
+    /// Spans of `imports`/`declarations`/`exports` properties on Angular metadata
+    /// decorators in this module. Working state, not persisted.
+    angular_metadata_registration_prop_spans: FxHashSet<Span>,
+    /// Identifier names referenced in runtime value positions outside Angular
+    /// metadata (`imports`/`declarations`/`exports`). Populated only for Angular
+    /// modules. Working state, not persisted.
+    angular_non_metadata_value_refs: FxHashSet<String>,
+    /// Identifier names referenced in runtime value positions outside any Angular
+    /// metadata decorator. Used to credit same-file `@Component` classes passed
+    /// as values (e.g. to a dialog service) while ignoring self-references inside
+    /// a component's own decorator metadata. Working state, not persisted.
+    angular_outside_decorator_value_refs: FxHashSet<String>,
     /// Local binding names bound from `const dispatch = createEventDispatcher()`
     /// (where `createEventDispatcher` is imported from `svelte`). A
     /// `dispatch('<name>')` call through one of these bindings records a

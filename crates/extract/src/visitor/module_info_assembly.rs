@@ -18,6 +18,7 @@ impl ModuleInfoExtractor {
         self.finalize_local_class_heritage();
         self.enrich_store_exports();
         self.finalize_di_key_sites();
+        self.finalize_angular_metadata_refs();
         // Before `record_exported_instance_bindings` / `resolve_object_binding_candidates`,
         // which read `binding_target_names`, so a factory-return-bound local also
         // propagates through object literals and exported-instance bindings (parity
@@ -240,6 +241,7 @@ impl ModuleInfoExtractor {
                 angular_component_selectors: self.angular_component_selectors,
                 angular_used_selectors: self.angular_used_selectors,
                 angular_entry_component_refs: self.angular_entry_component_refs,
+                angular_metadata_only_refs: self.angular_metadata_only_refs,
                 injection_tokens: self.injection_tokens,
                 has_dynamic_component_render: self
                     .flags
@@ -551,6 +553,9 @@ impl ModuleInfoExtractor {
             facts
                 .angular_entry_component_refs
                 .append(&mut self.angular_entry_component_refs);
+            facts
+                .angular_metadata_only_refs
+                .append(&mut self.angular_metadata_only_refs);
             facts.has_dynamic_component_render |= self
                 .flags
                 .contains(crate::visitor::VisitorFlags::HAS_DYNAMIC_COMPONENT_RENDER);

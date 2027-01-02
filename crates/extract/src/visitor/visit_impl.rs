@@ -1246,7 +1246,17 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.record_log_transport_target(prop);
         self.record_property_function_name(prop);
 
+        let in_angular_metadata_reg = !self.angular_metadata_registration_prop_spans.is_empty()
+            && self
+                .angular_metadata_registration_prop_spans
+                .contains(&prop.span);
+        if in_angular_metadata_reg {
+            self.angular_metadata_registration_depth += 1;
+        }
         walk::walk_object_property(self, prop);
+        if in_angular_metadata_reg {
+            self.angular_metadata_registration_depth -= 1;
+        }
     }
 
     fn visit_object_method_property(&mut self, prop: &ObjectMethodProperty<'a>) {
@@ -1650,11 +1660,30 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             .or_default() += 1;
     }
 
+    fn visit_decorator(&mut self, decorator: &Decorator<'a>) {
+        let is_angular_meta = self.enter_angular_metadata_decorator(decorator);
+        if is_angular_meta {
+            self.angular_decorator_depth += 1;
+        }
+        walk::walk_decorator(self, decorator);
+        if is_angular_meta {
+            self.angular_decorator_depth -= 1;
+        }
+    }
+
+    fn visit_ts_type(&mut self, it: &TSType<'a>) {
+        self.ts_type_depth += 1;
+        walk::walk_ts_type(self, it);
+        self.ts_type_depth -= 1;
+    }
+
     fn visit_ts_interface_heritage(&mut self, it: &TSInterfaceHeritage<'a>) {
+        self.ts_type_depth += 1;
         self.visit_heritage_type_name(&it.type_name);
         if let Some(type_arguments) = &it.type_arguments {
             self.visit_ts_type_parameter_instantiation(type_arguments);
         }
+        self.ts_type_depth -= 1;
     }
 
     fn visit_ts_qualified_name(&mut self, it: &TSQualifiedName<'a>) {
@@ -1989,6 +2018,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.record_bare_namespace_reference(ident);
         self.count_local_import_loader_reference(ident.name.as_str());
         self.record_template_emit_value(ident);
+        self.record_angular_value_reference(ident);
         walk::walk_identifier_reference(self, ident);
     }
 }

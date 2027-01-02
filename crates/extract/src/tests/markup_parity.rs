@@ -179,6 +179,7 @@ fn add_shared_facts(info: &ModuleInfo, view: &mut FactView) {
         angular_component_selectors,
         angular_used_selectors,
         angular_entry_component_refs,
+        angular_metadata_only_refs,
         injection_tokens,
         has_dynamic_component_render,
         component_props,
