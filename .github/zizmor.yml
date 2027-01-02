@@ -1,50 +1,24 @@
+# CI runs zizmor with `--min-confidence medium`. Each entry here suppresses a
+# finding at that level. Remove an entry when zizmor passes without it.
 rules:
-  # crates.io trusted publishing requires per-crate setup — using CARGO_REGISTRY_TOKEN for now
-  use-trusted-publishing:
-    ignore:
-      - release.yml
-  # dtolnay/rust-toolchain is the Rust ecosystem standard for CI toolchain management
-  # (used in .github/actions/setup-rust/action.yml composite action)
-  superfluous-actions:
-    ignore:
-      - action.yml
-      - release.yml
-  # release.yml separates package-prep (cache restore allowed) from the
-  # privileged publish jobs (no cache, no checkout, only download-artifact +
-  # npm publish --ignore-scripts / vsce publish --packagePath). publish-crates
-  # runs `cargo publish --no-verify` so a poisoned cache cannot influence a
-  # build.rs that sees CARGO_REGISTRY_TOKEN.
-  cache-poisoning:
-    ignore:
-      - release.yml
-  # gh-release requires tokens in with: block (not env-mappable)
-  secrets-outside-env:
-    ignore:
-      - release.yml
-  # Dependabot auto-merge uses pull_request_target intentionally — no code checkout,
-  # only gh pr merge API call. Actor-gated to dependabot[bot].
+  # dependabot.yml calls the org-wide Dependabot workflow in
+  # fallow-rs/.github, pinned by SHA. That workflow acts only on
+  # same-repository dependabot/** branches and loads its scripts from its own
+  # commit.
   dangerous-triggers:
     ignore:
-      - dependabot-auto-merge.yml
-      # Calls the org-wide Dependabot workflow in fallow-rs/.github, pinned
-      # by SHA. That workflow acts only on same-repository dependabot/**
-      # branches and loads its scripts from its own commit.
       - dependabot.yml
-  # github.actor == 'dependabot[bot]' is the standard GitHub-documented pattern;
-  # risk is mitigated by --auto (waits for CI) and no code checkout
+  # Both files check `github.actor` and the author of the pull request, so an
+  # event that a bot causes on the pull request of another author does not
+  # match. The auto-merge job also checks out no code, and `--auto` waits for
+  # the required checks. In pgo-validate.yml, a match only skips a comparison
+  # that the weekly run on main repeats.
   bot-conditions:
     ignore:
       - dependabot-auto-merge.yml
-  # ci-ok job uses toJSON(needs.*.result) which only contains success/failure/cancelled/skipped
-  template-injection:
-    ignore:
-      - ci.yml
-  # ci.yml smoke-installs the freshly built (unpublished) npm tarball, which has
-  # no lockfile by definition. release.yml installs pinned npm (the required
-  # two-step bootstrap) and pinned @vscode/vsce / ovsx publisher CLIs. All use
-  # exact version pins plus --ignore-scripts, so the ad-hoc install surface is
-  # already hardened (see .claude/rules/release-workflow.md).
+      - pgo-validate.yml
+  # ci.yml installs the npm tarball that the same run packed. An unpublished
+  # tarball has no lockfile.
   adhoc-packages:
     ignore:
       - ci.yml
-      - release.yml

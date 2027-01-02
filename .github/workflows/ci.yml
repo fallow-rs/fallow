@@ -379,6 +379,7 @@ jobs:
               - 'npm/**'
             actions:
               - '.github/**'
+              - 'action.yml'
             docker:
               - 'Dockerfile'
               - 'Dockerfile.dev'
@@ -2253,7 +2254,7 @@ jobs:
       # intentionally lax CI YAML used as fallow analysis fixtures, not real workflows.
       # Pin zizmor so a new release adding/strengthening an audit cannot redden
       # CI on main with no fallow change (v1.26.1 added the adhoc-packages audit,
-      # suppressed for ci.yml/release.yml in .github/zizmor.yml). Bump deliberately.
+      # suppressed for ci.yml in .github/zizmor.yml). Bump deliberately.
       - run: uvx zizmor@1.26.1 --config .github/zizmor.yml --min-confidence medium --format plain .github/ action.yml
 
   msrv:
@@ -2455,9 +2456,12 @@ jobs:
     permissions: {}
     steps:
       - name: All checks passed
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
         run: |
-          results='${{ toJSON(needs.*.result) }}'
-          for result in $(echo "$results" | jq -r '.[]'); do
+          set -euo pipefail
+          results=$(jq -r '.[]' <<<"$RESULTS")
+          for result in $results; do
             if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
               echo "::error::Job failed with result: $result"
               exit 1

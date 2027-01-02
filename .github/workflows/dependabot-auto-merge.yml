@@ -12,7 +12,9 @@ name: Dependabot auto-merge
 # on a public repository by default. On a Dependabot `pull_request` run, GitHub
 # forces GITHUB_TOKEN to read-only even with job-level `permissions`, and
 # exposes only Dependabot secrets. The merge step therefore relies on the
-# fallow-dependabot App token below rather than GITHUB_TOKEN.
+# fallow-dependabot App token below rather than GITHUB_TOKEN. The job grants
+# GITHUB_TOKEN only the read access that fetch-metadata needs, and it never
+# checks out the repository.
 
 on:
   pull_request:
@@ -31,8 +33,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
-      contents: write
-      pull-requests: write
+      pull-requests: read
     steps:
       - uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
         id: meta
@@ -40,7 +41,8 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       # A run that Dependabot starts can see only Dependabot secrets. When the
-      # key is missing there, the token request fails and GITHUB_TOKEN is used.
+      # key is missing there, the token request fails. GITHUB_TOKEN is then
+      # used, its merge request fails, and the pull request stays open.
       - id: app
         if: vars.DEPENDABOT_APP_CLIENT_ID != ''
         continue-on-error: true
@@ -52,12 +54,41 @@ jobs:
           permission-pull-requests: write
           permission-workflows: write
 
-      - if: steps.meta.outputs.update-type != 'version-update:semver-major'
+      # A grouped or security update can lack the update type. Only a proven
+      # minor or patch update merges here. dependabot.yml handles the others.
+      - name: Enable auto-merge
+        if: >-
+          steps.meta.outputs.update-type == 'version-update:semver-minor' ||
+          steps.meta.outputs.update-type == 'version-update:semver-patch'
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_COMMITS: ${{ github.event.pull_request.commits }}
+          GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ steps.app.outputs.token || secrets.GITHUB_TOKEN }}
         run: |
           set -uo pipefail
+          # GitHub adds ` (#<number>)` to the squash header, and commitlint
+          # on main accepts 100 characters. The header is the title, or the
+          # commit subject when the pull request has one commit. On a skip,
+          # dependabot.yml merges later with a short subject.
+          max_length=$((100 - ${#PR_NUMBER} - 4))
+          if ((${#PR_TITLE} > max_length)); then
+            echo "::notice::Auto-merge skipped: the title is longer than ${max_length} characters."
+            exit 0
+          fi
+          if [ "$PR_COMMITS" = 1 ]; then
+            if ! subject=$(gh api "repos/${GH_REPO}/pulls/${PR_NUMBER}/commits" \
+              --jq '.[0].commit.message | split("\n")[0]') || [ -z "$subject" ]; then
+              echo "::notice::Auto-merge skipped: the commit subject is not available."
+              exit 0
+            fi
+            if ((${#subject} > max_length)); then
+              echo "::notice::Auto-merge skipped: the commit subject is longer than ${max_length} characters."
+              exit 0
+            fi
+          fi
           if output=$(gh pr merge "$PR_URL" --auto --squash 2>&1); then
             exit 0
           fi
