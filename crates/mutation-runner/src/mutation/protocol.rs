@@ -67,10 +67,9 @@ pub struct RunRequest {
     /// tests. `None` sends no field: each test file gets its own worker.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worker_mode: Option<RunWorkerMode>,
-    /// Confirm a detection in a reused worker process in an isolated worker
-    /// when the process already ran an earlier request, even for the same
-    /// module set. Set when the check proved a strict superset of this run's
-    /// test files, because repeating the subset alone was not checked.
+    /// True when the check proved a strict superset of the test files of this
+    /// run. The Vitest companion confirms each detection in a reused worker
+    /// process in an isolated worker, also without this field.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub confirm_reused_kills: bool,
     /// What confirms a pass of a process of more than one test file.

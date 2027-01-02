@@ -26,8 +26,8 @@
 //! a shared worker holds the files of one run. A reused worker process holds
 //! later runs of other sets too, and the companion guards that state: it
 //! loads the source modules again for each run, gives a new process after a
-//! test changed the global state, and runs a kill in a later file, or in the
-//! first run of a set after another set, again in a new worker.
+//! test changed the global state, and runs each kill of a reused process again
+//! in a new worker. The isolated retry decides each pass.
 
 use super::super::protocol::{CheckWorkersRequest, RunWorkerMode};
 use super::*;
@@ -414,7 +414,7 @@ pub(super) struct RunMode {
 }
 
 impl RunMode {
-    const ISOLATED: Self = Self {
+    pub(super) const ISOLATED: Self = Self {
         mode: None,
         confirm_reused_kills: false,
     };
