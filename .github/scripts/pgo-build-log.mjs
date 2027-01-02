@@ -10,11 +10,11 @@
 // the blank line that cargo prints after it. Run the pipe with `pipefail`, so
 // the step still fails when cargo fails.
 
-import { createWriteStream, realpathSync } from "node:fs";
+import { createWriteStream } from "node:fs";
 import { createInterface } from "node:readline";
-import { pathToFileURL } from "node:url";
 
 import { MISSING_FUNCTION } from "./pgo-profile-match.mjs";
+import { isDirectInvocation } from "./cli-entry.mjs";
 
 export const main = async (argv = process.argv.slice(2), input = process.stdin) => {
   const [logPath] = argv;
@@ -44,8 +44,6 @@ export const main = async (argv = process.argv.slice(2), input = process.stdin) 
   return 0;
 };
 
-// import.meta.url holds the real path, encoded as a URL. Compare it with the
-// same form of argv[1], so a symlink, a space or a Windows path still runs main.
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+if (isDirectInvocation(import.meta.url)) {
   process.exitCode = await main();
 }

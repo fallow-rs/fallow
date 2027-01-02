@@ -29,12 +29,11 @@
 // but a failed analysis still fails the wait. With --pr, CodeQL has no exception.
 
 import { spawnSync } from "node:child_process";
-import { resolve } from "node:path";
 import { setTimeout as sleepMs } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { RELEASED_SKILLS_ROOT } from "./released-skills.mjs";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 /** The directory of the changelog fragments, with a trailing slash. */
 const CHANGELOG_FRAGMENT_DIR = "changelog.d/";
@@ -1957,6 +1956,6 @@ const main = async () => {
   return code;
 };
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isDirectInvocation(import.meta.url)) {
   process.exitCode = await main();
 }

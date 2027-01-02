@@ -7,9 +7,9 @@
 // text check does not find it.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
-import { runCliMain } from "./cli-main.mjs";
+import { isDirectInvocation, runCliMain } from "./cli-main.mjs";
 import { stripLiterals } from "./lib/rust-source.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -316,6 +316,6 @@ export const main = (_args = process.argv.slice(2), root = ROOT) => {
   return 1;
 };
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isDirectInvocation(import.meta.url)) {
   runCliMain(main);
 }

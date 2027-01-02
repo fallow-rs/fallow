@@ -1,5 +1,5 @@
 import { appendFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const GITHUB_RUNNER = "ubuntu-26.04";
 const BLACKSMITH_RUNNER = "blacksmith-4vcpu-ubuntu-2404";
@@ -91,7 +91,7 @@ const decideRunner = (environment, now) => {
 export const selectMiriRunner = (environment, now = new Date()) =>
   decideRunner(environment, now).runner;
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isDirectInvocation(import.meta.url)) {
   const decision = decideRunner(process.env, new Date());
   if (process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Miri runner\n\n${decision.reason}\n`);

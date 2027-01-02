@@ -1476,3 +1476,178 @@ test("Docker build context, base toolchain pin, and Dependabot stay aligned", ()
     ".dockerignore must use .internal without a trailing slash",
   );
 });
+
+const nonTestMjsFilesUnder = (root) =>
+  readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
+    if (entry.name === "node_modules") return [];
+    const relative = `${root}/${entry.name}`;
+    if (entry.isDirectory()) return nonTestMjsFilesUnder(relative);
+    if (entry.name.endsWith(".mjs") && !entry.name.endsWith(".test.mjs")) return [relative];
+    return [];
+  });
+
+const ENTRY_GUARD_HELPERS = new Set(["scripts/lib/cli-entry.mjs", ".github/scripts/cli-entry.mjs"]);
+
+const stripJsComments = (source) => {
+  let out = "";
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (ch === "'" || ch === '"' || ch === "`") {
+      const quote = ch;
+      out += ch;
+      i += 1;
+      while (i < source.length) {
+        const cur = source[i];
+        out += cur;
+        if (cur === "\\") {
+          if (i + 1 < source.length) {
+            out += source[i + 1];
+            i += 2;
+            continue;
+          }
+          i += 1;
+          break;
+        }
+        i += 1;
+        if (cur === quote) break;
+      }
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      while (i < source.length && source[i] !== "\n") {
+        out += " ";
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      out += "  ";
+      i += 2;
+      while (i < source.length && !(source[i] === "*" && source[i + 1] === "/")) {
+        out += source[i] === "\n" ? "\n" : " ";
+        i += 1;
+      }
+      if (i < source.length) {
+        out += "  ";
+        i += 2;
+      }
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+};
+
+const INLINE_SAFE_ENTRY_GUARD =
+  /try\s*\{[\s\S]*?realpathSync\s*\(\s*process\.argv\[1\]\s*\)[\s\S]*?realpathSync\s*\(\s*fileURLToPath\s*\(\s*import\.meta\.url\s*\)\s*\)[\s\S]*?\}\s*catch/gu;
+
+const entryGuardViolations = (relativePath, source) => {
+  const code = stripJsComments(source);
+  const issues = [];
+  if (/\bimport\.meta\.main\b/u.test(code)) {
+    issues.push(
+      `${relativePath}: uses import.meta.main (undefined on Node 22.13..22.17); use isDirectInvocation(import.meta.url)`,
+    );
+  }
+  if (ENTRY_GUARD_HELPERS.has(relativePath)) return issues;
+  const remaining = code.replace(INLINE_SAFE_ENTRY_GUARD, "");
+  const comparesArgv1 =
+    remaining.includes("process.argv[1]") &&
+    (remaining.includes("import.meta.url") ||
+      remaining.includes("import.meta.filename") ||
+      remaining.includes("fileURLToPath") ||
+      remaining.includes("pathToFileURL"));
+  if (comparesArgv1) {
+    issues.push(
+      `${relativePath}: compares process.argv[1] without symlink-safe realpathSync inside try/catch; use isDirectInvocation(import.meta.url)`,
+    );
+  }
+  return issues;
+};
+
+test("CLI scripts use symlink-safe entry-point guards compatible with Node 22.13+", () => {
+  const files = [...nonTestMjsFilesUnder("scripts"), ...nonTestMjsFilesUnder(".github/scripts")];
+  assert.ok(files.length > 0, "expected .mjs scripts under scripts/ and .github/scripts/");
+  const violations = files.flatMap((file) =>
+    entryGuardViolations(file, readFileSync(file, "utf8")),
+  );
+  assert.deepEqual(violations, []);
+
+  // `.github/scripts/cli-entry.mjs` stays self-contained so CI scripts never
+  // reach into `../../scripts/` and stays identical to `scripts/lib/cli-entry.mjs`.
+  const githubHelper = readFileSync(".github/scripts/cli-entry.mjs", "utf8");
+  const scriptsHelper = readFileSync("scripts/lib/cli-entry.mjs", "utf8");
+  assert.doesNotMatch(githubHelper, /from\s+["']\.\.\//u);
+  assert.equal(githubHelper, scriptsHelper);
+
+  // Mutation controls: reject import.meta.main (including after string literals
+  // containing `//` or `/*`), lexical argv[1] guards, import.meta.filename,
+  // unguarded realpathSync, and mixed safe+lexical guards.
+  assert.equal(entryGuardViolations("scripts/a.mjs", "if (import.meta.main) main();").length, 1);
+  assert.equal(
+    entryGuardViolations(
+      "scripts/a-url.mjs",
+      'const u = "https://example.test"; if (import.meta.main) main();',
+    ).length,
+    1,
+  );
+  assert.equal(
+    entryGuardViolations(
+      "scripts/a-glob.mjs",
+      'const g = "scripts/**"; if (import.meta.main) main(); const h = "*/x";',
+    ).length,
+    1,
+  );
+  assert.equal(
+    entryGuardViolations(
+      "scripts/b.mjs",
+      "if (process.argv[1] === fileURLToPath(import.meta.url)) main();",
+    ).length,
+    1,
+  );
+  assert.equal(
+    entryGuardViolations(
+      "scripts/b-filename.mjs",
+      "if (process.argv[1] === import.meta.filename) main();",
+    ).length,
+    1,
+  );
+  assert.equal(
+    entryGuardViolations(
+      "scripts/c.mjs",
+      "if (import.meta.url === pathToFileURL(process.argv[1]).href) main();",
+    ).length,
+    1,
+  );
+  assert.equal(
+    entryGuardViolations(
+      "scripts/d.mjs",
+      "if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) main();",
+    ).length,
+    1,
+  );
+  assert.equal(
+    entryGuardViolations(
+      "scripts/e-mixed.mjs",
+      "const ok = () => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };\nif (process.argv[1] === fileURLToPath(import.meta.url)) main();",
+    ).length,
+    1,
+  );
+  assert.deepEqual(
+    entryGuardViolations(
+      "scripts/ok-helper.mjs",
+      "if (isDirectInvocation(import.meta.url)) main();",
+    ),
+    [],
+  );
+  assert.deepEqual(
+    entryGuardViolations(
+      "scripts/ok-inline.mjs",
+      "const isDirectRun = () => { try { return process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };",
+    ),
+    [],
+  );
+});

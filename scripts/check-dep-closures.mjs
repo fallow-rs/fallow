@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const workspaceCrates = "fallow-*";
 const schema = ["schemars", "schemars_derive"];
@@ -170,7 +170,7 @@ function checkRules(tree, rules, flags) {
   return violations;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isDirectInvocation(import.meta.url)) {
   const violations = checkClosures();
   if (violations.length) {
     console.error(`Forbidden normal dependencies:\n  ${violations.join("\n  ")}`);

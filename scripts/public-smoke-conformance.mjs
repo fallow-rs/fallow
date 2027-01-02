@@ -3,11 +3,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 
 import { cargoFallowBin } from "./cargo-target.mjs";
-import { runCliMain } from "./cli-main.mjs";
+import { isDirectInvocation, runCliMain } from "./cli-main.mjs";
 import { parseOptions } from "./lib/options.mjs";
 import { fallowFindingCounts, fallowFindingTotal } from "./lib/report-counts.mjs";
 import { parseJsonReport, runTool } from "./lib/tool-run.mjs";
-import { pathToFileURL } from "node:url";
 
 const DEFAULT_MANIFEST = "scripts/public-smoke-projects.json";
 const DEFAULT_OUT_DIR = "target/public-smoke-conformance";
@@ -295,6 +294,6 @@ export const main = (argv = process.argv.slice(2)) => {
   return status.exitCode;
 };
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isDirectInvocation(import.meta.url)) {
   runCliMain(main);
 }

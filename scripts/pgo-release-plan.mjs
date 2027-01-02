@@ -28,9 +28,9 @@
 // always train.
 
 import { createHash } from "node:crypto";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, realpathSync } from "node:fs";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -475,8 +475,18 @@ const main = async () => {
   }
 };
 
-const started = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (started) {
+const isDirectRun = () => {
+  try {
+    return (
+      process.argv[1] !== undefined &&
+      realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
+    );
+  } catch {
+    return false;
+  }
+};
+
+if (isDirectRun()) {
   main().catch((error) => {
     console.error(`::error::${error.message}`);
     process.exitCode = 1;

@@ -11,9 +11,9 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { realpathSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -213,10 +213,6 @@ const defaultIo = () => ({
   warn: (message) => console.error(`bootstrap: ${message}`),
 });
 
-const isDirectInvocation =
-  process.argv[1] !== undefined &&
-  import.meta.url === pathToFileURL(realpathSync(path.resolve(process.argv[1]))).href;
-
-if (isDirectInvocation) {
+if (isDirectInvocation(import.meta.url)) {
   process.exitCode = bootstrap(defaultIo());
 }

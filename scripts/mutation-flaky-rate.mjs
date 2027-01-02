@@ -4,7 +4,7 @@
 // that did not get the same status in each run. See docs/mutation-testing.md.
 
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const EXECUTED = new Set(["killed", "timeout", "survived", "flaky", "runtime_error"]);
 const DETECTED = new Set(["killed", "timeout"]);
@@ -117,6 +117,6 @@ const main = (paths) => {
   process.stdout.write(`${JSON.stringify(compareRuns(reports), null, 2)}\n`);
 };
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isDirectInvocation(import.meta.url)) {
   main(process.argv.slice(2));
 }

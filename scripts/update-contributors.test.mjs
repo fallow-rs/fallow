@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -37,6 +37,11 @@ test("the CLI generates credits when its path contains spaces and percent signs"
   const preload = join(directory, "network-fixture.mjs");
   const outputDirectory = join(directory, "output");
   await copyFile(fileURLToPath(new URL("./update-contributors.mjs", import.meta.url)), script);
+  await mkdir(join(directory, "lib"), { recursive: true });
+  await copyFile(
+    fileURLToPath(new URL("./lib/cli-entry.mjs", import.meta.url)),
+    join(directory, "lib", "cli-entry.mjs"),
+  );
   await writeFile(
     preload,
     `

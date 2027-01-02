@@ -2,8 +2,9 @@
 
 import { spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { isDirectInvocation } from "../lib/cli-entry.mjs";
 
 const PROXY_PATH = fileURLToPath(import.meta.url);
 const PREVIEW_LIMIT = 65536;
@@ -424,6 +425,6 @@ const runStdioProxy = () => {
   });
 };
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isDirectInvocation(import.meta.url)) {
   runStdioProxy();
 }

@@ -30,7 +30,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 import { RELEASED_SKILLS_ROOT } from "./released-skills.mjs";
 import {
@@ -41,6 +41,7 @@ import {
   releasedSkillPairs,
   runVendor,
 } from "./vendor-skills.mjs";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PREFIX = "sync-skills-companion";
@@ -762,7 +763,7 @@ export const run = ({
   }
 };
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isDirectInvocation(import.meta.url)) {
   try {
     process.exitCode = run();
   } catch (caught) {

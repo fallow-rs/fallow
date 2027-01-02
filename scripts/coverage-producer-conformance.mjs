@@ -46,6 +46,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cargoFallowBin } from "./cargo-target.mjs";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_MANIFEST = resolve(REPO_ROOT, "tests/coverage-producer-corpus/manifest.json");
@@ -999,9 +1000,7 @@ export const main = (
   return 0;
 };
 
-const isMain =
-  process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMain) {
+if (isDirectInvocation(import.meta.url)) {
   try {
     process.exitCode = main();
   } catch (error) {

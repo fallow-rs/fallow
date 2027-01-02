@@ -13,6 +13,7 @@ import { dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const PREACT_COMMIT = "055cc5b8c62326fbb0fcaccb9816504e82f121b8";
 const COMMAND_TIMEOUT_MS = 180_000;
@@ -246,14 +247,4 @@ const main = () => {
   }
 };
 
-// `process.argv[1]` keeps symlinks while Node realpaths the ESM entry, so
-// compare real paths. An unresolvable value means this module was imported.
-const realPathOrNull = (value) => {
-  try {
-    return value === undefined ? null : realpathSync(value);
-  } catch {
-    return null;
-  }
-};
-
-if (realPathOrNull(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) main();
+if (isDirectInvocation(import.meta.url)) main();

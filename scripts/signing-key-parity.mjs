@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const KEY_LENGTH = 32;
 const HEX_LENGTH = KEY_LENGTH * 2;
@@ -267,10 +268,7 @@ export const checkRepositorySigningKeyParity = ({
 export const checkRepositoryMldsaKeyParity = ({ root = REPOSITORY_ROOT, releasePublicKey } = {}) =>
   assertMldsaKeyParity({ ...repositorySources(root), releasePublicKey });
 
-const isDirectInvocation =
-  process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-
-if (isDirectInvocation) {
+if (isDirectInvocation(import.meta.url)) {
   const args = process.argv.slice(2);
   const mode = args[0];
   assert.ok(

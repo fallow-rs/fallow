@@ -10,14 +10,14 @@
 // See docs/development/quality-gates.md#gate-ledger.
 
 import { execFile, execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
 
 import { ledgerFolder, readLog, requiredGates } from "./lib/gate-log.mjs";
 import { parseNonNegativeInt, parsePositiveInt } from "./lib/options.mjs";
 import { compareReceipts, formatComparison } from "./lib/receipt-comparison.mjs";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const USAGE = `Usage: node scripts/gate-ledger.mjs [--days 30 | --since YYYY-MM-DD [--until YYYY-MM-DD]]
        [--only ci|local] [--min 0] [--repo owner/name] [--refresh] [--json]
@@ -422,17 +422,7 @@ const main = async (options) => {
   else printText(report, options);
 };
 
-// `process.argv[1]` keeps symlinks while Node realpaths the ESM entry, so
-// compare real paths. An unresolvable value means this module was imported.
-const realPathOrNull = (value) => {
-  try {
-    return value === undefined ? null : realpathSync(value);
-  } catch {
-    return null;
-  }
-};
-
-if (realPathOrNull(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+if (isDirectInvocation(import.meta.url)) {
   try {
     const options = parseArguments(process.argv.slice(2));
     if (options.help) console.log(USAGE);

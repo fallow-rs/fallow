@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import {
   checkerEvidenceRequest as createCheckerEvidenceRequest,
   digestSet,
@@ -90,6 +90,7 @@ import { cargoFallowBin } from "./cargo-target.mjs";
 import { findCandidates, machineTypeAware } from "./type-aware-corpus/machine-output.mjs";
 import { comparePopulation, validatePopulationMetadata } from "./type-aware-corpus/population.mjs";
 import { runSolutionConfigCliSmoke } from "./type-aware-corpus/solution-smoke.mjs";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 export { summarizeAdjudicatedFeatureBuckets };
 
@@ -2595,16 +2596,11 @@ export const main = async (argv = process.argv.slice(2)) => {
   return 0;
 };
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().then(
-    (code) => {
-      process.exitCode = code;
-      return code;
-    },
-    (error) => {
-      console.error(error instanceof Error ? error.message : String(error));
-      process.exitCode = 1;
-      return 1;
-    },
-  );
+if (isDirectInvocation(import.meta.url)) {
+  try {
+    process.exitCode = await main();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
 }

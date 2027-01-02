@@ -27,6 +27,7 @@ const COPIED = [
   ".gitignore",
   "mise.toml",
   "scripts/cli-main.mjs",
+  "scripts/lib/cli-entry.mjs",
   "scripts/fallow-file-length.json",
   "scripts/hook-file-length.sh",
   "scripts/hook-js-lint.sh",

@@ -5,12 +5,10 @@
 // with that label, so without it a cost on the cache load and save paths
 // shows only after the merge.
 
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { branchVersionBumps } from "./check-version-bumps.mjs";
-import { runCliMain } from "./cli-main.mjs";
+import { isDirectInvocation, runCliMain } from "./cli-main.mjs";
 import { formatVersionChange } from "./version-constants.mjs";
 
 export const PERF_LABEL = "ci:perf";
@@ -82,6 +80,6 @@ const main = () => {
   return 1;
 };
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isDirectInvocation(import.meta.url)) {
   runCliMain(main);
 }

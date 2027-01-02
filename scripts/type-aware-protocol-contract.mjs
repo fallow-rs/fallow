@@ -26,6 +26,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const MANIFEST_PATH = "crates/engine/type-aware-protocol.json";
@@ -460,10 +461,7 @@ export const readBasePin = (ref = "origin/main", root = ROOT) => {
   return undefined;
 };
 
-const isDirectInvocation =
-  process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-
-if (isDirectInvocation) {
+if (isDirectInvocation(import.meta.url)) {
   if (process.argv[2] === "--write") {
     const pin = writePin();
     console.log(`pinned wire protocol ${pin.wire_protocol_version}: ${pin.contract_sha256}`);

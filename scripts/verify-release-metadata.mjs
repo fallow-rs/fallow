@@ -14,12 +14,13 @@
 // on that surface. Rules about pending work belong to dispatch alone.
 
 import assert from "node:assert/strict";
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { FRAGMENT_DIR, fragmentNames } from "./changelog-fragments.mjs";
 import { compareReleases, parseReleaseVersion, releaseChannel } from "./release-channel.mjs";
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 
 const EM_DASH = "—";
 
@@ -342,22 +343,7 @@ export const verifyReleaseMetadata = ({
   return surfaces;
 };
 
-// `process.argv[1]` keeps symlinks while Node realpaths the ESM entry, so a
-// lexical comparison silently skips the gate when invoked through one. It is
-// not always a real path either (`node -e` puts the first argument there), so
-// an unresolvable value means this module was imported, not invoked.
-const realPathOrNull = (value) => {
-  try {
-    return value === undefined ? null : realpathSync(value);
-  } catch {
-    return null;
-  }
-};
-
-const isDirectInvocation =
-  realPathOrNull(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
-
-if (isDirectInvocation) {
+if (isDirectInvocation(import.meta.url)) {
   try {
     for (const surface of verifyReleaseMetadata(parseArguments(process.argv.slice(2)))) {
       console.log(`Verified ${surface}.`);
