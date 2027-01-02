@@ -62,3 +62,23 @@ it("atomically replaces a symlinked version marker without overwriting its targe
   expect(fs.readFileSync(marker, "utf8")).toBe("4.1.0");
   expect(fs.readFileSync(target, "utf8")).toBe("untouched");
 });
+
+it("steals an unreadable stale lock without freezing the extension host", async ({
+  onTestFinished,
+}) => {
+  const directory = fs.mkdtempSync(join(tmpdir(), "fallow-unreadable-lock-"));
+  onTestFinished(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const lock = join(directory, ".install.lock");
+  fs.writeFileSync(lock, "999:stale", "utf8");
+  const past = new Date(Date.now() - 300_000);
+  fs.utimesSync(lock, past, past);
+  fs.chmodSync(lock, 0o000);
+
+  const result = await withInstallLock(directory, async () => {
+    expect(fs.readFileSync(lock, "utf8")).toMatch(LOCK_TOKEN_RE);
+    return "recovered";
+  });
+
+  expect(result).toBe("recovered");
+  expect(fs.existsSync(lock)).toBe(false);
+});

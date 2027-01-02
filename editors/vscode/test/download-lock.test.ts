@@ -10,6 +10,7 @@ let nextFd = 3;
 // Paths under this prefix make openSync throw a non-EEXIST error, to exercise
 // the lock-free degrade path.
 let denyLockDir = "";
+let denyUnlinkPath = "";
 
 const enoent = (): NodeJS.ErrnoException => {
   const err = new Error("ENOENT") as NodeJS.ErrnoException;
@@ -28,6 +29,11 @@ vi.mock("node:fs", () => ({
     mtimes[p] = Date.now();
   },
   unlinkSync: (p: string) => {
+    if (denyUnlinkPath && p === denyUnlinkPath) {
+      const err = new Error("EACCES") as NodeJS.ErrnoException;
+      err.code = "EACCES";
+      throw err;
+    }
     if (!(p in files)) throw enoent();
     delete files[p];
     delete mtimes[p];
@@ -179,6 +185,7 @@ const reset = (): void => {
   nextFd = 3;
   uuidCounter = 0;
   denyLockDir = "";
+  denyUnlinkPath = "";
   httpsGet.mockReset();
   showInformationMessage.mockReset();
   showErrorMessage.mockReset();
@@ -301,6 +308,16 @@ describe("withInstallLock", () => {
     expect(result).toBe("lock-free");
     // No lock file was ever created.
     expect(lockPath in files).toBe(false);
+  });
+
+  it("degrades to lock-free instead of spinning when a stale lock cannot be unlinked", async () => {
+    files[lockPath] = "999:stale";
+    mtimes[lockPath] = 0;
+    denyUnlinkPath = lockPath;
+
+    const result = await withInstallLock(binDir, async () => "degraded-after-unlink-failure");
+
+    expect(result).toBe("degraded-after-unlink-failure");
   });
 });
 

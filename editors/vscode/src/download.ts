@@ -327,6 +327,18 @@ export const httpsDownload = (url: string, dest: string, signal?: AbortSignal): 
     url,
     async (response, destroyRequest) =>
       await new Promise<void>((resolve, reject) => {
+        const contentLength = Number(response.headers?.["content-length"]);
+        if (Number.isFinite(contentLength) && contentLength > MAX_DOWNLOAD_BYTES) {
+          const err = new Error(`Download exceeded ${MAX_DOWNLOAD_BYTES / (1024 * 1024)} MB limit`);
+          // Attach an error listener before destroying the response so a
+          // synchronous 'error' emission never crashes the extension host.
+          response.on("error", () => {});
+          response.destroy(err);
+          destroyRequest();
+          reject(err);
+          return;
+        }
+
         const file = fs.createWriteStream(dest);
         // Set once the whole body has reached disk, leaving only the descriptor
         // close outstanding. A socket error after that point describes a
@@ -342,6 +354,11 @@ export const httpsDownload = (url: string, dest: string, signal?: AbortSignal): 
             return;
           }
           settled = true;
+          if (typeof file.once === "function") {
+            file.once("close", () => {
+              fs.unlink(dest, () => {});
+            });
+          }
           file.destroy();
           if (destroyResponse) {
             response.destroy(err);
@@ -376,12 +393,6 @@ export const httpsDownload = (url: string, dest: string, signal?: AbortSignal): 
         file.on("error", (err) => {
           fail(err);
         });
-
-        const contentLength = Number(response.headers?.["content-length"]);
-        if (Number.isFinite(contentLength) && contentLength > MAX_DOWNLOAD_BYTES) {
-          fail(new Error(`Download exceeded ${MAX_DOWNLOAD_BYTES / (1024 * 1024)} MB limit`), true);
-          return;
-        }
 
         response.pipe(file);
         response.on("data", (chunk: Buffer | string) => {
@@ -499,19 +510,28 @@ const getLockPath = (dir: string): string => path.join(dir, INSTALL_LOCK_FILE);
 
 const createInstallLockToken = (): string => `${process.pid}:${randomUUID()}`;
 
-const readLockToken = (lockPath: string): string | null => {
+type LockTokenRead =
+  | { readonly kind: "missing" }
+  | { readonly kind: "token"; readonly value: string }
+  | { readonly kind: "unreadable" };
+
+const readLockToken = (lockPath: string): LockTokenRead => {
   try {
-    return fs.readFileSync(lockPath, "utf8").trim();
-  } catch {
-    return null;
+    return { kind: "token", value: fs.readFileSync(lockPath, "utf8").trim() };
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      return { kind: "missing" };
+    }
+    return { kind: "unreadable" };
   }
 };
 
-const forceRemoveInstallLock = (lockPath: string): void => {
+const tryUnlinkLock = (lockPath: string): "removed" | "missing" | "failed" => {
   try {
     fs.unlinkSync(lockPath);
-  } catch {
-    // Best-effort: the lock may already be gone (stolen as stale by a sibling).
+    return "removed";
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "failed";
   }
 };
 
@@ -540,8 +560,11 @@ export const tryAcquireInstallLock = (
       // A failed owner write or close must not leave a fresh orphan lock that
       // makes later installs wait. Never remove a sibling's existing lock.
       const current = readLockToken(lockPath);
-      if (current === "" || current === token) {
-        forceRemoveInstallLock(lockPath);
+      if (
+        current.kind === "unreadable" ||
+        (current.kind === "token" && (current.value === "" || current.value === token))
+      ) {
+        tryUnlinkLock(lockPath);
       }
     } else if ((err as NodeJS.ErrnoException).code === "EEXIST") {
       return false;
@@ -554,15 +577,18 @@ export const tryAcquireInstallLock = (
  * Release the install lock only if the file still carries `token`, so a slow
  * window whose stale lock was stolen cannot unlink the new holder's lock.
  */
-export const releaseInstallLock = (lockPath: string, token: string): void => {
-  try {
-    if (fs.readFileSync(lockPath, "utf8").trim() !== token) {
-      return;
-    }
-    fs.unlinkSync(lockPath);
-  } catch {
-    // Best-effort: the lock may already be gone (stolen as stale by a sibling).
+export const releaseInstallLock = (
+  lockPath: string,
+  token: string,
+): "removed" | "missing" | "mismatch" | "failed" => {
+  const current = readLockToken(lockPath);
+  if (current.kind === "missing") {
+    return "missing";
   }
+  if (current.kind !== "token" || current.value !== token) {
+    return "mismatch";
+  }
+  return tryUnlinkLock(lockPath);
 };
 
 /** A lock whose mtime is older than the stale threshold was left by a crashed window. */
@@ -611,12 +637,25 @@ export const withInstallLock = async <T>(dir: string, fn: () => Promise<T>): Pro
       }
     }
 
-    const observed = readLockToken(lockPath);
     if (isInstallLockStale(lockPath) || Date.now() >= deadline) {
-      if (observed === "") {
-        forceRemoveInstallLock(lockPath);
-      } else if (observed !== null) {
-        releaseInstallLock(lockPath, observed);
+      const observed = readLockToken(lockPath);
+      if (observed.kind === "missing") {
+        // The lock disappeared between open and read; sleep once before
+        // retrying so a pathological filesystem cannot spin synchronously.
+        await sleep(LOCK_POLL_MS);
+        continue;
+      }
+      const stealOutcome =
+        observed.kind === "token" && observed.value !== ""
+          ? releaseInstallLock(lockPath, observed.value)
+          : tryUnlinkLock(lockPath);
+      if (stealOutcome === "failed") {
+        // Cannot remove the stale or unreadable lock; degrade to a lock-free run.
+        return fn();
+      }
+      if (stealOutcome === "mismatch") {
+        // A sibling replaced the lock while we inspected it; wait for it.
+        await sleep(LOCK_POLL_MS);
       }
       continue;
     }

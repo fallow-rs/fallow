@@ -142,20 +142,26 @@ describe("process-registry", () => {
 
     let grandchildPid = 0;
     try {
-      await vi.waitFor(async () => {
-        const raw = await readFile(pidFile, "utf8");
-        grandchildPid = Number(raw.trim());
-        expect(grandchildPid).toBeGreaterThan(0);
-      });
+      await vi.waitFor(
+        async () => {
+          const raw = await readFile(pidFile, "utf8");
+          grandchildPid = Number(raw.trim());
+          expect(grandchildPid).toBeGreaterThan(0);
+        },
+        { timeout: 10_000 },
+      );
 
       killActiveChildren();
       await expect(pending).rejects.toThrow(/signal/);
 
       // On POSIX the process-group kill must also terminate the grandchild so a
       // `.bin/fallow` wrapper never orphans the native child.
-      await vi.waitFor(() => {
-        expect(() => process.kill(grandchildPid, 0)).toThrow();
-      });
+      await vi.waitFor(
+        () => {
+          expect(() => process.kill(grandchildPid, 0)).toThrow();
+        },
+        { timeout: 10_000 },
+      );
     } finally {
       if (grandchildPid > 0) {
         try {

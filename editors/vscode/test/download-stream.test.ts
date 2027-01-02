@@ -23,6 +23,7 @@ const httpsState = vi.hoisted(() => ({
 }));
 const fsState = vi.hoisted(() => ({
   writeStream: null as unknown as FakeStream,
+  createWriteStreamCalls: 0,
   unlinked: [] as string[],
   // The callback fs.WriteStream.close() invokes once fs.close(fd) has really
   // run on the libuv threadpool. Held here so a test drives that release.
@@ -37,7 +38,10 @@ vi.mock("node:https", () => ({
 }));
 
 vi.mock("node:fs", () => ({
-  createWriteStream: () => fsState.writeStream,
+  createWriteStream: () => {
+    fsState.createWriteStreamCalls += 1;
+    return fsState.writeStream;
+  },
   unlink: (p: string, done: () => void) => {
     fsState.unlinked.push(p);
     done();
@@ -77,6 +81,7 @@ describe("httpsDownload stream-error handling", () => {
       }),
     });
     fsState.writeStream = ws;
+    fsState.createWriteStreamCalls = 0;
     fsState.unlinked = [];
     fsState.pendingClose = null;
   });
@@ -218,14 +223,18 @@ describe("httpsDownload stream-error handling", () => {
     expect(fsState.unlinked).toEqual(["/tmp/huge"]);
   });
 
-  it("rejects immediately when content-length exceeds 256 MB without piping", async () => {
+  it("rejects immediately when content-length exceeds 256 MB without creating a file or piping", async () => {
     httpsState.response.headers = { "content-length": String(256 * 1024 * 1024 + 1) };
 
     const pending = httpsDownload("https://example.test/huge-header", "/tmp/huge-header");
 
     await expect(pending).rejects.toThrow("exceeded 256 MB");
+    expect(fsState.createWriteStreamCalls).toBe(0);
     expect(httpsState.response.pipe as ReturnType<typeof vi.fn>).not.toHaveBeenCalled();
-    expect(fsState.writeStream.destroy as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(1);
-    expect(fsState.unlinked).toEqual(["/tmp/huge-header"]);
+    expect(httpsState.response.destroy as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(1);
+    expect(
+      (httpsState.request as unknown as { destroy: ReturnType<typeof vi.fn> }).destroy,
+    ).toHaveBeenCalledTimes(1);
+    expect(fsState.unlinked).toEqual([]);
   });
 });

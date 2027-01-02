@@ -35,6 +35,7 @@ const mockBinaryResolution = vi.hoisted(() => ({
   pathBinary: null as string | null,
   installedBinary: null as string | null,
   configuredBinary: null as string | null,
+  onVersionCheck: null as (() => Promise<void>) | null,
 }));
 
 const mockWorkspace = vi.hoisted(() => ({
@@ -145,7 +146,12 @@ vi.mock("../src/binary-utils.js", () => ({
 vi.mock("../src/download.js", () => ({
   announceReleaseGap: vi.fn(),
   downloadBinary: vi.fn(async () => null),
-  getBinaryVersion: vi.fn(async () => "4.0.0"),
+  getBinaryVersion: vi.fn(async () => {
+    if (mockBinaryResolution.onVersionCheck) {
+      await mockBinaryResolution.onVersionCheck();
+    }
+    return "4.0.0";
+  }),
   getInstalledBinaryPath: vi.fn(() => mockBinaryResolution.installedBinary),
 }));
 
@@ -231,6 +237,7 @@ beforeEach(() => {
   mockBinaryResolution.pathBinary = null;
   mockBinaryResolution.installedBinary = null;
   mockBinaryResolution.configuredBinary = null;
+  mockBinaryResolution.onVersionCheck = null;
   mockLanguageClient.instances = [];
   mockLanguageClient.startError = null;
   mockLanguageClient.onStart = null;
@@ -585,6 +592,49 @@ describe("restartClient lifecycle", () => {
     expect(mockLanguageClient.instances).toHaveLength(1);
     expect(mockLanguageClient.instances[0]!.stop).toHaveBeenCalledOnce();
     expect(mockLanguageClient.instances[0]!.dispose).toHaveBeenCalledOnce();
+  });
+
+  it("aborts startup without creating a client when deactivate runs during selectBinaries", async () => {
+    const out = outputChannel();
+    mockBinaryResolution.onVersionCheck = async () => {
+      markDeactivated();
+    };
+
+    const started = await startClient({} as never, out as never);
+
+    expect(started).toBeNull();
+    expect(mockLanguageClient.instances).toHaveLength(0);
+  });
+
+  it("releases a hung first start after the timeout so restartClient spawns a fresh client", async () => {
+    vi.useFakeTimers();
+    const out = outputChannel();
+    let startCalls = 0;
+    mockLanguageClient.onStart = async (instance) => {
+      startCalls += 1;
+      if (startCalls === 1) {
+        instance.state = 3; // State.Starting, hung initialize
+        await new Promise<void>(() => {});
+      }
+    };
+
+    const hungInitial = startClient({} as never, out as never, undefined, undefined, {
+      command: "/mock/fallow-lsp",
+      args: [],
+    });
+    await vi.waitFor(() => {
+      expect(mockLanguageClient.instances).toHaveLength(1);
+    });
+
+    const restarted = restartClient({} as never, out as never);
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    await expect(hungInitial).resolves.toBeNull();
+    const next = await restarted;
+    expect(next).not.toBeNull();
+    expect(mockLanguageClient.instances).toHaveLength(2);
+    expect(mockLanguageClient.instances[0]!.dispose).toHaveBeenCalledOnce();
+    expect(next).toBe(mockLanguageClient.instances[1]);
   });
 });
 

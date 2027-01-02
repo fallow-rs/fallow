@@ -387,6 +387,10 @@ export const activate = async (
   }
 
   const runCliAnalysisOnce = async (options: CliAnalysisRunOptions = {}): Promise<boolean> => {
+    if (isDeactivated()) {
+      return false;
+    }
+    const runRoot = getWorkspaceRoot();
     const quiet = options.quiet === true;
     if (!quiet) {
       setStatusBarAnalyzing();
@@ -403,6 +407,9 @@ export const activate = async (
             force: options.force === true && !quiet,
             silent: quiet,
           });
+          if (isDeactivated() || getWorkspaceRoot() !== runRoot) {
+            return false;
+          }
           lastCheckResult = check;
           sidebarAnalysisCompleted = true;
           lastDuplicationResult = duplication;
@@ -1174,6 +1181,9 @@ export const activate = async (
       if (needsRestart) {
         outputChannel.appendLine("Configuration changed, restarting server...");
         await restartClient(context, outputChannel, diagnosticFilter, onAnalysisComplete);
+        if (isDeactivated()) {
+          return;
+        }
       }
 
       if (needsReanalysis) {
@@ -1226,12 +1236,14 @@ export const activate = async (
       }
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
-      clearWorkspacesCache();
-      refreshStatusBar();
       const nextPrimaryRoot = getWorkspaceRoot();
       if (nextPrimaryRoot === activePrimaryRoot) {
+        clearWorkspacesCache();
+        refreshStatusBar();
         return;
       }
+      clearWorkspacesCache({ resetVisibility: true });
+      refreshStatusBar();
       activePrimaryRoot = nextPrimaryRoot;
       workspaceVisibilityProbed = false;
       lastCheckResult = null;
@@ -1240,13 +1252,20 @@ export const activate = async (
       sidebarAnalysisCompleted = false;
       sidebarStale = false;
       cliAnalysisRan = false;
+      void vscode.commands.executeCommand("setContext", "fallow.hasAnalyzed", false);
       updateViews();
+      healthLoader.clear();
+      securityLoader.clear();
+      coverageLoader.clear();
       refreshWorkspacePicker(context);
       outputChannel.appendLine(
         "Primary workspace folder changed, restarting server and invalidating views...",
       );
       void (async (): Promise<void> => {
         await restartClient(context, outputChannel, diagnosticFilter, onAnalysisComplete);
+        if (isDeactivated()) {
+          return;
+        }
         if (nextPrimaryRoot !== null && (deadCodeView.visible || duplicationView.visible)) {
           cliAnalysisRan = await triggerCliAnalysis({ force: true });
         }
@@ -1270,6 +1289,9 @@ export const activate = async (
       "Workspace trusted, restarting server to apply trusted environment settings...",
     );
     await restartClient(context, outputChannel, diagnosticFilter, onAnalysisComplete);
+    if (isDeactivated()) {
+      return;
+    }
     void triggerCliAnalysis({ force: true });
     void healthLoader.invalidate();
     void securityLoader.invalidate();

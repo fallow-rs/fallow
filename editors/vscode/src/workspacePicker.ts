@@ -80,10 +80,15 @@ export const getCachedWorkspacesOutput = (
 ): WorkspacesOutput | undefined =>
   workspacesCache.get(workspacesCacheKey(binaryPath, workspaceRoot));
 
-/** Clear all cached workspace lists and reset the visibility probe state. */
-export const clearWorkspacesCache = (): void => {
+/**
+ * Clear cached workspace lists. Pass `resetVisibility: true` when the primary
+ * workspace folder changed so the single-package visibility probe runs again.
+ */
+export const clearWorkspacesCache = (options?: { readonly resetVisibility?: boolean }): void => {
   workspacesCache.clear();
-  lastWorkspacesOutput = null;
+  if (options?.resetVisibility === true) {
+    lastWorkspacesOutput = null;
+  }
 };
 
 /**

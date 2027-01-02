@@ -69,6 +69,8 @@ const lensCommandsFeature: StaticFeature = {
 
 let client: LanguageClient | null = null;
 let deactivated = false;
+let restartEpoch = 0;
+let activeStartInterrupt: (() => void) | null = null;
 
 // Serializes starts and restarts. Two config changes (or a config change
 // arriving during initial activation) would otherwise race two server
@@ -86,6 +88,7 @@ export const markActivated = (): void => {
 /** Mark the extension deactivated so in-flight starts dispose and abort. */
 export const markDeactivated = (): void => {
   deactivated = true;
+  activeStartInterrupt?.();
 };
 
 export const isDeactivated = (): boolean => deactivated;
@@ -221,12 +224,13 @@ const startClientNow = async (
   onAnalysisComplete?: (params: AnalysisCompleteParams) => void,
   selected?: ResolvedLspBinary,
 ): Promise<LanguageClient | null> => {
+  const myEpoch = restartEpoch;
   if (deactivated) {
     return null;
   }
 
   const resolved = selected ?? (await selectBinaries(context, outputChannel));
-  if (deactivated || !resolved) {
+  if (deactivated || restartEpoch !== myEpoch || !resolved) {
     return null;
   }
 
@@ -297,7 +301,58 @@ const startClientNow = async (
   }
 
   try {
-    await nextClient.start();
+    const startPromise = nextClient.start();
+    // Attach a rejection handler immediately so abandoning a hung startup on a
+    // restart timeout or deactivation never emits an unhandled rejection when
+    // dispose() tears down the connection.
+    startPromise.catch(() => {});
+
+    let interruptTimer: ReturnType<typeof setTimeout> | undefined;
+    const outcome = await new Promise<"started" | "failed" | "timed-out">((resolve) => {
+      let done = false;
+      const finish = (result: "started" | "failed" | "timed-out"): void => {
+        if (done) {
+          return;
+        }
+        done = true;
+        if (interruptTimer) {
+          clearTimeout(interruptTimer);
+          interruptTimer = undefined;
+        }
+        activeStartInterrupt = null;
+        resolve(result);
+      };
+      const armTimeout = (): void => {
+        if (done || interruptTimer) {
+          return;
+        }
+        interruptTimer = setTimeout(() => finish("timed-out"), STARTING_STOP_TIMEOUT_MS);
+      };
+      activeStartInterrupt = armTimeout;
+      if (restartEpoch !== myEpoch || deactivated) {
+        armTimeout();
+      }
+      startPromise.then(
+        () => finish("started"),
+        () => finish("failed"),
+      );
+    });
+
+    if (outcome === "failed") {
+      await startPromise;
+    }
+
+    if (outcome === "timed-out") {
+      outputChannel.appendLine(
+        "Fallow: timed out waiting for language server startup; disposing client.",
+      );
+      await nextClient.dispose().catch(() => {});
+      if (client === nextClient) {
+        client = null;
+      }
+      return null;
+    }
+
     if (deactivated || client !== nextClient) {
       await teardownAbandonedClient(nextClient);
       return null;
@@ -432,6 +487,11 @@ export const restartClient = (
   diagnosticFilter?: DiagnosticFilter,
   onAnalysisComplete?: (params: AnalysisCompleteParams) => void,
 ): Promise<LanguageClient | null> => {
+  // Release any hung in-flight start after the startup grace window so a
+  // restart command or config change cannot block behind a wedged initialize.
+  restartEpoch += 1;
+  activeStartInterrupt?.();
+
   const doRestart = async (): Promise<LanguageClient | null> => {
     // Detach BEFORE stop so a user toggle that fires during the gap can't
     // call refresh() against a disposed DiagnosticCollection. startClient

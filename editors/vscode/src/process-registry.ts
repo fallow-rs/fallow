@@ -1,4 +1,10 @@
 import { execFile, type ChildProcess } from "node:child_process";
+import * as path from "node:path";
+
+const taskkillExecutable = (): string => {
+  const systemRoot = process.env.SystemRoot || process.env.WINDIR;
+  return systemRoot ? path.join(systemRoot, "System32", "taskkill.exe") : "taskkill.exe";
+};
 
 export interface RegisterChildOptions {
   readonly detached?: boolean;
@@ -43,7 +49,7 @@ export const terminateChild = (child: ChildProcess, detached: boolean): void => 
   if (process.platform === "win32") {
     if (child.pid !== undefined) {
       execFile(
-        "taskkill",
+        taskkillExecutable(),
         ["/PID", String(child.pid), "/T", "/F"],
         { windowsHide: true },
         (error) => {

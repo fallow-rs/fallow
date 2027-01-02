@@ -5,6 +5,8 @@ const state = vi.hoisted(() => ({
     command: string;
     args: readonly string[];
   } | null,
+  onSelectBinaries: null as (() => Promise<void>) | null,
+  deactivated: false,
   localLspBinary: null as { command: string; args: readonly string[] } | null,
   localCliBinary: null as string | null,
   workspaceFolders: [{ uri: { fsPath: "/workspace/repo-a" } }] as Array<{
@@ -22,9 +24,11 @@ const stopClientMock = vi.fn(async () => {
 });
 const restartClientMock = vi.fn(async () => ({ dispose: vi.fn() }));
 const markActivatedMock = vi.fn(() => {
+  state.deactivated = false;
   state.callOrder.push("markActivated");
 });
 const markDeactivatedMock = vi.fn(() => {
+  state.deactivated = true;
   state.callOrder.push("markDeactivated");
 });
 const clearWorkspacesCacheMock = vi.fn();
@@ -118,11 +122,16 @@ vi.mock("../src/client.js", () => ({
   restartClient: (...args: unknown[]) => restartClientMock(...(args as [])),
   markActivated: () => markActivatedMock(),
   markDeactivated: () => markDeactivatedMock(),
-  isDeactivated: () => false,
+  isDeactivated: () => state.deactivated,
 }));
 
 vi.mock("../src/binarySession.js", () => ({
-  selectBinaries: vi.fn(async () => state.selected),
+  selectBinaries: vi.fn(async () => {
+    if (state.onSelectBinaries) {
+      await state.onSelectBinaries();
+    }
+    return state.selected;
+  }),
 }));
 
 vi.mock("../src/binary-utils.js", () => ({
@@ -213,6 +222,8 @@ const createContext = () =>
 describe("extension lifecycle, trust grant, and multi-root recovery", () => {
   beforeEach(() => {
     state.selected = { command: "/mock/fallow-lsp", args: [] };
+    state.onSelectBinaries = null;
+    state.deactivated = false;
     state.localLspBinary = null;
     state.localCliBinary = null;
     state.workspaceFolders = [{ uri: { fsPath: "/workspace/repo-a" } }];
@@ -286,5 +297,36 @@ describe("extension lifecycle, trust grant, and multi-root recovery", () => {
     await deactivate();
     expect(markDeactivatedMock).toHaveBeenCalledOnce();
     expect(state.callOrder).toEqual(["markActivated", "markDeactivated", "stopClient"]);
+  });
+
+  it("aborts activation without starting the client when deactivated during selectBinaries", async () => {
+    state.onSelectBinaries = async () => {
+      await deactivate();
+    };
+
+    const api = await activate(createContext());
+    expect(api).toBeUndefined();
+    expect(startClientMock).not.toHaveBeenCalled();
+  });
+
+  it("reloads the window if workspace trust is granted during selectBinaries", async () => {
+    let releaseSelect = (): void => {};
+    const selectGate = new Promise<void>((resolve) => {
+      releaseSelect = resolve;
+    });
+    state.onSelectBinaries = async () => {
+      await selectGate;
+    };
+
+    const pending = activate(createContext());
+    await vi.waitFor(() => {
+      expect(state.trustListeners).toHaveLength(1);
+    });
+
+    await state.trustListeners[0]!();
+    expect(executeCommand).toHaveBeenCalledWith("workbench.action.reloadWindow");
+
+    releaseSelect();
+    await pending;
   });
 });
