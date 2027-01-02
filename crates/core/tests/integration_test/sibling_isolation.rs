@@ -488,6 +488,11 @@ const ISOLATED: &[Sibling] = &[
         None,
     ),
     (
+        "src/sibling.vue",
+        "<script setup lang=\"ts\">const emit = defineEmits<(e: 'reset' | string) => void>(); emit('reset');</script><template><p /></template>",
+        None,
+    ),
+    (
         "src/sibling.ts",
         "export const listen = (bus: any) => bus.$on('other', () => {}); listen({});",
         None,

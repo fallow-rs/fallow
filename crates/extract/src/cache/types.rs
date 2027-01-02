@@ -89,7 +89,9 @@ use crate::MemberKind;
 /// middleware option no longer make unrelated components ineligible.
 /// 4116: record the imports that an Angular module only registers in metadata,
 /// and the components that their own module uses as a run-time value.
-pub const CACHE_VERSION: u32 = 4116;
+/// 4117: record each event of a `defineEmits` union of string literals, and
+/// record an event that more than one signature names only once.
+pub const CACHE_VERSION: u32 = 4117;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the

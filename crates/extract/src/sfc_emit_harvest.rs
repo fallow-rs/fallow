@@ -3,7 +3,7 @@
 
 use fallow_types::extract::ComponentEmit;
 use oxc_ast::ast::*;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{
     collect_options_emit_names, options_has_mixin_or_extends, property_key_name, simple_callee_name,
@@ -41,7 +41,9 @@ pub struct DefineEmitsHarvest {
 ///
 /// These declaration forms are harvested:
 /// 1. Call signatures: `defineEmits<{ (e: 'foo'): void; (e: 'bar', n: number): void }>()`,
-///    or one function type: `defineEmits<(e: 'foo') => void>()`.
+///    or one function type: `defineEmits<(e: 'foo') => void>()`. The event can be
+///    a union of string literals, or a type alias of the same script block for
+///    a string literal or such a union.
 /// 2. Type object (Vue 3.3+): `defineEmits<{ foo: [x: string]; bar: [] }>()`.
 /// 3. A type alias or an interface of the same script block with form 1 or 2.
 /// 4. Runtime array or object: `defineEmits(['foo'])`, `defineEmits({ foo: null })`.
@@ -140,7 +142,12 @@ fn finalize_define_emits(
     harvest.has_dynamic_emit |= model_refs.dynamic;
     harvest.model_refs = model_refs.refs;
 
+    // Overloads and unions can name one event more than once. Vue declares it once.
+    let mut declared = FxHashSet::default();
     for (name, span_start) in emit_names {
+        if !declared.insert(name.clone()) {
+            continue;
+        }
         let used = visitor.emitted.contains(&name) || model_refs.written.contains(&name);
         harvest.emits.push(ComponentEmit {
             name,
@@ -204,14 +211,15 @@ fn collect_emit_type_names(
         match ty {
             TSType::TSParenthesizedType(inner) => ty = &inner.type_annotation,
             TSType::TSTypeLiteral(lit) => {
-                collect_emit_signature_names(&lit.members, emit_names, harvest);
+                collect_emit_signature_names(program, &lit.members, emit_names, harvest);
                 return;
             }
             TSType::TSFunctionType(function) => {
-                match event_parameter_name(&function.params) {
-                    Some(name) => emit_names.push((name, function.span.start)),
-                    None => harvest.has_unharvestable_emits = true,
-                }
+                EventParameterScan::new(program, emit_names, harvest).collect(
+                    &function.params,
+                    function.type_parameters.as_deref(),
+                    function.span.start,
+                );
                 return;
             }
             TSType::TSTypeReference(reference) if reference.type_arguments.is_none() => {
@@ -221,7 +229,7 @@ fn collect_emit_type_names(
                 match local_emit_type(program, name.name.as_str()) {
                     Some(LocalEmitType::Alias(target)) => ty = target,
                     Some(LocalEmitType::Interface(members)) => {
-                        collect_emit_signature_names(members, emit_names, harvest);
+                        collect_emit_signature_names(program, members, emit_names, harvest);
                         return;
                     }
                     None => break,
@@ -243,65 +251,216 @@ enum LocalEmitType<'b, 'a> {
 /// `None` when the block does not declare the name, when more than one
 /// declaration merges into it, or when it is generic or extends another type.
 fn local_emit_type<'b, 'a>(program: &'b Program<'a>, name: &str) -> Option<LocalEmitType<'b, 'a>> {
-    let mut declarations = program.body.iter().filter_map(|stmt| {
-        let declaration = match stmt {
-            Statement::ExportDeclaration(export) => &export.declaration,
-            stmt => stmt.as_declaration()?,
-        };
-        match declaration {
-            Declaration::TSTypeAliasDeclaration(alias) if alias.id.name == name => Some(
-                alias
-                    .type_parameters
-                    .is_none()
-                    .then_some(LocalEmitType::Alias(&alias.type_annotation)),
-            ),
-            Declaration::TSInterfaceDeclaration(interface) if interface.id.name == name => Some(
-                (interface.type_parameters.is_none() && interface.extends.is_empty())
-                    .then_some(LocalEmitType::Interface(&interface.body.body)),
-            ),
-            _ => None,
-        }
-    });
-    let only = declarations.next()?;
+    let mut declarations = local_emit_types(program).filter(|(declared, _)| *declared == name);
+    let (_, only) = declarations.next()?;
     if declarations.next().is_some() {
         return None;
     }
     only
 }
 
+/// The top-level type aliases by name, with `None` for a name that
+/// [`local_emit_type`] does not resolve to an alias.
+fn local_type_aliases<'b, 'a>(
+    program: &'b Program<'a>,
+) -> FxHashMap<&'b str, Option<&'b TSType<'a>>> {
+    let mut aliases = FxHashMap::default();
+    for (name, declaration) in local_emit_types(program) {
+        let target = match declaration {
+            Some(LocalEmitType::Alias(target)) => Some(target),
+            _ => None,
+        };
+        aliases
+            .entry(name)
+            .and_modify(|known| *known = None)
+            .or_insert(target);
+    }
+    aliases
+}
+
+/// Each top-level type alias and interface with its name. The type is `None`
+/// when the declaration is generic or extends another type.
+fn local_emit_types<'b, 'a>(
+    program: &'b Program<'a>,
+) -> impl Iterator<Item = (&'b str, Option<LocalEmitType<'b, 'a>>)> {
+    program.body.iter().filter_map(|stmt| {
+        let declaration = match stmt {
+            Statement::ExportDeclaration(export) => &export.declaration,
+            stmt => stmt.as_declaration()?,
+        };
+        match declaration {
+            Declaration::TSTypeAliasDeclaration(alias) => Some((
+                alias.id.name.as_str(),
+                alias
+                    .type_parameters
+                    .is_none()
+                    .then_some(LocalEmitType::Alias(&alias.type_annotation)),
+            )),
+            Declaration::TSInterfaceDeclaration(interface) => Some((
+                interface.id.name.as_str(),
+                (interface.type_parameters.is_none() && interface.extends.is_empty())
+                    .then_some(LocalEmitType::Interface(&interface.body.body)),
+            )),
+            _ => None,
+        }
+    })
+}
+
 /// Collect the event names of the members of an emit type: call signatures
 /// (`(e: 'foo'): void`) and properties (`foo: [x: string]`).
 fn collect_emit_signature_names(
+    program: &Program<'_>,
     members: &[TSSignature<'_>],
     emit_names: &mut Vec<(String, u32)>,
     harvest: &mut DefineEmitsHarvest,
 ) {
+    let mut scan = EventParameterScan::new(program, emit_names, harvest);
     for member in members {
-        let event = match member {
+        match member {
             TSSignature::TSCallSignatureDeclaration(sig) => {
-                event_parameter_name(&sig.params).map(|name| (name, sig.span.start))
+                scan.collect(&sig.params, sig.type_parameters.as_deref(), sig.span.start);
             }
-            TSSignature::TSPropertySignature(sig) => {
-                property_key_name(&sig.key).map(|name| (name, sig.span.start))
-            }
-            _ => None,
-        };
-        match event {
-            Some(event) => emit_names.push(event),
-            None => harvest.has_unharvestable_emits = true,
+            TSSignature::TSPropertySignature(sig) => match property_key_name(&sig.key) {
+                Some(name) => scan.emit_names.push((name, sig.span.start)),
+                None => scan.harvest.has_unharvestable_emits = true,
+            },
+            _ => scan.harvest.has_unharvestable_emits = true,
         }
     }
 }
 
-/// The string-literal type of the first parameter (`e: 'foo'`).
-fn event_parameter_name(params: &FormalParameters<'_>) -> Option<String> {
-    let annotation = params.items.first()?.type_annotation.as_deref()?;
-    if let TSType::TSLiteralType(lit) = &annotation.type_annotation
-        && let TSLiteral::StringLiteral(name) = &lit.literal
-    {
-        return Some(name.value.text().into_owned());
+/// Collects the event names of the first parameters (`e: 'foo' | 'bar'`) of the
+/// signatures of one emit type.
+struct EventParameterScan<'s, 'b, 'a> {
+    program: &'b Program<'a>,
+    emit_names: &'s mut Vec<(String, u32)>,
+    harvest: &'s mut DefineEmitsHarvest,
+    /// The type aliases of the script block. Built for the first type name.
+    aliases: Option<FxHashMap<&'b str, Option<&'b TSType<'a>>>>,
+    /// The type names that the scan resolved. A second read of an alias adds no
+    /// event, so the scan stays linear and ends on a cycle.
+    resolved: FxHashSet<&'b str>,
+}
+
+impl<'s, 'b, 'a> EventParameterScan<'s, 'b, 'a> {
+    fn new(
+        program: &'b Program<'a>,
+        emit_names: &'s mut Vec<(String, u32)>,
+        harvest: &'s mut DefineEmitsHarvest,
+    ) -> Self {
+        Self {
+            program,
+            emit_names,
+            harvest,
+            aliases: None,
+            resolved: FxHashSet::default(),
+        }
     }
-    None
+
+    /// Add the events of the first parameter. A single literal has the position
+    /// of its signature. A union member has its own position, because one
+    /// signature then declares more than one event.
+    ///
+    /// The scan reads only the forms that the Vue compiler reads. Vue declares no
+    /// event for a template literal, a type in parentheses or an alias that only
+    /// names another alias. A type parameter of the signature hides an alias with
+    /// the same name.
+    fn collect(
+        &mut self,
+        params: &'b FormalParameters<'a>,
+        type_parameters: Option<&TSTypeParameterDeclaration<'a>>,
+        signature_start: u32,
+    ) {
+        let Some(annotation) = params
+            .items
+            .first()
+            .and_then(|param| param.type_annotation.as_deref())
+        else {
+            self.harvest.has_unharvestable_emits = true;
+            return;
+        };
+        if let Some(name) = string_literal_type(&annotation.type_annotation) {
+            self.emit_names
+                .push((name.value.text().into_owned(), signature_start));
+            return;
+        }
+        let mut pending = vec![&annotation.type_annotation];
+        while let Some(ty) = pending.pop() {
+            if let Some(name) = string_literal_type(ty) {
+                self.emit_names
+                    .push((name.value.text().into_owned(), name.span.start));
+                continue;
+            }
+            match ty {
+                TSType::TSUnionType(union) => pending.extend(union.types.iter().rev()),
+                TSType::TSTypeReference(reference)
+                    if names_type_parameter(reference, type_parameters) =>
+                {
+                    self.harvest.has_unharvestable_emits = true;
+                }
+                TSType::TSTypeReference(reference) => match self.alias_target(reference) {
+                    AliasTarget::Type(target) => pending.push(target),
+                    AliasTarget::AlreadyRead => {}
+                    AliasTarget::Unknown => self.harvest.has_unharvestable_emits = true,
+                },
+                _ => self.harvest.has_unharvestable_emits = true,
+            }
+        }
+    }
+
+    fn alias_target(&mut self, reference: &'b TSTypeReference<'a>) -> AliasTarget<'b, 'a> {
+        let TSTypeName::IdentifierReference(name) = &reference.type_name else {
+            return AliasTarget::Unknown;
+        };
+        if reference.type_arguments.is_some() {
+            return AliasTarget::Unknown;
+        }
+        let name = name.name.as_str();
+        let program = self.program;
+        let target = self
+            .aliases
+            .get_or_insert_with(|| local_type_aliases(program))
+            .get(name)
+            .copied()
+            .flatten();
+        match target {
+            None | Some(TSType::TSTypeReference(_)) => AliasTarget::Unknown,
+            Some(target) if self.resolved.insert(name) => AliasTarget::Type(target),
+            Some(_) => AliasTarget::AlreadyRead,
+        }
+    }
+}
+
+fn names_type_parameter(
+    reference: &TSTypeReference<'_>,
+    type_parameters: Option<&TSTypeParameterDeclaration<'_>>,
+) -> bool {
+    let TSTypeName::IdentifierReference(name) = &reference.type_name else {
+        return false;
+    };
+    type_parameters.is_some_and(|declared| {
+        declared
+            .params
+            .iter()
+            .any(|parameter| parameter.name.name == name.name)
+    })
+}
+
+/// The result of a lookup of a type name in an event parameter.
+enum AliasTarget<'b, 'a> {
+    Type(&'b TSType<'a>),
+    AlreadyRead,
+    Unknown,
+}
+
+fn string_literal_type<'b, 'a>(ty: &'b TSType<'a>) -> Option<&'b StringLiteral<'a>> {
+    match ty {
+        TSType::TSLiteralType(lit) => match &lit.literal {
+            TSLiteral::StringLiteral(name) => Some(name),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// Whether a script block names a Vue function that gives a second way to emit
