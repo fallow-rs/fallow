@@ -1835,7 +1835,7 @@ pub fn run_stdio_server() -> std::process::ExitCode {
     // the CLI's clap output shape (`<bin> <version>`) so consumers can parse it.
     // The multicall entry passes argv as `fallow lsp-server --version`, which
     // still matches here because the scan skips only the program name.
-    if std::env::args()
+    if std::env::args_os()
         .skip(1)
         .any(|arg| arg == "--version" || arg == "-V" || arg == "-v")
     {

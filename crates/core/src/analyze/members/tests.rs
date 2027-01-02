@@ -3425,3 +3425,76 @@ fn non_thenable_class_catch_and_finally_still_flagged() {
         ]
     );
 }
+
+#[test]
+fn walk_namespace_path_deduplicates_duplicate_cyclic_re_exports_and_caps_depth() {
+    let star_re_export = |source_file: FileId, exported_name: &str| TestReExport {
+        source_file,
+        imported_name: "*".to_string(),
+        exported_name: exported_name.to_string(),
+        is_type_only: false,
+        span: Span::default(),
+    };
+    let mut graph = build_graph(&[
+        ("/src/a.ts", true),
+        ("/src/b.ts", false),
+        ("/src/c.ts", false),
+    ]);
+    graph.set_re_exports(
+        0,
+        vec![
+            star_re_export(FileId(0), "a"),
+            star_re_export(FileId(0), "a"),
+            star_re_export(FileId(1), "inner"),
+        ],
+    );
+    graph.set_re_exports(
+        1,
+        vec![
+            star_re_export(FileId(1), "loop"),
+            star_re_export(FileId(2), "leaf"),
+        ],
+    );
+
+    fn run_walk<'p>(
+        graph: &ModuleGraph,
+        start: FileId,
+        path: &'p str,
+    ) -> (bool, Vec<(ExportKey, &'p str)>, Vec<FileId>) {
+        let mut targets = Vec::new();
+        let mut whole_files = Vec::new();
+        let hit_limit =
+            namespace::walk_namespace_path(graph, &[start], path, &mut targets, &mut whole_files);
+        (hit_limit, targets, whole_files)
+    }
+
+    // Duplicate self-re-export edges must not multiply the frontier exponentially.
+    let cyclic_path = vec!["a"; 14].join(".");
+    assert_eq!(
+        run_walk(&graph, FileId(0), &cyclic_path),
+        (false, vec![], vec![FileId(0)])
+    );
+
+    // Paths deeper than MAX_NAMESPACE_PATH_SEGMENTS fail closed as whole-file escapes.
+    let mut deep_segments = vec!["loop"; 100];
+    deep_segments.push("Foo");
+    let deep_path = deep_segments.join(".");
+    assert_eq!(
+        run_walk(&graph, FileId(1), &deep_path),
+        (true, vec![], vec![FileId(1)])
+    );
+
+    // Positive controls: multi-hop leaf resolution and trailing dot whole escape.
+    assert_eq!(
+        run_walk(&graph, FileId(0), "inner.leaf.Foo.bar"),
+        (
+            false,
+            vec![(ExportKey::new(FileId(2), "Foo"), "bar")],
+            vec![]
+        )
+    );
+    assert_eq!(
+        run_walk(&graph, FileId(0), "inner."),
+        (false, vec![], vec![FileId(1)])
+    );
+}

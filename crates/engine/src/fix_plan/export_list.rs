@@ -270,6 +270,15 @@ fn next_request_loads(requests: &[ModuleRequest], end: usize, module: &str) -> b
         .is_some_and(|request| request.specifier == module)
 }
 
+/// Index of the first line at or after `from` that is not blank or a `//`
+/// comment, or `None` when only such trivia remains until EOF.
+fn next_non_trivia_line(lines: &[&str], from: usize) -> Option<usize> {
+    (from..lines.len()).find(|&idx| {
+        let trimmed = lines[idx].trim();
+        !trimmed.is_empty() && !trimmed.starts_with("//")
+    })
+}
+
 /// Parse the list statement that starts on line `start`.
 ///
 /// The text grows to the next line with a `}` until the parse succeeds, so a
@@ -287,16 +296,26 @@ fn parse_statement_at(lines: &[&str], start: usize) -> Option<ParsedStatement> {
         if last >= limit {
             return None;
         }
+        let context_limit = lines.len().min(last + MAX_STATEMENT_LINES);
         let mut context_end = last;
         let text = loop {
             let text = lines[start..=context_end].join("\n");
             let open_end = parse_list(&text, indent).is_some_and(|list| {
                 !list.flags.contains(ParsedListFlags::CLOSED) && is_trivia_only(&text[list.end..])
             });
-            if !open_end || context_end + 1 >= lines.len() {
+            if !open_end {
                 break text;
             }
-            context_end += 1;
+            let Some(next_line) = next_non_trivia_line(lines, context_end + 1) else {
+                break text;
+            };
+            if next_line >= context_limit {
+                // A non-trivia line follows past the statement line bound, so
+                // a `from` or `with` clause could still belong to this export.
+                // Refuse to parse rather than deleting half of a re-export.
+                return None;
+            }
+            context_end = next_line;
         };
         if let Some(list) = parse_list(&text, indent) {
             let end_line = start + text[..list.end].matches('\n').count();
@@ -1448,5 +1467,38 @@ mod tests {
     fn refuses_an_unclosed_block_comment() {
         let source = "export {\n  a, /* open\n  b\n} from './mod';\n";
         assert_eq!(rewrite(source, 1, &["a"]), None);
+    }
+
+    #[test]
+    fn trailing_trivia_after_unclosed_export_list_stays_bounded() {
+        let mut source = String::from("export { a }\n");
+        for _ in 0..10_000 {
+            source.push_str("// trailing comment padding line\n");
+        }
+        let start = std::time::Instant::now();
+        let rewritten = rewrite(&source, 0, &["a"]).expect("rewrite removes export list");
+        assert!(
+            start.elapsed() < std::time::Duration::from_millis(250),
+            "trailing trivia took {:?}",
+            start.elapsed()
+        );
+        assert!(!rewritten.contains("export { a }"));
+        assert!(rewritten.contains("// trailing comment padding line"));
+
+        // Positive control: a `from` clause after blank and comment lines is still parsed.
+        let with_from = "export {\n  a,\n  kept\n}\n// comment\n\nfrom './mod'\nconst x = 1;\n";
+        assert_eq!(
+            rewrite(with_from, 1, &["a"]).as_deref(),
+            Some("export {\n  kept\n}\n// comment\n\nfrom './mod'\nconst x = 1;\n")
+        );
+
+        // Safety bound: a `from` clause beyond MAX_STATEMENT_LINES refuses the
+        // rewrite rather than deleting `export { a }` and leaving `from './mod'`.
+        let mut far_from = String::from("export { a }\n");
+        for _ in 0..MAX_STATEMENT_LINES + 5 {
+            far_from.push_str("// comment\n");
+        }
+        far_from.push_str("from './mod'\n");
+        assert_eq!(rewrite(&far_from, 0, &["a"]), None);
     }
 }

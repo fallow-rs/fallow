@@ -18,8 +18,11 @@ pub(super) fn risky_redos_fragment(pattern: &str) -> Option<String> {
             cursor = close + 1;
             continue;
         };
-        let body_start = group_body_start(pattern, start + 1);
-        let body = &pattern[body_start..close];
+        let body_start = group_body_start(pattern, start + 1, close);
+        let Some(body) = pattern.get(body_start..close) else {
+            cursor = close + 1;
+            continue;
+        };
         if has_unbounded_quantifier(body) || has_ambiguous_alternation(body) {
             return Some(pattern[start..outer_end].to_string());
         }
@@ -63,8 +66,8 @@ fn find_group_close(pattern: &str, open: usize) -> Option<usize> {
     None
 }
 
-fn group_body_start(pattern: &str, body_start: usize) -> usize {
-    let Some(rest) = pattern.get(body_start..) else {
+fn group_body_start(pattern: &str, body_start: usize, close: usize) -> usize {
+    let Some(rest) = pattern.get(body_start..close) else {
         return body_start;
     };
     if rest.starts_with("?:") || rest.starts_with("?=") || rest.starts_with("?!") {
@@ -141,17 +144,18 @@ fn has_ambiguous_alternation(pattern: &str) -> bool {
     if branches.len() < 2 {
         return false;
     }
-    let tokens = branches
+    let mut tokens: Vec<Vec<String>> = branches
         .iter()
         .map(|branch| regex_branch_tokens(branch))
-        .collect::<Vec<_>>();
-    tokens.iter().enumerate().any(|(left_idx, left)| {
-        !left.is_empty()
-            && tokens
-                .iter()
-                .enumerate()
-                .any(|(right_idx, right)| left_idx != right_idx && is_prefix_tokens(left, right))
-    })
+        .filter(|branch| !branch.is_empty())
+        .collect();
+    if tokens.len() < 2 {
+        return false;
+    }
+    tokens.sort_unstable();
+    tokens
+        .windows(2)
+        .any(|pair| is_prefix_tokens(&pair[0], &pair[1]))
 }
 
 fn top_level_alternation_branches(pattern: &str) -> Vec<&str> {
@@ -704,5 +708,51 @@ fn expression_callee_contains_math_random(callee: &Expression<'_>) -> bool {
             _ => false,
         },
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unclosed_named_group_before_outer_close_does_not_panic() {
+        assert_eq!(risky_redos_fragment("(?<)+>"), None);
+        assert_eq!(
+            risky_redos_fragment("(?<name>a+)+").as_deref(),
+            Some("(?<name>a+)+")
+        );
+        assert_eq!(
+            risky_redos_fragment("(ab|abc)+").as_deref(),
+            Some("(ab|abc)+")
+        );
+    }
+
+    #[test]
+    fn ambiguous_alternation_handles_many_branches_and_duplicates() {
+        assert!(has_ambiguous_alternation("ab|abc"));
+        assert!(has_ambiguous_alternation("a|a|ab"));
+        assert!(!has_ambiguous_alternation("a|a"));
+        assert!(!has_ambiguous_alternation("foo|bar|baz"));
+
+        // Use varying branch lengths so a pairwise prefix scan cannot exit
+        // early on the length comparison.
+        let many: String = (0..20_000)
+            .map(|i| {
+                if i % 2 == 0 {
+                    format!("b{i:05}")
+                } else {
+                    format!("b{i:05}z")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("|");
+        let start = std::time::Instant::now();
+        assert!(!has_ambiguous_alternation(&many));
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(1),
+            "20,000 disjoint branches took {:?}",
+            start.elapsed()
+        );
     }
 }

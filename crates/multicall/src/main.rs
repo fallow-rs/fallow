@@ -16,9 +16,10 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 /// verbatim delegation is pinned by the parity test in
 /// `tests/integration/parity.rs`.
 ///
-/// The server entries read `std::env::args()` directly: `fallow-lsp` checks
-/// `--version`, and `fallow-mcp` parses `--version`, `--read-only`, and
-/// `--toolsets`. Both tolerate a leading `lsp-server` or `mcp-server` token.
+/// The server entries read process arguments directly: `fallow-lsp` checks
+/// `--version` via `std::env::args_os()`, and `fallow-mcp` parses `--version`,
+/// `--read-only`, and `--toolsets`. Both tolerate a leading `lsp-server` or
+/// `mcp-server` token.
 fn main() -> ExitCode {
     match std::env::args_os()
         .nth(1)

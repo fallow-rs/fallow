@@ -412,10 +412,15 @@ fn is_left_maximal(
     current_count >= 2 && extended_count < current_count
 }
 
+/// Upper bound on worklist expansions for one rolling-hash seed.
+const MAX_ROLLING_EXTEND_STEPS: usize = 4_096;
+/// Upper bound on raw clone groups emitted for one rolling-hash seed.
+const MAX_ROLLING_GROUP_PUSHES: usize = 4_096;
+
 fn collect_extended_groups(
     ctx: &mut GroupCollectionContext<'_, '_>,
     occurrences: &[Occurrence],
-    mut length: usize,
+    length: usize,
 ) {
     if occurrences.len() == 2 {
         let length = extend_pair_length(
@@ -430,40 +435,75 @@ fn collect_extended_groups(
         return;
     }
 
-    length = extend_uniform_length(
-        ctx.ranked_files,
-        ctx.boundary_prefixes,
-        ctx.has_boundaries,
-        occurrences,
-        length,
-    );
+    let mut worklist: Vec<(Vec<Occurrence>, usize)> = vec![(occurrences.to_vec(), length)];
+    let mut steps = 0usize;
+    let mut pushes = 0usize;
 
-    let children = collect_child_occurrences(
-        ctx.ranked_files,
-        ctx.boundary_prefixes,
-        ctx.has_boundaries,
-        occurrences,
-        length,
-    );
+    while let Some((current, mut current_len)) = worklist.pop() {
+        if steps >= MAX_ROLLING_EXTEND_STEPS || pushes >= MAX_ROLLING_GROUP_PUSHES {
+            tracing::debug!(
+                steps,
+                pushes,
+                remaining = worklist.len() + 1,
+                "rolling clone extension hit per-seed bound; skipping remaining sub-branches"
+            );
+            break;
+        }
+        steps += 1;
 
-    push_raw_group(occurrences, length, ctx.groups);
+        if current.len() == 2 {
+            let extended = extend_pair_length(
+                ctx.ranked_files,
+                ctx.boundary_prefixes,
+                ctx.has_boundaries,
+                current[0],
+                current[1],
+                current_len,
+            );
+            push_raw_group(&current, extended, ctx.groups);
+            pushes += 1;
+            continue;
+        }
 
-    let Some(children) = children else {
-        return;
-    };
-
-    for child in children
-        .into_values()
-        .filter_map(SeedOccurrences::into_many)
-    {
-        if is_left_maximal(
+        current_len = extend_uniform_length(
             ctx.ranked_files,
             ctx.boundary_prefixes,
             ctx.has_boundaries,
-            &child,
-            length + 1,
-        ) {
-            collect_extended_groups(ctx, &child, length + 1);
+            &current,
+            current_len,
+        );
+
+        let children = collect_child_occurrences(
+            ctx.ranked_files,
+            ctx.boundary_prefixes,
+            ctx.has_boundaries,
+            &current,
+            current_len,
+        );
+
+        push_raw_group(&current, current_len, ctx.groups);
+        pushes += 1;
+
+        let Some(children) = children else {
+            continue;
+        };
+
+        for child in children
+            .into_values()
+            .filter_map(SeedOccurrences::into_many)
+        {
+            if steps + worklist.len() >= MAX_ROLLING_EXTEND_STEPS {
+                break;
+            }
+            if is_left_maximal(
+                ctx.ranked_files,
+                ctx.boundary_prefixes,
+                ctx.has_boundaries,
+                &child,
+                current_len + 1,
+            ) {
+                worklist.push((child, current_len + 1));
+            }
         }
     }
 }
@@ -960,5 +1000,33 @@ mod tests {
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].length, 20_000);
         assert_eq!(groups[0].instances, vec![(0, 0), (1, 0), (2, 0)]);
+    }
+
+    #[test]
+    fn rolling_bounds_periodic_extension_steps_and_group_pushes() {
+        let mut tokens = vec![0u32; 5_000];
+        tokens.push(1);
+        let ranked_files = vec![tokens];
+        let occurrences: Vec<Occurrence> = (0..4_998)
+            .map(|offset| Occurrence { file_id: 0, offset })
+            .collect();
+        let mut groups = Candidates::new();
+        let boundary_prefixes = vec![None];
+        let mut ctx = GroupCollectionContext {
+            ranked_files: &ranked_files,
+            boundary_prefixes: &boundary_prefixes,
+            has_boundaries: false,
+            groups: &mut groups,
+        };
+
+        collect_extended_groups(&mut ctx, &occurrences, 3);
+
+        let groups = groups.to_groups();
+        assert!(!groups.is_empty());
+        assert!(
+            groups.len() <= 4_096,
+            "expected bounded group pushes (<= 4096), got {}",
+            groups.len()
+        );
     }
 }
