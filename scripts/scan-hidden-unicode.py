@@ -8,10 +8,13 @@ surface"):
                      the hk.pkl pre-commit hook on staged files, and a CI step over the
                      tracked surface). Keeps zero-width / bidi characters out of
                      source. No keyword scan here (too FP-prone for Rust/CI code).
+                     With --staged, the scan reads the blobs in the git index, so
+                     it judges the bytes that the commit records.
 
   --mode agent       The local agent-instruction allowlist, INCLUDING untracked /
-                     gitignored files (AGENTS.md, .codex/**, .claude/**,
-                     .cursorrules, .cursor/**, *.mcp.json). This is the gap repo
+                     gitignored files (AGENTS.md, CLAUDE.md and *.mcp.json in
+                     each folder, .agents/**, .codex/**, .claude/**,
+                     .cursorrules, .cursor/**). This is the gap repo
                      review cannot see: those files never reach a PR. Run from a
                      Claude Code SessionStart hook. Codepoint hits are reported as
                      errors (exit 1); keyword-soup shapes (curl|sh, base64 -d, eval,
@@ -35,14 +38,16 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-# Zero-width and bidirectional-override code points that have no legitimate place
-# in source or agent-instruction text. A leading U+FEFF (BOM) is tolerated; a
-# mid-file one is not. U+200D (zero-width joiner) is handled separately because it
-# is load-bearing inside emoji sequences (family/profession emoji).
+# Zero-width, bidirectional-control, invisible-operator and Unicode Tag code points
+# that have no legitimate place in source or agent-instruction text. A leading
+# U+FEFF (BOM) is tolerated; a mid-file one is not. U+200D (zero-width joiner) is
+# handled separately because it is load-bearing inside emoji sequences
+# (family/profession emoji).
 BLOCK_CODEPOINTS = {
     0x200B,  # zero-width space
     0x200C,  # zero-width non-joiner
     0x2060,  # word joiner
+    0x061C,  # Arabic letter mark
     0x202A,  # left-to-right embedding
     0x202B,  # right-to-left embedding
     0x202C,  # pop directional formatting
@@ -52,28 +57,28 @@ BLOCK_CODEPOINTS = {
     0x2067,  # right-to-left isolate
     0x2068,  # first strong isolate
     0x2069,  # pop directional isolate
+    *range(0x2061, 0x2065),  # invisible math operators
+    *range(0xE0000, 0xE0080),  # Unicode Tag characters, which can spell hidden ASCII text
 }
 ZWJ = 0x200D
 BOM = 0xFEFF
 
-# Text file extensions scanned in committed mode.
+# Text files scanned in committed mode, by extension and by full name.
 COMMITTED_EXTS = {
     ".md", ".mdx", ".rs", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs",
-    ".json", ".jsonc", ".yml", ".yaml", ".toml",
+    ".json", ".jsonc", ".yml", ".yaml", ".toml", ".sh", ".bash", ".py", ".pkl",
+    ".css", ".scss", ".html", ".svelte", ".vue", ".astro",
 }
+COMMITTED_FILENAMES = {"Dockerfile", "Dockerfile.dev"}
 
 # Agent-instruction file allowlist for agent mode. These are the poisoning targets
-# that never go through PR review (most are gitignored). Globs are repo-root-relative.
-AGENT_GLOBS = [
-    "AGENTS.md",
-    "CLAUDE.md",
-    ".cursorrules",
-    ".claude/**/*",
-    ".codex/**/*",
-    ".cursor/**/*",
-    "**/*.mcp.json",
-]
-# Never walk these even when reachable via a glob; pure noise / huge.
+# that never go through PR review (most are gitignored). The name rules apply in
+# every folder, because an agent also reads the instruction file of a subfolder.
+AGENT_FILENAMES = {"AGENTS.md", "CLAUDE.md"}
+AGENT_FILENAME_GLOB = "*.mcp.json"
+AGENT_ROOT_FILES = (".cursorrules",)
+AGENT_DIRS = (".agents", ".claude", ".codex", ".cursor")
+# Never walk these; pure noise / huge.
 AGENT_SKIP_DIRS = {"node_modules", "target", ".git", "dist", ".next"}
 # Generated checkouts have their own instruction scan when a session opens there.
 AGENT_SKIP_PATHS = {REPO_ROOT / ".claude" / "worktrees"}
@@ -101,8 +106,22 @@ def is_emoji_ish(cp: int) -> bool:
     )
 
 
+def classify_blocked(cp: int) -> str:
+    """Name the category of a code point in BLOCK_CODEPOINTS."""
+    if cp == 0x061C or 0x202A <= cp <= 0x202E or 0x2066 <= cp <= 0x2069:
+        return "bidi-override"
+    if 0xE0000 <= cp <= 0xE007F:
+        return "unicode-tag"
+    if 0x2061 <= cp <= 0x2064:
+        return "invisible-operator"
+    return "zero-width"
+
+
 def codepoint_hits(text: str) -> list[tuple[int, int, str]]:
     """Return (line, col, label) for every disallowed code point in `text`."""
+    # Most files are ASCII, and the loop over each character is slow.
+    if text.isascii():
+        return []
     hits: list[tuple[int, int, str]] = []
     line = 1
     col = 1
@@ -113,8 +132,7 @@ def codepoint_hits(text: str) -> list[tuple[int, int, str]]:
             col = 1
             continue
         if cp in BLOCK_CODEPOINTS:
-            is_bidi = 0x202A <= cp <= 0x202E or 0x2066 <= cp <= 0x2069
-            hits.append((line, col, f"U+{cp:04X} {'bidi-override' if is_bidi else 'zero-width'}"))
+            hits.append((line, col, f"U+{cp:04X} {classify_blocked(cp)}"))
         elif cp == BOM and i != 0:
             hits.append((line, col, "U+FEFF byte-order-mark mid-file"))
         elif cp == ZWJ:
@@ -126,11 +144,7 @@ def codepoint_hits(text: str) -> list[tuple[int, int, str]]:
     return hits
 
 
-def read_text(path: Path) -> str | None:
-    try:
-        data = path.read_bytes()
-    except (OSError, ValueError):
-        return None
+def decode_text(data: bytes) -> str | None:
     if b"\x00" in data[:4096]:  # binary
         return None
     try:
@@ -139,24 +153,87 @@ def read_text(path: Path) -> str | None:
         return None
 
 
+def read_text(path: Path) -> str | None:
+    try:
+        data = path.read_bytes()
+    except (OSError, ValueError):
+        return None
+    return decode_text(data)
+
+
+def is_committed_path(path: Path) -> bool:
+    return path.suffix in COMMITTED_EXTS or path.name in COMMITTED_FILENAMES
+
+
+def split_nul(data: bytes) -> list[str]:
+    """Split NUL-terminated git output. The last NUL ends an entry and starts none."""
+    return [os.fsdecode(item) for item in data.split(b"\0")[:-1]]
+
+
 def git_tracked_files() -> list[Path]:
     out = subprocess.run(
-        ["git", "ls-files"], cwd=REPO_ROOT, capture_output=True, text=True, check=True
+        ["git", "ls-files", "-z"], cwd=REPO_ROOT, capture_output=True, check=True
     ).stdout
-    return [REPO_ROOT / line for line in out.splitlines() if line]
+    return [REPO_ROOT / name for name in split_nul(out)]
 
 
-def staged_files() -> list[Path]:
+def staged_entries() -> list[tuple[str, Path]]:
+    """Return (object id, path) for each staged regular text file.
+
+    A symlink (mode 120000) has no text of its own, and a submodule (mode 160000)
+    names a commit that `git cat-file` cannot read from this repository.
+    """
     out = subprocess.run(
-        ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR"],
-        cwd=REPO_ROOT, capture_output=True, text=True, check=True,
+        [
+            "git", "diff", "--cached", "--raw", "--no-abbrev", "--no-renames",
+            "--no-ext-diff", "--diff-filter=ACMR", "-z",
+        ],
+        cwd=REPO_ROOT, capture_output=True, check=True,
     ).stdout
-    return [REPO_ROOT / line for line in out.splitlines() if line]
+    fields = split_nul(out)
+    entries: list[tuple[str, Path]] = []
+    for meta, name in zip(fields[::2], fields[1::2]):
+        _old_mode, new_mode, _old_oid, new_oid, _status = meta.split(" ")
+        path = REPO_ROOT / name
+        if new_mode.startswith("100") and is_committed_path(path):
+            entries.append((new_oid, path))
+    return entries
 
 
-def committed_surface(staged_only: bool) -> list[Path]:
-    files = staged_files() if staged_only else git_tracked_files()
-    return [p for p in files if p.suffix in COMMITTED_EXTS and p.is_file()]
+def read_blobs(oids: list[str]) -> list[bytes]:
+    """Read git blobs in the order of `oids`."""
+    if not oids:
+        return []
+    out = subprocess.run(
+        ["git", "cat-file", "--batch"],
+        cwd=REPO_ROOT, input="".join(f"{oid}\n" for oid in oids).encode(),
+        capture_output=True, check=True,
+    ).stdout
+    blobs: list[bytes] = []
+    cursor = 0
+    for oid in oids:
+        header_end = out.index(b"\n", cursor)
+        header = out[cursor:header_end].decode()
+        actual_oid, kind, size = header.split(" ")
+        if actual_oid != oid or kind != "blob":
+            raise RuntimeError(f"unexpected git cat-file record for {oid}: {header}")
+        start = header_end + 1
+        end = start + int(size)
+        blobs.append(out[start:end])
+        cursor = end + 1
+    return blobs
+
+
+def committed_texts(staged_only: bool) -> Iterator[tuple[Path, str | None]]:
+    if staged_only:
+        entries = staged_entries()
+        blobs = read_blobs([oid for oid, _ in entries])
+        for (_, path), data in zip(entries, blobs):
+            yield path, decode_text(data)
+        return
+    for path in git_tracked_files():
+        if is_committed_path(path) and path.is_file():
+            yield path, read_text(path)
 
 
 def _walk_pruned(base: Path) -> Iterator[Path]:
@@ -175,21 +252,14 @@ def _walk_pruned(base: Path) -> Iterator[Path]:
 
 
 def agent_surface() -> list[Path]:
-    seen: set[Path] = set()
-    for pattern in AGENT_GLOBS:
-        if "**/" in pattern:
-            prefix, _, tail = pattern.partition("**/")
-            base = REPO_ROOT / prefix if prefix else REPO_ROOT
-            if not base.is_dir():
-                continue
-            for path in _walk_pruned(base):
-                if fnmatch.fnmatch(path.name, tail) and path.is_file():
-                    seen.add(path)
-            continue
-        for path in REPO_ROOT.glob(pattern):
-            if path.is_file():
-                seen.add(path)
-    return sorted(seen)
+    seen = {REPO_ROOT / name for name in AGENT_ROOT_FILES}
+    seen.update(
+        path for path in _walk_pruned(REPO_ROOT)
+        if path.name in AGENT_FILENAMES or fnmatch.fnmatch(path.name, AGENT_FILENAME_GLOB)
+    )
+    for name in AGENT_DIRS:
+        seen.update(_walk_pruned(REPO_ROOT / name))
+    return sorted(path for path in seen if path.is_file())
 
 
 def rel(path: Path) -> str:
@@ -198,8 +268,7 @@ def rel(path: Path) -> str:
 
 def scan_committed(staged_only: bool) -> int:
     errors = 0
-    for path in committed_surface(staged_only):
-        text = read_text(path)
+    for path, text in committed_texts(staged_only):
         if text is None:
             continue
         for line, col, label in codepoint_hits(text):
@@ -219,7 +288,7 @@ def scan_agent() -> int:
     keyword_warnings: list[str] = []
     # Keyword-soup runs ONLY on the un-reviewed surface: untracked / gitignored
     # agent files (AGENTS.md, .codex/**, .claude/settings.local.json, .cursor/**,
-    # *.mcp.json). Tracked .claude/** and .codex/agents/** files went through PR review, and they
+    # *.mcp.json). Tracked .agents/**, .claude/** and .codex/agents/** files went through PR review, and they
     # legitimately discuss shell commands (node -e, python -c) in reviewer prompts
     # and rule docs, so scanning them just produces false-positive fatigue. The
     # codepoint scan still covers every file regardless of tracked status.

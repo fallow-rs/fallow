@@ -153,44 +153,94 @@ const templateOpenerIndex = (line, start) => {
   return -1;
 };
 
+// Returns the index after the string that `quote` opens at `index`, or the line
+// length when the string does not end on this line.
+const quotedEnd = (line, index, quote) => {
+  const close = closingDelimiterIndex(line, quote, index + 1, true);
+  return close === -1 ? line.length : close + 1;
+};
+
+const PYTHON_TRIPLE_QUOTES = ['"""', "'''"];
+
+// A triple quote inside a comment or a quoted string opens nothing.
+const pythonMultilineOpener = (line, start) => {
+  let index = start;
+  while (index < line.length && line[index] !== "#") {
+    const at = index;
+    const delimiter = PYTHON_TRIPLE_QUOTES.find((quote) => line.startsWith(quote, at));
+    if (delimiter !== undefined) {
+      return { index, length: delimiter.length, delimiter, escaped: false };
+    }
+    const character = line[index];
+    index = character === '"' || character === "'" ? quotedEnd(line, index, character) : index + 1;
+  }
+  return null;
+};
+
+// Rust block comments nest. Returns the line length when the comment does not
+// end on this line.
+const rustBlockCommentEnd = (line, start) => {
+  let depth = 0;
+  for (const match of line.slice(start).matchAll(/\/\*|\*\//gu)) {
+    depth += match[0] === "/*" ? 1 : -1;
+    if (depth === 0) {
+      return start + match.index + 2;
+    }
+  }
+  return line.length;
+};
+
+const RUST_RAW_STRING = /(?<![A-Za-z0-9_])(?:br|cr|r)(#*)"/uy;
+// A lifetime such as `'a` has no closing quote, so it does not match.
+const RUST_CHAR = /'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|.)|[^\\'\n])'/uy;
+
+const matchAt = (pattern, line, index) => {
+  pattern.lastIndex = index;
+  return pattern.exec(line);
+};
+
+// Returns the index after the comment, string or char literal at `index`, or
+// the next index when none of them starts there.
+const rustTokenEnd = (line, index) => {
+  if (line.startsWith("//", index)) {
+    return line.length;
+  }
+  if (line.startsWith("/*", index)) {
+    return rustBlockCommentEnd(line, index);
+  }
+  if (line[index] === '"') {
+    return quotedEnd(line, index, '"');
+  }
+  return index + (matchAt(RUST_CHAR, line, index)?.[0].length ?? 1);
+};
+
+// A raw string prefix inside a comment, a string or a char literal opens
+// nothing.
+const rustMultilineOpener = (line, start) => {
+  let index = start;
+  while (index < line.length) {
+    const raw = matchAt(RUST_RAW_STRING, line, index);
+    if (raw !== null) {
+      return { index, length: raw[0].length, delimiter: `"${raw[1]}`, escaped: false };
+    }
+    index = rustTokenEnd(line, index);
+  }
+  return null;
+};
+
 const multilineOpener = (path, line, start) => {
   const extension = extname(path).toLowerCase();
-  const candidates = [];
-
-  if (JAVASCRIPT_EXTENSIONS.has(extension)) {
-    const index = templateOpenerIndex(line, start);
-    if (index !== -1) {
-      candidates.push({ index, length: 1, delimiter: "`", escaped: true });
-    }
-  }
-
   if (extension === ".py") {
-    for (const delimiter of ['"""', "'''"]) {
-      const index = line.indexOf(delimiter, start);
-      if (index !== -1) {
-        candidates.push({ index, length: delimiter.length, delimiter, escaped: false });
-      }
-    }
+    return pythonMultilineOpener(line, start);
   }
-
   if (extension === ".rs") {
-    const rawString = /(?:br|r)(#*)"/gu;
-    rawString.lastIndex = start;
-    for (const match of line.matchAll(rawString)) {
-      if (match.index > 0 && /[A-Za-z0-9_]/u.test(line[match.index - 1])) {
-        continue;
-      }
-      candidates.push({
-        index: match.index,
-        length: match[0].length,
-        delimiter: `"${match[1]}`,
-        escaped: false,
-      });
-      break;
-    }
+    return rustMultilineOpener(line, start);
   }
-
-  return candidates.toSorted((left, right) => left.index - right.index)[0] ?? null;
+  if (!JAVASCRIPT_EXTENSIONS.has(extension)) {
+    return null;
+  }
+  const index = templateOpenerIndex(line, start);
+  return index === -1 ? null : { index, length: 1, delimiter: "`", escaped: true };
 };
 
 const closingDelimiterIndex = (line, delimiter, start, escaped) => {
@@ -361,6 +411,33 @@ export const scanSourceText = (path, source) => {
   return findings;
 };
 
+const GIT_ESCAPES = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
+
+const gitEscapeBytes = (escape) => {
+  if (/^[0-7]/u.test(escape)) {
+    return Buffer.of(Number.parseInt(escape, 8));
+  }
+  const control = GIT_ESCAPES[escape];
+  return control === undefined ? Buffer.from(escape) : Buffer.of(control);
+};
+
+// Returns the path of a `+++ ` header. Git ends a path that has a space with a
+// tab, and puts a path with special characters in C quotes. An octal escape is
+// one byte of a UTF-8 sequence, so the bytes decode together.
+const diffHeaderPath = (raw) => {
+  const name = raw.replace(/\t$/u, "");
+  const quoted = name.match(/^"(.*)"$/u);
+  const path =
+    quoted === null
+      ? name
+      : Buffer.concat(
+          Array.from(quoted[1].matchAll(/\\([0-7]{3}|.)|[^\\]+/gu), ([text, escape]) =>
+            escape === undefined ? Buffer.from(text) : gitEscapeBytes(escape),
+          ),
+        ).toString("utf8");
+  return path === "/dev/null" ? null : path.replace(/^b\//u, "");
+};
+
 export const scanUnifiedDiff = (diff) => {
   const findings = [];
   let path = null;
@@ -368,8 +445,7 @@ export const scanUnifiedDiff = (diff) => {
 
   for (const line of diff.split(/\r?\n/u)) {
     if (line.startsWith("+++ ")) {
-      const candidate = line.slice(4);
-      path = candidate === "/dev/null" ? null : candidate.replace(/^b\//u, "");
+      path = diffHeaderPath(line.slice(4));
       continue;
     }
 
@@ -419,7 +495,9 @@ const scanUntrackedFiles = () => {
 };
 
 const scanDiff = (args, readSource) => {
-  const candidates = scanUnifiedDiff(git(["diff", "--no-ext-diff", "--unified=0", ...args]));
+  const candidates = scanUnifiedDiff(
+    git(["-c", "core.quotePath=false", "diff", "--no-ext-diff", "--unified=0", ...args]),
+  );
   const findingLines = new Map();
 
   return candidates.filter((candidate) => {

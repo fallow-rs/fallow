@@ -125,7 +125,13 @@ test("test cfg predicates", () => {
   ]) {
     assert.ok(isTestPredicate(predicate), predicate);
   }
-  for (const predicate of ["not(test)", "unix", "any(test, unix)", 'feature = "testing"']) {
+  for (const predicate of [
+    "not(test)",
+    "unix",
+    "any(test, unix)",
+    'feature = "testing"',
+    'any(test, feature = "commands")',
+  ]) {
     assert.ok(!isTestPredicate(predicate), predicate);
   }
 });
@@ -190,4 +196,38 @@ test("a not(test) item is production code", () => {
     "}",
   ].join("\n");
   assert.deepEqual(findHostReads(source), [{ line: 3, text: 'var_os("HOME")' }]);
+});
+
+test("an item that a feature other than testing enables is production code", () => {
+  const source = [
+    '#[cfg(any(feature = "commands", test))]',
+    'fn run() { let _ = std::env::var_os("HOME"); }',
+  ].join("\n");
+  assert.deepEqual(findHostReads(source), [{ line: 2, text: 'var_os("HOME")' }]);
+});
+
+test("a file that a production module also declares is not test-only", () => {
+  const sources = new Map([
+    [
+      "crates/cli/src/lib.rs",
+      '#[cfg(test)]\nmod fixtures;\nmod shared;\n#[cfg(test)]\n#[path = "shared.rs"]\nmod shared_tests;\n',
+    ],
+    ["crates/cli/src/shared.rs", "mod inner;\n"],
+    ["crates/cli/src/shared/inner.rs", ""],
+    ["crates/cli/src/fixtures/mod.rs", "mod data;\n"],
+    ["crates/cli/src/fixtures/data.rs", ""],
+  ]);
+  assert.deepEqual([...testOnlyFiles(sources)].toSorted(), [
+    "crates/cli/src/fixtures/data.rs",
+    "crates/cli/src/fixtures/mod.rs",
+  ]);
+});
+
+test("a read in a nested block comment or a C string does not count", () => {
+  const source = [
+    '/* outer /* inner */ std::env::var_os("HOME") */',
+    'const RAW: &CStr = cr#"" std::env::var_os("HOME") "#;',
+    'fn real() { let _ = std::env::var_os("PATH"); }',
+  ].join("\n");
+  assert.deepEqual(findHostReads(source), [{ line: 3, text: 'var_os("PATH")' }]);
 });

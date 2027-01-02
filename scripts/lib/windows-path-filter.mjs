@@ -1,6 +1,7 @@
 // The rules that tie Rust files with Windows-specific code to the Windows
 // jobs of ci.yml. The workflow policy test applies them to every file. The
 // pre-commit check applies them to the staged files.
+import { stripComments, stripLiterals } from "./rust-source.mjs";
 
 export const isIgnoredLine = (line) => line.trim() === "" || line.trimStart().startsWith("#");
 
@@ -32,19 +33,70 @@ export const matchesListedPath = (patterns, path) =>
     pattern.endsWith("/**") ? path.startsWith(pattern.slice(0, -2)) : path === pattern,
   );
 
+const CFG_START = /(?<![A-Za-z0-9_.])(cfg_attr|cfg!|cfg)\s*\(/gu;
+const IS_WINDOWS = /^(?:windows|target_(?:os|family)\s*=\s*"windows")$/u;
+const IS_UNIX = /^(?:unix|target_family\s*=\s*"unix")$/u;
+const PREDICATE_CALL = /^(all|any|not)\s*\(([\s\S]*)\)$/u;
+
+const findMatchingParen = (text, openIndex) => {
+  let depth = 0;
+  for (let index = openIndex; index < text.length; index += 1) {
+    if (text[index] === "(") depth += 1;
+    if (text[index] === ")") depth -= 1;
+    if (depth === 0) return index;
+  }
+  return -1;
+};
+
+/** Splits `text` at each comma outside parentheses and string literals. */
+const splitTopLevelArgs = (text) => {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (const match of text.matchAll(/"(?:[^"\\]|\\[\s\S])*"|[(),]/gu)) {
+    if (match[0] === "(") depth += 1;
+    if (match[0] === ")") depth -= 1;
+    if (match[0] === "," && depth === 0) {
+      parts.push(text.slice(start, match.index));
+      start = match.index + 1;
+    }
+  }
+  parts.push(text.slice(start));
+  return parts.map((part) => part.trim()).filter(Boolean);
+};
+
 // A predicate that names Windows or excludes Unix selects code that only
 // compiles and runs on Windows. `any(unix, windows)` means "any supported host"
 // and is not Windows-specific, so an `any(...)` group must not also name unix.
-const windowsCfgPattern =
-  /\bcfg(?:_attr)?!?\s*\(\s*(?:windows\b|target_(?:os|family)\s*=\s*"windows"|not\s*\(\s*unix\s*\)|all\s*\([^()]*(?:\bwindows\b|"windows"|not\s*\(\s*unix\s*\))|any\s*\((?![^()]*\bunix\b)[^()]*(?:\bwindows\b|"windows")|any\s*\([^()]*not\s*\(\s*unix\s*\))/;
+const isWindowsPredicate = (predicate) => {
+  if (IS_WINDOWS.test(predicate)) return true;
+  const call = PREDICATE_CALL.exec(predicate);
+  if (!call) return false;
+  const args = splitTopLevelArgs(call[2]);
+  if (call[1] === "not") return args.length === 1 && IS_UNIX.test(args[0]);
+  if (call[1] === "any" && args.some((arg) => IS_UNIX.test(arg))) return false;
+  return args.some(isWindowsPredicate);
+};
 
-// The test of the full text is a fast filter: most files have no match, so the
-// split into lines is not necessary.
-export const hasWindowsSpecificCode = (source) =>
-  windowsCfgPattern.test(source) &&
-  source
-    .split(/\r?\n/)
-    .some((line) => !line.trimStart().startsWith("//") && windowsCfgPattern.test(line));
+/**
+ * True when a `cfg` attribute, a `cfg!` macro or the predicate of a `cfg_attr`
+ * selects Windows. The search for `cfg` and for its closing parenthesis reads
+ * the source with literals blanked, so a string cannot start or end a
+ * predicate. The predicate itself keeps its strings, such as `"windows"`.
+ */
+export const hasWindowsSpecificCode = (source) => {
+  // Most files name neither family, and the two strip passes cost more.
+  if (!/\b(?:windows|unix)\b/u.test(source)) return false;
+  const code = stripLiterals(source);
+  const withoutComments = stripComments(source);
+  return [...code.matchAll(CFG_START)].some((match) => {
+    const open = match.index + match[0].length - 1;
+    const close = findMatchingParen(code, open);
+    if (close === -1) return false;
+    const [predicate = ""] = splitTopLevelArgs(withoutComments.slice(open + 1, close));
+    return isWindowsPredicate(predicate);
+  });
+};
 
 /**
  * Returns the paths that start a Windows job. The `windows-type-aware` filter
