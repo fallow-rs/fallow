@@ -103,6 +103,8 @@ pub struct InnerIterationIndex {
     /// The project root. A raw script is read only when it resolves inside
     /// it, so an index without a root reads no raw script.
     root: Option<PathBuf>,
+    /// The resolved `root`, to find the path of a script inside the project.
+    canonical_root: Option<PathBuf>,
 }
 
 /// One measured V8 function of a script without a source map.
@@ -127,6 +129,7 @@ impl InnerIterationIndex {
     pub fn for_root(root: &Path) -> Self {
         Self {
             root: Some(root.to_path_buf()),
+            canonical_root: dunce::canonicalize(root).ok(),
             ..Self::default()
         }
     }
@@ -161,18 +164,13 @@ impl InnerIterationIndex {
 
     /// Keep the measured functions of a script that has no source map.
     /// Dependency scripts are skipped because static analysis never reports
-    /// hot paths for them.
+    /// hot paths for them. Only a `node_modules` folder inside the project
+    /// marks a dependency, so a project below such a folder keeps its scripts.
     pub fn record_raw_script(
         &mut self,
         path: &Path,
         functions: &[fallow_v8_coverage::FunctionCoverage],
     ) {
-        if path
-            .components()
-            .any(|component| component == Component::Normal("node_modules".as_ref()))
-        {
-            return;
-        }
         let mut measured = functions
             .iter()
             .filter_map(|function| {
@@ -192,6 +190,17 @@ impl InnerIterationIndex {
                 canonical
             }
         };
+        let in_project = self
+            .canonical_root
+            .as_deref()
+            .and_then(|root| canonical.strip_prefix(root).ok())
+            .unwrap_or(&canonical);
+        if in_project
+            .components()
+            .any(|component| component == Component::Normal("node_modules".as_ref()))
+        {
+            return;
+        }
         let by_offset = self.raw_scripts.entry(canonical).or_default();
         for (offset, function, inner) in measured {
             by_offset
@@ -247,7 +256,10 @@ impl InnerIterationIndex {
         // Node removes a UTF-8 byte order mark before it compiles a module, so
         // the V8 offsets start after it.
         let source = source.strip_prefix('\u{FEFF}').unwrap_or(&source);
-        let lines = fallow_v8_coverage::LineOffsetTable::from_source(source);
+        // Static analysis does not end a line at U+2028 or U+2029. Each is one
+        // UTF-16 unit, so a space keeps the offsets.
+        let source = source.replace(['\u{2028}', '\u{2029}'], " ");
+        let lines = fallow_v8_coverage::LineOffsetTable::from_source(&source);
         let mut starts = functions
             .into_iter()
             .map(|(offset, start)| {
@@ -659,6 +671,49 @@ mod tests {
                 peak_block_executions: 15,
             })
         );
+    }
+
+    /// Static analysis ends a line only at a line feed, so a line separator in
+    /// a string does not move the functions after it.
+    #[test]
+    fn raw_script_lines_agree_with_the_static_lines_after_a_line_separator() {
+        let (dir, path) = temp_script(
+            "app.js",
+            "const s = '\u{2028}\u{2029}';\nfunction resolve() {\n  return s;\n}\n",
+        );
+        let offset_of_resolve = 16;
+        let mut index = InnerIterationIndex::for_root(dir.path());
+        index.record_raw_script(
+            &path,
+            &[named_function("resolve", offset_of_resolve, &[5, 15])],
+        );
+
+        assert_eq!(
+            index.lookup(&path, 2, "resolve").map(|inner| inner.calls),
+            Some(5)
+        );
+    }
+
+    /// Only a `node_modules` folder inside the project marks a dependency.
+    #[test]
+    fn a_root_below_node_modules_keeps_its_own_scripts() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path())
+            .expect("canonical temp dir")
+            .join("node_modules/app");
+        let own = root.join("src/app.js");
+        let dependency = root.join("node_modules/pkg/index.js");
+        for path in [&own, &dependency] {
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            std::fs::write(path, "function resolve() {}\n").expect("write script");
+        }
+        let mut index = InnerIterationIndex::for_root(&root);
+        for path in [&own, &dependency] {
+            index.record_raw_script(path, &[named_function("resolve", 0, &[5, 15])]);
+        }
+
+        assert!(index.lookup(&own, 1, "resolve").is_some());
+        assert_eq!(index.lookup(&dependency, 1, "resolve"), None);
     }
 
     #[test]

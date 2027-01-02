@@ -5,14 +5,20 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use fallow_engine::saved_file::lies_below;
 use fallow_engine::source_map_cache::{
-    SourceMapCacheEntry, resolve_original_source, source_map_base_dir,
+    SourceMapCacheEntry, file_url_to_path, parse_source_map_cache, resolve_original_source,
+    source_map_base_dir,
 };
+use fallow_io::path_guard::lexically_normalized;
+use fallow_io::read_guard::is_inside_root;
 use fallow_v8_coverage::V8CoverageDump;
 use oxc_coverage_instrument::{FileCoverage, FnEntry, Location, Position};
 use rustc_hash::FxHashMap;
 use srcmap_sourcemap::{GeneratedLocation, GeneratedOffsetLookup, SourceMap};
+use tempfile::TempDir;
 
+use super::coverage::ensure_temp_dir;
 use super::coverage_inputs;
 use super::optimization_target::{FunctionStart, InnerIterationIndex, InnerIterations};
 
@@ -74,8 +80,18 @@ struct RemappedScript {
     residual_script: Option<fallow_v8_coverage::ScriptCoverage>,
 }
 
+/// The result of the remap of one script.
+#[derive(Default)]
+struct RemapOutcome {
+    /// `None` when no function of the script maps to an original file.
+    remapped: Option<RemappedScript>,
+    /// True when a function maps to a file outside the project root. The
+    /// companion gets no V8 coverage of such a script.
+    rejected_outside_root: bool,
+}
+
 #[derive(Debug, Clone)]
-pub(super) struct AccumulatedFunction {
+struct AccumulatedFunction {
     entry: FnEntry,
     /// Sum of the remapped hits across scripts. It saturates at the same
     /// `u32::MAX` ceiling as [`RemappedFunction::hits`].
@@ -87,7 +103,7 @@ pub(super) struct AccumulatedFunction {
 /// cross-surface join key); this is a purely local position-based key used to
 /// coalesce the same physical function seen in multiple coverage scripts.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct RemappedFnKey {
+struct RemappedFnKey {
     name: String,
     decl_start: (u32, u32),
     loc_start: (u32, u32),
@@ -105,28 +121,102 @@ impl RemappedFunction {
     }
 }
 
+/// Write the files that replace one V8 dump for the companion. `None` when the
+/// companion can read the dump itself.
+pub(super) fn preprocess_v8_coverage_file(
+    root: &Path,
+    dump: V8CoverageDump,
+    temp_dir: &mut Option<TempDir>,
+    inner_iterations: &mut InnerIterationIndex,
+    index: usize,
+) -> Result<Option<coverage_inputs::PreparedDump>, String> {
+    let cache = dump
+        .source_map_cache
+        .as_ref()
+        .map_or_default(parse_source_map_cache);
+
+    let (scripts, dropped) = coverage_inputs::scripts_inside_root(root, dump.result);
+    let RemappedDump {
+        files: remapped_files,
+        raw_scripts,
+        mut residual_scripts,
+        dropped: dropped_mapped,
+    } = remap_dump_scripts(root, scripts, &cache, inner_iterations);
+    record_raw_scripts(inner_iterations, &raw_scripts);
+    if remapped_files.is_empty() && dropped + dropped_mapped == 0 {
+        return Ok(None);
+    }
+    // The functions of Node internals are not project functions. Without this
+    // filter, each mapped capture has a second file, and the companion refuses
+    // a single capture without a license.
+    residual_scripts.extend(
+        raw_scripts
+            .into_iter()
+            .filter(|script| remapped_files.is_empty() || !script.url.starts_with("node:")),
+    );
+
+    let temp_root = ensure_temp_dir(temp_dir)?;
+    let remapped_path = (!remapped_files.is_empty())
+        .then(|| temp_root.join(format!("coverage-remapped-{index}.json")));
+    if let Some(remapped_path) = &remapped_path {
+        write_istanbul_coverage_file(remapped_path, &remapped_files)?;
+    }
+    let residual_path = write_residual_coverage(temp_root, index, residual_scripts)?;
+    Ok(Some((remapped_path, residual_path)))
+}
+
+/// Keep the block totals of scripts without a source map.
+fn record_raw_scripts(
+    inner_iterations: &mut InnerIterationIndex,
+    scripts: &[fallow_v8_coverage::ScriptCoverage],
+) {
+    for script in scripts {
+        if let Some(path) = file_url_to_path(&script.url) {
+            inner_iterations.record_raw_script(&path, &script.functions);
+        }
+    }
+}
+
+/// The scripts of one V8 dump after the source-map remap.
+#[derive(Default)]
+struct RemappedDump {
+    /// The functions of the mapped scripts, by original file.
+    files: BTreeMap<PathBuf, BTreeMap<RemappedFnKey, AccumulatedFunction>>,
+    /// The scripts without a source map. Their offsets describe the file that
+    /// the script URL names.
+    raw_scripts: Vec<fallow_v8_coverage::ScriptCoverage>,
+    /// The scripts, or the functions of a script, that have a source map but
+    /// did not map. Their offsets describe the executed text, which can differ
+    /// from the file that the script URL names.
+    residual_scripts: Vec<fallow_v8_coverage::ScriptCoverage>,
+    /// The count of the scripts with a function that maps to a file outside
+    /// the project root.
+    dropped: usize,
+}
+
 /// Split V8 scripts into source-map-remapped Istanbul functions and the
-/// residual scripts that had no usable source map.
-pub(super) fn remap_dump_scripts(
+/// scripts that stay V8 coverage.
+fn remap_dump_scripts(
     root: &Path,
     scripts: Vec<fallow_v8_coverage::ScriptCoverage>,
     cache: &FxHashMap<String, SourceMapCacheEntry>,
     inner_iterations: &mut InnerIterationIndex,
-) -> (
-    BTreeMap<PathBuf, BTreeMap<RemappedFnKey, AccumulatedFunction>>,
-    Vec<fallow_v8_coverage::ScriptCoverage>,
-) {
-    let mut remapped_files: BTreeMap<PathBuf, BTreeMap<RemappedFnKey, AccumulatedFunction>> =
-        BTreeMap::new();
-    let mut residual_scripts = Vec::new();
+) -> RemappedDump {
+    let mut dump = RemappedDump::default();
 
     for script in scripts {
         let Some(entry) = cache.get(&script.url) else {
-            residual_scripts.push(script);
+            dump.raw_scripts.push(script);
             continue;
         };
-        let Some(mapped) = remap_script_with_source_map(root, &script, entry) else {
-            residual_scripts.push(script);
+        let outcome = remap_script_with_source_map(root, &script, entry);
+        if outcome.rejected_outside_root {
+            dump.dropped += 1;
+        }
+        let Some(mapped) = outcome.remapped else {
+            if !outcome.rejected_outside_root {
+                dump.residual_scripts.push(script);
+            }
             continue;
         };
         inner_iterations.record_function_starts(
@@ -143,31 +233,118 @@ pub(super) fn remap_dump_scripts(
                 })
                 .collect(),
         );
-        merge_remapped_functions(&mut remapped_files, mapped.functions);
-        if let Some(residual_script) = mapped.residual_script {
-            residual_scripts.push(residual_script);
-        }
+        merge_remapped_functions(&mut dump.files, mapped.functions);
+        dump.residual_scripts.extend(mapped.residual_script);
     }
 
-    (remapped_files, residual_scripts)
+    if dump.dropped > 0 {
+        tracing::debug!(
+            dropped = dump.dropped,
+            "dropped V8 coverage that maps to files outside the project root"
+        );
+    }
+    dump
+}
+
+/// The end offset of the module function, the one that starts at offset 0.
+/// It is the UTF-16 length of the executed text.
+fn module_range_end(functions: &[fallow_v8_coverage::FunctionCoverage]) -> Option<u32> {
+    functions
+        .iter()
+        .flat_map(|function| &function.ranges)
+        .filter(|range| range.start_offset == 0)
+        .map(|range| range.end_offset)
+        .max()
+}
+
+/// The text of the generated script on disk, when it can be the executed text.
+/// The file can be stale or not transpiled, so its length must agree with the
+/// module function. Node removes a byte order mark before it compiles a module,
+/// so the text without the mark can also agree. A script without a range at
+/// offset 0 has no length to compare.
+fn validated_fallback_source(
+    root: &Path,
+    script: &fallow_v8_coverage::ScriptCoverage,
+) -> Option<String> {
+    let text = coverage_inputs::generated_source(root, script)?;
+    let Some(executed_len) = module_range_end(&script.functions) else {
+        return Some(text);
+    };
+    let agrees = |text: &str| {
+        u32::try_from(text.encode_utf16().count()).is_ok_and(|len| len == executed_len)
+    };
+    if agrees(&text) {
+        return Some(text);
+    }
+    text.strip_prefix('\u{FEFF}')
+        .filter(|text| agrees(text))
+        .map(str::to_owned)
+}
+
+/// The path of a mapped source, when it is inside `root`. An existing file must
+/// resolve inside the root. A missing file must lie below the root by its path,
+/// and its closest existing folder must resolve inside the root. A `..` applies
+/// by text, as in a URL.
+fn mapped_source_inside_root(root: &Path, path: &Path) -> Option<PathBuf> {
+    let path = lexically_normalized(path);
+    if path.symlink_metadata().is_ok() {
+        return is_inside_root(root, &path).then(|| dunce::canonicalize(&path).unwrap_or(path));
+    }
+    if !lies_below(root, &path) {
+        return None;
+    }
+    let existing = path
+        .ancestors()
+        .skip(1)
+        .find(|folder| folder.symlink_metadata().is_ok())?;
+    is_inside_root(root, existing).then_some(path)
+}
+
+/// Whether `function` is the module function of V8, which has no static
+/// counterpart.
+fn is_module_function(function: &fallow_v8_coverage::FunctionCoverage) -> bool {
+    function.function_name.is_empty()
+        && function
+            .ranges
+            .first()
+            .is_some_and(|range| range.start_offset == 0)
+}
+
+/// Whether the source map of the script at `url` names that same file as an
+/// original file.
+fn maps_to_itself(url: &str, remapped: &[RemappedFunction]) -> bool {
+    file_url_to_path(url)
+        .and_then(|path| dunce::canonicalize(path).ok())
+        .is_some_and(|path| remapped.iter().any(|function| function.path == path))
 }
 
 fn remap_script_with_source_map(
     root: &Path,
     script: &fallow_v8_coverage::ScriptCoverage,
     entry: &SourceMapCacheEntry,
-) -> Option<RemappedScript> {
-    let generated_source = coverage_inputs::generated_source(root, script);
-    let sourcemap = entry.parse_map(generated_source.as_deref())?;
-    let positions = match generated_source.as_deref() {
-        Some(source) => GeneratedPositionLookup::SourceText {
+) -> RemapOutcome {
+    // The line lengths describe the executed text. The file on disk can differ
+    // from it, so that file is only the fallback.
+    let fallback_source = if entry.line_lengths.is_empty() {
+        validated_fallback_source(root, script)
+    } else {
+        None
+    };
+    let positions = match fallback_source.as_deref() {
+        Some(source) => Some(GeneratedPositionLookup::SourceText {
             offsets: Utf16OffsetIndex::new(source),
             lookup: GeneratedOffsetLookup::new(source),
-        },
-        None => GeneratedPositionLookup::V8LineOffsets(
-            fallow_v8_coverage::LineOffsetTable::from_v8_line_lengths(&entry.line_lengths)?,
-        ),
+        }),
+        None => fallow_v8_coverage::LineOffsetTable::from_v8_line_lengths(&entry.line_lengths)
+            .map(GeneratedPositionLookup::V8LineOffsets),
     };
+    let Some(positions) = positions else {
+        return RemapOutcome::default();
+    };
+    let Some(sourcemap) = entry.parse_map(fallback_source.as_deref()) else {
+        return RemapOutcome::default();
+    };
+    let mut rejected_outside_root = false;
     let mut remapped = Vec::new();
     let mut residual_functions = Vec::new();
 
@@ -179,31 +356,40 @@ fn remap_script_with_source_map(
             .or_insert_with(|| {
                 let path =
                     resolve_original_source(sourcemap.source(index), base.as_deref(), Some(root))?;
-                Some(dunce::canonicalize(&path).unwrap_or(path))
+                let inside = mapped_source_inside_root(root, &path);
+                rejected_outside_root |= inside.is_none();
+                inside
             })
             .clone()
     };
     for function in &script.functions {
         match remap_function(function, &sourcemap, &positions, &mut resolve) {
             Some(mapped) => remapped.push(mapped),
+            None if is_module_function(function) => {}
             None => residual_functions.push(function.clone()),
         }
     }
 
-    if remapped.is_empty() {
-        return None;
-    }
-
-    let residual_script = (!residual_functions.is_empty()).then(|| {
-        let mut script = script.clone();
-        script.functions = residual_functions;
-        script
+    // A residual script would hand the rejected functions to the companion. A
+    // script that is its own original file (`tsx`) has offsets that do not
+    // describe that file, and its other functions are helpers of the
+    // transpiler.
+    let keeps_residual = !residual_functions.is_empty()
+        && !rejected_outside_root
+        && !maps_to_itself(&script.url, &remapped);
+    let residual_script = keeps_residual.then(|| fallow_v8_coverage::ScriptCoverage {
+        script_id: script.script_id.clone(),
+        url: script.url.clone(),
+        functions: residual_functions,
     });
 
-    Some(RemappedScript {
-        functions: remapped,
-        residual_script,
-    })
+    RemapOutcome {
+        remapped: (!remapped.is_empty()).then_some(RemappedScript {
+            functions: remapped,
+            residual_script,
+        }),
+        rejected_outside_root,
+    }
 }
 
 /// Maps V8 UTF-16 source offsets to UTF-8 byte offsets for one script.
@@ -403,7 +589,7 @@ fn location_precedes(left: &Position, right: &Position) -> bool {
     left.line < right.line || (left.line == right.line && left.column < right.column)
 }
 
-pub(super) fn write_istanbul_coverage_file(
+fn write_istanbul_coverage_file(
     output_path: &Path,
     files: &BTreeMap<PathBuf, BTreeMap<RemappedFnKey, AccumulatedFunction>>,
 ) -> Result<(), String> {
@@ -447,7 +633,7 @@ pub(super) fn write_istanbul_coverage_file(
 }
 
 /// Write the residual (non-remapped) V8 scripts to a temp file, if any.
-pub(super) fn write_residual_coverage(
+fn write_residual_coverage(
     temp_root: &Path,
     index: usize,
     residual_scripts: Vec<fallow_v8_coverage::ScriptCoverage>,
@@ -480,7 +666,9 @@ pub(super) fn write_residual_coverage(
 
 #[cfg(test)]
 mod tests {
+    use super::super::coverage::prepare_coverage_sources;
     use super::*;
+    use fallow_cov_protocol::CoverageSource;
     use url::Url;
 
     fn file_url(path: &Path) -> String {
@@ -650,8 +838,9 @@ mod tests {
         .unwrap_or_else(|err| panic!("failed to build source map entry: {err}"));
 
         UTF16_CHARS_WALKED.with(|walked| walked.set(0));
-        let remapped =
-            remap_script_with_source_map(root, &script, &entry).expect("remap both sources");
+        let remapped = remap_script_with_source_map(root, &script, &entry)
+            .remapped
+            .expect("remap both sources");
         for (index, function) in remapped.functions.iter().enumerate() {
             assert!(function.path.ends_with(sources[index % 2]));
         }
@@ -670,6 +859,250 @@ mod tests {
             // characters.
             assert_eq!(walked, chars, "{functions} functions");
         }
+    }
+
+    /// Runs one V8 dump with one mapped script through the preprocessing step
+    /// and returns the prepared sources, each with its parsed JSON.
+    fn prepare(
+        root: &Path,
+        script: &Path,
+        function: &serde_json::Value,
+        entry: &serde_json::Value,
+    ) -> Vec<(CoverageSource, serde_json::Value)> {
+        let url = file_url(script);
+        let dump = serde_json::json!({
+            "result": [{ "scriptId": "1", "url": url, "functions": [function] }],
+            "source-map-cache": { url: entry }
+        });
+        let dump_path = root.join("coverage-v8.json");
+        std::fs::write(&dump_path, dump.to_string()).expect("write dump");
+        let prepared = prepare_coverage_sources(root, &dump_path).expect("prepare");
+        prepared
+            .sources
+            .iter()
+            .map(|source| {
+                let (CoverageSource::Istanbul { path } | CoverageSource::V8 { path }) = source
+                else {
+                    panic!("expected a coverage file: {source:?}");
+                };
+                let text = std::fs::read_to_string(path).expect("read source");
+                (
+                    source.clone(),
+                    serde_json::from_str(&text).expect("parse source"),
+                )
+            })
+            .collect()
+    }
+
+    /// A project root with a `src` and a `dist` folder, next to a folder
+    /// `elsewhere` that holds `secret.ts`.
+    fn project() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let base = dunce::canonicalize(dir.path()).expect("canonical");
+        for folder in ["project/src", "project/dist", "elsewhere"] {
+            std::fs::create_dir_all(base.join(folder)).expect("mkdir");
+        }
+        std::fs::write(base.join("elsewhere/secret.ts"), "export {};\n").expect("write");
+        (dir, base.join("project"))
+    }
+
+    /// `tsx` and the Node type transform run JavaScript that differs from the
+    /// file that the script URL names. Only the line lengths of the cache
+    /// describe the executed text.
+    #[test]
+    fn line_lengths_win_over_a_file_that_differs_from_the_executed_script() {
+        let (_dir, root) = project();
+        let app = root.join("src/app.ts");
+        std::fs::write(&app, "interface A {\n  x: string;\n}\nfunction beta() {}\n")
+            .expect("write");
+
+        // Executed text: "'use strict'\nfunction beta() {}".
+        let sources = prepare(
+            &root,
+            &app,
+            &serde_json::json!({
+                "functionName": "beta",
+                "ranges": [{"startOffset": 13, "endOffset": 31, "count": 3}],
+                "isBlockCoverage": false
+            }),
+            &serde_json::json!({
+                "url": null,
+                "data": {"version": 3, "sources": [file_url(&app)], "names": [], "mappings": ";AAGA"},
+                "lineLengths": [12, 18]
+            }),
+        );
+
+        let [(CoverageSource::Istanbul { .. }, json)] = sources.as_slice() else {
+            panic!("expected only remapped coverage: {sources:?}");
+        };
+        let file = &json[app.to_string_lossy().as_ref()];
+        assert_eq!(file["fnMap"]["0"]["line"], 4, "{json}");
+        assert_eq!(file["f"]["0"], 3);
+    }
+
+    /// The companion counts the coverage files to find a single capture, which
+    /// needs no license. So parts without project functions give no second file.
+    #[test]
+    fn a_mapped_capture_without_other_project_functions_gives_one_source() {
+        let (_dir, root) = project();
+        let app = root.join("src/app.ts");
+        std::fs::write(&app, "function beta() {}\n").expect("write");
+        let range = |name: &str, start: u32, end: u32| {
+            serde_json::json!({
+                "functionName": name,
+                "ranges": [{"startOffset": start, "endOffset": end, "count": 1}],
+                "isBlockCoverage": false
+            })
+        };
+        let kinds = |script: &Path, unmapped: serde_json::Value| {
+            let url = file_url(script);
+            let dump = serde_json::json!({
+                "result": [
+                    { "scriptId": "1", "url": "node:fs", "functions": [range("open", 5, 9)] },
+                    { "scriptId": "2", "url": url, "functions": [unmapped, range("beta", 13, 31)] }
+                ],
+                "source-map-cache": { url: {
+                    "url": null,
+                    "data": {"version": 3, "sources": [file_url(&app)], "names": [], "mappings": ";AAAA"},
+                    "lineLengths": [12, 18]
+                }}
+            });
+            let dump_path = root.join("coverage-v8.json");
+            std::fs::write(&dump_path, dump.to_string()).expect("write dump");
+            let prepared = prepare_coverage_sources(&root, &dump_path).expect("prepare");
+            prepared
+                .sources
+                .iter()
+                .map(|source| matches!(source, CoverageSource::Istanbul { .. }))
+                .collect::<Vec<_>>()
+        };
+
+        let bundle = root.join("dist/bundle.js");
+        assert_eq!(kinds(&bundle, range("", 0, 31)), [true]);
+        assert_eq!(kinds(&app, range("__helper", 2, 9)), [true]);
+        assert_eq!(
+            kinds(&bundle, range("unmapped", 2, 9)),
+            [true, false],
+            "a function of the bundle without an original file stays V8 coverage"
+        );
+    }
+
+    /// A script without line lengths maps through the file on disk only when
+    /// that file has the length of the executed module.
+    #[test]
+    fn a_stale_generated_file_does_not_supply_positions() {
+        let (_dir, root) = project();
+        let bundle = root.join("dist/bundle.js");
+        let map = |text: &str| {
+            std::fs::write(&bundle, text).expect("write");
+            prepare(
+                &root,
+                &bundle,
+                &serde_json::json!({
+                    "functionName": "",
+                    "ranges": [{"startOffset": 0, "endOffset": 18, "count": 1}],
+                    "isBlockCoverage": false
+                }),
+                &serde_json::json!({
+                    "url": "bundle.js.map",
+                    "data": {"version": 3, "sources": ["../src/app.ts"], "names": [], "mappings": "AAAA"}
+                }),
+            )
+        };
+        let is_remapped = |sources: &[(CoverageSource, serde_json::Value)]| {
+            matches!(sources, [(CoverageSource::Istanbul { .. }, _)])
+        };
+
+        assert!(is_remapped(&map("function beta() {}")));
+        assert!(
+            is_remapped(&map("\u{FEFF}function beta() {}")),
+            "Node removes the byte order mark before it compiles the module"
+        );
+        assert!(!is_remapped(&map("/* new */ function beta() {}")));
+    }
+
+    /// A source map of the project cannot name a file outside the root, and
+    /// the companion then does not get the unfiltered dump either.
+    #[test]
+    fn mapped_sources_outside_the_root_are_dropped() {
+        let (dir, root) = project();
+        let base = dunce::canonicalize(dir.path()).expect("canonical");
+        let map = |source: &str| {
+            prepare(
+                &root,
+                &root.join("dist/bundle.js"),
+                &serde_json::json!({
+                    "functionName": "alpha",
+                    "ranges": [{"startOffset": 0, "endOffset": 18, "count": 3}],
+                    "isBlockCoverage": false
+                }),
+                &serde_json::json!({
+                    "url": "bundle.js.map",
+                    "data": {"version": 3, "sources": [source], "names": [], "mappings": "AAAA"},
+                    "lineLengths": [18]
+                }),
+            )
+        };
+        let secret = base.join("elsewhere/secret.ts");
+        let mut outside = vec![
+            "../../elsewhere/secret.ts".to_owned(),
+            "../../elsewhere/missing.ts".to_owned(),
+            "../../../../../../../../../../../../etc/passwd".to_owned(),
+            secret.to_string_lossy().into_owned(),
+            file_url(&secret),
+        ];
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(base.join("elsewhere"), root.join("linked")).expect("link");
+            outside.push("../linked/secret.ts".to_owned());
+            outside.push("../linked/missing.ts".to_owned());
+        }
+        for source in outside {
+            let sources = map(&source);
+            assert!(sources.is_empty(), "{source}: {sources:?}");
+        }
+
+        let sources = map("../src/missing.ts");
+        let [(CoverageSource::Istanbul { .. }, json)] = sources.as_slice() else {
+            panic!("a missing file inside the root stays mapped: {sources:?}");
+        };
+        let missing = root.join("src/missing.ts");
+        assert_eq!(json[missing.to_string_lossy().as_ref()]["f"]["0"], 3);
+    }
+
+    /// The offsets of a mapped script belong to the executed text, so they
+    /// give no block totals for the lines of the file that its URL names.
+    #[test]
+    fn an_unmappable_script_gives_no_raw_block_totals() {
+        let (_dir, root) = project();
+        let app = root.join("src/app.ts");
+        std::fs::write(&app, "function alpha() {}\n").expect("write");
+        let url = file_url(&app);
+        let totals = |cache: serde_json::Value| {
+            let dump = serde_json::json!({
+                "result": [{ "scriptId": "1", "url": url, "functions": [{
+                    "functionName": "alpha",
+                    "ranges": [{"startOffset": 0, "endOffset": 19, "count": 3}],
+                    "isBlockCoverage": true
+                }]}],
+                "source-map-cache": cache
+            });
+            let dump_path = root.join("coverage-v8.json");
+            std::fs::write(&dump_path, dump.to_string()).expect("write dump");
+            let mut prepared = prepare_coverage_sources(&root, &dump_path).expect("prepare");
+            prepared
+                .inner_iterations
+                .lookup(&app, 1, "alpha")
+                .map(|inner| inner.calls)
+        };
+
+        let entry = serde_json::json!({
+            "url": null,
+            "data": {"version": 3, "sources": ["parcel://src/app.ts"], "names": [], "mappings": "AAAA"},
+            "lineLengths": [19]
+        });
+        assert_eq!(totals(serde_json::json!({ url.clone(): entry })), None);
+        assert_eq!(totals(serde_json::json!({})), Some(3));
     }
 
     proptest::proptest! {

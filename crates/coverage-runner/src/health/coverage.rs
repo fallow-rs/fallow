@@ -16,9 +16,7 @@ use tempfile::TempDir;
 
 use super::coverage_format::looks_like_istanbul;
 use super::coverage_inputs;
-use super::coverage_remap::{
-    remap_dump_scripts, write_istanbul_coverage_file, write_residual_coverage,
-};
+use super::coverage_remap::preprocess_v8_coverage_file;
 use super::coverage_sidecar::signature_path;
 use crate::exit_codes::{
     ErrorExitCode, RESOURCE_UNAVAILABLE, RUNTIME_COVERAGE_INPUT, RUNTIME_COVERAGE_INPUT_EXIT_CODE,
@@ -28,7 +26,6 @@ use crate::exit_codes::{
 use crate::health::optimization_target::{
     InnerIterationIndex, StaticCost, StaticTarget, attach_optimization_targets,
 };
-use fallow_engine::source_map_cache::{file_url_to_path, parse_source_map_cache};
 use fallow_output::runtime_coverage_wire::{RuntimeCoverageFailure, RuntimeCoverageRequest};
 use fallow_output::{
     RuntimeCoverageAction, RuntimeCoverageConfidence, RuntimeCoverageDataSource,
@@ -71,7 +68,7 @@ compile_error!(
 
 pub(super) struct PreparedCoverageSources {
     pub(super) sources: Vec<CoverageSource>,
-    inner_iterations: InnerIterationIndex,
+    pub(super) inner_iterations: InnerIterationIndex,
     _temp_dir: Option<TempDir>,
 }
 
@@ -542,53 +539,11 @@ fn prepare_single_coverage_source(
     Ok(())
 }
 
-fn preprocess_v8_coverage_file(
-    root: &Path,
-    dump: V8CoverageDump,
-    temp_dir: &mut Option<TempDir>,
-    inner_iterations: &mut InnerIterationIndex,
-    index: usize,
-) -> Result<Option<coverage_inputs::PreparedDump>, String> {
-    let cache = dump
-        .source_map_cache
-        .as_ref()
-        .map_or_default(parse_source_map_cache);
-
-    let (scripts, dropped) = coverage_inputs::scripts_inside_root(root, dump.result);
-    let (remapped_files, residual_scripts) =
-        remap_dump_scripts(root, scripts, &cache, inner_iterations);
-    record_raw_scripts(inner_iterations, &residual_scripts);
-    if remapped_files.is_empty() && dropped == 0 {
-        return Ok(None);
-    }
-
-    let temp_root = ensure_temp_dir(temp_dir)?;
-    let remapped_path = (!remapped_files.is_empty())
-        .then(|| temp_root.join(format!("coverage-remapped-{index}.json")));
-    if let Some(remapped_path) = &remapped_path {
-        write_istanbul_coverage_file(remapped_path, &remapped_files)?;
-    }
-    let residual_path = write_residual_coverage(temp_root, index, residual_scripts)?;
-    Ok(Some((remapped_path, residual_path)))
-}
-
-/// Keep the block totals of scripts without a usable source map.
-fn record_raw_scripts(
-    inner_iterations: &mut InnerIterationIndex,
-    scripts: &[fallow_v8_coverage::ScriptCoverage],
-) {
-    for script in scripts {
-        if let Some(path) = file_url_to_path(&script.url) {
-            inner_iterations.record_raw_script(&path, &script.functions);
-        }
-    }
-}
-
 #[expect(
     clippy::expect_used,
     reason = "temp dir option is initialized immediately before it is read"
 )]
-fn ensure_temp_dir(temp_dir: &mut Option<TempDir>) -> Result<&Path, String> {
+pub(super) fn ensure_temp_dir(temp_dir: &mut Option<TempDir>) -> Result<&Path, String> {
     if temp_dir.is_none() {
         *temp_dir = Some(
             tempfile::tempdir()
@@ -2229,7 +2184,7 @@ mod tests {
                         "names": [],
                         "mappings": ";AAAA"
                     },
-                    "lineLengths": [20, 19]
+                    "lineLengths": [19, 19, 0]
                 }
             }
         });

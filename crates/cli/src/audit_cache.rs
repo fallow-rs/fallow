@@ -1160,10 +1160,14 @@ fn type_aware_fingerprint(
     }))
 }
 
-/// `path` is the coverage path of the base pass. It is absolute.
-fn coverage_fingerprint(path: &Path) -> AuditCoverageFingerprint {
-    let (files, error) = match fallow_engine::health::coverage_input::selected_coverage_files(path)
-    {
+/// `path` is the coverage path of the base pass. It is absolute. The base pass
+/// does not read a link in `project_root` that leaves it, so the key does not
+/// read it either.
+fn coverage_fingerprint(path: &Path, project_root: &Path) -> AuditCoverageFingerprint {
+    let (files, error) = match fallow_engine::health::coverage_input::selected_coverage_files(
+        path,
+        Some(project_root),
+    ) {
         Ok(files) => (
             files
                 .iter()
@@ -1263,7 +1267,9 @@ pub(super) fn audit_base_snapshot_cache_key(
     // The options of the base pass. The key reads only the fields that do
     // not depend on the base worktree, so the head root stands in for it.
     let base = base_run.options(opts, opts.root, &base_run.config_path, opts.cache_dir);
-    let coverage = base.coverage.map(coverage_fingerprint);
+    let coverage = base
+        .coverage
+        .map(|path| coverage_fingerprint(path, opts.root));
     let materialized_context = fallow_engine::repo_refs::audit_materialized_context_fingerprint(
         host_root,
         workspace_patterns,
