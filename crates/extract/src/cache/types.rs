@@ -94,8 +94,8 @@ use crate::MemberKind;
 /// 4118: record Vue listener, model modifier, and normalized v-bind object
 /// prop supplies, remap click.right and click.middle listeners, and keep
 /// literal dots in normalized event names.
-/// 4119: keep ordinary HTML `is` and `:is` attributes on native Vue elements
-/// from marking Vue component contracts incomplete.
+/// 4119: record the `is` of a native Vue element apart from the dynamic
+/// component tags, because only Vue 2 renders a component there.
 pub const CACHE_VERSION: u32 = 4119;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,

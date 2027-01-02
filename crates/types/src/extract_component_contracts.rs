@@ -207,6 +207,11 @@ pub struct ComponentContractFacts {
     pub vue_inherit_attrs_false: bool,
     /// The Vue 2 code that selects or listens to events.
     pub vue_2_events: Vue2EventFacts,
+    /// The components that native elements with an `is` attribute, such as
+    /// `<tr is="Row">`, render in Vue 2 and in `@vue/compat`. `Unknown` stands
+    /// for a target that the template does not name. Vue 3 renders the native
+    /// element.
+    pub vue_2_native_is: Vec<ComponentReference>,
     /// Named slots. `Some` for each Vue single-file component.
     pub slots: Option<ComponentSlotFacts>,
 }

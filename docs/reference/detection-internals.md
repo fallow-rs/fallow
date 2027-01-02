@@ -2910,6 +2910,12 @@ Both rules apply the same narrower block for a dynamic Vue `<component :is>` tag
   a glob import, or a `require.context` match, and the review excludes those.
   An opaque dynamic `import()`, `require()`, or non-relative `require.context`
   in reachable code makes every Vue component ineligible.
+- Vue 2 and `@vue/compat` also render a component for an `is` attribute on a
+  native element, such as `<tr is="Row">`. Vue 3 does so only for a static
+  `is="vue:Row"`. The extraction records the other forms in
+  `ComponentContractFacts::vue_2_native_is`. The review ignores them only when
+  the package of the file has Vue 3 or Nuxt 3 or later, and not `@vue/compat`.
+  An unknown version gets the Vue 2 block.
 - Vue can also find a component by name. `app.component(name, Component)` is a
   script value too. Nuxt registers names from `components/global/`,
   `*.global.vue` and `global: true` (not in the options of an
