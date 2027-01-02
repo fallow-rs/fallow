@@ -48,6 +48,8 @@ const {
 
 const GITHUB_REPO = "fallow-rs/fallow";
 const DIGEST_TIMEOUT_MS = 10000;
+const MAX_RELEASE_JSON_BYTES = 2 * 1024 * 1024;
+const RELEASE_VERSION_RE = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,127}$/;
 
 // 32-byte Ed25519 public key, identical to BINARY_SIGNING_PUBLIC_KEY in
 // editors/vscode/src/download.ts and to the ED25519_BINARY_SIGNING_PUBLIC_KEY
@@ -193,41 +195,66 @@ function buildPublicKey(rawPubKey) {
   return crypto.createPublicKey({ key: spki, format: "der", type: "spki" });
 }
 
+function readRegularFileOrError(filePath, missingCode, label) {
+  let stat;
+  try {
+    stat = fs.lstatSync(filePath);
+  } catch (err) {
+    if (err && err.code === "ENOENT") {
+      return { ok: false, code: missingCode, message: `${label} not found at ${filePath}` };
+    }
+    return {
+      ok: false,
+      code: "read-error",
+      message: `cannot read ${label} at ${filePath}: ${err.message}`,
+    };
+  }
+  if (stat.isSymbolicLink()) {
+    return {
+      ok: false,
+      code: "symlink-rejected",
+      message: `${label} at ${filePath} is a symbolic link`,
+    };
+  }
+  if (!stat.isFile()) {
+    return {
+      ok: false,
+      code: "not-regular-file",
+      message: `${label} at ${filePath} is not a regular file`,
+    };
+  }
+  try {
+    return { ok: true, bytes: fs.readFileSync(filePath), mtimeMs: stat.mtimeMs };
+  } catch (err) {
+    if (err && err.code === "ENOENT") {
+      return { ok: false, code: missingCode, message: `${label} not found at ${filePath}` };
+    }
+    return {
+      ok: false,
+      code: "read-error",
+      message: `cannot read ${label} at ${filePath}: ${err.message}`,
+    };
+  }
+}
+
 // `preloadedBytes` lets a caller check several signatures against one read of
 // the binary, so a file that changes between the checks cannot pass.
 function _verifyWithKey(binaryPath, rawPubKey, preloadedBytes) {
   let binaryBytes = preloadedBytes;
-  try {
-    if (binaryBytes === undefined) binaryBytes = fs.readFileSync(binaryPath);
-  } catch (err) {
-    if (err && err.code === "ENOENT") {
-      return { ok: false, code: "binary-missing", message: `binary not found at ${binaryPath}` };
-    }
-    return {
-      ok: false,
-      code: "read-error",
-      message: `cannot read binary at ${binaryPath}: ${err.message}`,
-    };
+  if (binaryBytes === undefined) {
+    const binaryRead = readRegularFileOrError(binaryPath, "binary-missing", "binary");
+    if (!binaryRead.ok) return binaryRead;
+    binaryBytes = binaryRead.bytes;
   }
 
   const sigPath = `${binaryPath}.sig`;
-  let signature;
-  try {
-    signature = fs.readFileSync(sigPath);
-  } catch (err) {
-    if (err && err.code === "ENOENT") {
-      // Low-level result: the version-aware guidance is attached one layer up
-      // in verifyOneBinary{,Sync}, which knows the resolved platform-package
-      // version and can distinguish a pre-signing version from a >=2.77.0
-      // package whose signature is missing (a tampering signal). Refs #944.
-      return { ok: false, code: "sig-missing", message: `signature not found at ${sigPath}` };
-    }
-    return {
-      ok: false,
-      code: "read-error",
-      message: `cannot read signature at ${sigPath}: ${err.message}`,
-    };
-  }
+  // Low-level result: the version-aware guidance is attached one layer up
+  // in verifyOneBinary{,Sync}, which knows the resolved platform-package
+  // version and can distinguish a pre-signing version from a >=2.77.0
+  // package whose signature is missing (a tampering signal). Refs #944.
+  const sigRead = readRegularFileOrError(sigPath, "sig-missing", "signature");
+  if (!sigRead.ok) return sigRead;
+  const signature = sigRead.bytes;
 
   if (signature.length !== 64) {
     return {
@@ -281,26 +308,17 @@ function _verifyMldsaWithKey(
   allowMissingMldsa,
 ) {
   const sigPath = `${binaryPath}.mldsa65.sig`;
-  let signature;
-  try {
-    signature = fs.readFileSync(sigPath);
-  } catch (err) {
-    if (!err || err.code !== "ENOENT") {
-      return {
-        ok: false,
-        code: "read-error",
-        message: `cannot read signature at ${sigPath}: ${err.message}`,
-      };
+  const sigRead = readRegularFileOrError(sigPath, "sig-missing", "ML-DSA-65 signature");
+  if (!sigRead.ok) {
+    if (sigRead.code === "sig-missing") {
+      if (!allowMissingMldsa && isMldsaRequired(version)) {
+        return sigRead;
+      }
+      return { ok: true, mldsa65: "not-present" };
     }
-    if (!allowMissingMldsa && isMldsaRequired(version)) {
-      return {
-        ok: false,
-        code: "sig-missing",
-        message: `ML-DSA-65 signature not found at ${sigPath}`,
-      };
-    }
-    return { ok: true, mldsa65: "not-present" };
+    return sigRead;
   }
+  const signature = sigRead.bytes;
   if (signature.length !== MLDSA65_SIGNATURE_BYTES) {
     return {
       ok: false,
@@ -328,23 +346,14 @@ function _verifyMldsaWithKey(
   return { ok: true, mldsa65: "verified" };
 }
 
-// Check both signatures of a binary. `keys` is { ed25519, mldsa65 } with raw
-// public keys. `options.mldsaSupported` replaces the runtime probe (tests):
-// false selects the bundled verifier.
+// Check both signatures of a binary against a single read of the file.
+// `keys` is { ed25519, mldsa65 } with raw public keys. `options.mldsaSupported`
+// replaces the runtime probe (tests): false selects the bundled verifier.
 function _verifyWithKeys(binaryPath, keys, version, options) {
-  let binaryBytes;
-  try {
-    binaryBytes = fs.readFileSync(binaryPath);
-  } catch (err) {
-    if (err && err.code === "ENOENT") {
-      return { ok: false, code: "binary-missing", message: `binary not found at ${binaryPath}` };
-    }
-    return {
-      ok: false,
-      code: "read-error",
-      message: `cannot read binary at ${binaryPath}: ${err.message}`,
-    };
-  }
+  const binaryRead = readRegularFileOrError(binaryPath, "binary-missing", "binary");
+  if (!binaryRead.ok) return binaryRead;
+  const binaryBytes = binaryRead.bytes;
+
   const ed25519 = _verifyWithKey(binaryPath, keys.ed25519, binaryBytes);
   if (!ed25519.ok) {
     return ed25519;
@@ -354,7 +363,7 @@ function _verifyWithKeys(binaryPath, keys, version, options) {
       ? options.mldsaSupported
       : isMldsaSupported();
   const allowMissingMldsa = Boolean(options && options.allowMissingMldsa);
-  return _verifyMldsaWithKey(
+  const mldsa = _verifyMldsaWithKey(
     binaryPath,
     binaryBytes,
     keys.mldsa65,
@@ -362,6 +371,11 @@ function _verifyWithKeys(binaryPath, keys, version, options) {
     useNodeCrypto,
     allowMissingMldsa,
   );
+  if (!mldsa.ok) {
+    return mldsa;
+  }
+  const sha256 = crypto.createHash("sha256").update(binaryBytes).digest("hex");
+  return { ok: true, mldsa65: mldsa.mldsa65, sha256, mtimeMs: binaryRead.mtimeMs };
 }
 
 function verifyBinaryAt(binaryPath, version, options) {
@@ -383,21 +397,33 @@ function normalizeDigest(digest) {
 }
 
 function sha256Hex(binaryPath) {
-  try {
-    return {
-      ok: true,
-      digest: crypto.createHash("sha256").update(fs.readFileSync(binaryPath)).digest("hex"),
-    };
-  } catch (err) {
-    if (err && err.code === "ENOENT") {
-      return { ok: false, code: "binary-missing", message: `binary not found at ${binaryPath}` };
-    }
+  const binaryRead = readRegularFileOrError(binaryPath, "binary-missing", "binary");
+  if (!binaryRead.ok) return binaryRead;
+  return {
+    ok: true,
+    digest: crypto.createHash("sha256").update(binaryRead.bytes).digest("hex"),
+  };
+}
+
+function verifyDigestHex(actualHex, expectedDigest, binaryPath) {
+  const normalized = normalizeDigest(expectedDigest);
+  if (!normalized) {
     return {
       ok: false,
-      code: "read-error",
-      message: `cannot read binary at ${binaryPath}: ${err.message}`,
+      code: "digest-invalid",
+      message: `invalid SHA-256 digest '${expectedDigest}'`,
     };
   }
+  const actualBuf = Buffer.from(actualHex, "hex");
+  const expectedBuf = Buffer.from(normalized, "hex");
+  if (actualBuf.length !== 32 || !crypto.timingSafeEqual(actualBuf, expectedBuf)) {
+    return {
+      ok: false,
+      code: "digest-mismatch",
+      message: `SHA-256 digest mismatch for ${binaryPath}: got ${actualHex}, want ${normalized}`,
+    };
+  }
+  return { ok: true };
 }
 
 function verifyDigestAt(binaryPath, expectedDigest) {
@@ -414,19 +440,24 @@ function verifyDigestAt(binaryPath, expectedDigest) {
   if (!actual.ok) {
     return actual;
   }
-  if (actual.digest !== normalized) {
-    return {
-      ok: false,
-      code: "digest-mismatch",
-      message: `SHA-256 digest mismatch for ${binaryPath}: got ${actual.digest}, want ${normalized}`,
-    };
-  }
-  return { ok: true };
+  return verifyDigestHex(actual.digest, normalized, binaryPath);
 }
 
-function httpsJson(url, redirects = 0) {
+function httpsJson(url, redirects = 0, getFn = https.get) {
   return new Promise((resolve, reject) => {
-    const request = https.get(
+    let settled = false;
+    const resolveOnce = (value) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    const rejectOnce = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+
+    const request = getFn(
       url,
       { headers: { "User-Agent": "fallow-binary-verifier" }, timeout: DIGEST_TIMEOUT_MS },
       (response) => {
@@ -434,20 +465,61 @@ function httpsJson(url, redirects = 0) {
           response.statusCode &&
           response.statusCode >= 300 &&
           response.statusCode < 400 &&
-          response.headers.location &&
-          redirects < 5
+          response.headers.location
         ) {
           response.resume();
-          httpsJson(response.headers.location, redirects + 1).then(resolve, reject);
+          if (redirects >= 5) {
+            rejectOnce(new Error("GitHub release API exceeded maximum redirects"));
+            return;
+          }
+          let next;
+          try {
+            next = new URL(response.headers.location, url);
+          } catch (err) {
+            rejectOnce(new Error(`GitHub release API returned invalid redirect: ${err.message}`));
+            return;
+          }
+          if (next.protocol !== "https:") {
+            rejectOnce(new Error(`refusing non-HTTPS redirect to ${next.protocol}`));
+            return;
+          }
+          httpsJson(next.href, redirects + 1, getFn).then(resolveOnce, rejectOnce);
           return;
         }
 
         const chunks = [];
-        response.on("data", (chunk) => chunks.push(chunk));
+        let totalBytes = 0;
+        let ended = false;
+        response.on("data", (chunk) => {
+          if (settled) return;
+          totalBytes += chunk.length;
+          if (totalBytes > MAX_RELEASE_JSON_BYTES) {
+            const err = new Error(
+              `GitHub release API response exceeded ${MAX_RELEASE_JSON_BYTES} bytes`,
+            );
+            rejectOnce(err);
+            request.destroy(err);
+            return;
+          }
+          chunks.push(chunk);
+        });
+        response.on("aborted", () => {
+          rejectOnce(new Error("GitHub release API response aborted before completion"));
+        });
+        response.on("error", (err) => {
+          rejectOnce(err);
+        });
+        response.on("close", () => {
+          if (!ended) {
+            rejectOnce(new Error("GitHub release API connection closed before response completed"));
+          }
+        });
         response.on("end", () => {
+          ended = true;
+          if (settled) return;
           const body = Buffer.concat(chunks).toString("utf8");
           if (!response.statusCode || response.statusCode >= 400) {
-            reject(
+            rejectOnce(
               new Error(
                 `GitHub release API returned HTTP ${response.statusCode || "unknown"}: ${body.slice(0, 200)}`,
               ),
@@ -455,9 +527,9 @@ function httpsJson(url, redirects = 0) {
             return;
           }
           try {
-            resolve(JSON.parse(body));
+            resolveOnce(JSON.parse(body));
           } catch (err) {
-            reject(new Error(`GitHub release API returned invalid JSON: ${err.message}`));
+            rejectOnce(new Error(`GitHub release API returned invalid JSON: ${err.message}`));
           }
         });
       },
@@ -465,18 +537,21 @@ function httpsJson(url, redirects = 0) {
     request.on("timeout", () =>
       request.destroy(new Error(`timed out after ${DIGEST_TIMEOUT_MS}ms`)),
     );
-    request.on("error", reject);
+    request.on("error", rejectOnce);
   });
 }
 
 const releaseDigestCache = new Map();
 
-async function fetchReleaseDigest(version, assetName) {
+async function fetchReleaseDigest(version, assetName, fetchJson = httpsJson) {
+  if (typeof version !== "string" || !RELEASE_VERSION_RE.test(version)) {
+    throw new Error(`invalid release version '${String(version)}'`);
+  }
   const key = version;
   let release = releaseDigestCache.get(key);
   if (!release) {
-    const url = `https://api.github.com/repos/${GITHUB_REPO}/releases/tags/v${version}`;
-    release = await httpsJson(url);
+    const url = `https://api.github.com/repos/${GITHUB_REPO}/releases/tags/v${encodeURIComponent(version)}`;
+    release = await fetchJson(url);
     releaseDigestCache.set(key, release);
   }
   const asset = Array.isArray(release.assets)
@@ -510,9 +585,13 @@ function readEmbeddedDigest(manifestPath, binaryFileName) {
   if (typeof manifestPath !== "string" || manifestPath.length === 0) {
     return null;
   }
+  const read = readRegularFileOrError(manifestPath, "manifest-invalid", "manifest");
+  if (!read.ok) {
+    return null;
+  }
   let manifest;
   try {
-    manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    manifest = JSON.parse(read.bytes.toString("utf8"));
   } catch {
     return null;
   }
@@ -576,10 +655,13 @@ function currentPlatformPackageName(resolveFrom) {
 }
 
 function readManifestForPackage(manifestPath, pkg) {
-  let version;
+  const read = readRegularFileOrError(manifestPath, "manifest-invalid", "manifest");
+  if (!read.ok) {
+    return { ...read, package: pkg };
+  }
+  let manifest;
   try {
-    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-    version = manifest.version;
+    manifest = JSON.parse(read.bytes.toString("utf8"));
   } catch (err) {
     return {
       ok: false,
@@ -588,6 +670,23 @@ function readManifestForPackage(manifestPath, pkg) {
       package: pkg,
     };
   }
+  if (!manifest || typeof manifest !== "object") {
+    return {
+      ok: false,
+      code: "manifest-invalid",
+      message: `platform package ${pkg} manifest is not a JSON object`,
+      package: pkg,
+    };
+  }
+  if (pkg !== "<override>" && manifest.name !== pkg) {
+    return {
+      ok: false,
+      code: "manifest-invalid",
+      message: `platform package manifest name mismatch: expected ${pkg}, got ${String(manifest.name)}`,
+      package: pkg,
+    };
+  }
+  const version = manifest.version;
   if (typeof version !== "string" || !version.trim()) {
     return {
       ok: false,
@@ -782,7 +881,10 @@ async function verifyOneBinary(
       package: pkg,
     };
   }
-  const digestResult = verifyDigestAt(binaryPath, expectedDigest);
+  const digestResult =
+    typeof sigResult.sha256 === "string" && sigResult.sha256.length === 64
+      ? verifyDigestHex(sigResult.sha256, expectedDigest, binaryPath)
+      : verifyDigestAt(binaryPath, expectedDigest);
   if (!digestResult.ok) {
     return { ...digestResult, binary: binaryPath, package: pkg };
   }
@@ -890,6 +992,7 @@ function verifyInstalledSync(options) {
   const { dir, manifestPath, pkg, version, platformId } = resolved;
 
   let mldsa65;
+  const binaries = {};
   for (const target of binaryTargetsForPlatform(platformId)) {
     const result = verifyOneBinarySync(
       target,
@@ -902,8 +1005,11 @@ function verifyInstalledSync(options) {
     );
     if (!result.ok) return result;
     mldsa65 = combineMldsaOutcome(mldsa65, result.mldsa65);
+    if (typeof result.sha256 === "string" && typeof result.mtimeMs === "number") {
+      binaries[target.binary] = { mtimeMs: result.mtimeMs, sha256: result.sha256 };
+    }
   }
-  return { ok: true, package: pkg, version, mldsa65 };
+  return { ok: true, package: pkg, version, mldsa65, binaries };
 }
 
 // Sync counterpart to verifyOneBinary. Different from the async version in
@@ -944,11 +1050,19 @@ function verifyOneBinarySync(target, dir, pkg, manifestPath, verifyFn, digestPro
       package: pkg,
     };
   }
-  const digestResult = verifyDigestAt(binaryPath, expectedDigest);
+  const digestResult =
+    typeof sigResult.sha256 === "string" && sigResult.sha256.length === 64
+      ? verifyDigestHex(sigResult.sha256, expectedDigest, binaryPath)
+      : verifyDigestAt(binaryPath, expectedDigest);
   if (!digestResult.ok) {
     return { ...digestResult, binary: binaryPath, package: pkg };
   }
-  return { ok: true, mldsa65: sigResult.mldsa65 };
+  return {
+    ok: true,
+    mldsa65: sigResult.mldsa65,
+    sha256: sigResult.sha256,
+    mtimeMs: sigResult.mtimeMs,
+  };
 }
 
 module.exports = {
@@ -959,9 +1073,13 @@ module.exports = {
   EMBEDDED_MLDSA65_PUBLIC_KEY,
   MLDSA65_SPKI_HEADER,
   verifyDigestAt,
+  verifyDigestHex,
   verifyInstalled,
   verifyInstalledSync,
   _verifyWithKey,
+  _httpsJson: httpsJson,
+  _fetchReleaseDigest: fetchReleaseDigest,
+  MAX_RELEASE_JSON_BYTES,
   isPreSigningVersion,
   describeSigMissing,
   normalizeDigest,

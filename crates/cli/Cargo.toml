@@ -29,7 +29,7 @@ path = "tests/common/mutation_extension_host.rs"
 # Keep the default feature sets identical in CLI and workspace builds.
 mutation = ["dep:fallow-mutation-runner", "dep:fallow-mutation", "fallow-type-aware/mutation", "fallow-engine/mutation"]
 default = ["mutation", "viz", "connect", "coverage", "fallow-engine/default"]
-connect = ["dep:fallow-connect", "fallow-engine/remote-extends", "fallow-engine/release-signatures"]
+connect = ["dep:fallow-connect", "fallow-engine/remote-extends", "fallow-engine/release-signatures", "fallow-similar/release-signatures"]
 network = ["connect"]
 # Runtime coverage uses the network client for licenses and cloud uploads.
 coverage = ["connect", "dep:fallow-coverage-runner", "fallow-engine/coverage"]

@@ -2,13 +2,39 @@
 //! The companion returns a fixed unit vector for the fixture's one distinct
 //! function body. Only pairs that touch the selected file belong in the report.
 
+use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use ed25519_dalek::{Signer, SigningKey};
+use ml_dsa::MlDsa65;
 use serde_json::{Value, json};
 
 use super::{cli_with_binary, env, fixture, mcp_with_binary, normalize, surfaces};
+
+const TEST_PROVIDER_SEED: [u8; 32] = [0xAA; 32];
+
+fn sign_test_provider(path: &Path) {
+    let bytes = fs::read(path).unwrap();
+    let ed_sig = SigningKey::from_bytes(&TEST_PROVIDER_SEED)
+        .sign(&bytes)
+        .to_bytes();
+    let mldsa_sig = ml_dsa::SigningKey::<MlDsa65>::from_seed(&TEST_PROVIDER_SEED.into())
+        .expanded_key()
+        .sign_deterministic(&bytes, &[])
+        .unwrap()
+        .encode()
+        .to_vec();
+
+    let mut sig_name = OsString::from(path.as_os_str());
+    sig_name.push(".sig");
+    fs::write(PathBuf::from(sig_name), ed_sig).unwrap();
+
+    let mut mldsa_name = OsString::from(path.as_os_str());
+    mldsa_name.push(".mldsa65.sig");
+    fs::write(PathBuf::from(mldsa_name), mldsa_sig).unwrap();
+}
 
 fn provider(dir: &Path) {
     let contract: Value = serde_json::from_str(include_str!(
@@ -58,7 +84,8 @@ esac
 "#,
     )
     .unwrap();
-    fs::set_permissions(script, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+    sign_test_provider(&script);
 }
 
 #[test]
@@ -89,6 +116,40 @@ fn similar_code() {
         let options = json!({"root":root,"noCache":true,"files":["src/a.ts"],"adapterProviderPath":dir.path().join("fallow-similar-code")});
         let result = surfaces::node(&addon, "similarCode", &options, root, env());
         normalize::equal_js("similarCode", &reference, &normalize::report(result));
+
+        // Negative check: an unsigned adapterProviderPath must be rejected by Rust.
+        let unsigned_dir = tempfile::tempdir().unwrap();
+        let unsigned_script = unsigned_dir.path().join("fallow-similar-code");
+        fs::copy(dir.path().join("fallow-similar-code"), &unsigned_script).unwrap();
+        fs::set_permissions(&unsigned_script, fs::Permissions::from_mode(0o700)).unwrap();
+        let unsigned_options = json!({"root":root,"noCache":true,"files":["src/a.ts"],"adapterProviderPath":unsigned_script});
+        let output = surfaces::command(Path::new("node"), env())
+            .current_dir(root)
+            .arg("-e")
+            .arg(
+                "const binding = require(process.argv[1]);\
+                 const options = JSON.parse(process.argv[2]);\
+                 binding.similarCode(options).then(\
+                   () => process.exit(0),\
+                   (err) => { process.stderr.write(String(err)); process.exit(2); }\
+                 );",
+            )
+            .arg(addon.join("index.js"))
+            .arg(unsigned_options.to_string())
+            .output()
+            .expect("run node negative signature check");
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "unsigned adapterProviderPath must be rejected; stdout={}, stderr={}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("missing signature") || stderr.contains("was rejected"),
+            "unexpected error for unsigned adapterProviderPath: {stderr}"
+        );
     }
     assert_eq!(reference["candidates"].as_array().unwrap().len(), 2);
     let candidate = &reference["candidates"][0];

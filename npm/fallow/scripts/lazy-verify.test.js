@@ -6,8 +6,13 @@ const os = require("node:os");
 const path = require("node:path");
 
 const { ensureVerified, SENTINEL_SCHEMA_VERSION, _resetWarningState } = require("./lazy-verify");
-const { SENTINEL_FILENAME } = require("./sentinel-path");
-const { _verifyWithKey, binaryTargetsForPlatform, SKIP_ENV } = require("./verify-binary");
+const { SENTINEL_FILENAME, packageIdToFilename } = require("./sentinel-path");
+const {
+  _verifyWithKey,
+  _verifyWithKeys,
+  binaryTargetsForPlatform,
+  SKIP_ENV,
+} = require("./verify-binary");
 
 // ---- shared fixtures ------------------------------------------------------
 
@@ -19,6 +24,19 @@ function makeKeypair() {
   const spki = publicKey.export({ format: "der", type: "spki" });
   const rawPub = spki.subarray(spki.length - 32);
   return { privateKey, rawPub };
+}
+
+function makeDualSigner() {
+  const ed = crypto.generateKeyPairSync("ed25519");
+  const mldsa = crypto.generateKeyPairSync("ml-dsa-65");
+  return {
+    keys: {
+      ed25519: ed.publicKey.export({ format: "der", type: "spki" }).subarray(-32),
+      mldsa65: mldsa.publicKey.export({ format: "der", type: "spki" }).subarray(-1952),
+    },
+    signEd25519: (data) => crypto.sign(null, data, ed.privateKey),
+    signMldsa65: (data) => crypto.sign(null, data, mldsa.privateKey),
+  };
 }
 
 function packageNameForPlatform(platform) {
@@ -88,38 +106,53 @@ function setupCacheRoot(t) {
   return cacheRoot;
 }
 
-function baseInput(dir, verifyFn, extras) {
+function verifiedWithKey(rawPub) {
+  return (binaryPath) => {
+    const result = _verifyWithKey(binaryPath, rawPub);
+    return result.ok ? { ...result, mldsa65: "verified" } : result;
+  };
+}
+
+function baseInput(dir, rawPub, cacheRoot, extras) {
   const manifestPath = path.join(dir, "package.json");
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  const extraOpts = extras || {};
+  const extraEnv = extraOpts.env || {};
   return {
     platformPkgDir: dir,
     packageName: manifest.name,
     manifestPath,
-    verifyFn,
-    env: {},
+    verifyFn: verifiedWithKey(rawPub),
+    ed25519PublicKey: rawPub,
     platform: DEFAULT_PLATFORM,
-    ...extras,
+    ...extraOpts,
+    env: { FALLOW_VERIFY_CACHE_DIR: cacheRoot, ...extraEnv },
   };
 }
 
 // ---- happy path: cache miss then cache hit --------------------------------
 
-test("ensureVerified verifies on cache miss and writes the sentinel", (t) => {
+test("ensureVerified verifies on cache miss and writes the sentinel to the user cache", (t) => {
   _resetWarningState();
   const { privateKey, rawPub } = makeKeypair();
   const dir = mkPlatformDir(privateKey);
+  const cacheRoot = setupCacheRoot(t);
   t.after(() => cleanup(dir));
 
-  const result = ensureVerified(baseInput(dir, (p) => _verifyWithKey(p, rawPub)));
+  const result = ensureVerified(baseInput(dir, rawPub, cacheRoot));
   assert.equal(result.ok, true);
   assert.equal(result.cached, false);
-  assert.equal(result.sentinelPath, path.join(dir, SENTINEL_FILENAME));
+  assert.equal(
+    result.sentinelPath,
+    path.join(cacheRoot, packageIdToFilename(DEFAULT_PACKAGE_NAME, dir)),
+  );
+  assert.equal(fs.existsSync(path.join(dir, SENTINEL_FILENAME)), false);
 
-  // Sentinel file exists and validates
   const sentinel = JSON.parse(fs.readFileSync(result.sentinelPath, "utf8"));
   assert.equal(sentinel.schemaVersion, SENTINEL_SCHEMA_VERSION);
   assert.equal(sentinel.packageVersion, "2.81.0");
   assert.equal(sentinel.packageName, "@fallow-cli/test-platform");
+  assert.equal(sentinel.mldsa65, "verified");
   assert.equal(Object.keys(sentinel.binaries).length, 1);
 });
 
@@ -127,10 +160,9 @@ test("ensureVerified verifies and caches a win32 executable on any host", (t) =>
   _resetWarningState();
   const { privateKey, rawPub } = makeKeypair();
   const dir = mkPlatformDir(privateKey, { platform: "win32" });
+  const cacheRoot = setupCacheRoot(t);
   t.after(() => cleanup(dir));
-  const input = baseInput(dir, (binaryPath) => _verifyWithKey(binaryPath, rawPub), {
-    platform: "win32",
-  });
+  const input = baseInput(dir, rawPub, cacheRoot, { platform: "win32" });
 
   const verified = ensureVerified(input);
   assert.equal(verified.ok, true);
@@ -140,7 +172,7 @@ test("ensureVerified verifies and caches a win32 executable on any host", (t) =>
 
   const cached = ensureVerified({
     ...input,
-    verifyFn: () => assert.fail("signature verification must not run on a cache hit"),
+    verifyFn: () => assert.fail("full signature verification must not run on a cache hit"),
   });
   assert.equal(cached.ok, true);
   assert.equal(cached.cached, true);
@@ -155,10 +187,9 @@ test("sentinel records the same binaries that verify-binary verifies", (t) => {
     _resetWarningState();
     const { privateKey, rawPub } = makeKeypair();
     const dir = mkPlatformDir(privateKey, { platform });
+    const cacheRoot = setupCacheRoot(t);
     t.after(() => cleanup(dir));
-    const input = baseInput(dir, (binaryPath) => _verifyWithKey(binaryPath, rawPub), {
-      platform,
-    });
+    const input = baseInput(dir, rawPub, cacheRoot, { platform });
 
     const result = ensureVerified(input);
     assert.equal(result.ok, true);
@@ -172,20 +203,23 @@ test("ensureVerified returns cached:true on a valid sentinel", (t) => {
   _resetWarningState();
   const { privateKey, rawPub } = makeKeypair();
   const dir = mkPlatformDir(privateKey);
+  const cacheRoot = setupCacheRoot(t);
   t.after(() => cleanup(dir));
 
-  ensureVerified(baseInput(dir, (p) => _verifyWithKey(p, rawPub)));
+  ensureVerified(baseInput(dir, rawPub, cacheRoot));
 
   let verifyCallCount = 0;
   const result = ensureVerified(
-    baseInput(dir, (p) => {
-      verifyCallCount += 1;
-      return _verifyWithKey(p, rawPub);
+    baseInput(dir, rawPub, cacheRoot, {
+      verifyFn: (p) => {
+        verifyCallCount += 1;
+        return verifiedWithKey(rawPub)(p);
+      },
     }),
   );
   assert.equal(result.ok, true);
   assert.equal(result.cached, true);
-  assert.equal(verifyCallCount, 0, "sig verify should NOT have run on a cache hit");
+  assert.equal(verifyCallCount, 0, "full sig verify should NOT have run on a cache hit");
 });
 
 // ---- cache invalidation modes ---------------------------------------------
@@ -194,9 +228,10 @@ test("ensureVerified invalidates sentinel on mtime drift", (t) => {
   _resetWarningState();
   const { privateKey, rawPub } = makeKeypair();
   const dir = mkPlatformDir(privateKey);
+  const cacheRoot = setupCacheRoot(t);
   t.after(() => cleanup(dir));
 
-  ensureVerified(baseInput(dir, (p) => _verifyWithKey(p, rawPub)));
+  ensureVerified(baseInput(dir, rawPub, cacheRoot));
 
   // Bump the mtime of one binary; sentinel should now be stale.
   const newTime = new Date(Date.now() + 10_000);
@@ -204,9 +239,11 @@ test("ensureVerified invalidates sentinel on mtime drift", (t) => {
 
   let verifyCallCount = 0;
   const result = ensureVerified(
-    baseInput(dir, (p) => {
-      verifyCallCount += 1;
-      return _verifyWithKey(p, rawPub);
+    baseInput(dir, rawPub, cacheRoot, {
+      verifyFn: (p) => {
+        verifyCallCount += 1;
+        return verifiedWithKey(rawPub)(p);
+      },
     }),
   );
   assert.equal(result.ok, true);
@@ -222,16 +259,16 @@ test("ensureVerified invalidates sentinel on packageVersion drift", (t) => {
   _resetWarningState();
   const { privateKey, rawPub } = makeKeypair();
   const dir = mkPlatformDir(privateKey);
+  const cacheRoot = setupCacheRoot(t);
   t.after(() => cleanup(dir));
 
-  ensureVerified(baseInput(dir, (p) => _verifyWithKey(p, rawPub)));
+  ensureVerified(baseInput(dir, rawPub, cacheRoot));
 
-  // Rewrite manifest with a different version.
   const manifest = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
   manifest.version = "2.81.1";
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify(manifest));
 
-  const result = ensureVerified(baseInput(dir, (p) => _verifyWithKey(p, rawPub)));
+  const result = ensureVerified(baseInput(dir, rawPub, cacheRoot));
   assert.equal(result.cached, false);
 });
 
@@ -239,9 +276,10 @@ test("ensureVerified invalidates sentinel on packageName drift", (t) => {
   _resetWarningState();
   const { privateKey, rawPub } = makeKeypair();
   const dir = mkPlatformDir(privateKey);
+  const cacheRoot = setupCacheRoot(t);
   t.after(() => cleanup(dir));
 
-  const input = baseInput(dir, (p) => _verifyWithKey(p, rawPub));
+  const input = baseInput(dir, rawPub, cacheRoot);
   const verified = ensureVerified(input);
   assert.equal(verified.ok, true);
   assert.equal(ensureVerified(input).cached, true);
@@ -259,12 +297,13 @@ test("ensureVerified invalidates sentinel on malformed JSON", (t) => {
   _resetWarningState();
   const { privateKey, rawPub } = makeKeypair();
   const dir = mkPlatformDir(privateKey);
+  const cacheRoot = setupCacheRoot(t);
   t.after(() => cleanup(dir));
 
-  ensureVerified(baseInput(dir, (p) => _verifyWithKey(p, rawPub)));
-  fs.writeFileSync(path.join(dir, SENTINEL_FILENAME), "not-json-at-all");
+  const first = ensureVerified(baseInput(dir, rawPub, cacheRoot));
+  fs.writeFileSync(first.sentinelPath, "not-json-at-all");
 
-  const result = ensureVerified(baseInput(dir, (p) => _verifyWithKey(p, rawPub)));
+  const result = ensureVerified(baseInput(dir, rawPub, cacheRoot));
   assert.equal(result.cached, false);
 });
 
@@ -272,15 +311,32 @@ test("ensureVerified invalidates sentinel on schemaVersion drift", (t) => {
   _resetWarningState();
   const { privateKey, rawPub } = makeKeypair();
   const dir = mkPlatformDir(privateKey);
+  const cacheRoot = setupCacheRoot(t);
   t.after(() => cleanup(dir));
 
-  ensureVerified(baseInput(dir, (p) => _verifyWithKey(p, rawPub)));
-  const sentinelPath = path.join(dir, SENTINEL_FILENAME);
-  const data = JSON.parse(fs.readFileSync(sentinelPath, "utf8"));
+  const first = ensureVerified(baseInput(dir, rawPub, cacheRoot));
+  const data = JSON.parse(fs.readFileSync(first.sentinelPath, "utf8"));
   data.schemaVersion = 999;
-  fs.writeFileSync(sentinelPath, JSON.stringify(data));
+  fs.writeFileSync(first.sentinelPath, JSON.stringify(data));
 
-  const result = ensureVerified(baseInput(dir, (p) => _verifyWithKey(p, rawPub)));
+  const result = ensureVerified(baseInput(dir, rawPub, cacheRoot));
+  assert.equal(result.cached, false);
+});
+
+test("ensureVerified rejects a sentinel whose mldsa65 field is null", (t) => {
+  _resetWarningState();
+  const { privateKey, rawPub } = makeKeypair();
+  const dir = mkPlatformDir(privateKey);
+  const cacheRoot = setupCacheRoot(t);
+  t.after(() => cleanup(dir));
+
+  const first = ensureVerified(baseInput(dir, rawPub, cacheRoot));
+  const data = JSON.parse(fs.readFileSync(first.sentinelPath, "utf8"));
+  data.mldsa65 = null;
+  fs.writeFileSync(first.sentinelPath, JSON.stringify(data));
+
+  const result = ensureVerified(baseInput(dir, rawPub, cacheRoot));
+  assert.equal(result.ok, true);
   assert.equal(result.cached, false);
 });
 
@@ -290,23 +346,27 @@ test("ensureVerified returns sig-invalid on a tampered signature", (t) => {
   _resetWarningState();
   const { privateKey, rawPub } = makeKeypair();
   const dir = mkPlatformDir(privateKey, { corruptSigFor: binaryNames(DEFAULT_PLATFORM)[0] });
+  const cacheRoot = setupCacheRoot(t);
   t.after(() => cleanup(dir));
 
-  const result = ensureVerified(baseInput(dir, (p) => _verifyWithKey(p, rawPub)));
+  const result = ensureVerified(baseInput(dir, rawPub, cacheRoot));
   assert.equal(result.ok, false);
   assert.equal(result.code, "sig-invalid");
   assert.match(result.binary, /fallow/);
-  // Sentinel must NOT have been written on failure
-  assert.equal(fs.existsSync(path.join(dir, SENTINEL_FILENAME)), false);
+  assert.equal(
+    fs.existsSync(path.join(cacheRoot, packageIdToFilename(DEFAULT_PACKAGE_NAME, dir))),
+    false,
+  );
 });
 
 test("ensureVerified returns digest-unavailable on a pre-#597 manifest", (t) => {
   _resetWarningState();
   const { privateKey, rawPub } = makeKeypair();
   const dir = mkPlatformDir(privateKey, { skipDigests: true });
+  const cacheRoot = setupCacheRoot(t);
   t.after(() => cleanup(dir));
 
-  const result = ensureVerified(baseInput(dir, (p) => _verifyWithKey(p, rawPub)));
+  const result = ensureVerified(baseInput(dir, rawPub, cacheRoot));
   assert.equal(result.ok, false);
   assert.equal(result.code, "digest-unavailable");
   assert.match(result.message, /predates fallow 2\.78\.1/);
@@ -315,18 +375,14 @@ test("ensureVerified returns digest-unavailable on a pre-#597 manifest", (t) => 
 
 // ---- cache-dir cascade ----------------------------------------------------
 
-test("ensureVerified honors FALLOW_VERIFY_CACHE_DIR when platform pkg dir is non-writable", (t) => {
+test("ensureVerified honors FALLOW_VERIFY_CACHE_DIR", (t) => {
   _resetWarningState();
   const { privateKey, rawPub } = makeKeypair();
   const dir = mkPlatformDir(privateKey);
   const cacheRoot = setupCacheRoot(t);
   t.after(() => cleanup(dir));
 
-  const result = ensureVerified({
-    ...baseInput(dir, (p) => _verifyWithKey(p, rawPub)),
-    env: { FALLOW_VERIFY_CACHE_DIR: cacheRoot },
-    isWritable: (candidate) => candidate !== dir,
-  });
+  const result = ensureVerified(baseInput(dir, rawPub, cacheRoot));
   assert.equal(result.ok, true);
   assert.equal(result.cached, false);
   assert.match(result.sentinelPath, new RegExp(cacheRoot.replace(/\\/g, "\\\\")));
@@ -336,10 +392,11 @@ test("ensureVerified emits a single warning when no sentinel location is writabl
   _resetWarningState();
   const { privateKey, rawPub } = makeKeypair();
   const dir = mkPlatformDir(privateKey);
+  const cacheRoot = setupCacheRoot(t);
   const stderr = captureStderr(t);
   t.after(() => cleanup(dir));
   const input = {
-    ...baseInput(dir, (p) => _verifyWithKey(p, rawPub)),
+    ...baseInput(dir, rawPub, cacheRoot),
     homedir: undefined,
     isWritable: () => false,
   };
@@ -377,17 +434,12 @@ test("ensureVerified emits one stderr line per outcome when FALLOW_VERIFY_LOG=1"
   _resetWarningState();
   const { privateKey, rawPub } = makeKeypair();
   const dir = mkPlatformDir(privateKey);
+  const cacheRoot = setupCacheRoot(t);
   t.after(() => cleanup(dir));
 
   const stderr = captureStderr(t);
-  ensureVerified({
-    ...baseInput(dir, (p) => _verifyWithKey(p, rawPub)),
-    env: { FALLOW_VERIFY_LOG: "1" },
-  });
-  ensureVerified({
-    ...baseInput(dir, (p) => _verifyWithKey(p, rawPub)),
-    env: { FALLOW_VERIFY_LOG: "1" },
-  });
+  ensureVerified(baseInput(dir, rawPub, cacheRoot, { env: { FALLOW_VERIFY_LOG: "1" } }));
+  ensureVerified(baseInput(dir, rawPub, cacheRoot, { env: { FALLOW_VERIFY_LOG: "1" } }));
 
   const logs = stderr.lines.filter((l) => l.startsWith("fallow-verify "));
   assert.equal(logs.length, 2);
@@ -399,10 +451,11 @@ test("ensureVerified does not log when FALLOW_VERIFY_LOG is unset", (t) => {
   _resetWarningState();
   const { privateKey, rawPub } = makeKeypair();
   const dir = mkPlatformDir(privateKey);
+  const cacheRoot = setupCacheRoot(t);
   t.after(() => cleanup(dir));
 
   const stderr = captureStderr(t);
-  ensureVerified(baseInput(dir, (p) => _verifyWithKey(p, rawPub)));
+  ensureVerified(baseInput(dir, rawPub, cacheRoot));
   const logs = stderr.lines.filter((l) => l.startsWith("fallow-verify "));
   assert.equal(logs.length, 0);
 });
@@ -413,46 +466,144 @@ test("ensureVerified is idempotent under concurrent first-runs", async (t) => {
   _resetWarningState();
   const { privateKey, rawPub } = makeKeypair();
   const dir = mkPlatformDir(privateKey);
+  const cacheRoot = setupCacheRoot(t);
   t.after(() => cleanup(dir));
 
   const calls = await Promise.all([
-    Promise.resolve().then(() => ensureVerified(baseInput(dir, (p) => _verifyWithKey(p, rawPub)))),
-    Promise.resolve().then(() => ensureVerified(baseInput(dir, (p) => _verifyWithKey(p, rawPub)))),
-    Promise.resolve().then(() => ensureVerified(baseInput(dir, (p) => _verifyWithKey(p, rawPub)))),
+    Promise.resolve().then(() => ensureVerified(baseInput(dir, rawPub, cacheRoot))),
+    Promise.resolve().then(() => ensureVerified(baseInput(dir, rawPub, cacheRoot))),
+    Promise.resolve().then(() => ensureVerified(baseInput(dir, rawPub, cacheRoot))),
   ]);
 
   for (const r of calls) assert.equal(r.ok, true);
-  // Sentinel exists and is valid JSON
-  const sentinel = JSON.parse(fs.readFileSync(path.join(dir, SENTINEL_FILENAME), "utf8"));
+  const sentinelPath = path.join(cacheRoot, packageIdToFilename(DEFAULT_PACKAGE_NAME, dir));
+  const sentinel = JSON.parse(fs.readFileSync(sentinelPath, "utf8"));
   assert.equal(sentinel.schemaVersion, SENTINEL_SCHEMA_VERSION);
   assert.equal(sentinel.packageName, "@fallow-cli/test-platform");
 
-  // No leftover .tmp files in the dir
-  const files = fs.readdirSync(dir);
+  const files = fs.readdirSync(cacheRoot);
   const tmps = files.filter((f) => f.includes(".tmp"));
   assert.deepEqual(tmps, [], "no leftover temp files from concurrent writes");
+});
+
+// ---- forgery and single-read security regression tests --------------------
+
+test("ensureVerified ignores a forged .fallow-verified file planted in platformPkgDir", (t) => {
+  _resetWarningState();
+  const { privateKey, rawPub } = makeKeypair();
+  const dir = mkPlatformDir(privateKey, { corruptSigFor: "fallow" });
+  const cacheRoot = setupCacheRoot(t);
+  t.after(() => cleanup(dir));
+
+  const binPath = path.join(dir, "fallow");
+  const stat = fs.statSync(binPath);
+  const sha = crypto.createHash("sha256").update(fs.readFileSync(binPath)).digest("hex");
+  fs.writeFileSync(
+    path.join(dir, SENTINEL_FILENAME),
+    JSON.stringify({
+      schemaVersion: SENTINEL_SCHEMA_VERSION,
+      verifiedAt: new Date().toISOString(),
+      packageVersion: "2.81.0",
+      packageName: DEFAULT_PACKAGE_NAME,
+      platformPkgDir: dir,
+      binaries: { fallow: { mtimeMs: stat.mtimeMs, sha256: sha } },
+      mldsa65: "verified",
+    }),
+  );
+
+  const result = ensureVerified(baseInput(dir, rawPub, cacheRoot));
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "sig-invalid");
+});
+
+test("ensureVerified rejects a forged sentinel in FALLOW_VERIFY_CACHE_DIR when binary fails Ed25519", (t) => {
+  _resetWarningState();
+  const { privateKey, rawPub } = makeKeypair();
+  const dir = mkPlatformDir(privateKey);
+  const cacheRoot = setupCacheRoot(t);
+  t.after(() => cleanup(dir));
+
+  const binPath = path.join(dir, "fallow");
+  const tampered = Buffer.from("attacker-replaced binary");
+  fs.writeFileSync(binPath, tampered);
+  const stat = fs.statSync(binPath);
+  const tamperedSha = crypto.createHash("sha256").update(tampered).digest("hex");
+
+  const sentinelPath = path.join(cacheRoot, packageIdToFilename(DEFAULT_PACKAGE_NAME, dir));
+  fs.writeFileSync(
+    sentinelPath,
+    JSON.stringify({
+      schemaVersion: SENTINEL_SCHEMA_VERSION,
+      verifiedAt: new Date().toISOString(),
+      packageVersion: "2.81.0",
+      packageName: DEFAULT_PACKAGE_NAME,
+      platformPkgDir: dir,
+      binaries: { fallow: { mtimeMs: stat.mtimeMs, sha256: tamperedSha } },
+      mldsa65: "verified",
+    }),
+  );
+
+  const result = ensureVerified(baseInput(dir, rawPub, cacheRoot));
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "sig-invalid");
+});
+
+test("ensureVerified reads the binary only once on a cache miss", (t) => {
+  _resetWarningState();
+  const signer = makeDualSigner();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fallow-lazy-single-read-"));
+  const cacheRoot = setupCacheRoot(t);
+  t.after(() => cleanup(dir));
+
+  const binPath = path.join(dir, "fallow");
+  const content = Buffer.from("single-read binary payload");
+  fs.writeFileSync(binPath, content);
+  fs.writeFileSync(`${binPath}.sig`, signer.signEd25519(content));
+  fs.writeFileSync(`${binPath}.mldsa65.sig`, signer.signMldsa65(content));
+  const sha = crypto.createHash("sha256").update(content).digest("hex");
+  const manifestPath = path.join(dir, "package.json");
+  fs.writeFileSync(
+    manifestPath,
+    JSON.stringify({
+      name: DEFAULT_PACKAGE_NAME,
+      version: "4.0.0",
+      fallowDigests: { fallow: `sha256:${sha}` },
+    }),
+  );
+
+  let binaryReads = 0;
+  const origReadFileSync = fs.readFileSync;
+  t.mock.method(fs, "readFileSync", (target, ...args) => {
+    if (target === binPath) binaryReads += 1;
+    return origReadFileSync.call(fs, target, ...args);
+  });
+
+  const result = ensureVerified({
+    platformPkgDir: dir,
+    packageName: DEFAULT_PACKAGE_NAME,
+    manifestPath,
+    platform: DEFAULT_PLATFORM,
+    env: { FALLOW_VERIFY_CACHE_DIR: cacheRoot },
+    ed25519PublicKey: signer.keys.ed25519,
+    verifyFn: (p, version) => _verifyWithKeys(p, signer.keys, version),
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.cached, false);
+  assert.equal(binaryReads, 1, "cache miss must read the binary exactly once");
 });
 
 // ---- cross-install sentinel reuse (security regression test) ----------
 
 test("ensureVerified rejects a sentinel written for a different install dir", (t) => {
   _resetWarningState();
-  // Two installs of the same package + version. install A is clean and writes
-  // a sentinel to a shared cache; install B has a tampered binary at the same
-  // package name + version. B must NOT trust A's sentinel via cache hit even
-  // when the recorded mtimes happen to match B's binary mtimes.
   const { privateKey, rawPub } = makeKeypair();
   const installA = mkPlatformDir(privateKey);
   const installB = mkPlatformDir(privateKey);
-  // Tamper install B's fallow binary AFTER mkPlatformDir wrote a valid sig
-  // for the original bytes (mkPlatformDir does not expose a corrupt-binary
-  // option, so simulate the attack by overwriting bytes here).
   fs.writeFileSync(
     path.join(installB, binaryNames(DEFAULT_PLATFORM)[0]),
     Buffer.from("tampered bytes"),
   );
   const sharedCache = fs.mkdtempSync(path.join(os.tmpdir(), "fallow-shared-cache-"));
-  const isWritable = (candidate) => candidate !== installA && candidate !== installB;
 
   t.after(() => {
     cleanup(installA);
@@ -460,34 +611,30 @@ test("ensureVerified rejects a sentinel written for a different install dir", (t
     cleanup(sharedCache);
   });
 
-  // Install A: clean verify. Sentinel lands in the shared cache because the
-  // platform pkg dir is read-only.
-  const resultA = ensureVerified({
-    ...baseInput(installA, (p) => _verifyWithKey(p, rawPub)),
-    env: { FALLOW_VERIFY_CACHE_DIR: sharedCache },
-    isWritable,
-  });
+  const resultA = ensureVerified(baseInput(installA, rawPub, sharedCache));
   assert.equal(resultA.ok, true);
   assert.match(resultA.sentinelPath, new RegExp(sharedCache.replace(/\\/g, "\\\\")));
 
-  // Attacker on install B copies install A's mtimes onto B's binaries so the
-  // mtime pre-filter would have matched. With only mtime + name + version
-  // gates this would produce a cache hit and skip verify; the platformPkgDir
-  // + SHA-256 binding must prevent that.
-  for (const name of binaryNames()) {
+  // Copy install A's sentinel onto install B's sentinel slot and match mtimes
+  // to verify platformPkgDir + SHA-256 + Ed25519 still reject cross-install reuse.
+  const sentinelBPath = path.join(sharedCache, packageIdToFilename(DEFAULT_PACKAGE_NAME, installB));
+  assert.notEqual(resultA.sentinelPath, sentinelBPath);
+  fs.copyFileSync(resultA.sentinelPath, sentinelBPath);
+
+  for (const name of binaryNames(DEFAULT_PLATFORM)) {
     const aStat = fs.statSync(path.join(installA, name));
     fs.utimesSync(path.join(installB, name), aStat.atime, aStat.mtime);
   }
 
   let verifyCallCount = 0;
-  const resultB = ensureVerified({
-    ...baseInput(installB, (p) => {
-      verifyCallCount += 1;
-      return _verifyWithKey(p, rawPub);
+  const resultB = ensureVerified(
+    baseInput(installB, rawPub, sharedCache, {
+      verifyFn: (p) => {
+        verifyCallCount += 1;
+        return verifiedWithKey(rawPub)(p);
+      },
     }),
-    env: { FALLOW_VERIFY_CACHE_DIR: sharedCache },
-    isWritable,
-  });
+  );
   assert.equal(resultB.ok, false);
   assert.equal(resultB.code, "sig-invalid");
   assert.ok(verifyCallCount > 0, "expected re-verify on cross-install sentinel read");
@@ -497,12 +644,11 @@ test("ensureVerified rejects a sentinel where bytes drift but mtime stays", (t) 
   _resetWarningState();
   const { privateKey, rawPub } = makeKeypair();
   const dir = mkPlatformDir(privateKey);
+  const cacheRoot = setupCacheRoot(t);
   t.after(() => cleanup(dir));
 
-  ensureVerified(baseInput(dir, (p) => _verifyWithKey(p, rawPub)));
+  ensureVerified(baseInput(dir, rawPub, cacheRoot));
 
-  // Tamper the binary in place AND restore the prior mtime, so the mtime
-  // pre-filter matches but the bytes do not.
   const binPath = path.join(dir, binaryNames(DEFAULT_PLATFORM)[0]);
   const before = fs.statSync(binPath);
   fs.writeFileSync(binPath, Buffer.from("tampered"));
@@ -510,9 +656,11 @@ test("ensureVerified rejects a sentinel where bytes drift but mtime stays", (t) 
 
   let verifyCallCount = 0;
   const result = ensureVerified(
-    baseInput(dir, (p) => {
-      verifyCallCount += 1;
-      return _verifyWithKey(p, rawPub);
+    baseInput(dir, rawPub, cacheRoot, {
+      verifyFn: (p) => {
+        verifyCallCount += 1;
+        return verifiedWithKey(rawPub)(p);
+      },
     }),
   );
   assert.equal(result.ok, false);

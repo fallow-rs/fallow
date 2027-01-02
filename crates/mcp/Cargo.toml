@@ -61,6 +61,7 @@ libc = { workspace = true }
 # published manifest.
 fallow-mcp = { path = ".", default-features = false, features = ["testing"] }
 ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
+ml-dsa = { workspace = true }
 sha2.workspace = true
 syn = { version = "3", features = ["full", "visit"] }
 fallow-engine = { workspace = true, features = ["testing"] }

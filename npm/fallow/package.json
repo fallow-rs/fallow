@@ -94,7 +94,7 @@
     "test:verify": "node --test scripts/verify-binary.test.js",
     "test:sentinel-path": "node --test scripts/sentinel-path.test.js",
     "test:lazy-verify": "node --test scripts/lazy-verify.test.js",
-    "test": "node --test scripts/*.test.js"
+    "test": "node --test scripts/*.test.js vitest.test.mjs"
   },
   "dependencies": {
     "detect-libc": "2.1.2"
