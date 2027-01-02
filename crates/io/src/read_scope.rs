@@ -64,15 +64,20 @@ pub fn may_widen_scope(dir: &Path, root: &Path) -> bool {
 
 /// True when only the current user or root can create a file in the
 /// directory `dir`: one of them owns it, and neither its group nor other
-/// users may write to it. On macOS no entry of its access list may allow a
-/// write either. Only an owner can change the owner, the mode or the access
+/// users may write to it. Only an owner can change the owner, the mode or the access
 /// list, so another user cannot make the result false later. A metadata
 /// error counts as false.
 ///
 /// A volume mounted with `noowners` reports the current user as the owner
 /// of each file, so this rule passes there for every user. Such a volume
 /// lets each user write each file anyway.
-#[cfg(unix)]
+///
+/// On a Unix target other than macOS the rule reads the mode only. On Linux a
+/// POSIX access list entry that lets a user or group write also sets the
+/// group write bit of the mode, through the mask, so the mode rule sees it.
+/// An NFSv4 access list on a network volume can grant a write without the
+/// mode bit, which this rule does not read.
+#[cfg(all(unix, not(target_os = "macos")))]
 #[must_use]
 pub fn only_owner_writes(dir: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
@@ -82,24 +87,34 @@ pub fn only_owner_writes(dir: &Path) -> bool {
             metadata.mode(),
             rustix::process::geteuid().as_raw(),
         )
-    }) && !access_list_allows_a_write(dir)
+    })
 }
 
-/// True when an access list entry of `dir` lets a principal write to it.
+/// True when only the current user or root can create, replace or delete a
+/// file in the directory `dir`: one of them owns it, neither its group nor
+/// other users may write to it, and no entry of its access list allows a
+/// write. The mode and the access list come from one open directory, so a
+/// directory that replaces `dir` between the two checks has no effect. Any
+/// error counts as false.
+///
+/// A volume mounted with `noowners` reports the current user as the owner
+/// of each file, so this rule passes there for every user. Such a volume
+/// lets each user write each file anyway.
 #[cfg(target_os = "macos")]
-fn access_list_allows_a_write(dir: &Path) -> bool {
-    macos_acl::allows_a_write(dir)
-}
-
-/// The access list of a directory on a Unix target other than macOS: the
-/// owner rule of [`only_owner_writes`] reads the mode only. On Linux a POSIX
-/// access list entry that lets a user or group write also sets the group
-/// write bit of the mode, through the mask, so the mode rule sees it. An
-/// NFSv4 access list on a network volume can grant a write without the mode
-/// bit, which this rule does not read.
-#[cfg(all(unix, not(target_os = "macos")))]
-const fn access_list_allows_a_write(_dir: &Path) -> bool {
-    false
+#[must_use]
+pub fn only_owner_writes(dir: &Path) -> bool {
+    use rustix::fs::{Mode, OFlags};
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let Ok(dir) = rustix::fs::open(dir, flags, Mode::empty()) else {
+        return false;
+    };
+    rustix::fs::fstat(&dir).is_ok_and(|stat| {
+        private_dir_rule(
+            stat.st_uid,
+            u32::from(stat.st_mode),
+            rustix::process::geteuid().as_raw(),
+        )
+    }) && !macos_acl::allows_a_write(&dir)
 }
 
 /// The extended access list (ACL) of a macOS directory.
@@ -109,9 +124,8 @@ const fn access_list_allows_a_write(_dir: &Path) -> bool {
     reason = "the access list lookup of a directory requires libSystem FFI calls"
 )]
 mod macos_acl {
-    use std::ffi::{CString, c_char, c_int, c_void};
-    use std::os::unix::ffi::OsStrExt as _;
-    use std::path::Path;
+    use std::ffi::{c_int, c_void};
+    use std::os::fd::{AsRawFd as _, OwnedFd};
 
     /// `ACL_TYPE_EXTENDED` of `<sys/acl.h>`.
     const ACL_TYPE_EXTENDED: c_int = 0x0000_0100;
@@ -123,13 +137,13 @@ mod macos_acl {
     /// the children that inherit it, not to the directory itself.
     const ACL_ENTRY_ONLY_INHERIT: c_int = 1 << 8;
     /// The rights that let a principal add an entry to a directory
-    /// (`add_file`, which is also `write_data`, and `add_subdirectory`), or
-    /// give itself that right later (the rights to change the access list
-    /// and the owner).
-    const WRITE_RIGHTS: [c_int; 4] = [1 << 2, 1 << 5, 1 << 12, 1 << 13];
+    /// (`add_file`, which is also `write_data`, and `add_subdirectory`),
+    /// remove an entry (`delete_child`), or give itself that right later (the
+    /// rights to change the access list and the owner).
+    const WRITE_RIGHTS: [c_int; 5] = [1 << 2, 1 << 5, 1 << 6, 1 << 12, 1 << 13];
 
     unsafe extern "C" {
-        fn acl_get_file(path: *const c_char, acl_type: c_int) -> *mut c_void;
+        fn acl_get_fd_np(fd: c_int, acl_type: c_int) -> *mut c_void;
         fn acl_get_entry(acl: *mut c_void, entry_id: c_int, entry: *mut *mut c_void) -> c_int;
         fn acl_get_tag_type(entry: *mut c_void, tag: *mut c_int) -> c_int;
         fn acl_get_permset(entry: *mut c_void, permset: *mut *mut c_void) -> c_int;
@@ -140,24 +154,20 @@ mod macos_acl {
     }
 
     /// True when an allow entry of the access list of `dir` grants one of
-    /// the [`WRITE_RIGHTS`], to any principal. The list of the target of a
-    /// link counts, the same as for the metadata read. A deny entry, such as
+    /// the [`WRITE_RIGHTS`], to any principal. A deny entry, such as
     /// the default `everyone deny delete` of a home directory, grants
     /// nothing, and neither does an entry that only children inherit. An
     /// error other than a missing list, and an entry whose kind or rights
     /// cannot be read, count as true.
-    pub(super) fn allows_a_write(dir: &Path) -> bool {
-        let Ok(path) = CString::new(dir.as_os_str().as_bytes()) else {
-            return true;
-        };
-        // SAFETY: `path` is a NUL-terminated string that lives for the call.
-        let acl = unsafe { acl_get_file(path.as_ptr(), ACL_TYPE_EXTENDED) };
+    pub(super) fn allows_a_write(dir: &OwnedFd) -> bool {
+        // SAFETY: `dir` is an open descriptor that lives for the call.
+        let acl = unsafe { acl_get_fd_np(dir.as_raw_fd(), ACL_TYPE_EXTENDED) };
         if acl.is_null() {
             // A directory without an access list gives ENOENT.
             return std::io::Error::last_os_error().kind() != std::io::ErrorKind::NotFound;
         }
         // The SAFETY notes below rest on this: `acl` is the live list that
-        // acl_get_file returned. Each entry, permission set and flag set points into
+        // acl_get_fd_np returned. Each entry, permission set and flag set points into
         // it, and none is used after the acl_free at the end. Each out
         // pointer points to a live local.
         let mut allows = false;
@@ -201,7 +211,7 @@ mod macos_acl {
             let grants = |right: c_int| {
                 // SAFETY: `permset` points into the live `acl`.
                 let granted = unsafe { acl_get_perm_np(permset, right) };
-                granted == 1
+                granted != 0
             };
             if WRITE_RIGHTS.into_iter().any(grants) {
                 allows = true;
@@ -416,6 +426,22 @@ mod tests {
         assert!(only_owner_writes(dir));
         assert!(chmod("everyone allow add_file"));
         assert!(!only_owner_writes(dir));
+    }
+
+    /// A user that may delete an entry can replace it with another file.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn an_access_list_that_allows_a_delete_of_entries_makes_a_directory_shared() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let dir = directory.path();
+        assert!(only_owner_writes(dir));
+        let granted = std::process::Command::new("chmod")
+            .args(["+a", "everyone allow delete_child"])
+            .arg(dir)
+            .status()
+            .is_ok_and(|status| status.success());
+        assert!(!granted || !only_owner_writes(dir));
     }
 
     /// The rule follows a link to a directory, as the metadata read does,

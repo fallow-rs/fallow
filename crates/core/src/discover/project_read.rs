@@ -15,12 +15,14 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 
 use dashmap::{DashMap, DashSet};
 use fallow_config::PackageJson;
-use fallow_io::global_store::{linked_package_file, read_linked_package_file};
-use fallow_io::read_guard::{
-    DEFAULT_MAX_READ_BYTES, is_inside_resolved_root, is_inside_root, read_bytes_inside_resolved,
-};
+use fallow_io::global_store::linked_package_file;
+use fallow_io::read_guard::{DEFAULT_MAX_READ_BYTES, is_inside_resolved_root};
 use rustc_hash::FxBuildHasher;
 use xxhash_rust::xxh3::xxh3_64;
+
+use super::project_read_io::{
+    dir_inside_scope_cached, is_plain_below, prechecked_read, read_inside_scope_with_base,
+};
 
 /// The read scope base of `root` (see [`fallow_config::project_scope_base`]).
 /// A link below the root may point at a shared file anywhere inside this
@@ -118,109 +120,6 @@ fn read_inside_scope(root: &Path, path: &Path) -> Option<Vec<u8>> {
     read_inside_scope_with_base(&base, resolved.as_deref(), path)
 }
 
-fn is_plain_below(base: &Path, path: &Path) -> bool {
-    path.starts_with(base)
-        && path.components().all(|component| {
-            matches!(
-                component,
-                Component::Normal(_) | Component::RootDir | Component::Prefix(_)
-            )
-        })
-}
-
-/// The guarded read of `path` below the already-resolved scope `base`.
-///
-/// A non-symlink regular file in a directory known to resolve inside `base`
-/// uses one `symlink_metadata` check plus a prechecked bounded read instead of
-/// walking every path component and re-stating the file.
-fn read_inside_scope_with_base(
-    base: &Path,
-    resolved: Option<&Path>,
-    path: &Path,
-) -> Option<Vec<u8>> {
-    let joined: Cow<'_, Path> = if path.is_absolute() {
-        Cow::Borrowed(path)
-    } else {
-        Cow::Owned(base.join(path))
-    };
-    let plain_below = is_plain_below(base, &joined);
-    if !path.is_absolute() && plain_below && is_listed_absent(&joined) {
-        return None;
-    }
-    match joined.symlink_metadata() {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            record_traced_missing(&joined);
-            return None;
-        }
-        Ok(meta) if !meta.file_type().is_symlink() => {
-            if !meta.is_file() || meta.len() > DEFAULT_MAX_READ_BYTES {
-                record_traced_missing(&joined);
-                return None;
-            }
-            if plain_below
-                && let Some(dir) = joined.parent()
-                && dir_inside_scope_cached(base, dir)
-            {
-                let bytes = fallow_io::read_guard::read_bytes_bounded_prechecked(
-                    &joined,
-                    DEFAULT_MAX_READ_BYTES,
-                )
-                .ok();
-                if let Some(ref data) = bytes {
-                    record_traced_file_bytes(&joined, data);
-                } else {
-                    record_traced_missing(&joined);
-                }
-                return bytes;
-            }
-        }
-        Ok(_) | Err(_) => {}
-    }
-    let Some(resolved) = resolved else {
-        record_traced_missing(&joined);
-        return None;
-    };
-    let bytes = read_bytes_inside_resolved(base, resolved, path, DEFAULT_MAX_READ_BYTES)
-        .ok()
-        .or_else(|| read_linked_package_file(resolved, &joined, DEFAULT_MAX_READ_BYTES));
-    if let Some(ref data) = bytes {
-        record_traced_file_bytes(&joined, data);
-    } else {
-        record_traced_missing(&joined);
-    }
-    bytes
-}
-
-/// [`dir_inside_scope`] with a copy of its positive answers on this thread,
-/// so a repeated check takes no lock.
-fn dir_inside_scope_cached(base: &Path, dir: &Path) -> bool {
-    let generation = fallow_config::scope_generation();
-    let known = INSIDE_DIRS
-        .try_with(|dirs| {
-            let dirs = dirs.borrow();
-            dirs.0 == generation && dirs.1.get(base).is_some_and(|inside| inside.contains(dir))
-        })
-        .unwrap_or(false);
-    if known {
-        return true;
-    }
-    let inside = dir_inside_scope(base, dir);
-    if inside {
-        let _ = INSIDE_DIRS.try_with(|dirs| {
-            let mut dirs = dirs.borrow_mut();
-            if dirs.0 != generation {
-                dirs.1.clear();
-                dirs.0 = generation;
-            }
-            dirs.1
-                .entry(base.to_path_buf())
-                .or_default()
-                .insert(dir.to_path_buf());
-        });
-    }
-    inside
-}
-
 /// [`Path::canonicalize`] with a copy of each result on this thread for one
 /// [`fallow_config::scope_generation`]. The script readers resolve the same
 /// package directories for each script of each workspace package.
@@ -255,13 +154,6 @@ std::thread_local! {
     static CANONICAL_PATHS: std::cell::RefCell<(
         u64,
         rustc_hash::FxHashMap<PathBuf, Option<PathBuf>>,
-    )> = std::cell::RefCell::default();
-
-    /// The directories that this thread found inside each scope base, with
-    /// the [`fallow_config::scope_generation`] of the entries.
-    static INSIDE_DIRS: std::cell::RefCell<(
-        u64,
-        rustc_hash::FxHashMap<PathBuf, rustc_hash::FxHashSet<PathBuf>>,
     )> = std::cell::RefCell::default();
 }
 
@@ -1104,29 +996,6 @@ pub fn is_probed_project_file(root: &Path, path: &Path) -> bool {
     found
 }
 
-/// Whether the directory `dir` resolves inside the scope base `base`. A
-/// directory that is not a symlink resolves where its parent resolves, so a
-/// directory below a checked parent costs one `lstat`. A directory with a
-/// `.` or `..` component, or one that is not spelled below the base, gets
-/// the full check, because its text parent is not where it resolves.
-fn dir_inside_scope(base: &Path, dir: &Path) -> bool {
-    fallow_config::dir_inside_scope_base(base, dir, || {
-        let plain = dir.components().all(|component| {
-            matches!(
-                component,
-                Component::Normal(_) | Component::RootDir | Component::Prefix(_)
-            )
-        });
-        let parent_below_base = dir
-            .parent()
-            .filter(|parent| plain && parent.starts_with(base));
-        match (parent_below_base, dir.symlink_metadata()) {
-            (Some(parent), Ok(meta)) if meta.is_dir() => dir_inside_scope(base, parent),
-            _ => is_inside_root(base, dir),
-        }
-    })
-}
-
 /// The bounded reads of one scan of many candidate files under `root`, such
 /// as the hook scan. The read scope base of `root` and its resolved form are
 /// found once, so a missing candidate costs one `lstat` call. Each read gives
@@ -1159,39 +1028,11 @@ impl ProjectReader {
         } else {
             Cow::Owned(self.base.join(path))
         };
-        let plain_below = is_plain_below(&self.base, &joined);
-        if !path.is_absolute() && plain_below && is_listed_absent(&joined) {
+        if !path.is_absolute() && is_plain_below(&self.base, &joined) && is_listed_absent(&joined) {
             return None;
         }
-        match joined.symlink_metadata() {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                record_traced_missing(&joined);
-                return None;
-            }
-            Ok(meta) if !meta.file_type().is_symlink() => {
-                if !meta.is_file() || meta.len() > DEFAULT_MAX_READ_BYTES {
-                    record_traced_missing(&joined);
-                    return None;
-                }
-                if plain_below
-                    && let Some(dir) = joined.parent()
-                    && dir_inside_scope_cached(&self.base, dir)
-                {
-                    let content = fallow_io::read_guard::read_bytes_bounded_prechecked(
-                        &joined,
-                        DEFAULT_MAX_READ_BYTES,
-                    )
-                    .ok()
-                    .and_then(|bytes| String::from_utf8(bytes).ok());
-                    if let Some(ref text) = content {
-                        record_traced_file_bytes(&joined, text.as_bytes());
-                    } else {
-                        record_traced_missing(&joined);
-                    }
-                    return content;
-                }
-            }
-            Ok(_) | Err(_) => {}
+        if let Ok(bytes) = prechecked_read(&self.base, &joined) {
+            return bytes.and_then(|bytes| String::from_utf8(bytes).ok());
         }
         let content = self.scope.read_to_string(path, DEFAULT_MAX_READ_BYTES).ok();
         if let Some(ref text) = content {
