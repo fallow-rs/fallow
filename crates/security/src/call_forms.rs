@@ -129,12 +129,6 @@ impl Matcher {
         }
     }
 
-    /// Whether the row can admit more than one argument of one call.
-    #[must_use]
-    pub fn reads_several_arguments(&self) -> bool {
-        self.arguments != ArgumentSelector::Index
-    }
-
     /// Whether the row matches the callee path of a sink site of `shape`. A
     /// call of a member of `this` itself (`this.query(x)`) runs code of the
     /// class or of its base in most cases, so it matches only a call row that
@@ -497,10 +491,8 @@ evidence_template = "x"
             &any.matchers()[0],
         );
         assert!(index.admits_arg_index(0) && !index.admits_arg_index(1));
-        assert!(!index.reads_several_arguments());
         assert!(variadic.admits_arg_index(0) && variadic.admits_arg_index(3));
         assert!(any.admits_arg_index(0) && any.admits_arg_index(2));
-        assert!(any.reads_several_arguments());
     }
 
     #[test]

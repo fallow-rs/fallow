@@ -11,6 +11,7 @@
 //! dropped: an empty finding set with a non-zero count is not a clean bill.
 
 use fallow_security::MatcherFlags;
+use std::cmp::Reverse;
 use std::sync::OnceLock;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -1003,12 +1004,12 @@ fn collect_module_tainted_sinks(
         run.context.request_receivers,
     );
 
-    // A variadic row (`path.join` segments, #3712) or an any-non-literal row
-    // (log calls) can admit several arguments of one call. Keep one candidate
-    // per call and row, and prefer a source-backed argument over a source-free
-    // one.
-    let mut multi_arg_calls: FxHashMap<(u32, *const Matcher), usize> = FxHashMap::default();
-    let mut suppressed_multi_arg_calls: FxHashSet<(u32, *const Matcher)> = FxHashSet::default();
+    // Several arguments of one call can each match a row of one category: a
+    // variadic row (`path.join` segments, #3712), an any-non-literal row (log
+    // calls), or one row per argument (`fs.rename`). The `finding_id` hashes
+    // the category and the call position, so a second candidate would get the
+    // same id. Keep one candidate per call and category.
+    let mut emitted_calls: FxHashMap<(u32, &'static str), EmittedCallSlot> = FxHashMap::default();
 
     let module_kinds = ModuleSourceKinds::new(module);
 
@@ -1038,33 +1039,42 @@ fn collect_module_tainted_sinks(
             line_offsets_by_file: run.line_offsets_by_file,
             file_id,
         });
-        if Rule::from_code(&matcher.id)
+        // The line and the category decide the suppression, so each argument of
+        // one call goes to the same list.
+        let target = if Rule::from_code(&matcher.id)
             .is_some_and(|rule| run.suppressions.is_suppressed(file_id, line, rule))
         {
-            if !matcher.reads_several_arguments()
-                || suppressed_multi_arg_calls.insert((sink.span_start, std::ptr::from_ref(matcher)))
-            {
-                suppressed.push(finding);
-            }
-            continue;
-        }
-        if !matcher.reads_several_arguments() {
-            findings.push(finding);
-            continue;
-        }
-        match multi_arg_calls.entry((sink.span_start, std::ptr::from_ref(matcher))) {
-            std::collections::hash_map::Entry::Occupied(slot) => {
-                let existing = &mut findings[*slot.get()];
-                if finding.source_backed && !existing.source_backed {
+            &mut *suppressed
+        } else {
+            &mut *findings
+        };
+        match emitted_calls.entry((sink.span_start, matcher.id.as_str())) {
+            std::collections::hash_map::Entry::Occupied(mut slot) => {
+                let slot = slot.get_mut();
+                let existing = &mut target[slot.finding_index];
+                if (finding.source_backed, Reverse(sink.arg_index))
+                    > (existing.source_backed, Reverse(slot.arg_index))
+                {
                     *existing = finding;
+                    slot.arg_index = sink.arg_index;
                 }
             }
             std::collections::hash_map::Entry::Vacant(slot) => {
-                slot.insert(findings.len());
-                findings.push(finding);
+                slot.insert(EmittedCallSlot {
+                    finding_index: target.len(),
+                    arg_index: sink.arg_index,
+                });
+                target.push(finding);
             }
         }
     }
+}
+
+/// The candidate that one call already has in one category.
+struct EmittedCallSlot {
+    /// The index in the list of active or of suppressed findings.
+    finding_index: usize,
+    arg_index: u32,
 }
 
 #[cfg(test)]
