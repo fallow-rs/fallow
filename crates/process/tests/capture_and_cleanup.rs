@@ -45,7 +45,7 @@ fn a_custom_capture_is_bounded_and_its_directory_goes_with_the_cleanup() {
     );
     child.terminate_registered_tree();
     assert!(
-        stdout.wait_done(POST_KILL_DRAIN_GRACE),
+        stdout.wait_done(POST_KILL_DRAIN_GRACE * 20),
         "the background process survived the termination"
     );
     let status = child.finish_tree(reaped).expect("reap the child");

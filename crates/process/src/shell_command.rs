@@ -486,12 +486,15 @@ mod tests {
         // sleep 30 when this test finishes.
         let mut helper =
             ScopedChild::spawn_process_tree(&mut helper_cmd).expect("spawn nested capture helper");
-        let status = helper
-            .wait_timeout(Duration::from_secs(5))
-            .expect("wait for nested capture helper")
-            .expect("nested capture helper timed out");
+        let outcome = helper
+            .wait_tree_timeout(Instant::now().checked_add(Duration::from_secs(5)))
+            .expect("wait for nested capture helper");
+        helper.terminate_registered_tree();
+        let TreeWaitOutcome::Exited(reaped) = outcome else {
+            panic!("nested capture helper timed out");
+        };
+        let status = helper.finish_tree(reaped).expect("reap the helper");
         assert!(status.success(), "nested capture helper failed: {status}");
-        helper.terminate_tree();
     }
 
     #[test]

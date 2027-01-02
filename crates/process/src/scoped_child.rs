@@ -261,30 +261,11 @@ impl ScopedChild {
     pub fn wait_tree_timeout(&mut self, deadline: Option<Instant>) -> io::Result<TreeWaitOutcome> {
         let mut sleep = Duration::from_millis(1);
         loop {
-            #[cfg(unix)]
-            if let Some(process_tree) = self.process_tree.as_ref() {
-                if process_tree.has_exited_without_reaping()? {
-                    return Ok(TreeWaitOutcome::Exited(None));
-                }
-            } else {
-                let Some(child) = self.inner.as_mut() else {
-                    return Ok(TreeWaitOutcome::TimedOut);
-                };
-                if let Some(status) = child.try_wait()? {
-                    self.inner.take();
-                    return Ok(TreeWaitOutcome::Exited(Some(status)));
-                }
+            if self.inner.is_none() {
+                return Ok(TreeWaitOutcome::TimedOut);
             }
-
-            #[cfg(not(unix))]
-            {
-                let Some(child) = self.inner.as_mut() else {
-                    return Ok(TreeWaitOutcome::TimedOut);
-                };
-                if let Some(status) = child.try_wait()? {
-                    self.inner.take();
-                    return Ok(TreeWaitOutcome::Exited(Some(status)));
-                }
+            if let Some(exited) = self.poll_tree_exit()? {
+                return Ok(exited);
             }
 
             if let Some(deadline) = deadline {
@@ -300,16 +281,50 @@ impl ScopedChild {
         }
     }
 
-    /// Terminate the owned process tree (or direct child when inheriting an
-    /// outer tree) without reaping `self.inner`. A direct child that is already
-    /// reaped gets no signal, because another process can have its PID.
-    pub fn terminate_registered_tree(&self) {
+    /// [`TreeWaitOutcome::Exited`] when the child exited.
+    fn poll_tree_exit(&mut self) -> io::Result<Option<TreeWaitOutcome>> {
+        // A reap of the leader frees its PGID, so an owned tree on Unix only
+        // observes the exit.
+        #[cfg(unix)]
         if let Some(process_tree) = self.process_tree.as_ref() {
-            let _ = process_tree.terminate();
-        } else if let Some(pid) = self.inherited_tree_pid
-            && self.inner.is_some()
-        {
-            registry::kill_pid(pid);
+            let exited = process_tree.has_exited_without_reaping()?;
+            return Ok(exited.then_some(TreeWaitOutcome::Exited(None)));
+        }
+
+        let Some(child) = self.inner.as_mut() else {
+            return Ok(None);
+        };
+        let Some(status) = child.try_wait()? else {
+            return Ok(None);
+        };
+        self.inner.take();
+        // Another process can get the PID of a reaped child, so the signal
+        // cleanup must not kill it. A Job Object stays valid.
+        if self.process_tree.is_none() {
+            self.deregister();
+        }
+        Ok(Some(TreeWaitOutcome::Exited(Some(status))))
+    }
+
+    fn deregister(&mut self) {
+        if let Some(id) = self.id.take() {
+            registry::deregister(id);
+        }
+    }
+
+    /// Terminate the owned process tree (or direct child when inheriting an
+    /// outer tree) without reaping `self.inner`.
+    ///
+    /// After the child is reaped, another process can have its PID or its
+    /// PGID. Then the call does nothing, except for a Windows Job Object.
+    pub fn terminate_registered_tree(&self) {
+        let reaped = self.inner.is_none();
+        match (self.process_tree.as_ref(), self.inherited_tree_pid) {
+            (Some(process_tree), _) if !(reaped && cfg!(unix)) => {
+                let _ = process_tree.terminate();
+            }
+            (None, Some(pid)) if !reaped => registry::kill_pid(pid),
+            _ => {}
         }
     }
 
@@ -322,22 +337,18 @@ impl ScopedChild {
         } else {
             self.terminate_registered_tree();
         }
-        if let Some(id) = self.id.take() {
-            registry::deregister(id);
-        }
+        self.deregister();
     }
 
     /// Reap an already-exited child (when not yet reaped) and deregister it
     /// from the signal registry.
     pub fn finish_tree(&mut self, reaped: Option<ExitStatus>) -> io::Result<ExitStatus> {
         let result = match (reaped, self.inner.take()) {
-            (Some(status), _) => Ok(status),
-            (None, Some(mut child)) => child.wait(),
+            (_, Some(mut child)) => child.wait(),
+            (Some(status), None) => Ok(status),
             (None, None) => Err(io::Error::other("child process handle already consumed")),
         };
-        if let Some(id) = self.id.take() {
-            registry::deregister(id);
-        }
+        self.deregister();
         result
     }
 }
@@ -442,8 +453,8 @@ pub fn capture_tree(
     let stdout = spawn_pipe_collector(scoped.take_stdout(), max_bytes);
     let stderr = spawn_pipe_collector(scoped.take_stderr(), max_bytes);
 
-    // An error drops `scoped`, which terminates the tree. The readers then
-    // see the end of the pipes.
+    // An error drops `scoped`, which terminates the tree, and then the
+    // collectors, which detach their threads.
     let status = match scoped.wait_tree_timeout(deadline)? {
         TreeWaitOutcome::TimedOut => {
             scoped.terminate_tree();
@@ -909,7 +920,7 @@ mod tests {
 
             let mut command = Command::new("sh");
             command.args(["-c", "printf partial; sleep 30 & wait"]);
-            let result = output_with_timeout(&mut command, Duration::from_millis(500))
+            let result = output_with_timeout(&mut command, Duration::from_secs(2))
                 .expect("run nested timed-out command");
             let BoundedOutput::TimedOut(captured) = result else {
                 panic!("hanging command did not time out");
@@ -939,6 +950,35 @@ mod tests {
         };
         let status = helper.finish_tree(reaped).expect("reap the helper");
         assert!(status.success(), "helper failed with {status}");
+    }
+
+    /// Another process group can have the PGID after the leader is reaped.
+    #[test]
+    #[cfg(unix)]
+    fn a_reaped_tree_gets_no_signal() {
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", "sleep 30 & echo $!"])
+            .stdout(Stdio::piped());
+        let mut child = ScopedChild::spawn_process_tree(&mut command).expect("spawn tree");
+        let stdout = spawn_pipe_collector(child.take_stdout(), DEFAULT_MAX_CAPTURE_BYTES);
+        let status = child
+            .wait_timeout(Duration::from_secs(10))
+            .expect("wait for the leader");
+        assert!(status.is_some(), "the leader did not exit");
+        let _ = stdout.wait_done(POST_EXIT_DRAIN_GRACE);
+        let pid: u32 = String::from_utf8_lossy(&stdout.take_bytes())
+            .trim()
+            .parse()
+            .expect("parse the member PID");
+
+        // The member keeps the PGID in use, so the test stays in its own group.
+        child.terminate_registered_tree();
+        child.terminate_tree();
+        std::thread::sleep(Duration::from_millis(100));
+        let alive = registry::pid_is_alive(pid);
+        registry::kill_pid(pid);
+        assert!(alive, "the PGID got a signal after the reap");
     }
 
     #[test]

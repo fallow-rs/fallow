@@ -23,10 +23,11 @@ pub const POST_KILL_DRAIN_GRACE: Duration = Duration::from_millis(500);
 
 const READ_BUFFER_BYTES: usize = 8192;
 
-/// The output of one pipe, which a background thread reads.
+/// The output of one pipe, which a background thread reads. Drop detaches the
+/// thread, which then closes the pipe after its next read.
 pub struct PipeCollector {
     shared: Arc<Shared>,
-    /// `None` when there is no pipe.
+    /// Disconnects at the end of the pipe. `None` when there is no pipe.
     done: Option<mpsc::Receiver<()>>,
 }
 
@@ -46,11 +47,11 @@ impl Shared {
     fn push(&self, chunk: &[u8], max_bytes: usize) {
         let mut bytes = self.lock();
         let kept = chunk.len().min(max_bytes.saturating_sub(bytes.len()));
-        bytes.extend_from_slice(&chunk[..kept]);
-        drop(bytes);
+        // Set the flag under the lock, so that a reader of the bytes sees it.
         if kept < chunk.len() {
             self.truncated.store(true, Ordering::Relaxed);
         }
+        bytes.extend_from_slice(&chunk[..kept]);
     }
 }
 
@@ -70,14 +71,13 @@ impl PipeCollector {
         std::mem::take(&mut *self.shared.lock())
     }
 
-    /// Waits up to `timeout` for the end of the pipe and returns the kept
-    /// bytes. When the pipe is still open, the reader thread detaches and
-    /// closes the pipe after its next read.
+    /// Waits up to `timeout` for the end of the pipe, returns the kept bytes
+    /// and detaches the reader thread. A caller that needs
+    /// [`PipeCollector::truncated`] calls [`PipeCollector::wait_done`] and
+    /// [`PipeCollector::take_bytes`] instead.
     #[must_use]
     pub fn finish(self, timeout: Duration) -> Vec<u8> {
-        if !self.wait_done(timeout) {
-            self.shared.stop.store(true, Ordering::Relaxed);
-        }
+        let _ = self.wait_done(timeout);
         self.take_bytes()
     }
 
@@ -85,6 +85,12 @@ impl PipeCollector {
     #[must_use]
     pub fn truncated(&self) -> bool {
         self.shared.truncated.load(Ordering::Relaxed)
+    }
+}
+
+impl Drop for PipeCollector {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::Relaxed);
     }
 }
 
@@ -100,11 +106,11 @@ pub fn spawn_pipe_collector<R: Read + Send + 'static>(
 ) -> PipeCollector {
     let shared = Arc::new(Shared::default());
     let done = pipe.map(|pipe| {
-        let (done_tx, done) = mpsc::channel();
+        let (done_tx, done) = mpsc::channel::<()>();
         let shared = Arc::clone(&shared);
         std::thread::spawn(move || {
             read_to_end(pipe, max_bytes, &shared);
-            let _ = done_tx.send(());
+            drop(done_tx);
         });
         done
     });
