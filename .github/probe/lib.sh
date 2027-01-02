@@ -1,5 +1,5 @@
 # Shared functions of the probe scripts. Each cargo call keeps its log, its
-# times, its timings report and the file names in deps/.
+# times, its timings report and the unit hashes in build/.
 set -euo pipefail
 OUT="$PWD/probe-out"
 mkdir -p "$OUT"
@@ -30,7 +30,8 @@ step() {
   mark "$label" end
   echo "$label real/user/sys: $(cat "$OUT/$label.time")"
   cp target/cargo-timings/cargo-timing.html "$OUT/$label.timings.html" 2>/dev/null || true
-  ls "target/$TARGET/release/deps" | sort > "$OUT/$label.deps.txt"
+  # Cargo 1.100 keeps each unit in build/<package>/<hash>.
+  (cd "target/$TARGET/release/build" && find . -mindepth 2 -maxdepth 4 | sort) > "$OUT/$label.units.txt"
 }
 
 sums() {

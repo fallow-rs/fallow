@@ -74,3 +74,95 @@ jobs:
           name: probe-${{ github.job }}-${{ matrix.target }}-${{ matrix.variant }}-${{ matrix.n }}
           path: probe-out
           retention-days: 14
+  opt:
+    name: opt ${{ matrix.target }} ${{ matrix.variant }} ${{ matrix.n }}
+    needs: train
+    if: ${{ !cancelled() }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - {os: macos-latest, target: aarch64-apple-darwin, variant: opt-units1, n: 1, profile: units1-1}
+          - {os: macos-latest, target: aarch64-apple-darwin, variant: opt-units16, n: 1, profile: units16-1}
+          - {os: macos-latest, target: aarch64-apple-darwin, variant: opt-base, n: 1}
+          - {os: macos-latest, target: aarch64-apple-darwin, variant: opt-units1, n: 2, profile: units1-2}
+          - {os: macos-latest, target: aarch64-apple-darwin, variant: opt-units16, n: 2, profile: units16-2}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/probe/setup
+        with:
+          target: ${{ matrix.target }}
+          cross: ${{ matrix.cross && 'true' || 'false' }}
+      - name: Download PGO profile
+        if: matrix.profile
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: probe-profile-${{ matrix.target }}-${{ matrix.profile }}
+          path: target/pgo-profile
+      - name: Write PGO flags
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: bash .github/probe/flags.sh
+      - name: Build
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          VARIANT: ${{ matrix.variant }}
+        run: bash .github/probe/build.sh
+      - name: Profile match
+        shell: bash
+        run: bash .github/probe/match.sh
+      - name: Upload binary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: probe-bin-${{ matrix.variant }}-${{ matrix.n }}
+          path: target/${{ matrix.target }}/release/fallow-multicall
+          if-no-files-found: error
+          retention-days: 3
+      - name: Upload probe data
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: probe-${{ github.job }}-${{ matrix.target }}-${{ matrix.variant }}-${{ matrix.n }}
+          path: probe-out
+          retention-days: 14
+  bench:
+    name: bench ${{ matrix.n }}
+    needs: opt
+    runs-on: macos-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.6.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: probe-bin-*
+          path: bins
+      - name: Fetch held-out fixtures
+        run: node benchmarks/download-fixtures.mjs --only query,vite,astro
+      - name: Compare
+        shell: bash
+        run: bash .github/probe/bench.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: probe-bench-${{ matrix.n }}
+          path: probe-out
+          retention-days: 14

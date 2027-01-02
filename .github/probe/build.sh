@@ -23,6 +23,9 @@ case "$VARIANT" in
   j2)
     step one "${CARGO[@]}" "${RELEASE[@]}" "${FOUR[@]}" --bin fallow-lsp --bin fallow-mcp --bin fallow-multicall
     ;;
+  opt-*)
+    step first "${CARGO[@]}" "${RELEASE[@]}" -p fallow-multicall
+    ;;
   split-b)
     step one "${CARGO[@]}" "${RELEASE[@]}" "${FOUR[@]}" --bin fallow-lsp --bin fallow-mcp
     ;;
@@ -45,7 +48,7 @@ case "$VARIANT" in
     ;;
 esac
 case "$VARIANT" in
-  split-b) ;;
+  split-b | opt-*) ;;
   j5)
     wait "$background"
     cp "target/provider/$TARGET/release/fallow-similar-code" "target/$TARGET/release/"
