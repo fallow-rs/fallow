@@ -1769,7 +1769,10 @@ fn collect_diff_risk(env: &Value, out: &mut Vec<Annotation>) {
             level,
             (s(finding, "path"), Anchor::gated_line(finding)),
             format!("fallow/{}", s(finding, "rule")),
-            format!("{} ({})", s(finding, "message"), s(finding, "evidence")),
+            fallow_output::format_diff_risk_description(
+                s(finding, "message"),
+                s(finding, "evidence"),
+            ),
         );
     }
 }

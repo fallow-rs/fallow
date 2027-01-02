@@ -713,7 +713,7 @@ fn build_audit_diff_risk_sarif_run(report: &crate::DiffRiskReport) -> serde_json
             let mut result = serde_json::json!({
                 "ruleId": finding.rule.sarif_rule_id(),
                 "level": level,
-                "message": { "text": format!("{} ({})", finding.message, finding.evidence) },
+                "message": { "text": crate::format_diff_risk_description(&finding.message, &finding.evidence) },
                 "locations": [{ "physicalLocation": physical }],
             });
             if !finding.related.is_empty() {
@@ -777,9 +777,11 @@ pub fn build_diff_risk_codeclimate(report: &crate::DiffRiskReport) -> Vec<CodeCl
                 &line.to_string(),
                 &finding.evidence,
             ]);
-            crate::build_codeclimate_finding(crate::CodeClimateFindingInput {
+            let description =
+                crate::format_diff_risk_description(&finding.message, &finding.evidence);
+            let mut cc = crate::build_codeclimate_finding(crate::CodeClimateFindingInput {
                 check_name: &check_name,
-                description: &format!("{} ({})", finding.message, finding.evidence),
+                description: &description,
                 severity: match finding.severity {
                     crate::DiffRiskSeverity::Error => crate::CodeClimateSeverity::Major,
                     crate::DiffRiskSeverity::Warn => crate::CodeClimateSeverity::Minor,
@@ -788,7 +790,10 @@ pub fn build_diff_risk_codeclimate(report: &crate::DiffRiskReport) -> Vec<CodeCl
                 path: &finding.path,
                 begin_line: finding.line,
                 fingerprint: &fingerprint,
-            })
+            });
+            cc.diff_risk_config_locked =
+                finding.rule == crate::DiffRiskRule::WeakenedTest && finding.actions.is_empty();
+            cc
         })
         .collect()
 }
@@ -1115,6 +1120,7 @@ mod tests {
             owner: None,
             group: None,
             audit: None,
+            diff_risk_config_locked: false,
         };
 
         let value = build_audit_codeclimate(AuditCodeClimateOutputInput {
@@ -1166,6 +1172,109 @@ mod tests {
         assert_eq!(
             result["relatedLocations"][0]["physicalLocation"]["artifactLocation"]["uri"],
             "src/other%3F.ts"
+        );
+    }
+
+    #[test]
+    fn diff_risk_codeclimate_and_sarif_do_not_duplicate_embedded_evidence() {
+        let report = crate::DiffRiskReport {
+            findings: vec![
+                crate::DiffRiskFinding {
+                    rule: crate::DiffRiskRule::WeakenedTest,
+                    kind: Some(crate::WeakenedTestKind::RuleSeverity),
+                    severity: crate::DiffRiskSeverity::Error,
+                    path: ".fallowrc.json".to_owned(),
+                    line: Some(3),
+                    message: "The change makes a rule less strict (css-token-drift: warn -> off)"
+                        .to_owned(),
+                    evidence: "css-token-drift: warn -> off".to_owned(),
+                    introduced: true,
+                    related: Vec::new(),
+                    actions: Vec::new(),
+                    suppression: None,
+                },
+                crate::DiffRiskFinding {
+                    rule: crate::DiffRiskRule::WeakenedTest,
+                    kind: Some(crate::WeakenedTestKind::SkipOnly),
+                    severity: crate::DiffRiskSeverity::Warn,
+                    path: "src/a.test.ts".to_owned(),
+                    line: Some(4),
+                    message: "The change adds `it.skip`, so other tests or this test do not run"
+                        .to_owned(),
+                    evidence: "it.skip".to_owned(),
+                    introduced: true,
+                    related: Vec::new(),
+                    actions: vec![crate::DiffRiskAction {
+                        kind: crate::DiffRiskActionType::SuppressLine,
+                        auto_fixable: false,
+                        description: "Suppress this finding".to_owned(),
+                        comment: Some("// fallow-ignore-next-line weakened-test".to_owned()),
+                    }],
+                    suppression: None,
+                },
+                crate::DiffRiskFinding {
+                    rule: crate::DiffRiskRule::AddedDependency,
+                    kind: None,
+                    severity: crate::DiffRiskSeverity::Warn,
+                    path: "package.json".to_owned(),
+                    line: Some(5),
+                    message: "The change adds the dependency `left-pad`".to_owned(),
+                    evidence: "left-pad@^1.3.0 (dependencies)".to_owned(),
+                    introduced: true,
+                    related: Vec::new(),
+                    actions: Vec::new(),
+                    suppression: None,
+                },
+            ],
+            policy_changes: Vec::new(),
+            policy_sources: crate::PolicySources::default(),
+            lost_proof_rule: None,
+            removed_uniques: Vec::new(),
+        };
+
+        let cc = build_diff_risk_codeclimate(&report);
+        assert_eq!(
+            cc[0].description,
+            "The change makes a rule less strict (css-token-drift: warn -> off)"
+        );
+        assert!(cc[0].diff_risk_config_locked);
+        assert!(
+            serde_json::to_value(&cc[0])
+                .expect("serialize CodeClimate finding")
+                .get("diff_risk_config_locked")
+                .is_none(),
+            "internal flag must not appear in serialized CodeClimate JSON"
+        );
+        assert_eq!(
+            cc[1].description,
+            "The change adds `it.skip`, so other tests or this test do not run"
+        );
+        assert!(!cc[1].diff_risk_config_locked);
+        assert_eq!(
+            cc[2].description,
+            "The change adds the dependency `left-pad` (left-pad@^1.3.0 (dependencies))"
+        );
+        assert!(!cc[2].diff_risk_config_locked);
+
+        let sarif = build_audit_sarif(AuditSarifOutputInput {
+            dead_code: None,
+            duplication: None,
+            health: None,
+            diff_risk: Some(&report),
+            selected_runs: AuditSarifSelectedRuns::default(),
+        });
+        let results = sarif["runs"][0]["results"].as_array().expect("results");
+        assert_eq!(
+            results[0]["message"]["text"],
+            "The change makes a rule less strict (css-token-drift: warn -> off)"
+        );
+        assert_eq!(
+            results[1]["message"]["text"],
+            "The change adds `it.skip`, so other tests or this test do not run"
+        );
+        assert_eq!(
+            results[2]["message"]["text"],
+            "The change adds the dependency `left-pad` (left-pad@^1.3.0 (dependencies))"
         );
     }
 }

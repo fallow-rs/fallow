@@ -279,6 +279,7 @@ mod tests {
             other_locations: Vec::new(),
             fingerprint: "abc".to_owned(),
             audit: None,
+            diff_risk_config_locked: false,
         };
 
         assert_eq!(
@@ -299,6 +300,7 @@ mod tests {
             other_locations: Vec::new(),
             fingerprint: "abc".to_owned(),
             audit: None,
+            diff_risk_config_locked: false,
         };
 
         let crap = fix_intent(&finding("fallow/high-crap-score")).expect("a fix line");
@@ -439,6 +441,7 @@ mod tests {
             other_locations: Vec::new(),
             fingerprint: "abc".to_owned(),
             audit: None,
+            diff_risk_config_locked: false,
         }
     }
 
@@ -580,6 +583,7 @@ mod tests {
             other_locations: Vec::new(),
             fingerprint: "abc".to_owned(),
             audit: None,
+            diff_risk_config_locked: false,
         };
         for provider in [Provider::Github, Provider::Gitlab] {
             let block = suggestion_block(provider, &finding).unwrap_or_default();

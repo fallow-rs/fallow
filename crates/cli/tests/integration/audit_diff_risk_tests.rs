@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::Path;
 
-use crate::common::{commit_all, git, parse_analysis, run_fallow_raw};
+use crate::common::{commit_all, git, parse_analysis, run_fallow_raw, run_fallow_raw_with_env};
 use tempfile::TempDir;
 
 /// A small project with one source file, one test file and a committed base.
@@ -1181,4 +1181,109 @@ fn a_deleted_migration_does_not_explain_a_removed_test() {
         )),
         "{json}"
     );
+}
+
+fn assert_config_locked_review_body(body: &str, label: &str) {
+    assert_eq!(
+        body.matches("css-token-drift: warn -> off").count(),
+        1,
+        "{label} review body: {body}"
+    );
+    assert!(
+        body.contains("Inline suppression comments cannot suppress this Fallow config change"),
+        "{label} review body should explain config lock: {body}"
+    );
+    assert!(
+        !body.contains("fallow-ignore-next-line weakened-test"),
+        "{label} review body must not suggest inline suppression: {body}"
+    );
+}
+
+#[test]
+fn config_locked_rule_severity_renders_single_evidence_and_accurate_guidance() {
+    let tmp = fixture(Some(
+        "{\n  \"rules\": {\n    \"weakened-test\": \"error\"\n  }\n}\n",
+    ));
+    let dir = tmp.path();
+    fs::write(
+        dir.join(".fallowrc.json"),
+        "{\n  \"rules\": {\n    \"weakened-test\": \"error\",\n    \"css-token-drift\": \"off\"\n  }\n}\n",
+    )
+    .unwrap();
+    git(dir, &["add", ".fallowrc.json"]);
+    let root = dir.to_str().unwrap();
+
+    let annotations = run_fallow_raw(&[
+        "audit",
+        "--staged",
+        "--root",
+        root,
+        "--format",
+        "github-annotations",
+        "--quiet",
+    ]);
+    assert_eq!(annotations.code, 1, "stderr: {}", annotations.stderr);
+    assert_eq!(
+        annotations
+            .stdout
+            .matches("css-token-drift: warn -> off")
+            .count(),
+        1,
+        "annotations: {}",
+        annotations.stdout
+    );
+
+    let live_review = run_fallow_raw_with_env(
+        &[
+            "audit",
+            "--staged",
+            "--root",
+            root,
+            "--format",
+            "review-github",
+            "--quiet",
+        ],
+        &[("FALLOW_REVIEW_GUIDANCE", "true")],
+    );
+    assert_eq!(live_review.code, 1, "stderr: {}", live_review.stderr);
+    let live_json = parse_analysis(&live_review);
+    let live_body = live_json["comments"][0]["body"]
+        .as_str()
+        .expect("live review comment body");
+    assert_config_locked_review_body(live_body, "live");
+
+    let saved_dir = TempDir::new().expect("saved dir");
+    let saved_path = saved_dir.path().join("audit.json");
+    let saved_out = run_fallow_raw(&[
+        "audit",
+        "--staged",
+        "--root",
+        root,
+        "--format",
+        "json",
+        "--json-file",
+        saved_path.to_str().unwrap(),
+        "--quiet",
+    ]);
+    assert_eq!(saved_out.code, 1, "stderr: {}", saved_out.stderr);
+
+    let saved_review = run_fallow_raw_with_env(
+        &[
+            "report",
+            "--from",
+            saved_path.to_str().unwrap(),
+            "--root",
+            root,
+            "--format",
+            "review-github",
+            "--quiet",
+        ],
+        &[("FALLOW_REVIEW_GUIDANCE", "true")],
+    );
+    assert_eq!(saved_review.code, 0, "stderr: {}", saved_review.stderr);
+    let saved_json = parse_analysis(&saved_review);
+    let saved_body = saved_json["comments"][0]["body"]
+        .as_str()
+        .expect("saved review comment body");
+    assert_config_locked_review_body(saved_body, "saved");
 }

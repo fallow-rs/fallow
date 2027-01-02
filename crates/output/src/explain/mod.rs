@@ -754,7 +754,7 @@ fn audit_rule_guide(id: &str) -> Option<RuleGuide> {
     Some(match id {
         "fallow/weakened-test" => RuleGuide {
             example: "A change turns `it('charges tax', ...)` into `it.skip('charges tax', ...)`, or lowers `coverage.thresholds.lines` from 90 to 70.",
-            how_to_fix: "Check whether weakening the test or threshold is intentional. If so, suppress the finding with `// fallow-ignore-next-line weakened-test` (or `fallow-ignore-file` for file-level changes), or disable the rule for that path in `overrides`.",
+            how_to_fix: "Check whether weakening the test, threshold, or guardrail is intentional. Where the file type allows comments, add `// fallow-ignore-next-line weakened-test` or `// fallow-ignore-file weakened-test`, or disable `weakened-test` in `overrides`. Rule-severity, ignore-entry, and other config-locked findings (where `actions` is empty) ignore inline comments and keep the stricter of the base and head severities. For those findings, restore the base setting or verify whether the guardrail change is intentional.",
         },
         "fallow/added-suppression" => RuleGuide {
             example: "A change adds `// @ts-expect-error` above a call instead of fixing the underlying type error.",

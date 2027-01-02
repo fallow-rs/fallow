@@ -411,14 +411,20 @@ fn env_truthy(value: &str) -> bool {
     )
 }
 
+const CONFIG_LOCKED_WEAKENED_TEST_GUIDANCE: &str = "Inline suppression comments cannot suppress this Fallow config change, and `overrides` cannot lower it below the base revision's minimum severity. Restore the base setting, or verify whether the guardrail change is intentional.";
+
 fn review_guidance_block(finding: &CiFinding) -> Option<String> {
     let rule = crate::explain::rule_by_id(&finding.rule_id)?;
     let guide = crate::explain::rule_guide(rule);
     let docs_url = crate::explain::rule_docs_url(rule);
+    let guidance = if finding.diff_risk_config_locked && rule.id == "fallow/weakened-test" {
+        CONFIG_LOCKED_WEAKENED_TEST_GUIDANCE
+    } else {
+        guide.how_to_fix
+    };
 
     Some(format!(
-        "\n\n<details><summary>What to do</summary>\n\n{}\n\n[Read the rule docs]({docs_url})\n\n</details>",
-        guide.how_to_fix
+        "\n\n<details><summary>What to do</summary>\n\n{guidance}\n\n[Read the rule docs]({docs_url})\n\n</details>"
     ))
 }
 
@@ -477,6 +483,7 @@ mod tests {
             other_locations: Vec::new(),
             fingerprint: fp.into(),
             audit: None,
+            diff_risk_config_locked: false,
         }
     }
 
@@ -1004,6 +1011,46 @@ mod tests {
     }
 
     #[test]
+    fn config_locked_weakened_test_guidance_explains_base_severity_lock() {
+        let mut locked = finding(
+            "fallow/weakened-test",
+            "major",
+            ".fallowrc.json",
+            4,
+            "fp_locked",
+        );
+        locked.diff_risk_config_locked = true;
+        let locked_comment = comment_to_value(&render_merged_comment(
+            Provider::Github,
+            &[&locked],
+            None,
+            None,
+            true,
+        ));
+        let locked_body = locked_comment["body"].as_str().unwrap();
+        assert!(locked_body.contains(CONFIG_LOCKED_WEAKENED_TEST_GUIDANCE));
+        assert!(!locked_body.contains("fallow-ignore-next-line weakened-test"));
+
+        let normal = finding(
+            "fallow/weakened-test",
+            "minor",
+            "src/a.test.ts",
+            3,
+            "fp_normal",
+        );
+        let normal_comment = comment_to_value(&render_merged_comment(
+            Provider::Github,
+            &[&normal],
+            None,
+            None,
+            true,
+        ));
+        let normal_body = normal_comment["body"].as_str().unwrap();
+        assert!(normal_body.contains("fallow-ignore-next-line weakened-test"));
+        assert!(normal_body.contains("fallow-ignore-file weakened-test"));
+    }
+
+    #[test]
     fn envelope_emits_marker_regex_field_at_root() {
         let findings = vec![finding("fallow/unused-file", "minor", "src/a.ts", 1, "abc")];
         let env = to_value(&render_review_envelope(
@@ -1210,6 +1257,7 @@ rename to src/new.ts
             other_locations: Vec::new(),
             fingerprint: "abc1234567890def".into(),
             audit: None,
+            diff_risk_config_locked: false,
         };
         let comment = comment_to_value(&render_merged_comment(
             Provider::Github,
@@ -1247,6 +1295,7 @@ rename to src/new.ts
             other_locations: Vec::new(),
             fingerprint: "abc1234567890def".into(),
             audit: None,
+            diff_risk_config_locked: false,
         };
         let comment = comment_to_value(&render_merged_comment(
             Provider::Github,

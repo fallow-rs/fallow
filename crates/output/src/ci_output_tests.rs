@@ -60,6 +60,7 @@ fn ci_findings_carry_the_filesystem_path_of_an_encoded_codeclimate_path() {
         owner: None,
         group: None,
         audit: None,
+        diff_risk_config_locked: false,
     }];
     let value = serde_json::to_value(&typed).expect("typed fixture serializes");
 
@@ -108,6 +109,7 @@ fn typed_codeclimate_findings_extract_like_json_codeclimate() {
             owner: None,
             group: None,
             audit: None,
+            diff_risk_config_locked: false,
         })
         .collect::<Vec<_>>();
     let value = serde_json::to_value(&typed).expect("typed fixture serializes");
@@ -148,6 +150,7 @@ fn review_comment_renders_repository_prefixed_peer_ranges() {
         }],
         fingerprint: "instance-fingerprint".to_owned(),
         audit: None,
+        diff_risk_config_locked: false,
     };
     let comment = render_review_comment_for_group(&ReviewCommentRenderInput {
         provider: CiProvider::Gitlab,
@@ -183,6 +186,7 @@ fn pr_comment_finding(rule_id: &str, description: &str, severity: &str, path: &s
         other_locations: Vec::new(),
         fingerprint: path.to_owned(),
         audit: None,
+        diff_risk_config_locked: false,
     }
 }
 
@@ -197,6 +201,7 @@ fn dead_code_finding(line: u64, fingerprint: &str) -> CiFinding {
         other_locations: Vec::new(),
         fingerprint: fingerprint.to_owned(),
         audit: None,
+        diff_risk_config_locked: false,
     }
 }
 

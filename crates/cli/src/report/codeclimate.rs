@@ -237,6 +237,7 @@ pub fn annotation_codeclimate_findings(
                 audit: annotation
                     .introduced
                     .map(fallow_output::audit_review_context),
+                diff_risk_config_locked: false,
             }
         })
         .collect::<Vec<_>>();

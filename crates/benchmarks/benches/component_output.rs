@@ -41,6 +41,7 @@ fn create_ci_findings() -> Vec<CiFinding> {
             other_locations: Vec::new(),
             fingerprint: format!("fp-{index:04}"),
             audit: None,
+            diff_risk_config_locked: false,
         })
         .collect()
 }

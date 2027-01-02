@@ -30723,7 +30723,7 @@
             "code": "import { expect, it } from \"vitest\";\nimport { tax } from \"../src/tax\";\n\nit(\"charges tax\", () => {\n  expect(tax(100)).toBe(21);\n});\n"
           }
         ],
-        "how_to_fix": "Check whether weakening the test or threshold is intentional. If so, suppress the finding with `// fallow-ignore-next-line weakened-test` (or `fallow-ignore-file` for file-level changes), or disable the rule for that path in `overrides`.",
+        "how_to_fix": "Check whether weakening the test, threshold, or guardrail is intentional. Where the file type allows comments, add `// fallow-ignore-next-line weakened-test` or `// fallow-ignore-file weakened-test`, or disable `weakened-test` in `overrides`. Rule-severity, ignore-entry, and other config-locked findings (where `actions` is empty) ignore inline comments and keep the stricter of the base and head severities. For those findings, restore the base setting or verify whether the guardrail change is intentional.",
         "docs": "https://fallow.tools/docs/rules/weakened-test/"
       },
       "display_label": "Weakened tests"

@@ -49,6 +49,13 @@ pub struct CodeClimateFinding {
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub audit: Option<crate::AuditReviewContext>,
+    /// Whether this finding is a config-locked `weakened-test` diff-risk
+    /// finding whose base severity floor prevents inline comments and
+    /// `overrides` from suppressing it. Never serialized: the CodeClimate
+    /// wire shape does not change.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub diff_risk_config_locked: bool,
 }
 
 /// Discriminator value for [`CodeClimateFinding::kind`].
@@ -164,6 +171,7 @@ pub fn build_codeclimate_finding(input: CodeClimateFindingInput<'_>) -> CodeClim
         owner: None,
         group: None,
         audit: None,
+        diff_risk_config_locked: false,
     }
 }
 

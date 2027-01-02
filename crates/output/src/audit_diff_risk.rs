@@ -399,6 +399,52 @@ impl DiffRiskReport {
     }
 }
 
+/// Combine a diff-risk finding's `message` and `evidence` for display in
+/// SARIF, CodeClimate, review comments, and GitHub annotations.
+///
+/// Rules that already embed `({evidence})` at the end of `message` or
+/// `` `{evidence}` `` inside `message` keep `message` unchanged so the
+/// evidence does not appear twice.
+#[must_use]
+pub fn format_diff_risk_description(message: &str, evidence: &str) -> String {
+    if evidence.is_empty() {
+        return message.to_owned();
+    }
+    if message.is_empty() {
+        return evidence.to_owned();
+    }
+    if ends_with_parenthesized_evidence(message, evidence)
+        || contains_backticked_evidence(message, evidence)
+    {
+        return message.to_owned();
+    }
+    format!("{message} ({evidence})")
+}
+
+fn ends_with_parenthesized_evidence(message: &str, evidence: &str) -> bool {
+    message
+        .strip_suffix(')')
+        .and_then(|rest| rest.strip_suffix(evidence))
+        .is_some_and(|rest| rest.ends_with('('))
+}
+
+fn contains_backticked_evidence(message: &str, evidence: &str) -> bool {
+    let mut rest = message;
+    while let Some(pos) = rest.find(evidence) {
+        let before_ok = rest[..pos].ends_with('`');
+        let after = &rest[pos + evidence.len()..];
+        if before_ok && after.starts_with('`') {
+            return true;
+        }
+        let next = rest[pos..]
+            .chars()
+            .next()
+            .map_or(rest.len(), |ch| pos + ch.len_utf8());
+        rest = &rest[next..];
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -455,5 +501,39 @@ mod tests {
             let value = serde_json::to_value(rule).expect("serialize");
             assert_eq!(value, rule.code());
         }
+    }
+
+    #[test]
+    fn format_diff_risk_description_omits_duplicate_evidence() {
+        assert_eq!(
+            format_diff_risk_description(
+                "The change makes a rule less strict (css-token-drift: warn -> off)",
+                "css-token-drift: warn -> off",
+            ),
+            "The change makes a rule less strict (css-token-drift: warn -> off)"
+        );
+        assert_eq!(
+            format_diff_risk_description(
+                "The change adds `it.skip`, so other tests or this test do not run",
+                "it.skip",
+            ),
+            "The change adds `it.skip`, so other tests or this test do not run"
+        );
+        assert_eq!(
+            format_diff_risk_description("The change mentions foo and `foo`", "foo"),
+            "The change mentions foo and `foo`"
+        );
+        assert_eq!(
+            format_diff_risk_description(
+                "The change adds the dependency `left-pad`",
+                "left-pad@^1.3.0 (dependencies)",
+            ),
+            "The change adds the dependency `left-pad` (left-pad@^1.3.0 (dependencies))"
+        );
+        assert_eq!(
+            format_diff_risk_description("The change weakens a test", ""),
+            "The change weakens a test"
+        );
+        assert_eq!(format_diff_risk_description("", "it.skip"), "it.skip");
     }
 }
