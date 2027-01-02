@@ -2429,6 +2429,11 @@ source "$DIR/scope.sh"
 # shellcheck source=mutation.sh
 source "$DIR/mutation.sh"
 
+# --- Gate exit-code matrix ---
+
+# shellcheck source=exit-code-matrix.sh
+source "$DIR/exit-code-matrix.sh"
+
 rm -rf "$RUN_SH_RUNNER_TEMP"
 
 # --- Summary ---
