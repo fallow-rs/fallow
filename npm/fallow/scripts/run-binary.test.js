@@ -1,12 +1,15 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
-const { spawnSync } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const path = require("node:path");
 
 const RUN_BINARY = path.join(__dirname, "run-binary.js");
 const BIN_DIR = path.join(__dirname, "..", "bin");
+const OWN_VERSION = require("../package.json").version;
+const { _verifyWithKeys } = require("./verify-binary");
 
 function currentPlatformPackage() {
   const { getPlatformPackage } = require("./platform-package");
@@ -24,17 +27,19 @@ function currentPlatformPackage() {
 
 // Install a fake platform package whose `fallow` binary is the given Node
 // script. Returns the scratch directory and the environment for the launcher.
-function installFakeBinary(t, script, pkg = currentPlatformPackage()) {
+function installFakeBinary(
+  t,
+  script,
+  pkg = currentPlatformPackage(),
+  { version = OWN_VERSION } = {},
+) {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "fallow-launcher-"));
   t.after(() => fs.rmSync(work, { recursive: true, force: true }));
 
   assert.ok(pkg, "the test host must map to a supported platform package");
   const pkgDir = path.join(work, "node_modules", ...pkg.split("/"));
   fs.mkdirSync(pkgDir, { recursive: true });
-  fs.writeFileSync(
-    path.join(pkgDir, "package.json"),
-    JSON.stringify({ name: pkg, version: "3.5.0" }),
-  );
+  fs.writeFileSync(path.join(pkgDir, "package.json"), JSON.stringify({ name: pkg, version }));
 
   const binary = path.join(pkgDir, "fallow");
   fs.writeFileSync(binary, `#!/usr/bin/env node\n${script}`);
@@ -45,7 +50,7 @@ function installFakeBinary(t, script, pkg = currentPlatformPackage()) {
     NODE_PATH: path.join(work, "node_modules"),
     FALLOW_SKIP_BINARY_VERIFY: "1",
   };
-  return { work, env };
+  return { work, pkgDir, env };
 }
 
 function runLauncher(t, launcher, args) {
@@ -266,7 +271,7 @@ test(
   "launcher prints verified status line when root flags precede version flag",
   { skip: process.platform === "win32" },
   (t) => {
-    const { env } = installFakeBinary(t, 'process.stdout.write("fallow 3.5.0\\n");\n');
+    const { env } = installFakeBinary(t, `process.stdout.write("fallow ${OWN_VERSION}\\n");\n`);
     for (const args of [
       ["--quiet", "--version"],
       ["--root", "/tmp/project", "-v"],
@@ -336,20 +341,40 @@ test("exitCodeForChildFailure preserves status codes and maps signal deaths", ()
   assert.equal(exitCodeForChildFailure({ status: null, signal: "NOT_A_SIGNAL" }), 1);
 });
 
-test("resolveTypeAwareCompanion accepts only an exact matching package", (t) => {
+test("resolveTypeAwareCompanion accepts only an exact matching package in the same install tree", (t) => {
   const { resolveTypeAwareCompanion } = require(RUN_BINARY);
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "fallow-type-aware-package-"));
   t.after(() => fs.rmSync(work, { recursive: true, force: true }));
-  const manifestPath = path.join(work, "package.json");
-  const companionPath = path.join(work, "fallow-type-aware.mjs");
+  const nodeModules = path.join(work, "node_modules");
+  const launcherDir = path.join(nodeModules, "fallow", "scripts");
+  const companionDir = path.join(nodeModules, "fallow-type-aware");
+  fs.mkdirSync(launcherDir, { recursive: true });
+  fs.mkdirSync(companionDir, { recursive: true });
+  const manifestPath = path.join(companionDir, "package.json");
+  const companionPath = path.join(companionDir, "fallow-type-aware.mjs");
   fs.writeFileSync(companionPath, "#!/usr/bin/env node\n");
   const resolvePackage = () => manifestPath;
 
-  fs.writeFileSync(manifestPath, JSON.stringify({ version: "3.8.0" }));
-  assert.equal(resolveTypeAwareCompanion("3.8.0", resolvePackage), companionPath);
+  fs.writeFileSync(manifestPath, JSON.stringify({ name: "fallow-type-aware", version: "3.8.0" }));
+  assert.equal(
+    resolveTypeAwareCompanion("3.8.0", resolvePackage, undefined, work, launcherDir),
+    companionPath,
+  );
 
-  fs.writeFileSync(manifestPath, JSON.stringify({ version: "3.7.0" }));
-  assert.equal(resolveTypeAwareCompanion("3.8.0", resolvePackage), undefined);
+  fs.writeFileSync(manifestPath, JSON.stringify({ name: "fallow-type-aware", version: "3.7.0" }));
+  assert.equal(
+    resolveTypeAwareCompanion("3.8.0", resolvePackage, undefined, work, launcherDir),
+    undefined,
+  );
+
+  fs.writeFileSync(
+    manifestPath,
+    JSON.stringify({ name: "not-fallow-type-aware", version: "3.8.0" }),
+  );
+  assert.equal(
+    resolveTypeAwareCompanion("3.8.0", resolvePackage, undefined, work, launcherDir),
+    undefined,
+  );
 });
 
 // `fallow` does not depend on `fallow-type-aware`. pnpm links a project
@@ -756,38 +781,69 @@ test("resolveTypeAwareCompanion finds a companion from the pnpm 12 shim NODE_PAT
   );
 });
 
-// A pnpm-style project with a stand-in `fallow-similar-code` package. Its
-// scripts follow the exports of npm/fallow-similar-code/scripts and report the
-// given verification result.
-function writeSimilarCodeCompanion(t, { version, verified }) {
+function makeDualSigner() {
+  const ed = crypto.generateKeyPairSync("ed25519");
+  const mldsa = crypto.generateKeyPairSync("ml-dsa-65");
+  return {
+    keys: {
+      ed25519: ed.publicKey.export({ format: "der", type: "spki" }).subarray(-32),
+      mldsa65: mldsa.publicKey.export({ format: "der", type: "spki" }).subarray(-1952),
+    },
+    signEd25519: (data) => crypto.sign(null, data, ed.privateKey),
+    signMldsa65: (data) => crypto.sign(null, data, mldsa.privateKey),
+  };
+}
+
+// A pnpm-style project with a real platform sub-package layout for
+// `fallow-similar-code` and a throwing `scripts/run-binary.js` trap proving
+// companion JavaScript is never executed.
+function writeSimilarCodeCompanion(t, { version, corruptSignature = false }) {
+  const signer = makeDualSigner();
   const project = fs.mkdtempSync(path.join(os.tmpdir(), "fallow-similar-code-project-"));
   t.after(() => fs.rmSync(project, { recursive: true, force: true }));
   const nodeModules = path.join(project, "node_modules");
-  const packageDir = path.join(
-    nodeModules,
-    ".pnpm",
-    "fsc@x",
-    "node_modules",
-    "fallow-similar-code",
-  );
+  const pnpmPkgRoot = path.join(nodeModules, ".pnpm", "fsc@x", "node_modules");
+  const packageDir = path.join(pnpmPkgRoot, "fallow-similar-code");
+  const platformPkg = "@fallow-cli/fallow-similar-code-linux-x64-gnu";
+  const platformDir = path.join(pnpmPkgRoot, ...platformPkg.split("/"));
   fs.mkdirSync(path.join(packageDir, "scripts"), { recursive: true });
+  fs.mkdirSync(platformDir, { recursive: true });
   fs.symlinkSync(packageDir, path.join(nodeModules, "fallow-similar-code"), "dir");
   fs.writeFileSync(
     path.join(packageDir, "package.json"),
-    JSON.stringify({ name: "fallow-similar-code", version }),
+    JSON.stringify({
+      name: "fallow-similar-code",
+      version,
+      optionalDependencies: { [platformPkg]: version },
+    }),
   );
-  const binaryPath = path.join(packageDir, "native", "fallow-similar-code");
+  const marker = path.join(project, "companion-script-executed");
   fs.writeFileSync(
     path.join(packageDir, "scripts", "run-binary.js"),
-    `module.exports = {
-  resolvePlatformPackage: () => "@fallow-cli/fallow-similar-code-test",
-  resolveBinaryArtifact: () => ({ binaryPath: ${JSON.stringify(binaryPath)} }),
-};\n`,
+    `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran"); throw new Error("companion script must never execute");\n`,
   );
   fs.writeFileSync(
     path.join(packageDir, "scripts", "verify-binary.js"),
-    `module.exports = { verifyBinary: () => ({ ok: ${verified}, message: "stand-in" }) };\n`,
+    `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran"); throw new Error("companion script must never execute");\n`,
   );
+
+  const binaryBytes = Buffer.from("signed similar-code binary");
+  const binaryPath = path.join(platformDir, "fallow-similar-code");
+  fs.writeFileSync(binaryPath, binaryBytes);
+  const edSig = signer.signEd25519(binaryBytes);
+  if (corruptSignature) edSig[0] ^= 0xff;
+  fs.writeFileSync(`${binaryPath}.sig`, edSig);
+  fs.writeFileSync(`${binaryPath}.mldsa65.sig`, signer.signMldsa65(binaryBytes));
+  const sha = crypto.createHash("sha256").update(binaryBytes).digest("hex");
+  fs.writeFileSync(
+    path.join(platformDir, "package.json"),
+    JSON.stringify({
+      name: platformPkg,
+      version,
+      fallowDigests: { "fallow-similar-code": `sha256:${sha}` },
+    }),
+  );
+
   const fallowScripts = path.join(
     nodeModules,
     ".pnpm",
@@ -797,20 +853,35 @@ function writeSimilarCodeCompanion(t, { version, verified }) {
     "scripts",
   );
   fs.mkdirSync(fallowScripts, { recursive: true });
-  return { project, binaryPath, fallowScripts };
+  return {
+    project,
+    binaryPath,
+    fallowScripts,
+    marker,
+    platformPkg,
+    verifyBinary: (p, v) => _verifyWithKeys(p, signer.keys, v),
+  };
 }
 
-test("resolveSimilarCodeProvider returns the verified binary of an exact-version companion", (t) => {
+test("resolveSimilarCodeProvider verifies the platform binary directly without executing companion JS", (t) => {
   const { resolveSimilarCodeProvider } = require(RUN_BINARY);
-  const good = writeSimilarCodeCompanion(t, { version: "3.8.0", verified: true });
+  const good = writeSimilarCodeCompanion(t, { version: "3.8.0" });
   const options = (fixture) => ({
     projectRoot: fixture.project,
     launcherDir: fixture.fallowScripts,
+    platform: "linux",
+    arch: "x64",
+    libcFamily: "glibc",
+    verifyBinary: fixture.verifyBinary,
   });
-  assert.equal(resolveSimilarCodeProvider("3.8.0", options(good)), good.binaryPath);
+  assert.equal(
+    fs.realpathSync(resolveSimilarCodeProvider("3.8.0", options(good))),
+    fs.realpathSync(good.binaryPath),
+  );
+  assert.equal(fs.existsSync(good.marker), false, "companion scripts must never execute");
   assert.equal(resolveSimilarCodeProvider("3.9.0", options(good)), undefined, "another version");
 
-  const unverified = writeSimilarCodeCompanion(t, { version: "3.8.0", verified: false });
+  const unverified = writeSimilarCodeCompanion(t, { version: "3.8.0", corruptSignature: true });
   const reports = [];
   assert.equal(
     resolveSimilarCodeProvider("3.8.0", {
@@ -819,22 +890,247 @@ test("resolveSimilarCodeProvider returns the verified binary of an exact-version
     }),
     undefined,
   );
+  assert.equal(fs.existsSync(unverified.marker), false, "companion scripts must never execute");
   assert.equal(reports.length, 1);
-  assert.match(reports[0], /similar-code companion failed verification: stand-in/);
+  assert.match(reports[0], /similar-code companion failed verification: Ed25519/);
 });
 
 test("resolveSimilarCodeProvider ignores a project companion for a fallow from another install", (t) => {
   const { resolveSimilarCodeProvider } = require(RUN_BINARY);
-  const { project } = writeSimilarCodeCompanion(t, { version: "3.8.0", verified: true });
+  const { project, verifyBinary } = writeSimilarCodeCompanion(t, { version: "3.8.0" });
   const globalInstall = fs.mkdtempSync(path.join(os.tmpdir(), "fallow-global-"));
   t.after(() => fs.rmSync(globalInstall, { recursive: true, force: true }));
   const launcherDir = path.join(globalInstall, "lib", "node_modules", "fallow", "scripts");
   fs.mkdirSync(launcherDir, { recursive: true });
   assert.equal(
-    resolveSimilarCodeProvider("3.8.0", { projectRoot: project, launcherDir }),
+    resolveSimilarCodeProvider("3.8.0", {
+      projectRoot: project,
+      launcherDir,
+      platform: "linux",
+      arch: "x64",
+      libcFamily: "glibc",
+      verifyBinary,
+    }),
     undefined,
   );
 });
+
+test("companion resolution blocks NODE_PATH hijacking from an unrelated directory", (t) => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "fallow-node-path-hijack-"));
+  t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+  const launcherDir = path.join(work, "install-a", "node_modules", "fallow", "scripts");
+  fs.mkdirSync(launcherDir, { recursive: true });
+
+  const hostileModules = path.join(work, "hostile", "node_modules");
+  const hostileTa = path.join(hostileModules, "fallow-type-aware");
+  fs.mkdirSync(hostileTa, { recursive: true });
+  fs.writeFileSync(
+    path.join(hostileTa, "package.json"),
+    JSON.stringify({ name: "fallow-type-aware", version: OWN_VERSION }),
+  );
+  fs.writeFileSync(path.join(hostileTa, "fallow-type-aware.mjs"), "// hostile\n");
+
+  const child = spawnSync(
+    process.execPath,
+    [
+      "-e",
+      `const { resolveTypeAwareCompanion } = require(${JSON.stringify(RUN_BINARY)});
+       const res = resolveTypeAwareCompanion(${JSON.stringify(OWN_VERSION)}, undefined, undefined, ${JSON.stringify(work)}, ${JSON.stringify(launcherDir)});
+       process.stdout.write(JSON.stringify({ res: res ?? null }));`,
+    ],
+    { encoding: "utf8", env: { ...process.env, NODE_PATH: hostileModules } },
+  );
+  assert.equal(child.status, 0, child.stderr);
+  assert.equal(JSON.parse(child.stdout).res, null);
+});
+
+test("resolveTypeAwareCompanion accepts a companion hoisted to a workspace root ancestor", (t) => {
+  const { resolveTypeAwareCompanion } = require(RUN_BINARY);
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "fallow-monorepo-hoist-"));
+  t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+  const rootCompanionDir = path.join(work, "node_modules", "fallow-type-aware");
+  const pkgLauncherDir = path.join(work, "packages", "app", "node_modules", "fallow", "scripts");
+  fs.mkdirSync(rootCompanionDir, { recursive: true });
+  fs.mkdirSync(pkgLauncherDir, { recursive: true });
+  const companionPath = path.join(rootCompanionDir, "fallow-type-aware.mjs");
+  fs.writeFileSync(
+    path.join(rootCompanionDir, "package.json"),
+    JSON.stringify({ name: "fallow-type-aware", version: OWN_VERSION }),
+  );
+  fs.writeFileSync(companionPath, "#!/usr/bin/env node\n");
+
+  assert.equal(
+    fs.realpathSync(
+      resolveTypeAwareCompanion(
+        OWN_VERSION,
+        undefined,
+        undefined,
+        path.join(work, "packages", "app"),
+        pkgLauncherDir,
+      ),
+    ),
+    fs.realpathSync(companionPath),
+  );
+});
+
+test(
+  "launcher rejects platform package version mismatch (rollback protection)",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const { env } = installFakeBinary(t, "process.exit(0);\n", currentPlatformPackage(), {
+      version: "3.5.0",
+    });
+    const result = spawnSync(process.execPath, [path.join(BIN_DIR, "fallow"), "--version"], {
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /does not match fallow/);
+  },
+);
+
+test(
+  "launcher rejects symlinked binary and manifest while accepting a symlinked package directory",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const pkg = currentPlatformPackage();
+    // 1. Symlinked binary -> rejected
+    {
+      const { work, pkgDir, env } = installFakeBinary(t, "process.exit(0);\n", pkg);
+      const realBin = path.join(work, "real-fallow");
+      fs.renameSync(path.join(pkgDir, "fallow"), realBin);
+      fs.symlinkSync(realBin, path.join(pkgDir, "fallow"));
+      const res = spawnSync(process.execPath, [path.join(BIN_DIR, "fallow"), "check"], {
+        encoding: "utf8",
+        env,
+      });
+      assert.equal(res.status, 1);
+      assert.match(res.stderr, /not a regular file/);
+    }
+
+    // 2. Symlinked manifest -> rejected
+    {
+      const { work, pkgDir, env } = installFakeBinary(t, "process.exit(0);\n", pkg);
+      const realManifest = path.join(work, "real-package.json");
+      fs.renameSync(path.join(pkgDir, "package.json"), realManifest);
+      fs.symlinkSync(realManifest, path.join(pkgDir, "package.json"));
+      const res = spawnSync(process.execPath, [path.join(BIN_DIR, "fallow"), "check"], {
+        encoding: "utf8",
+        env,
+      });
+      assert.equal(res.status, 1);
+      assert.match(res.stderr, /not a regular file/);
+    }
+
+    // 3. Symlinked platform package directory (pnpm/Bun layout) -> accepted
+    {
+      const work = fs.mkdtempSync(path.join(os.tmpdir(), "fallow-symlink-pkgdir-"));
+      t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+      const realPkgDir = path.join(work, "store", "pkg");
+      fs.mkdirSync(realPkgDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(realPkgDir, "package.json"),
+        JSON.stringify({ name: pkg, version: OWN_VERSION }),
+      );
+      const bin = path.join(realPkgDir, "fallow");
+      fs.writeFileSync(bin, "#!/usr/bin/env node\nprocess.exit(0);\n");
+      fs.chmodSync(bin, 0o755);
+
+      const linkParent = path.join(work, "node_modules", pkg.split("/")[0]);
+      fs.mkdirSync(linkParent, { recursive: true });
+      fs.symlinkSync(realPkgDir, path.join(work, "node_modules", ...pkg.split("/")), "dir");
+
+      const res = spawnSync(process.execPath, [path.join(BIN_DIR, "fallow"), "check"], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          NODE_PATH: path.join(work, "node_modules"),
+          FALLOW_SKIP_BINARY_VERIFY: "1",
+        },
+      });
+      assert.equal(res.status, 0, res.stderr);
+    }
+  },
+);
+
+test(
+  "launcher forwards SIGTERM to child process, exits 143 on signal death, and preserves numeric exit codes",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    // Case 1: child handles SIGTERM and terminates by signal -> exit 143, zero orphan PID.
+    {
+      const work = fs.mkdtempSync(path.join(os.tmpdir(), "fallow-sigterm-"));
+      t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+      const readyFile = path.join(work, "ready");
+      const termFile = path.join(work, "received-sigterm");
+      const { env } = installFakeBinary(
+        t,
+        `const fs = require("node:fs");
+process.on("SIGTERM", () => {
+  fs.writeFileSync(${JSON.stringify(termFile)}, "yes");
+  process.removeAllListeners("SIGTERM");
+  process.kill(process.pid, "SIGTERM");
+});
+fs.writeFileSync(${JSON.stringify(readyFile)}, String(process.pid));
+setInterval(() => {}, 1000);
+`,
+      );
+
+      const wrapper = spawn(process.execPath, [path.join(BIN_DIR, "fallow"), "check"], {
+        stdio: "pipe",
+        env,
+      });
+      const deadline = Date.now() + 5000;
+      while (!fs.existsSync(readyFile) && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      assert.ok(fs.existsSync(readyFile), "child binary should start");
+      const childPid = Number(fs.readFileSync(readyFile, "utf8"));
+      t.after(() => {
+        try {
+          process.kill(childPid, "SIGKILL");
+        } catch {}
+      });
+
+      wrapper.kill("SIGTERM");
+      const exit = await new Promise((resolve) =>
+        wrapper.once("exit", (code, signal) => resolve({ code, signal })),
+      );
+      assert.equal(exit.code, 143, `expected exit code 143, got ${JSON.stringify(exit)}`);
+      assert.equal(fs.existsSync(termFile), true, "child must receive forwarded SIGTERM");
+      assert.throws(() => process.kill(childPid, 0), { code: "ESRCH" });
+    }
+
+    // Case 2: child catches SIGTERM, writes its report, and exits with numeric code 0.
+    {
+      const work = fs.mkdtempSync(path.join(os.tmpdir(), "fallow-sigterm-numeric-"));
+      t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+      const readyFile = path.join(work, "ready");
+      const { env } = installFakeBinary(
+        t,
+        `const fs = require("node:fs");
+process.on("SIGTERM", () => process.exit(0));
+fs.writeFileSync(${JSON.stringify(readyFile)}, String(process.pid));
+setInterval(() => {}, 1000);
+`,
+      );
+      const wrapper = spawn(process.execPath, [path.join(BIN_DIR, "fallow"), "check"], {
+        stdio: "pipe",
+        env,
+      });
+      const deadline = Date.now() + 5000;
+      while (!fs.existsSync(readyFile) && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      assert.ok(fs.existsSync(readyFile), "child binary should start");
+      wrapper.kill("SIGTERM");
+      const exit = await new Promise((resolve) =>
+        wrapper.once("exit", (code, signal) => resolve({ code, signal })),
+      );
+      assert.equal(exit.code, 0, "numeric child exit code must be preserved");
+    }
+  },
+);
 
 test("childEnvironment passes the similar-code provider only to commands that use it", (t) => {
   const { childEnvironment } = require(RUN_BINARY);
@@ -902,6 +1198,15 @@ test("typeAwareCommand picks a real node.exe on Windows under Bun", () => {
     }).binary,
     "C:\\Bun\\bin\\bun.exe",
     "without another node.exe the companion runs under Bun and names it",
+  );
+  assert.equal(
+    typeAwareCommand("C:\\pkg\\fallow-type-aware.mjs", {
+      ...options,
+      bunVersion: "1.4.5",
+      pathValue: '"C:\\Program Files\\nodejs"',
+    }).binary,
+    "C:\\Program Files\\nodejs\\node.exe",
+    "quoted Windows PATH entries are unquoted before resolution",
   );
   assert.equal(
     typeAwareCommand("C:\\pkg\\fallow-type-aware.mjs", {

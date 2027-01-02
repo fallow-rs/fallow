@@ -89,33 +89,62 @@ test("isWritable removes the probe file without double-closing when closeSync fa
   }
 });
 
-test("resolveSentinelPath prefers the platform pkg dir when writable", () => {
+test("resolveSentinelPath never selects platformPkgDir even when writable", () => {
   const platformPkgDir = mkTmp();
-  try {
-    const result = resolveSentinelPath({
-      platformPkgDir,
-      packageName: "@fallow-cli/darwin-arm64",
-      env: {},
-    });
-    assert.equal(result.location, "platform-pkg");
-    assert.equal(result.writable, true);
-    assert.equal(result.path, path.join(platformPkgDir, SENTINEL_FILENAME));
-  } finally {
-    cleanup(platformPkgDir);
-  }
-});
-
-test("resolveSentinelPath falls back to FALLOW_VERIFY_CACHE_DIR when platform pkg dir is non-writable", () => {
   const cacheDir = mkTmp();
   try {
     const result = resolveSentinelPath({
-      platformPkgDir: path.join(cacheDir, "missing-platform-package"),
+      platformPkgDir,
       packageName: "@fallow-cli/darwin-arm64",
       env: { FALLOW_VERIFY_CACHE_DIR: cacheDir },
     });
     assert.equal(result.location, "cache-dir-env");
     assert.equal(result.writable, true);
-    assert.equal(result.path, path.join(cacheDir, "fallow-cli__darwin-arm64.json"));
+    assert.equal(
+      result.path,
+      path.join(cacheDir, packageIdToFilename("@fallow-cli/darwin-arm64", platformPkgDir)),
+    );
+    assert.notEqual(result.path, path.join(platformPkgDir, SENTINEL_FILENAME));
+  } finally {
+    cleanup(platformPkgDir);
+    cleanup(cacheDir);
+  }
+});
+
+test("resolveSentinelPath uses FALLOW_VERIFY_CACHE_DIR as tier 1", () => {
+  const cacheDir = mkTmp();
+  const missingDir = path.join(cacheDir, "missing-platform-package");
+  try {
+    const result = resolveSentinelPath({
+      platformPkgDir: missingDir,
+      packageName: "@fallow-cli/darwin-arm64",
+      env: { FALLOW_VERIFY_CACHE_DIR: cacheDir },
+    });
+    assert.equal(result.location, "cache-dir-env");
+    assert.equal(result.writable, true);
+    assert.equal(
+      result.path,
+      path.join(cacheDir, packageIdToFilename("@fallow-cli/darwin-arm64", missingDir)),
+    );
+  } finally {
+    cleanup(cacheDir);
+  }
+});
+
+test("resolveSentinelPath gives distinct projects distinct sentinel filenames", () => {
+  const cacheDir = mkTmp();
+  try {
+    const a = resolveSentinelPath({
+      platformPkgDir: "/proj-a/node_modules/@fallow-cli/darwin-arm64",
+      packageName: "@fallow-cli/darwin-arm64",
+      env: { FALLOW_VERIFY_CACHE_DIR: cacheDir },
+    });
+    const b = resolveSentinelPath({
+      platformPkgDir: "/proj-b/node_modules/@fallow-cli/darwin-arm64",
+      packageName: "@fallow-cli/darwin-arm64",
+      env: { FALLOW_VERIFY_CACHE_DIR: cacheDir },
+    });
+    assert.notEqual(a.path, b.path);
   } finally {
     cleanup(cacheDir);
   }
@@ -232,19 +261,107 @@ test("resolveSentinelPath honors injected isWritable + ensureDir for full test i
   const result = resolveSentinelPath({
     platformPkgDir: "/synthetic/pkg-dir",
     packageName: "@fallow-cli/darwin-arm64",
-    env: {},
+    env: { FALLOW_VERIFY_CACHE_DIR: "/synthetic/cache-dir" },
+    platform: "darwin",
     isWritable: (dir) => {
       calls.push(["isWritable", dir]);
-      return dir === "/synthetic/pkg-dir";
+      return dir === "/synthetic/cache-dir";
     },
     ensureDir: (dir) => {
       calls.push(["ensureDir", dir]);
       return true;
     },
   });
-  assert.equal(result.location, "platform-pkg");
-  assert.deepEqual(calls, [["isWritable", "/synthetic/pkg-dir"]]);
+  assert.equal(result.location, "cache-dir-env");
+  assert.deepEqual(calls, [
+    ["ensureDir", "/synthetic/cache-dir"],
+    ["isWritable", "/synthetic/cache-dir"],
+  ]);
 });
+
+test("resolveSentinelPath rejects relative FALLOW_VERIFY_CACHE_DIR and XDG_CACHE_HOME", () => {
+  const homeDir = mkTmp();
+  try {
+    const result = resolveSentinelPath({
+      packageName: "@fallow-cli/darwin-arm64",
+      env: { FALLOW_VERIFY_CACHE_DIR: "relative/cache", XDG_CACHE_HOME: "./relative-xdg" },
+      homedir: homeDir,
+      platform: "darwin",
+    });
+    assert.equal(result.location, "home-cache");
+    assert.equal(
+      result.path,
+      path.join(homeDir, ".cache", "fallow", "sentinels", "fallow-cli__darwin-arm64.json"),
+    );
+  } finally {
+    cleanup(homeDir);
+  }
+});
+
+test(
+  "resolveSentinelPath rejects symlinked sentinel directories and files",
+  { skip: process.platform === "win32" },
+  () => {
+    const work = mkTmp();
+    const realDir = path.join(work, "real");
+    const linkDir = path.join(work, "link-dir");
+    const homeDir = path.join(work, "home");
+    fs.mkdirSync(realDir, { recursive: true });
+    fs.mkdirSync(homeDir, { recursive: true });
+    fs.symlinkSync(realDir, linkDir, "dir");
+    try {
+      const dirResult = resolveSentinelPath({
+        packageName: "@fallow-cli/darwin-arm64",
+        env: { FALLOW_VERIFY_CACHE_DIR: linkDir },
+        homedir: homeDir,
+        platform: "darwin",
+      });
+      assert.equal(dirResult.location, "home-cache");
+
+      const trailingSlashDirResult = resolveSentinelPath({
+        packageName: "@fallow-cli/darwin-arm64",
+        env: { FALLOW_VERIFY_CACHE_DIR: `${linkDir}/` },
+        homedir: homeDir,
+        platform: "darwin",
+      });
+      assert.equal(trailingSlashDirResult.location, "home-cache");
+
+      const targetFile = path.join(work, "target.json");
+      fs.writeFileSync(targetFile, "{}");
+      fs.symlinkSync(targetFile, path.join(realDir, "fallow-cli__darwin-arm64.json"));
+      const fileResult = resolveSentinelPath({
+        packageName: "@fallow-cli/darwin-arm64",
+        env: { FALLOW_VERIFY_CACHE_DIR: realDir },
+        homedir: homeDir,
+        platform: "darwin",
+      });
+      assert.equal(fileResult.location, "home-cache");
+    } finally {
+      cleanup(work);
+    }
+  },
+);
+
+test(
+  "resolveSentinelPath creates sentinel directories with 0700 permissions on POSIX",
+  { skip: process.platform === "win32" },
+  () => {
+    const homeDir = mkTmp();
+    try {
+      const result = resolveSentinelPath({
+        packageName: "@fallow-cli/darwin-arm64",
+        env: {},
+        homedir: homeDir,
+        platform: "darwin",
+      });
+      assert.equal(result.location, "home-cache");
+      const mode = fs.lstatSync(path.dirname(result.path)).mode & 0o777;
+      assert.equal(mode, 0o700);
+    } finally {
+      cleanup(homeDir);
+    }
+  },
+);
 
 test("resolveSentinelPath skips cache-dir-env when ensureDir fails for it", () => {
   // FALLOW_VERIFY_CACHE_DIR points at a non-creatable path, XDG points at a

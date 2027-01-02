@@ -1513,6 +1513,7 @@ dependencies = [
  "fallow-types",
  "libc",
  "mimalloc",
+ "ml-dsa",
  "rmcp",
  "rquickjs",
  "rustc-hash",

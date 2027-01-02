@@ -1,46 +1,78 @@
 // Cascading cache-dir resolution for the lazy-verify sentinel.
 //
-// Preference order:
-//   1. <platform-pkg-dir>/.fallow-verified
-//   2. $FALLOW_VERIFY_CACHE_DIR/<package-id>.json
-//   3. $XDG_CACHE_HOME/fallow/sentinels/<package-id>.json   (Linux/macOS)
+// Preference order (user-private directories outside node_modules only):
+//   1. $FALLOW_VERIFY_CACHE_DIR/<package-id>.json
+//   2. $XDG_CACHE_HOME/fallow/sentinels/<package-id>.json   (Linux/macOS)
 //      or %LOCALAPPDATA%\fallow\sentinels\<package-id>.json (Windows)
 //      or ~/.cache/fallow/sentinels/<package-id>.json       (POSIX fallback)
-//   4. Every location read-only: returns { path: null, location: 'none', writable: false }.
-//      Callers run verify on every invocation and surface FALLOW_SKIP_BINARY_VERIFY=1 as the escape.
+//   3. Every location read-only: returns { path: null, location: 'none', writable: false }.
+//      Callers run full verification on every invocation and surface
+//      FALLOW_SKIP_BINARY_VERIFY=1 as the escape hatch.
 //
 // See SECURITY.md for binary distribution and verification.
 
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
 const SENTINEL_FILENAME = ".fallow-verified";
+const PRIVATE_DIR_MODE = 0o700;
 
-// Returns true when the directory exists and the current process can create
-// a file in it. Tries an atomic O_CREAT|O_EXCL write so we never disturb an
-// existing sentinel during the writability probe. Any failed probe makes this
-// location unavailable so resolution can try the next cache directory.
+// Strip trailing path separators (preserving root paths like `/` or `C:\`) so
+// POSIX lstatSync inspects the directory entry itself instead of following a
+// trailing-slash symlink.
+function stripTrailingSeparators(dir) {
+  if (typeof dir !== "string" || dir.length <= 1) return dir;
+  let end = dir.length;
+  while (end > 1 && (dir[end - 1] === "/" || dir[end - 1] === "\\")) {
+    if (end === 3 && dir[1] === ":") break;
+    end -= 1;
+  }
+  return dir.slice(0, end);
+}
+
+function isAbsoluteDir(value, platformId) {
+  if (typeof value !== "string" || value.length === 0) return false;
+  if (platformId === "win32") {
+    if (/^(?:[A-Za-z]:[\\/]|\\\\)/.test(value)) return true;
+    // Allow POSIX tmpdirs when tests simulate win32 on a POSIX host.
+    return process.platform !== "win32" && path.posix.isAbsolute(value);
+  }
+  return path.posix.isAbsolute(value);
+}
+
+function isRealDirectory(dir) {
+  try {
+    const stat = fs.lstatSync(stripTrailingSeparators(dir));
+    return !stat.isSymbolicLink() && stat.isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function isSymlinkIfPresent(filePath) {
+  try {
+    return fs.lstatSync(stripTrailingSeparators(filePath)).isSymbolicLink();
+  } catch (err) {
+    return !(err && err.code === "ENOENT");
+  }
+}
+
+// Returns true when the directory exists as a real (non-symlink) directory
+// and the current process can create a file in it. Tries an atomic
+// O_CREAT|O_EXCL write so an existing sentinel is never disturbed.
 function isWritable(dir) {
   if (typeof dir !== "string" || dir.length === 0) {
     return false;
   }
-  let stat;
-  try {
-    stat = fs.statSync(dir);
-  } catch {
+  if (!isRealDirectory(dir)) {
     return false;
   }
-  if (!stat.isDirectory()) {
-    return false;
-  }
-  // Probe by creating a unique zero-byte file and deleting it. Cross-platform
-  // and tolerant of pnpm/yarn/bun store layouts where the dir is real but the
-  // package manager owns its contents.
   const probe = path.join(dir, `.fallow-verify-probe-${process.pid}-${Date.now()}`);
   let fd;
   try {
-    fd = fs.openSync(probe, "wx");
+    fd = fs.openSync(probe, "wx", 0o600);
   } catch {
     return false;
   }
@@ -61,9 +93,16 @@ function isWritable(dir) {
 }
 
 function ensureDirExists(dir) {
+  const normalized = stripTrailingSeparators(dir);
   try {
-    fs.mkdirSync(dir, { recursive: true });
-    return true;
+    const existing = fs.lstatSync(normalized);
+    return !existing.isSymbolicLink() && existing.isDirectory();
+  } catch (err) {
+    if (!err || err.code !== "ENOENT") return false;
+  }
+  try {
+    fs.mkdirSync(normalized, { recursive: true, mode: PRIVATE_DIR_MODE });
+    return isRealDirectory(normalized);
   } catch {
     return false;
   }
@@ -71,69 +110,73 @@ function ensureDirExists(dir) {
 
 function xdgCacheRoot(env, homeDir, platformId) {
   if (platformId === "win32") {
-    return env.LOCALAPPDATA && env.LOCALAPPDATA.length > 0 ? env.LOCALAPPDATA : null;
+    return isAbsoluteDir(env.LOCALAPPDATA, platformId)
+      ? stripTrailingSeparators(env.LOCALAPPDATA)
+      : null;
   }
-  if (env.XDG_CACHE_HOME && env.XDG_CACHE_HOME.length > 0) {
-    return env.XDG_CACHE_HOME;
+  if (isAbsoluteDir(env.XDG_CACHE_HOME, platformId)) {
+    return stripTrailingSeparators(env.XDG_CACHE_HOME);
   }
-  return homeDir ? path.join(homeDir, ".cache") : null;
+  return isAbsoluteDir(homeDir, platformId)
+    ? path.join(stripTrailingSeparators(homeDir), ".cache")
+    : null;
 }
 
 // Convert an npm package name like "@fallow-cli/darwin-arm64" into a stable
-// filesystem-safe identifier used as the sentinel's file basename when the
-// sentinel lives outside the platform package directory.
-function packageIdToFilename(packageName) {
-  if (typeof packageName !== "string" || packageName.length === 0) {
-    return "unknown.json";
+// filesystem-safe identifier used as the sentinel's file basename. When
+// `platformPkgDir` is supplied, append a short hash of the install directory
+// so multiple projects on the same host do not overwrite each other's sentinel.
+function packageIdToFilename(packageName, platformPkgDir) {
+  const base =
+    typeof packageName === "string" && packageName.length > 0
+      ? packageName.replace(/^@/, "").replace(/[/\\]/g, "__")
+      : "unknown";
+  if (typeof platformPkgDir === "string" && platformPkgDir.length > 0) {
+    const dirHash = crypto.createHash("sha256").update(platformPkgDir).digest("hex").slice(0, 16);
+    return `${base}__${dirHash}.json`;
   }
-  return `${packageName.replace(/^@/, "").replace(/[/\\]/g, "__")}.json`;
+  return `${base}.json`;
 }
 
-function tryPlatformPkgDir(platformPkgDir, writableProbe) {
-  if (typeof platformPkgDir !== "string" || platformPkgDir.length === 0) {
-    return null;
-  }
-  if (!writableProbe(platformPkgDir)) {
-    return null;
-  }
-  return {
-    path: path.join(platformPkgDir, SENTINEL_FILENAME),
-    location: "platform-pkg",
-    writable: true,
-  };
-}
-
-function tryCacheDirEnv(env, filename, ensureDir, writableProbe) {
-  const dir = env.FALLOW_VERIFY_CACHE_DIR;
-  if (!dir || dir.length === 0) return null;
+function tryCacheDirEnv(env, platformId, filename, ensureDir, writableProbe) {
+  const rawDir = env.FALLOW_VERIFY_CACHE_DIR;
+  if (!isAbsoluteDir(rawDir, platformId)) return null;
+  const dir = stripTrailingSeparators(rawDir);
+  if (isSymlinkIfPresent(dir)) return null;
   if (!ensureDir(dir) || !writableProbe(dir)) return null;
-  return { path: path.join(dir, filename), location: "cache-dir-env", writable: true };
+  const sentinelPath = path.join(dir, filename);
+  if (isSymlinkIfPresent(sentinelPath)) return null;
+  return { path: sentinelPath, location: "cache-dir-env", writable: true };
 }
 
 function xdgLocationLabel(env, platformId) {
   if (platformId === "win32") return "localappdata";
-  return env.XDG_CACHE_HOME ? "xdg" : "home-cache";
+  return isAbsoluteDir(env.XDG_CACHE_HOME, platformId) ? "xdg" : "home-cache";
 }
 
 function tryXdgFallback(env, homeDir, platformId, filename, ensureDir, writableProbe) {
   const root = xdgCacheRoot(env, homeDir, platformId);
   if (!root) return null;
-  const dir = path.join(root, "fallow", "sentinels");
+  const fallowDir = path.join(root, "fallow");
+  if (isSymlinkIfPresent(fallowDir)) return null;
+  const dir = path.join(fallowDir, "sentinels");
   if (!ensureDir(dir) || !writableProbe(dir)) return null;
+  const sentinelPath = path.join(dir, filename);
+  if (isSymlinkIfPresent(sentinelPath)) return null;
   return {
-    path: path.join(dir, filename),
+    path: sentinelPath,
     location: xdgLocationLabel(env, platformId),
     writable: true,
   };
 }
 
-// Resolve the sentinel path according to the cascade documented above.
+// Resolve the sentinel path according to the user-private cascade above.
 // Dependency-inject env / homedir / platform / isWritable / ensureDir so tests can
-// exercise every branch without touching the real filesystem state.
+// exercise every branch without touching real filesystem state.
 //
 // Returns: {
 //   path: string | null,        // null means "no writable cache location"
-//   location: 'platform-pkg' | 'cache-dir-env' | 'xdg' | 'localappdata' | 'home-cache' | 'none',
+//   location: 'cache-dir-env' | 'xdg' | 'localappdata' | 'home-cache' | 'none',
 //   writable: boolean,
 // }
 function resolveSentinelPath(options) {
@@ -145,11 +188,10 @@ function resolveSentinelPath(options) {
   const platformId = opts.platform || process.platform;
   const writableProbe = typeof opts.isWritable === "function" ? opts.isWritable : isWritable;
   const ensureDir = typeof opts.ensureDir === "function" ? opts.ensureDir : ensureDirExists;
-  const filename = packageIdToFilename(opts.packageName);
+  const filename = packageIdToFilename(opts.packageName, opts.platformPkgDir);
 
   return (
-    tryPlatformPkgDir(opts.platformPkgDir, writableProbe) ||
-    tryCacheDirEnv(env, filename, ensureDir, writableProbe) ||
+    tryCacheDirEnv(env, platformId, filename, ensureDir, writableProbe) ||
     tryXdgFallback(env, homeDir, platformId, filename, ensureDir, writableProbe) || {
       path: null,
       location: "none",

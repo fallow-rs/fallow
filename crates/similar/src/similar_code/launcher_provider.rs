@@ -25,6 +25,34 @@ pub(super) const PROVIDER_ENV: &str = "FALLOW_SIMILAR_CODE_PROVIDER";
 const SIGNATURE_SUFFIX: &str = ".sig";
 const MAX_PROVIDER_BYTES: u64 = 256 * 1024 * 1024;
 
+/// Public keys that verify an official adapter's provider path.
+/// Production builds use `RELEASE_KEYS`. Under the debug-only
+/// `test-provider-key` feature, this returns the deterministic keypair for
+/// seed `[0xAA; 32]` so non-release integration tests can sign mock providers.
+#[cfg(not(feature = "test-provider-key"))]
+pub(super) fn adapter_provider_keys() -> ReleaseKeys {
+    RELEASE_KEYS
+}
+
+#[cfg(feature = "test-provider-key")]
+pub(super) fn adapter_provider_keys() -> ReleaseKeys {
+    use ml_dsa::{KeyExport as _, Keypair as _};
+    let mldsa65 = ml_dsa::SigningKey::<ml_dsa::MlDsa65>::from_seed(&[0xAA; 32].into())
+        .verifying_key()
+        .to_bytes();
+    ReleaseKeys {
+        ed25519: [
+            0xe7, 0x34, 0xea, 0x6c, 0x2b, 0x62, 0x57, 0xde, 0x72, 0x35, 0x5e, 0x47, 0x2a, 0xa0,
+            0x5a, 0x4c, 0x48, 0x7e, 0x6b, 0x46, 0x3c, 0x02, 0x9e, 0xd3, 0x06, 0xdf, 0x2f, 0x01,
+            0xb5, 0x63, 0x6b, 0x58,
+        ],
+        mldsa65: mldsa65
+            .as_slice()
+            .try_into()
+            .unwrap_or([0; fallow_engine::release_signature::MLDSA65_PUBLIC_KEY_BYTES]),
+    }
+}
+
 /// The verified provider from [`PROVIDER_ENV`], or `None` when it is unset.
 pub(super) fn provider_from_env() -> Option<Result<PathBuf, String>> {
     let value = std::env::var_os(PROVIDER_ENV)?;

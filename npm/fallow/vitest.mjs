@@ -62,6 +62,18 @@ const load = async (planPath, options) => {
 export const fallowMutation = (options = {}) => {
   const planPath = process.env[PLAN_ENV];
   if (planPath === undefined || planPath === "") return [];
-  globalThis[PLUGINS_KEY] ??= load(planPath, options);
-  return globalThis[PLUGINS_KEY];
+  if (!(globalThis[PLUGINS_KEY] instanceof Map)) {
+    globalThis[PLUGINS_KEY] = new Map();
+  }
+  const cache = globalThis[PLUGINS_KEY];
+  const key = `${planPath}\0${Boolean(options.coverage)}`;
+  let promise = cache.get(key);
+  if (promise === undefined) {
+    promise = load(planPath, options).catch((error) => {
+      if (cache.get(key) === promise) cache.delete(key);
+      throw error;
+    });
+    cache.set(key, promise);
+  }
+  return promise;
 };

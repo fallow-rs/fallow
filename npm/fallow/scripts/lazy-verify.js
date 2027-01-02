@@ -1,19 +1,19 @@
 // Lazy first-run binary verification for the fallow npm wrapper.
 //
 // Called from bin/fallow, bin/fallow-lsp, and bin/fallow-mcp before each
-// invocation execs the platform binary. Replaces the postinstall-time check
-// that npm RFC 868 (npm/cli#9360) Phase 2 will silently disable for any
-// consumer that has not added fallow to its `allowScripts` field.
+// invocation starts the platform binary.
 //
 // On every invocation:
-//   1. Resolve a writable sentinel location (see sentinel-path.js).
-//   2. If a valid sentinel exists, fast-path return ok (cache hit).
+//   1. Resolve a user-private writable sentinel location (see sentinel-path.js).
+//   2. If a valid sentinel exists, read the binary once, verify its Ed25519
+//      signature against the embedded public key, and verify its SHA-256
+//      against the sentinel (which caches the ML-DSA-65 check).
 //   3. Otherwise run verifyInstalledSync (Ed25519, ML-DSA-65 and SHA-256),
-//      write the sentinel on success, return result.
+//      write the sentinel on success, and return the result.
 //
 // Verification is fail-closed: any non-ok outcome surfaces to the caller and
-// bin/fallow exits non-zero before execing the binary. FALLOW_SKIP_BINARY_VERIFY
-// remains the documented escape hatch.
+// bin/fallow exits non-zero before starting the binary.
+// FALLOW_SKIP_BINARY_VERIFY remains the documented escape hatch.
 //
 // See SECURITY.md for binary distribution and verification.
 //
@@ -28,16 +28,15 @@ const {
   verifyInstalledSync,
   binaryTargetsForPlatform,
   isSkipRequested,
+  _verifyWithKey,
+  EMBEDDED_PUBLIC_KEY,
   SKIP_ENV,
 } = require("./verify-binary");
 
-// Bumped to 2 when SHA-256 + platformPkgDir binding landed (closes the
-// cross-install reuse gap in the shared $XDG fallback cache), to 3 when the
-// sentinel tracked fallow-similar-code alongside the multicall CLI, to 4
-// when the platform package went back to the multicall CLI alone, and to 5
-// when the sentinel recorded the ML-DSA-65 outcome. Sentinels written under an
-// older schema are invalidated automatically.
-const SENTINEL_SCHEMA_VERSION = 5;
+// Schema version for sentinel JSON files in user-private cache directories.
+// Schema 6 requires mldsa65 === "verified" and pairs every cache hit with
+// direct Ed25519 verification against the embedded public key.
+const SENTINEL_SCHEMA_VERSION = 6;
 const VERIFY_LOG_ENV = "FALLOW_VERIFY_LOG";
 
 // One-shot warning state: each warning class fires once per process,
@@ -91,15 +90,18 @@ function binaryNamesForPlatform(platform) {
   return binaryTargetsForPlatform(platform).map((t) => t.binary);
 }
 
-function statMtimeMs(absPath) {
+function statRegularFile(absPath) {
   try {
-    return fs.statSync(absPath).mtimeMs;
+    const stat = fs.lstatSync(absPath);
+    if (stat.isSymbolicLink() || !stat.isFile()) return null;
+    return stat;
   } catch {
     return null;
   }
 }
 
 function readManifestVersion(manifestPath) {
+  if (!statRegularFile(manifestPath)) return null;
   try {
     const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
     if (typeof manifest.version === "string" && manifest.version.length > 0) {
@@ -109,10 +111,12 @@ function readManifestVersion(manifestPath) {
   return null;
 }
 
-// Parse the sentinel JSON file, returning the parsed object or null on any
-// failure (missing file, IO error, malformed JSON, non-object value).
+// Parse the sentinel JSON file, rejecting symlinks and non-regular files.
 function readSentinelFile(sentinelPath) {
   if (typeof sentinelPath !== "string" || sentinelPath.length === 0) {
+    return null;
+  }
+  if (!statRegularFile(sentinelPath)) {
     return null;
   }
   let raw;
@@ -130,76 +134,77 @@ function readSentinelFile(sentinelPath) {
 }
 
 // True when the structural fields (schema, version, name, binaries map,
-// install identity) all match. Mtime + bytes checks are in separate helpers
-// to keep each function flat.
-//
-// `platformPkgDir` binds the sentinel to a specific install location. This
-// matters when the sentinel lives in the shared $XDG fallback cache: two
-// installs of the same package + version on the same host would otherwise
-// share a sentinel keyed only by name/version, and an attacker who can write
-// to one install's binary could ride the other install's sentinel state.
+// install identity, ML-DSA-65 verified marker) all match.
 function sentinelStructureMatches(parsed, manifest, platformPkgDir) {
   if (!parsed) return false;
   if (parsed.schemaVersion !== SENTINEL_SCHEMA_VERSION) return false;
   if (parsed.packageVersion !== manifest.version) return false;
   if (parsed.packageName !== manifest.name) return false;
   if (parsed.platformPkgDir !== platformPkgDir) return false;
+  if (parsed.mldsa65 !== "verified") return false;
   return parsed.binaries && typeof parsed.binaries === "object";
 }
 
-function sha256OfFile(absPath) {
-  try {
-    return crypto.createHash("sha256").update(fs.readFileSync(absPath)).digest("hex");
-  } catch {
-    return null;
-  }
-}
-
-// True when every recorded binary still matches the on-disk state. The mtime
-// check is a cheap pre-filter; the SHA-256 check is the load-bearing
-// integrity gate that defends against same-mtime cross-install reuse where a
-// tampered binary happens to land with the recorded mtime.
-function sentinelBinariesMatch(parsed, platformPkgDir, platform) {
+// True when every recorded binary is a regular file with matching mtime,
+// matching SHA-256 (binding to the cached ML-DSA-65 verification), and a
+// valid Ed25519 signature over the exact same in-memory buffer.
+function sentinelBinariesMatch(parsed, platformPkgDir, platform, verifyEd25519) {
   for (const target of binaryNamesForPlatform(platform)) {
     const recorded = parsed.binaries[target];
     if (!recorded || typeof recorded.mtimeMs !== "number") return false;
-    if (typeof recorded.sha256 !== "string" || recorded.sha256.length !== 64) return false;
+    if (typeof recorded.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(recorded.sha256)) {
+      return false;
+    }
     const binaryPath = path.join(platformPkgDir, target);
-    const current = statMtimeMs(binaryPath);
-    if (current === null) return false;
+    const stat = statRegularFile(binaryPath);
+    if (!stat) return false;
     // 1ms tolerance covers NFS / FAT mtime rounding.
-    if (Math.abs(current - recorded.mtimeMs) > 1) return false;
-    const sha = sha256OfFile(binaryPath);
-    if (sha !== recorded.sha256) return false;
+    if (Math.abs(stat.mtimeMs - recorded.mtimeMs) > 1) return false;
+    let binaryBytes;
+    try {
+      binaryBytes = fs.readFileSync(binaryPath);
+    } catch {
+      return false;
+    }
+    const actualSha = crypto.createHash("sha256").update(binaryBytes).digest();
+    const expectedSha = Buffer.from(recorded.sha256, "hex");
+    if (!crypto.timingSafeEqual(actualSha, expectedSha)) return false;
+    const edResult = verifyEd25519(binaryPath, binaryBytes);
+    if (!edResult || !edResult.ok) return false;
   }
   return true;
 }
 
-// Read and validate the sentinel. Returns true when the sentinel is valid for
-// the current platform package state (binary mtimes + bytes + version +
-// package name + install identity all match). Any failure mode (missing file,
-// malformed JSON, schema drift, stale mtime, mismatched bytes / name /
-// version, install-dir mismatch) returns false, triggering re-verify.
-// A sentinel with `mldsa65: "unsupported"` comes from an earlier wrapper on a
-// runtime without ML-DSA-65 support. It proves the Ed25519 signature only, so
-// it is not valid, and the wrapper checks both signatures again.
-function isSentinelValid(sentinelPath, platformPkgDir, manifest, platform) {
+// Read and validate the sentinel. Returns true only when the sentinel matches
+// the platform package state AND Ed25519 verifies over the single-read binary
+// bytes. Any failure returns false and triggers full verification.
+function isSentinelValid(sentinelPath, platformPkgDir, manifest, platform, verifyEd25519) {
   const parsed = readSentinelFile(sentinelPath);
   if (!sentinelStructureMatches(parsed, manifest, platformPkgDir)) return false;
-  if (parsed.mldsa65 === "unsupported") return false;
-  return sentinelBinariesMatch(parsed, platformPkgDir, platform);
+  return sentinelBinariesMatch(parsed, platformPkgDir, platform, verifyEd25519);
 }
 
-function buildSentinelPayload(platformPkgDir, manifest, platform, mldsa65) {
+function buildSentinelPayload(platformPkgDir, manifest, platform, mldsa65, verifiedBinaries) {
+  if (mldsa65 !== "verified") {
+    return null;
+  }
   const binaries = {};
   for (const target of binaryNamesForPlatform(platform)) {
+    const cached = verifiedBinaries && verifiedBinaries[target];
+    if (cached && typeof cached.mtimeMs === "number" && typeof cached.sha256 === "string") {
+      binaries[target] = { mtimeMs: cached.mtimeMs, sha256: cached.sha256 };
+      continue;
+    }
     const binaryPath = path.join(platformPkgDir, target);
-    const mtimeMs = statMtimeMs(binaryPath);
-    const sha256 = sha256OfFile(binaryPath);
-    if (mtimeMs === null || sha256 === null) {
+    const stat = statRegularFile(binaryPath);
+    if (!stat) return null;
+    let sha256;
+    try {
+      sha256 = crypto.createHash("sha256").update(fs.readFileSync(binaryPath)).digest("hex");
+    } catch {
       return null;
     }
-    binaries[target] = { mtimeMs, sha256 };
+    binaries[target] = { mtimeMs: stat.mtimeMs, sha256 };
   }
   return {
     schemaVersion: SENTINEL_SCHEMA_VERSION,
@@ -208,20 +213,42 @@ function buildSentinelPayload(platformPkgDir, manifest, platform, mldsa65) {
     packageName: manifest.name,
     platformPkgDir,
     binaries,
-    mldsa65: mldsa65 || null,
+    mldsa65,
   };
 }
 
-// Write the sentinel via tmp + rename for atomicity. On POSIX the rename is
-// atomic; on Windows the worst case is last-writer-wins under concurrency,
-// and both writers produce structurally identical payloads (only `verifiedAt`
-// differs, which is informational).
+// Write the sentinel via tmp + rename for atomicity, refusing symlinked
+// directories or target files.
 function writeSentinel(sentinelPath, payload) {
   const dir = path.dirname(sentinelPath);
+  let dirStat;
+  try {
+    dirStat = fs.lstatSync(dir);
+  } catch (err) {
+    return { ok: false, code: err.code || "unknown", message: err.message };
+  }
+  if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+    return { ok: false, code: "symlink-rejected", message: `sentinel directory is unsafe: ${dir}` };
+  }
+  try {
+    const existing = fs.lstatSync(sentinelPath);
+    if (existing.isSymbolicLink()) {
+      return {
+        ok: false,
+        code: "symlink-rejected",
+        message: `sentinel path is a symbolic link: ${sentinelPath}`,
+      };
+    }
+  } catch (err) {
+    if (!err || err.code !== "ENOENT") {
+      return { ok: false, code: err.code || "unknown", message: err.message };
+    }
+  }
+
   const tmpName = `${path.basename(sentinelPath)}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
   const tmpPath = path.join(dir, tmpName);
   try {
-    fs.writeFileSync(tmpPath, JSON.stringify(payload), { flag: "wx" });
+    fs.writeFileSync(tmpPath, JSON.stringify(payload), { flag: "wx", mode: 0o600 });
     fs.renameSync(tmpPath, sentinelPath);
     return { ok: true };
   } catch (err) {
@@ -233,33 +260,6 @@ function writeSentinel(sentinelPath, payload) {
   }
 }
 
-// Main entry point. Synchronous by design: bin/fallow runs this before
-// execFileSync, so the verify result must be available without awaiting.
-//
-// Required input:
-//   platformPkgDir: absolute path to the @fallow-cli/<platform> directory
-//   packageName:    the platform package name (used as sentinel filename in
-//                   the cache-dir fallback locations)
-//   manifestPath:   absolute path to the platform package's package.json
-//                   (read for version + name)
-//
-// Optional input (all dependency-injected for tests):
-//   verifyFn       - replaces verifyBinaryAt (sig check) in verifyInstalledSync
-//   digestProvider - sync function returning a sha256 digest string; used when
-//                    fallowDigests is missing from the manifest (tests only;
-//                    production install path always has fallowDigests)
-//   env            - process.env (defaults to process.env)
-//   platform       - process.platform (defaults to process.platform)
-//   homedir        - os.homedir() override (tests only)
-//   isWritable     - sentinel directory probe override (tests only)
-//   ensureDir      - sentinel directory creation override (tests only)
-//   logger         - function (line: string) -> void (defaults to stderr)
-//
-// Returns one of:
-//   { ok: true, cached: true, sentinelPath }
-//   { ok: true, cached: false, sentinelPath: string|null }
-//   { ok: true, skipped: true, reason }
-//   { ok: false, code, message, binary?, package? }
 function buildVerifyOptions(input, manifest) {
   const opts = {
     dirOverride: input.platformPkgDir,
@@ -281,20 +281,36 @@ function buildSentinelOptions(input, platformPkgDir, packageName, env, platform)
   return opts;
 }
 
-// Persist the sentinel on a successful verify. Logs (warn-once) when the
-// resolved cache location is read-only or every cascade step failed.
-function persistSentinel(sentinel, platformPkgDir, manifest, platform, mldsa65) {
+function resolveEd25519Verifier(input) {
+  if (typeof input.verifyEd25519Fn === "function") {
+    return input.verifyEd25519Fn;
+  }
+  const key = Buffer.isBuffer(input.ed25519PublicKey)
+    ? input.ed25519PublicKey
+    : EMBEDDED_PUBLIC_KEY;
+  return (binaryPath, binaryBytes) => _verifyWithKey(binaryPath, key, binaryBytes);
+}
+
+// Persist the sentinel on a successful verify. Logs (warn-once) when no
+// user-private cache location is writable.
+function persistSentinel(sentinel, platformPkgDir, manifest, platform, mldsa65, verifiedBinaries) {
   if (!sentinel.path) {
     warnOnce(
       "sentinel-no-writable-location",
-      `no writable cache location for verify sentinel (platform pkg dir read-only, ` +
+      `no writable cache location for verify sentinel (` +
         `$FALLOW_VERIFY_CACHE_DIR unset, $XDG_CACHE_HOME / %LOCALAPPDATA% unavailable). ` +
         `Binary verification will re-run on every invocation. Set ${SKIP_ENV}=1 to ` +
         `bypass verification entirely.`,
     );
     return;
   }
-  const payload = buildSentinelPayload(platformPkgDir, manifest, platform, mldsa65);
+  const payload = buildSentinelPayload(
+    platformPkgDir,
+    manifest,
+    platform,
+    mldsa65,
+    verifiedBinaries,
+  );
   if (!payload) return;
   const write = writeSentinel(sentinel.path, payload);
   if (write.ok) return;
@@ -307,19 +323,17 @@ function persistSentinel(sentinel, platformPkgDir, manifest, platform, mldsa65) 
 }
 
 function ensureVerified(input) {
+  const opts = input || {};
   const {
     platformPkgDir,
     packageName,
     manifestPath,
     env = process.env,
     platform = process.platform,
-  } = input || {};
+  } = opts;
 
   if (isSkipRequested(env || process.env)) {
     const reason = `${SKIP_ENV} is set`;
-    // Warn once per process so the bypass stays visible in CI logs and
-    // vendor audits regardless of whether the user runs `--version` or
-    // sets FALLOW_VERIFY_LOG. Documented in SECURITY.md.
     warnOnce(
       "skip-binary-verify-set",
       `${SKIP_ENV} is set; binary verification is skipped. ` +
@@ -344,16 +358,20 @@ function ensureVerified(input) {
   }
 
   const sentinel = resolveSentinelPath(
-    buildSentinelOptions(input || {}, platformPkgDir, packageName, env, platform),
+    buildSentinelOptions(opts, platformPkgDir, packageName, env, platform),
   );
+  const verifyEd25519 = resolveEd25519Verifier(opts);
 
-  if (sentinel.path && isSentinelValid(sentinel.path, platformPkgDir, manifest, platform)) {
+  if (
+    sentinel.path &&
+    isSentinelValid(sentinel.path, platformPkgDir, manifest, platform, verifyEd25519)
+  ) {
     emitVerifyLog(env, { outcome: "ok", cache: "hit", sentinel: sentinel.path });
     return { ok: true, cached: true, sentinelPath: sentinel.path };
   }
 
-  // Cache miss: run full sig + digest verification.
-  const result = verifyInstalledSync(buildVerifyOptions(input || {}, manifest));
+  // Cache miss: run full Ed25519 + ML-DSA-65 + SHA-256 verification.
+  const result = verifyInstalledSync(buildVerifyOptions(opts, manifest));
 
   if (!result.ok) {
     emitVerifyLog(env, {
@@ -365,7 +383,7 @@ function ensureVerified(input) {
     return { ...result, package: packageName };
   }
 
-  persistSentinel(sentinel, platformPkgDir, manifest, platform, result.mldsa65);
+  persistSentinel(sentinel, platformPkgDir, manifest, platform, result.mldsa65, result.binaries);
   emitVerifyLog(env, { outcome: "ok", cache: "miss", sentinel: sentinel.path || "<none>" });
   return { ok: true, cached: false, sentinelPath: sentinel.path };
 }

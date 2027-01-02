@@ -1147,7 +1147,7 @@ test("regular CI keeps affected checks on Ubuntu", () => {
   assert.match(windowsTypeAwareJob, /if: "?needs\.changes\.outputs\.windows-type-aware == 'true'/);
   assert.match(windowsTypeAwareJob, /runs-on: windows-latest/);
   assert.ok(windowsTypeAwarePaths.includes("npm/fallow/scripts/**"));
-  assert.equal(npmPackage.scripts.test, "node --test scripts/*.test.js");
+  assert.equal(npmPackage.scripts.test, "node --test scripts/*.test.js vitest.test.mjs");
   assert.match(windowsTypeAwareJob, /npm --prefix npm\/fallow test/);
   assert.ok(windowsTypeAwarePaths.includes("npm/fallow/package.json"));
   assert.ok(windowsTypeAwarePaths.includes("npm/fallow/bin/**"));

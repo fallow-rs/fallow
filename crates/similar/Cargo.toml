@@ -17,6 +17,7 @@ doctest = false
 
 [features]
 release-signatures = ["fallow-engine/release-signatures"]
+test-provider-key = ["release-signatures", "dep:ml-dsa"]
 
 [dependencies]
 fallow-config = { workspace = true }
@@ -27,6 +28,7 @@ fallow-process = { workspace = true }
 fallow-types = { workspace = true }
 dunce = { workspace = true }
 globset = { workspace = true }
+ml-dsa = { workspace = true, optional = true }
 rustc-hash = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

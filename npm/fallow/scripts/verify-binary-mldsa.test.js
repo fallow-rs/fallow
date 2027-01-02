@@ -16,6 +16,7 @@ const {
 const { ensureVerified, _resetWarningState } = require("./lazy-verify");
 
 const BINARY = Buffer.from("fallow test binary");
+const BINARY_SHA256 = crypto.createHash("sha256").update(BINARY).digest("hex");
 
 const rawKey = (publicKey, length) => {
   const spki = publicKey.export({ format: "der", type: "spki" });
@@ -88,10 +89,11 @@ test("both valid signatures verify at every version", (t) => {
     mldsa65: signer.signMldsa65(BINARY),
   });
   for (const version of [undefined, "3.53.0", "3.54.0"]) {
-    assert.deepEqual(_verifyWithKeys(binaryPath, signer.keys, version), {
-      ok: true,
-      mldsa65: "verified",
-    });
+    const result = _verifyWithKeys(binaryPath, signer.keys, version);
+    assert.equal(result.ok, true);
+    assert.equal(result.mldsa65, "verified");
+    assert.equal(result.sha256, BINARY_SHA256);
+    assert.equal(typeof result.mtimeMs, "number");
   }
 });
 
@@ -149,22 +151,21 @@ test("a missing ML-DSA-65 signature is refused for any known version unless allo
     assert.equal(result.code, "sig-missing", version);
     assert.match(result.message, /ML-DSA-65 signature not found/);
   }
-  assert.deepEqual(
-    _verifyWithKeys(binaryPath, signer.keys, "3.53.0", { allowMissingMldsa: true }),
-    {
-      ok: true,
-      mldsa65: "not-present",
-    },
-  );
+  const allowed = _verifyWithKeys(binaryPath, signer.keys, "3.53.0", { allowMissingMldsa: true });
+  assert.equal(allowed.ok, true);
+  assert.equal(allowed.mldsa65, "not-present");
+  assert.equal(allowed.sha256, BINARY_SHA256);
+  assert.equal(typeof allowed.mtimeMs, "number");
 });
 
 test("a missing ML-DSA-65 signature is accepted for an unknown version", (t) => {
   const signer = makeSigner();
   const { binaryPath } = makeFixture(t, { ed25519: signer.signEd25519(BINARY) });
-  assert.deepEqual(_verifyWithKeys(binaryPath, signer.keys, undefined), {
-    ok: true,
-    mldsa65: "not-present",
-  });
+  const result = _verifyWithKeys(binaryPath, signer.keys, undefined);
+  assert.equal(result.ok, true);
+  assert.equal(result.mldsa65, "not-present");
+  assert.equal(result.sha256, BINARY_SHA256);
+  assert.equal(typeof result.mtimeMs, "number");
 });
 
 test("a runtime without ML-DSA-65 support in node:crypto checks ML-DSA-65 with the bundled verifier", (t) => {
@@ -173,10 +174,11 @@ test("a runtime without ML-DSA-65 support in node:crypto checks ML-DSA-65 with t
     ed25519: signer.signEd25519(BINARY),
     mldsa65: signer.signMldsa65(BINARY),
   });
-  assert.deepEqual(_verifyWithKeys(binaryPath, signer.keys, "3.54.0", { mldsaSupported: false }), {
-    ok: true,
-    mldsa65: "verified",
-  });
+  const result = _verifyWithKeys(binaryPath, signer.keys, "3.54.0", { mldsaSupported: false });
+  assert.equal(result.ok, true);
+  assert.equal(result.mldsa65, "verified");
+  assert.equal(result.sha256, BINARY_SHA256);
+  assert.equal(typeof result.mtimeMs, "number");
 });
 
 test("the bundled verifier refuses a forged or foreign ML-DSA-65 signature", (t) => {
@@ -240,6 +242,8 @@ const lazyFixture = (t, signer) => {
     ed25519: signer.signEd25519(BINARY),
     mldsa65: signer.signMldsa65(BINARY),
   });
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "fallow-mldsa-cache-"));
+  t.after(() => fs.rmSync(cacheDir, { recursive: true, force: true }));
   const manifestPath = path.join(dir, "package.json");
   const digest = crypto.createHash("sha256").update(BINARY).digest("hex");
   fs.writeFileSync(
@@ -250,19 +254,20 @@ const lazyFixture = (t, signer) => {
       fallowDigests: { fallow: `sha256:${digest}` },
     }),
   );
-  return { dir, manifestPath };
+  return { dir, manifestPath, cacheDir };
 };
 
 test("lazy verify re-checks a sentinel that records an unchecked ML-DSA-65 signature", (t) => {
   _resetWarningState();
   const signer = makeSigner();
-  const { dir, manifestPath } = lazyFixture(t, signer);
+  const { dir, manifestPath, cacheDir } = lazyFixture(t, signer);
   const input = {
     platformPkgDir: dir,
     packageName: "@fallow-cli/linux-x64-gnu",
     manifestPath,
     platform: "linux",
-    env: {},
+    env: { FALLOW_VERIFY_CACHE_DIR: cacheDir },
+    ed25519PublicKey: signer.keys.ed25519,
     verifyFn: (binaryPath, version) =>
       _verifyWithKeys(binaryPath, signer.keys, version, { mldsaSupported: false }),
   };

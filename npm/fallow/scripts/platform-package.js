@@ -35,6 +35,38 @@ function getPlatformPackageCandidates(platform, arch, libcFamily) {
   return [primary];
 }
 
+function getSimilarCodePlatformPackage(platform, arch, libcFamily) {
+  if (platform === "win32") {
+    if (arch === "x64") return "@fallow-cli/fallow-similar-code-win32-x64-msvc";
+    if (arch === "arm64") return "@fallow-cli/fallow-similar-code-win32-arm64-msvc";
+    return null;
+  }
+
+  if (platform === "darwin") {
+    if (arch === "x64" || arch === "arm64") {
+      return `@fallow-cli/fallow-similar-code-darwin-${arch}`;
+    }
+    return null;
+  }
+
+  if (platform === "linux") {
+    const libc = libcFamily === "glibc" ? "gnu" : "musl";
+    if (arch === "x64" || arch === "arm64") {
+      return `@fallow-cli/fallow-similar-code-linux-${arch}-${libc}`;
+    }
+    return null;
+  }
+
+  return null;
+}
+
+function getSimilarCodePlatformPackageCandidates(platform, arch, libcFamily) {
+  const primary = getSimilarCodePlatformPackage(platform, arch, libcFamily);
+  if (primary === null) return [];
+  if (primary.endsWith("-gnu")) return [primary, primary.replace(/-gnu$/, "-musl")];
+  return [primary];
+}
+
 function resolveInstalledPlatformPackage(candidates, resolve = require.resolve) {
   for (const pkg of candidates) {
     try {
@@ -49,5 +81,7 @@ function resolveInstalledPlatformPackage(candidates, resolve = require.resolve) 
 module.exports = {
   getPlatformPackage,
   getPlatformPackageCandidates,
+  getSimilarCodePlatformPackage,
+  getSimilarCodePlatformPackageCandidates,
   resolveInstalledPlatformPackage,
 };
