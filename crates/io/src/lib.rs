@@ -35,3 +35,5 @@ pub mod snapshot_checkout;
 pub mod staged_file;
 /// Writes to stderr that ignore a failure.
 pub mod stderr;
+#[cfg(windows)]
+mod windows_open;

@@ -16,6 +16,26 @@ pub fn package_major(package: &str, dir: &Path, root: &Path) -> Option<u64> {
         .or_else(|| dirs.iter().find_map(|dir| declared_major(package, dir)))
 }
 
+/// Whether the files in `dir` use a Vue that renders `<tr is="Row">` as a
+/// component. Vue 3 does not. Vue 2 and the `@vue/compat` build of Vue 3 do.
+/// `true` when the version is unknown.
+pub fn vue_renders_native_is(dir: &Path, root: &Path) -> bool {
+    let uses_compat = dir
+        .ancestors()
+        .take_while(|dir| dir.starts_with(root))
+        .any(|dir| {
+            declared_range(VUE_COMPAT, dir).is_some()
+                || declared_range("vue", dir).is_some_and(|range| range.contains(VUE_COMPAT))
+        });
+    // A Nuxt project gets Vue from Nuxt, and Nuxt 3 is the first with Vue 3.
+    uses_compat
+        || !["vue", "nuxt"]
+            .iter()
+            .any(|package| package_major_is_at_least(package, dir, root, 3))
+}
+
+const VUE_COMPAT: &str = "@vue/compat";
+
 /// Whether each version of `package` that the files in `dir` can use has at
 /// least the major `major`. `false` when the version is unknown.
 pub(super) fn package_major_is_at_least(

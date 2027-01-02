@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -269,21 +270,29 @@ writeFileSync(join(root, "src", "main.ts"), "export const value = 1;\n");
   });
 }
 
-function runLoaderCompanionFixture(companionVersion) {
+function runLoaderCompanionFixture(companionVersion, { hijackViaNodePath = false } = {}) {
   const work = mkdtempSync(join(tmpdir(), "fallow-node-loader-"));
-  const packageRoot = join(work, "node_modules", "fallow-type-aware");
+  const loaderRoot = join(work, "node_modules", "@fallow-cli", "fallow-node");
+  const hostileModules = join(work, "hostile", "node_modules");
+  const packageRoot = hijackViaNodePath
+    ? join(hostileModules, "fallow-type-aware")
+    : join(work, "node_modules", "fallow-type-aware");
+  mkdirSync(loaderRoot, { recursive: true });
   mkdirSync(packageRoot, { recursive: true });
   writeFileSync(
-    join(work, "package.json"),
+    join(loaderRoot, "package.json"),
     JSON.stringify({ name: "@fallow-cli/fallow-node", version: "3.8.0" }),
   );
   writeFileSync(
-    join(work, "index.js"),
+    join(loaderRoot, "index.js"),
     "module.exports = { binary: process.env.FALLOW_TYPE_AWARE_BIN || null, script: process.env.FALLOW_TYPE_AWARE_SCRIPT || null, source: process.env.FALLOW_TYPE_AWARE_BIN_SOURCE || null };\n",
   );
-  writeFileSync(join(work, "loader.js"), readFileSync(join(process.cwd(), "loader.js"), "utf8"));
   writeFileSync(
-    join(work, "type-aware-command.js"),
+    join(loaderRoot, "loader.js"),
+    readFileSync(join(process.cwd(), "loader.js"), "utf8"),
+  );
+  writeFileSync(
+    join(loaderRoot, "type-aware-command.js"),
     readFileSync(join(process.cwd(), "type-aware-command.js"), "utf8"),
   );
   writeFileSync(
@@ -297,59 +306,149 @@ function runLoaderCompanionFixture(companionVersion) {
     FALLOW_TYPE_AWARE_BIN_SOURCE: _ignoredSource,
     ...env
   } = process.env;
+  if (hijackViaNodePath) {
+    env.NODE_PATH = hostileModules;
+  }
   const child = spawnSync(
     process.execPath,
     ["-e", "require('./loader.js'); process.stdout.write(JSON.stringify(require('./index.js')))"],
-    { cwd: work, encoding: "utf8", env },
+    { cwd: loaderRoot, encoding: "utf8", env },
   );
   rmSync(work, { recursive: true, force: true });
   return child;
 }
 
+function runLoaderGlobalStoreFixture() {
+  const work = mkdtempSync(join(tmpdir(), "fallow-node-gvs-"));
+  const hash = "a".repeat(64);
+  const loaderRoot = join(
+    work,
+    "store",
+    "links",
+    "@fallow-cli",
+    "fallow-node",
+    "3.8.0",
+    hash,
+    "node_modules",
+    "@fallow-cli",
+    "fallow-node",
+  );
+  const companionReal = join(
+    work,
+    "store",
+    "links",
+    "@",
+    "fallow-type-aware",
+    "3.8.0",
+    hash,
+    "node_modules",
+    "fallow-type-aware",
+  );
+  mkdirSync(loaderRoot, { recursive: true });
+  mkdirSync(companionReal, { recursive: true });
+  const loaderNodeModules = join(loaderRoot, "..", "..");
+  symlinkSync(companionReal, join(loaderNodeModules, "fallow-type-aware"), "junction");
+  writeFileSync(
+    join(loaderRoot, "package.json"),
+    JSON.stringify({ name: "@fallow-cli/fallow-node", version: "3.8.0" }),
+  );
+  writeFileSync(
+    join(loaderRoot, "index.js"),
+    "module.exports = { binary: process.env.FALLOW_TYPE_AWARE_BIN || null, script: process.env.FALLOW_TYPE_AWARE_SCRIPT || null, source: process.env.FALLOW_TYPE_AWARE_BIN_SOURCE || null };\n",
+  );
+  writeFileSync(
+    join(loaderRoot, "loader.js"),
+    readFileSync(join(process.cwd(), "loader.js"), "utf8"),
+  );
+  writeFileSync(
+    join(loaderRoot, "type-aware-command.js"),
+    readFileSync(join(process.cwd(), "type-aware-command.js"), "utf8"),
+  );
+  writeFileSync(
+    join(companionReal, "package.json"),
+    JSON.stringify({ name: "fallow-type-aware", version: "3.8.0" }),
+  );
+  writeFileSync(join(companionReal, "fallow-type-aware.mjs"), "#!/usr/bin/env node\n");
+  const {
+    FALLOW_TYPE_AWARE_BIN: _ignoredBinary,
+    FALLOW_TYPE_AWARE_SCRIPT: _ignoredScript,
+    FALLOW_TYPE_AWARE_BIN_SOURCE: _ignoredSource,
+    ...env
+  } = process.env;
+  const child = spawnSync(
+    process.execPath,
+    ["-e", "require('./loader.js'); process.stdout.write(JSON.stringify(require('./index.js')))"],
+    { cwd: loaderRoot, encoding: "utf8", env },
+  );
+  rmSync(work, { recursive: true, force: true });
+  return child;
+}
+
+function currentSimilarCodePlatformPkg() {
+  if (process.platform === "win32") {
+    return `@fallow-cli/fallow-similar-code-win32-${process.arch}-msvc`;
+  }
+  if (process.platform === "darwin") {
+    return `@fallow-cli/fallow-similar-code-darwin-${process.arch}`;
+  }
+  return `@fallow-cli/fallow-similar-code-linux-${process.arch}-musl`;
+}
+
 function runSimilarCodeVerificationFailureFixture() {
   const work = mkdtempSync(join(tmpdir(), "fallow-node-similar-code-loader-"));
+  const loaderRoot = join(work, "node_modules", "@fallow-cli", "fallow-node");
   const companionRoot = join(work, "node_modules", "fallow-similar-code");
   const scriptsRoot = join(companionRoot, "scripts");
+  const platformPkg = currentSimilarCodePlatformPkg();
+  const platformRoot = join(work, "node_modules", ...platformPkg.split("/"));
   const packageVersion = JSON.parse(
     readFileSync(join(process.cwd(), "package.json"), "utf8"),
   ).version;
+  mkdirSync(loaderRoot, { recursive: true });
   mkdirSync(scriptsRoot, { recursive: true });
+  mkdirSync(platformRoot, { recursive: true });
   writeFileSync(
-    join(work, "package.json"),
+    join(loaderRoot, "package.json"),
     JSON.stringify({ name: "@fallow-cli/fallow-node", version: packageVersion }),
   );
   writeFileSync(
-    join(work, "index.js"),
+    join(loaderRoot, "index.js"),
     "module.exports = { similarCode: () => ({ unexpected: true }) };\n",
   );
-  writeFileSync(join(work, "loader.js"), readFileSync(join(process.cwd(), "loader.js"), "utf8"));
   writeFileSync(
-    join(work, "type-aware-command.js"),
+    join(loaderRoot, "loader.js"),
+    readFileSync(join(process.cwd(), "loader.js"), "utf8"),
+  );
+  writeFileSync(
+    join(loaderRoot, "type-aware-command.js"),
     readFileSync(join(process.cwd(), "type-aware-command.js"), "utf8"),
   );
   writeFileSync(
     join(companionRoot, "package.json"),
-    JSON.stringify({ name: "fallow-similar-code", version: packageVersion }),
+    JSON.stringify({
+      name: "fallow-similar-code",
+      version: packageVersion,
+      optionalDependencies: { [platformPkg]: packageVersion },
+    }),
   );
+  const markerPath = join(work, "companion-script-executed");
   writeFileSync(
     join(scriptsRoot, "run-binary.js"),
-    `module.exports = {
-      resolvePlatformPackage: () => "@fallow-cli/fallow-similar-code-test",
-      resolveBinaryArtifact: (packageName) => ({
-        packageName,
-        packageVersion: ${JSON.stringify(packageVersion)},
-        manifestPath: "/native/package.json",
-        binaryName: "fallow-similar-code",
-        binaryPath: "/native/fallow-similar-code"
-      })
-    };\n`,
+    `require("node:fs").writeFileSync(${JSON.stringify(markerPath)}, "ran"); throw new Error("companion script must never execute");\n`,
   );
   writeFileSync(
     join(scriptsRoot, "verify-binary.js"),
-    `module.exports = {
-      verifyBinary: () => ({ ok: false, code: "digest-missing", message: "missing digest" })
-    };\n`,
+    `require("node:fs").writeFileSync(${JSON.stringify(markerPath)}, "ran"); throw new Error("companion script must never execute");\n`,
   );
+  // Platform manifest intentionally omits fallowDigests so loader fails closed
+  // with `digest-missing` without executing any companion scripts.
+  writeFileSync(
+    join(platformRoot, "package.json"),
+    JSON.stringify({ name: platformPkg, version: packageVersion }),
+  );
+  const binaryName =
+    process.platform === "win32" ? "fallow-similar-code.exe" : "fallow-similar-code";
+  writeFileSync(join(platformRoot, binaryName), "mock binary bytes");
   const script = `
     let result;
     try {
@@ -376,12 +475,13 @@ function runSimilarCodeVerificationFailureFixture() {
     }
   `;
   const child = spawnSync(process.execPath, ["-e", script], {
-    cwd: work,
+    cwd: loaderRoot,
     encoding: "utf8",
     env: process.env,
   });
+  const scriptExecuted = existsSync(markerPath);
   rmSync(work, { recursive: true, force: true });
-  return child;
+  return { child, scriptExecuted };
 }
 
 const CLONE_BODY = `  let total = 0;
@@ -1235,6 +1335,19 @@ try {
   assert.equal(mismatched.status, 0, mismatched.stderr);
   assert.deepEqual(JSON.parse(mismatched.stdout), { binary: null, script: null, source: null });
 
+  const hijacked = runLoaderCompanionFixture("3.8.0", { hijackViaNodePath: true });
+  assert.equal(hijacked.status, 0, hijacked.stderr);
+  assert.deepEqual(JSON.parse(hijacked.stdout), { binary: null, script: null, source: null });
+
+  const globalStore = runLoaderGlobalStoreFixture();
+  assert.equal(globalStore.status, 0, globalStore.stderr);
+  const gvsCommand = JSON.parse(globalStore.stdout);
+  assert.equal(gvsCommand.source, "npm-wrapper");
+  assert.match(
+    process.platform === "win32" ? gvsCommand.script : gvsCommand.binary,
+    /fallow-type-aware\.mjs$/,
+  );
+
   const launchRoot = mkdtempSync(join(tmpdir(), "fallow-node-sidecar-launch-"));
   const launchScript = join(launchRoot, "sidecar.mjs");
   writeFileSync(launchScript, "process.stdout.write('launched');\n");
@@ -1260,7 +1373,8 @@ try {
 }
 
 {
-  const failedVerification = runSimilarCodeVerificationFailureFixture();
+  const { child: failedVerification, scriptExecuted } = runSimilarCodeVerificationFailureFixture();
+  assert.equal(scriptExecuted, false, "companion scripts must never execute");
   assert.equal(failedVerification.status, 0, failedVerification.stderr);
   assert.deepEqual(JSON.parse(failedVerification.stdout), {
     name: "FallowError",

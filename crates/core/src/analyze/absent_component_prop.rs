@@ -105,6 +105,7 @@ pub(super) fn populate(input: &mut super::FrameworkSpecificFindingsInput<'_>) {
         declared_deps: input.declared_deps,
         public_api_entry_points: input.public_api_entry_points,
         line_offsets_by_file: input.line_offsets_by_file,
+        root: &input.config.root,
     })
     .into_iter()
     .map(crate::results::AbsentComponentPropFinding::with_actions)

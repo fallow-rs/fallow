@@ -7,8 +7,9 @@
 use std::io::ErrorKind;
 use std::path::Path;
 
+use fallow_engine::saved_file::base_in_path_spelling;
 use fallow_io::read_guard::{
-    DEFAULT_MAX_READ_BYTES, ReadRefusal, read_bytes_bounded, read_to_string_bounded,
+    DEFAULT_MAX_READ_BYTES, ReadRefusal, leaves_root, read_bytes_bounded, read_to_string_bounded,
     read_to_string_inside,
 };
 
@@ -35,54 +36,31 @@ pub fn read_optional_text(path: &Path) -> std::io::Result<Option<String>> {
 pub const OUTSIDE_ROOT_REASON: &str = "it is a link to a location outside the project";
 
 /// [`read_optional_text`] for a status read of a file that a repository can
-/// commit. When `path` is below `root` and resolves to a location outside
-/// the resolved `root`, the file is not read and the result is an error
-/// with [`OUTSIDE_ROOT_REASON`]. A link that resolves inside `root` is read.
-/// A missing file or a dangling link is `Ok(None)`. A `path` that is not
+/// commit. When `path` is below `root`, in any spelling of `root`, and a link
+/// on it leaves `root`, the file is not read and the result is an error with
+/// [`OUTSIDE_ROOT_REASON`]. A link that resolves inside `root` is read.
+/// A missing file, also one that a link inside `root` names, is `Ok(None)`. A
+/// `path` that is not
 /// below `root`, such as a file in the home directory, gets only the limits
 /// of [`read_optional_text`].
 pub fn read_optional_text_in_root(root: &Path, path: &Path) -> std::io::Result<Option<String>> {
-    if !path.starts_with(root) {
+    let Some(base) = base_in_path_spelling(root, path) else {
         return read_optional_text(path);
-    }
-    match resolve_in_root(root, path)? {
-        InRoot::Missing => Ok(None),
-        InRoot::Outside => Err(std::io::Error::new(
+    };
+    match read_to_string_inside(&base, path, DEFAULT_MAX_READ_BYTES) {
+        Err(ReadRefusal::OutsideRoot { .. }) if !leaves_root(&base, path) => Ok(None),
+        Err(ReadRefusal::OutsideRoot { .. }) => Err(std::io::Error::new(
             ErrorKind::InvalidInput,
             OUTSIDE_ROOT_REASON,
         )),
-        InRoot::Inside(resolved) => read_optional_text(&resolved),
+        read => optional(read),
     }
 }
 
-/// True when `path` is below `root` and resolves to a location outside the
-/// resolved `root`, or when that cannot be decided.
+/// True when `path` is below `root`, in any spelling of `root`, and a link on
+/// it leaves `root`, or when that cannot be decided.
 pub fn resolves_outside_root(root: &Path, path: &Path) -> bool {
-    path.starts_with(root)
-        && !matches!(
-            resolve_in_root(root, path),
-            Ok(InRoot::Missing | InRoot::Inside(_))
-        )
-}
-
-enum InRoot {
-    Missing,
-    Outside,
-    Inside(std::path::PathBuf),
-}
-
-fn resolve_in_root(root: &Path, path: &Path) -> std::io::Result<InRoot> {
-    let resolved = match dunce::canonicalize(path) {
-        Ok(resolved) => resolved,
-        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(InRoot::Missing),
-        Err(err) => return Err(err),
-    };
-    let root = dunce::canonicalize(root)?;
-    Ok(if resolved.starts_with(&root) {
-        InRoot::Inside(resolved)
-    } else {
-        InRoot::Outside
-    })
+    base_in_path_spelling(root, path).is_some_and(|base| leaves_root(&base, path))
 }
 
 /// Read `path` as bytes. A missing file is `Ok(None)`. The limits of
@@ -255,5 +233,41 @@ mod tests {
             read_optional_bytes(&dir.path().join("absent")).unwrap(),
             None
         );
+    }
+
+    /// The project root and the path can spell one directory in two ways,
+    /// such as `/tmp` and `/private/tmp`.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_out_of_the_root_is_refused_in_each_spelling_of_the_root() {
+        use std::os::unix::fs::symlink;
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("project");
+        let alias = dir.path().join("alias");
+        std::fs::create_dir(&root).unwrap();
+        symlink(&root, &alias).unwrap();
+        let outside = dir.path().join("outside.json");
+        std::fs::write(&outside, "outside").unwrap();
+        std::fs::write(root.join("own.json"), "own").unwrap();
+        symlink(&outside, root.join("out.json")).unwrap();
+        symlink(dir.path().join("gone"), root.join("gone-outside.json")).unwrap();
+        symlink("own.json", root.join("in.json")).unwrap();
+        symlink("gone.json", root.join("dangling.json")).unwrap();
+        for (root, project) in [(&root, &root), (&root, &alias), (&alias, &root)] {
+            let read = |name: &str| read_optional_text_in_root(root, &project.join(name));
+            for outside in ["out.json", "gone-outside.json"] {
+                let error = read(outside).unwrap_err();
+                assert_eq!(error.kind(), ErrorKind::InvalidInput);
+                assert_eq!(error.to_string(), OUTSIDE_ROOT_REASON);
+                assert!(resolves_outside_root(root, &project.join(outside)));
+            }
+            assert_eq!(read("in.json").unwrap().as_deref(), Some("own"));
+            for missing in ["dangling.json", "none.json", "none/a.json"] {
+                assert_eq!(read(missing).unwrap(), None, "{missing}");
+                assert!(!resolves_outside_root(root, &project.join(missing)));
+            }
+        }
+        let text = read_optional_text_in_root(&root, &outside).unwrap();
+        assert_eq!(text.as_deref(), Some("outside"), "a path outside the root");
     }
 }

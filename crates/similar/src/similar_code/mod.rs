@@ -212,22 +212,24 @@ fn installed_provider(project_root: &Path) -> Result<ReadyProvider, ProviderErro
     Ok(ReadyProvider { path, status })
 }
 
-/// Validate an exact companion path already resolved and signature-verified
-/// by an official distribution adapter.
+/// Validate and signature-verify a companion path supplied by an official
+/// distribution adapter such as `@fallow-cli/fallow-node`.
 ///
-/// This exists for in-process hosts such as Node, whose process executable is
-/// not the Fallow binary and therefore has no meaningful sibling discovery.
-/// The path is never read from project config, PATH, or a model response.
+/// This exists for in-process hosts whose process executable is not the Fallow
+/// binary and therefore has no meaningful sibling discovery. The path is
+/// signature-verified in Rust before spawning and is never read from project
+/// config, PATH, or a model response.
 pub(crate) fn ready_provider_from_adapter_path(
     path: &Path,
 ) -> Result<ReadyProvider, ProviderError> {
-    if !path.is_file() {
-        return Err(ProviderError::NotReady(format!(
-            "verified similar-code companion is unavailable at {}",
-            path.display()
-        )));
-    }
-    let path = path.to_path_buf();
+    let keys = launcher_provider::adapter_provider_keys();
+    let path = launcher_provider::verified_provider(path, &keys, env!("CARGO_PKG_VERSION"))
+        .map_err(|error| {
+            ProviderError::NotReady(format!(
+                "verified similar-code companion at {} was rejected: {error}",
+                path.display()
+            ))
+        })?;
     let status = transport::provider_status(&path).map_err(ProviderError::Failed)?;
     validate_status(&status).map_err(ProviderError::Failed)?;
     if !status.model_ready {
@@ -595,5 +597,22 @@ mod tests {
         assert_eq!(warm.truncated_functions, 2);
         assert!(warm.misses.is_empty());
         assert!(warm.vectors.iter().all(Option::is_some));
+    }
+
+    #[test]
+    fn adapter_provider_path_rejects_unsigned_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = format!(
+            "{}{}",
+            protocol::SIDECAR_BINARY,
+            std::env::consts::EXE_SUFFIX
+        );
+        let unsigned = dir.path().join(name);
+        std::fs::write(&unsigned, b"unsigned mock provider").unwrap();
+        let Err(ProviderError::NotReady(message)) = ready_provider_from_adapter_path(&unsigned)
+        else {
+            panic!("unsigned adapter provider path must be rejected");
+        };
+        assert!(message.contains("missing signature"), "{message}");
     }
 }

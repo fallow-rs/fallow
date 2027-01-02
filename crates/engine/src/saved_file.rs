@@ -41,7 +41,8 @@ pub fn lies_below(base: &Path, path: &Path) -> bool {
 /// `base`. A base can have another spelling through a link, such as `/tmp`
 /// for `/private/tmp` on macOS, so an ancestor that resolves to `base` also
 /// counts. A link below that ancestor does not move `path` out of `base`:
-/// the caller then checks where that link resolves. `None` when `path` is
+/// the caller then checks where that link resolves. The shortest ancestor wins,
+/// so no link of the project is followed here. `None` when `path` is
 /// not below `base`.
 #[must_use]
 pub fn base_in_path_spelling(base: &Path, path: &Path) -> Option<PathBuf> {
@@ -50,8 +51,10 @@ pub fn base_in_path_spelling(base: &Path, path: &Path) -> Option<PathBuf> {
         return Some(base.to_path_buf());
     }
     let canonical_base = std::fs::canonicalize(base).ok()?;
-    normalized
-        .ancestors()
+    let mut ancestors: Vec<&Path> = normalized.ancestors().collect();
+    ancestors.reverse();
+    ancestors
+        .into_iter()
         .find(|ancestor| {
             *ancestor == canonical_base
                 || std::fs::canonicalize(ancestor).is_ok_and(|resolved| resolved == canonical_base)
@@ -219,6 +222,12 @@ mod tests {
 
         assert_eq!(
             base_in_path_spelling(&real, &alias.join("a/b.json")),
+            Some(alias.clone())
+        );
+        // A link of the project that leads back to the base is not the base.
+        std::os::unix::fs::symlink(".", real.join("self")).expect("link");
+        assert_eq!(
+            base_in_path_spelling(&real, &alias.join("self")),
             Some(alias.clone())
         );
         assert!(lies_below(&real, &real.join("a/../b.json")));

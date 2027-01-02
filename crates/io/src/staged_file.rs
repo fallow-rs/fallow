@@ -7,6 +7,10 @@ use std::path::PathBuf;
 /// A longer report moves from memory to a temp file.
 const MEMORY_LIMIT: usize = 1024 * 1024;
 
+/// The longest report that goes back to memory after its temp file fails. A
+/// report only has a temp file above [`MEMORY_LIMIT`], so this limit is higher.
+const RECOVERY_LIMIT: u64 = 64 * 1024 * 1024;
+
 /// A report in progress. Write the content, then call [`Self::commit`].
 ///
 /// The destination keeps its old content until the commit, so a report that
@@ -144,7 +148,7 @@ impl Content {
             bytes,
             may_spill: may_spill @ true,
         } = self
-            && bytes.len() + buf.len() > MEMORY_LIMIT
+            && bytes.len().saturating_add(buf.len()) > MEMORY_LIMIT
         {
             match spill(bytes) {
                 Ok(temp) => *self = Self::Temp(temp),
@@ -156,7 +160,12 @@ impl Content {
             Self::Temp(temp) => match temp.write(buf) {
                 Err(error) if error.kind() != io::ErrorKind::Interrupted => {
                     // The disk of the temp file can be full while the
-                    // destination still has room.
+                    // destination still has room. A longer report fails
+                    // here, so it does not fill the memory.
+                    let needed = temp.metadata()?.len().saturating_add(buf.len() as u64);
+                    if needed > RECOVERY_LIMIT {
+                        return Err(error);
+                    }
                     let mut bytes = Vec::new();
                     temp.rewind()?;
                     temp.read_to_end(&mut bytes)?;
@@ -206,7 +215,7 @@ mod tests {
     use std::io::Write as _;
     use std::path::Path;
 
-    use super::{Content, Destination, MEMORY_LIMIT, Stage, StagedFile};
+    use super::{Content, Destination, MEMORY_LIMIT, RECOVERY_LIMIT, Stage, StagedFile};
 
     fn read(path: &Path) -> Vec<u8> {
         std::fs::read(path).unwrap()
@@ -281,5 +290,19 @@ mod tests {
         staged.write_all(b"second").unwrap();
         staged.commit().unwrap();
         assert_eq!(read(&path), b"first second");
+    }
+
+    #[cfg_attr(miri, ignore = "the filesystem is blocked by Miri isolation")]
+    #[test]
+    fn a_long_temp_file_that_fails_does_not_go_back_to_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        let temp = dir.path().join("temp");
+        std::fs::File::create(&temp)
+            .unwrap()
+            .set_len(RECOVERY_LIMIT)
+            .unwrap();
+        let mut content = Content::Temp(std::fs::File::open(&temp).unwrap());
+        assert!(content.write(b"more").is_err());
+        assert!(matches!(content, Content::Temp(_)));
     }
 }

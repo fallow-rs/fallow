@@ -42,10 +42,11 @@ const modes = [
 for (const [name, options] of modes) {
   test(`${name} accepts the signature of the release signing script`, (t) => {
     const { binaryPath, keys } = fixture(t, SIGNATURE);
-    assert.deepEqual(_verifyWithKeys(binaryPath, keys, "3.54.0", options), {
-      ok: true,
-      mldsa65: "verified",
-    });
+    const result = _verifyWithKeys(binaryPath, keys, "3.54.0", options);
+    assert.equal(result.ok, true);
+    assert.equal(result.mldsa65, "verified");
+    assert.equal(result.sha256, crypto.createHash("sha256").update(MESSAGE).digest("hex"));
+    assert.equal(typeof result.mtimeMs, "number");
   });
 
   test(`${name} refuses a changed signature of the release signing script`, (t) => {

@@ -55,11 +55,11 @@ pub struct GateOutcome {
     /// example a percentage, a score, a number of findings, or the number of
     /// files in `files`. A whole number is a JSON number, so a count of three
     /// reads as `3.0`. Absent for a gate that compares no number.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "is_absent_or_not_finite")]
     pub observed: Option<f64>,
     /// The configured limit that the gate compared `observed` against, when
     /// there is one. Absent for a gate that compares no number.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "is_absent_or_not_finite")]
     pub threshold: Option<f64>,
     /// Why `observed` differs from the value that the report publishes for the
     /// same measurement. Absent when the gate compared the published value.
@@ -133,6 +133,20 @@ pub enum GateFileReason {
     NestingTooDeep,
 }
 
+/// Whether the JSON leaves `value` out. JSON has no form for an infinite value
+/// or for `NaN`, and serde would write `null`.
+#[expect(clippy::ref_option, reason = "serde passes a reference to the field")]
+fn is_absent_or_not_finite(value: &Option<f64>) -> bool {
+    finite_or_none(*value).is_none()
+}
+
+const fn finite_or_none(value: Option<f64>) -> Option<f64> {
+    match value {
+        Some(value) if value.is_finite() => Some(value),
+        _ => None,
+    }
+}
+
 impl GateOutcome {
     /// A gate that ran, compared no number, and was armed.
     #[must_use]
@@ -148,7 +162,8 @@ impl GateOutcome {
         }
     }
 
-    /// A gate that compared `observed` against `threshold`.
+    /// A gate that compared `observed` against `threshold`. A value that is not
+    /// finite is absent.
     #[must_use]
     pub const fn measured(
         status: GateStatus,
@@ -159,15 +174,16 @@ impl GateOutcome {
         Self {
             status,
             enforced,
-            observed: Some(observed),
-            threshold: Some(threshold),
+            observed: finite_or_none(Some(observed)),
+            threshold: finite_or_none(Some(threshold)),
             observed_adjustment: None,
             threshold_label: None,
             files: Vec::new(),
         }
     }
 
-    /// A gate that counted `observed` items at or above a named floor.
+    /// A gate that counted `observed` items at or above a named floor. A value
+    /// that is not finite is absent.
     #[must_use]
     pub fn counted(
         status: GateStatus,
@@ -178,7 +194,7 @@ impl GateOutcome {
         Self {
             status,
             enforced,
-            observed: Some(observed),
+            observed: finite_or_none(Some(observed)),
             threshold: None,
             observed_adjustment: None,
             threshold_label: Some(threshold_label.to_owned()),
@@ -305,5 +321,20 @@ mod tests {
     fn a_skipped_gate_never_fails_the_run() {
         assert!(!GateOutcome::new(GateStatus::Skipped, true).fails_run());
         assert!(!GateOutcome::new(GateStatus::Warn, true).fails_run());
+    }
+
+    /// JSON has no number for these values, and a consumer that reads `null`
+    /// for a measurement fails.
+    #[test]
+    fn a_measurement_that_is_not_finite_is_absent() {
+        let mut outcome = GateOutcome::measured(GateStatus::Fail, true, f64::NAN, f64::INFINITY);
+        assert_eq!((outcome.observed, outcome.threshold), (None, None));
+        let counted = GateOutcome::counted(GateStatus::Fail, true, f64::NEG_INFINITY, "high");
+        assert_eq!(counted.observed, None);
+        outcome.observed = Some(f64::NAN);
+        outcome.threshold = Some(80.0);
+        let json = serde_json::to_value(&outcome).expect("outcome serializes");
+        assert!(json.get("observed").is_none(), "{json}");
+        assert_eq!(json["threshold"], 80.0);
     }
 }

@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const {
   getPlatformPackage,
   getPlatformPackageCandidates,
+  getSimilarCodePlatformPackageCandidates,
   resolveInstalledPlatformPackage,
 } = require("./platform-package");
 
@@ -55,6 +56,23 @@ test("a glibc host falls back to the static musl package, never the reverse", ()
   ]);
   assert.deepEqual(getPlatformPackageCandidates("darwin", "arm64"), ["@fallow-cli/darwin-arm64"]);
   assert.deepEqual(getPlatformPackageCandidates("freebsd", "x64"), []);
+});
+
+test("similar-code platform candidates map targets and fall back from glibc to musl", () => {
+  assert.deepEqual(getSimilarCodePlatformPackageCandidates("linux", "x64", "glibc"), [
+    "@fallow-cli/fallow-similar-code-linux-x64-gnu",
+    "@fallow-cli/fallow-similar-code-linux-x64-musl",
+  ]);
+  assert.deepEqual(getSimilarCodePlatformPackageCandidates("linux", "arm64", "musl"), [
+    "@fallow-cli/fallow-similar-code-linux-arm64-musl",
+  ]);
+  assert.deepEqual(getSimilarCodePlatformPackageCandidates("darwin", "arm64"), [
+    "@fallow-cli/fallow-similar-code-darwin-arm64",
+  ]);
+  assert.deepEqual(getSimilarCodePlatformPackageCandidates("win32", "x64"), [
+    "@fallow-cli/fallow-similar-code-win32-x64-msvc",
+  ]);
+  assert.deepEqual(getSimilarCodePlatformPackageCandidates("freebsd", "x64"), []);
 });
 
 test("resolveInstalledPlatformPackage returns the first installed candidate", () => {

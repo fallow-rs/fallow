@@ -8,7 +8,8 @@
 //! would read the temp dir, so they stop at the snapshot root.
 
 use std::ffi::OsStr;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
 
 /// The name prefix of the directory of the user that holds the snapshots.
 /// The effective user id follows it.
@@ -60,21 +61,39 @@ pub fn snapshot_root(path: &Path) -> Option<&Path> {
     })
 }
 
+/// Only a directory in the temp dir counts. A checkout can hold a directory
+/// with the same name, and the lookups above a project must not stop there.
 #[cfg(unix)]
 fn is_snapshot_dir(dir: &Path) -> bool {
     dir.file_name()
         .is_some_and(|name| *name == *snapshot_dir_name())
+        && dir.parent().is_some_and(is_temp_dir)
 }
 
 /// On Windows the snapshots are directly in the temp dir.
 #[cfg(not(unix))]
 fn is_snapshot_dir(dir: &Path) -> bool {
+    is_temp_dir(dir)
+}
+
+/// Whether `dir` is the temp dir, in its own or in its resolved spelling.
+fn is_temp_dir(dir: &Path) -> bool {
+    /// The resolved temp dir. Most snapshot paths are resolved, so this
+    /// saves a path resolution for each lookup in a snapshot.
+    static RESOLVED_TEMP: OnceLock<PathBuf> = OnceLock::new();
+
     let temp = std::env::temp_dir();
-    dir == temp
-        || std::fs::canonicalize(dir)
-            .ok()
-            .zip(std::fs::canonicalize(&temp).ok())
-            .is_some_and(|(dir, temp)| dir == temp)
+    if dir == temp {
+        return true;
+    }
+    let resolved = match RESOLVED_TEMP.get() {
+        Some(resolved) => resolved,
+        None => match dunce::canonicalize(&temp) {
+            Ok(resolved) => RESOLVED_TEMP.get_or_init(|| resolved),
+            Err(_) => return false,
+        },
+    };
+    dunce::simplified(dir) == resolved || dunce::canonicalize(dir).is_ok_and(|dir| dir == *resolved)
 }
 
 /// The ancestors of `start`, closest first, that a lookup above a project
@@ -116,10 +135,9 @@ pub fn is_lookup_above(ceiling: &Path, path: &Path) -> bool {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     fn snapshot() -> PathBuf {
-        PathBuf::from("/tmp")
+        std::env::temp_dir()
             .join(snapshot_dir_name())
             .join("fallow-audit-base-cache-0000000000000000-root-0000000000000000")
     }
@@ -139,6 +157,22 @@ mod tests {
         assert_eq!(snapshot_root(Path::new("/home/user/project")), None);
     }
 
+    /// A checkout can hold a directory with the name of the snapshot
+    /// directory. It is not one, because its parent is not the temp dir.
+    #[test]
+    #[cfg_attr(miri, ignore = "the filesystem is blocked by Miri isolation")]
+    fn a_directory_with_the_snapshot_name_in_a_checkout_is_not_a_snapshot() {
+        let root = Path::new("/home/user/repo")
+            .join(snapshot_dir_name())
+            .join("fallow-audit-base-1-2-3");
+        assert_eq!(snapshot_root(&root), None);
+        let canonical = std::fs::canonicalize(std::env::temp_dir()).expect("temp dir");
+        let root = canonical
+            .join(snapshot_dir_name())
+            .join("fallow-audit-base-1-2-3");
+        assert_eq!(snapshot_root(&root), Some(root.as_path()));
+    }
+
     #[test]
     fn lookups_stop_at_the_snapshot_root() {
         let root = snapshot();
@@ -156,7 +190,7 @@ mod tests {
         assert!(is_lookup_above(&root, &dir.join("package.json")));
         assert!(is_lookup_above(
             &root,
-            Path::new("/tmp/node_modules/pkg/index.js")
+            &std::env::temp_dir().join("node_modules/pkg/index.js")
         ));
         assert!(is_lookup_above(&root, Path::new("/tsconfig.json")));
         assert!(!is_lookup_above(&root, &root.join("node_modules/pkg")));

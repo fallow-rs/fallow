@@ -59,7 +59,7 @@
   },
   "scripts": {
     "build": "napi build --profile napi-release --platform --no-js && npm run publish:prepare",
-    "build:debug": "napi build --platform --no-js && npm run publish:prepare",
+    "build:debug": "napi build --platform --no-js --features test-hooks && npm run publish:prepare",
     "publish:prepare": "node scripts/write-dts-entry.mjs",
     "prepack": "npm run publish:prepare",
     "prepublishOnly": "npm run publish:prepare",

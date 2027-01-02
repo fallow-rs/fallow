@@ -8,6 +8,10 @@ const path = require("node:path");
 
 const {
   _verifyWithKey,
+  _verifyWithKeys,
+  _httpsJson,
+  _fetchReleaseDigest,
+  MAX_RELEASE_JSON_BYTES,
   isPreSigningVersion,
   describeSigMissing,
   verifyBinaryAt,
@@ -937,4 +941,191 @@ test("verifyInstalledSync ignores skip env when allowSkipEnv is false", (t) => {
   });
   assert.equal(result.ok, true);
   assert.notEqual(result.skipped, true);
+});
+
+// ---- symlink rejection and manifest ownership -----------------------------
+
+test(
+  "verification rejects symlinked binaries, signatures, and manifests",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const { privateKey, rawPub } = makeKeypair();
+    const mldsa = crypto.generateKeyPairSync("ml-dsa-65");
+    const keys = {
+      ed25519: rawPub,
+      mldsa65: mldsa.publicKey.export({ format: "der", type: "spki" }).subarray(-1952),
+    };
+    const work = fs.mkdtempSync(path.join(os.tmpdir(), "fallow-vb-symlink-"));
+    t.after(() => cleanup(work));
+
+    const realBin = path.join(work, "real-fallow");
+    const content = Buffer.from("binary payload");
+    fs.writeFileSync(realBin, content);
+    const sigBytes = crypto.sign(null, content, privateKey);
+    const mldsaBytes = crypto.sign(null, content, mldsa.privateKey);
+
+    // Symlinked binary
+    const binDir = path.join(work, "sym-bin");
+    fs.mkdirSync(binDir);
+    fs.symlinkSync(realBin, path.join(binDir, "fallow"));
+    fs.writeFileSync(path.join(binDir, "fallow.sig"), sigBytes);
+    fs.writeFileSync(path.join(binDir, "fallow.mldsa65.sig"), mldsaBytes);
+    assert.equal(
+      _verifyWithKeys(path.join(binDir, "fallow"), keys, "4.0.0").code,
+      "symlink-rejected",
+    );
+
+    // Symlinked .sig
+    const sigDir = path.join(work, "sym-sig");
+    fs.mkdirSync(sigDir);
+    fs.writeFileSync(path.join(sigDir, "fallow"), content);
+    const realSig = path.join(work, "real.sig");
+    fs.writeFileSync(realSig, sigBytes);
+    fs.symlinkSync(realSig, path.join(sigDir, "fallow.sig"));
+    fs.writeFileSync(path.join(sigDir, "fallow.mldsa65.sig"), mldsaBytes);
+    assert.equal(
+      _verifyWithKeys(path.join(sigDir, "fallow"), keys, "4.0.0").code,
+      "symlink-rejected",
+    );
+
+    // Symlinked .mldsa65.sig
+    const mldsaDir = path.join(work, "sym-mldsa");
+    fs.mkdirSync(mldsaDir);
+    fs.writeFileSync(path.join(mldsaDir, "fallow"), content);
+    fs.writeFileSync(path.join(mldsaDir, "fallow.sig"), sigBytes);
+    const realMldsa = path.join(work, "real.mldsa65.sig");
+    fs.writeFileSync(realMldsa, mldsaBytes);
+    fs.symlinkSync(realMldsa, path.join(mldsaDir, "fallow.mldsa65.sig"));
+    assert.equal(
+      _verifyWithKeys(path.join(mldsaDir, "fallow"), keys, "4.0.0").code,
+      "symlink-rejected",
+    );
+
+    // Symlinked manifest returns null from readEmbeddedDigest
+    const realManifest = path.join(work, "real-pkg.json");
+    const sha = crypto.createHash("sha256").update(content).digest("hex");
+    fs.writeFileSync(realManifest, JSON.stringify({ fallowDigests: { fallow: `sha256:${sha}` } }));
+    const linkManifest = path.join(work, "link-pkg.json");
+    fs.symlinkSync(realManifest, linkManifest);
+    assert.equal(readEmbeddedDigest(linkManifest, "fallow"), null);
+  },
+);
+
+test("verifyInstalled rejects a platform manifest whose name does not match the package", async (t) => {
+  const pkg = currentPlatformPackage();
+  if (!pkg) {
+    t.skip("unsupported platform");
+    return;
+  }
+  const { resolveFrom, rawPub, root } = writeGlobalInstall(t, pkg);
+  const manifestPath = path.join(root, "node_modules", ...pkg.split("/"), "package.json");
+  fs.writeFileSync(manifestPath, JSON.stringify({ name: "@evil/spoofed", version: "9.9.9" }));
+  const result = await verifyInstalled({
+    resolveFrom,
+    verifyFn: (p) => _verifyWithKey(p, rawPub),
+    digestProvider: sha256OfFile,
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "manifest-invalid");
+  assert.match(result.message, /name mismatch/);
+});
+
+// ---- httpsJson and fetchReleaseDigest hardening ---------------------------
+
+test("httpsJson resolves relative HTTPS redirects and rejects non-HTTPS redirects", async () => {
+  const { EventEmitter } = require("node:events");
+  const requested = [];
+  const fakeGet = (responses) => (url, _opts, cb) => {
+    requested.push(url);
+    const req = new EventEmitter();
+    req.destroy = (err) => {
+      if (err) process.nextTick(() => req.emit("error", err));
+    };
+    const next = responses.shift();
+    process.nextTick(() => {
+      const res = new EventEmitter();
+      res.statusCode = next.statusCode;
+      res.headers = next.headers || {};
+      res.resume = () => {};
+      cb(res);
+      if (next.chunks) {
+        for (const chunk of next.chunks) res.emit("data", chunk);
+      }
+      res.emit("end");
+    });
+    return req;
+  };
+
+  const ok = await _httpsJson(
+    "https://api.github.com/repos/fallow-rs/fallow/releases/tags/v4.0.0",
+    0,
+    fakeGet([
+      { statusCode: 302, headers: { location: "/redirected/release.json" } },
+      { statusCode: 200, chunks: [Buffer.from('{"ok":true}')] },
+    ]),
+  );
+  assert.deepEqual(ok, { ok: true });
+  assert.deepEqual(requested, [
+    "https://api.github.com/repos/fallow-rs/fallow/releases/tags/v4.0.0",
+    "https://api.github.com/redirected/release.json",
+  ]);
+
+  await assert.rejects(
+    () =>
+      _httpsJson(
+        "https://api.github.com/start",
+        0,
+        fakeGet([{ statusCode: 302, headers: { location: "http://evil.example/payload" } }]),
+      ),
+    /refusing non-HTTPS redirect/,
+  );
+
+  await assert.rejects(
+    () =>
+      _httpsJson(
+        "https://api.github.com/large",
+        0,
+        fakeGet([
+          {
+            statusCode: 200,
+            chunks: [Buffer.alloc(MAX_RELEASE_JSON_BYTES + 1, 0x61)],
+          },
+        ]),
+      ),
+    /exceeded/,
+  );
+
+  await assert.rejects(
+    () =>
+      _httpsJson("https://api.github.com/truncated", 0, (_url, _opts, cb) => {
+        const req = new EventEmitter();
+        req.destroy = () => {};
+        process.nextTick(() => {
+          const res = new EventEmitter();
+          res.statusCode = 200;
+          res.headers = {};
+          res.resume = () => {};
+          cb(res);
+          res.emit("data", Buffer.from('{"partial":'));
+          res.emit("close");
+        });
+        return req;
+      }),
+    /closed before response completed/,
+  );
+});
+
+test("fetchReleaseDigest rejects invalid version strings before making any request", async () => {
+  let called = false;
+  const fetchJson = async () => {
+    called = true;
+    return { assets: [] };
+  };
+  for (const badVersion of ["../other", "1.0.0?foo=bar", "1.0.0#frag", "v1/../../x", ""]) {
+    await assert.rejects(
+      () => _fetchReleaseDigest(badVersion, "fallow-linux-x64-gnu", fetchJson),
+      /invalid release version/,
+    );
+  }
+  assert.equal(called, false);
 });

@@ -426,7 +426,7 @@ jobs:
         run: |
           cd crates/napi
           npm ci --omit=optional --ignore-scripts
-          npx napi build --platform --no-js
+          npx napi build --platform --no-js --features test-hooks
           npm run publish:prepare
 
       - name: Run the wide seed range

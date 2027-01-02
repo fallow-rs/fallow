@@ -6,6 +6,7 @@ use crate::discover::FileId;
 use crate::graph::{
     EffectiveExportBinding, EffectiveExportResolution, ExportNamespace, ModuleGraph, ModuleNode,
 };
+use crate::plugins::package_major::vue_renders_native_is;
 use crate::resolve::{ResolveResult, ResolvedImport, ResolvedModule};
 use crate::results::ComponentPropCallSite;
 use fallow_types::extract::{
@@ -68,6 +69,7 @@ pub(super) struct CallerInput<'a> {
     pub(super) declared_deps: &'a FxHashSet<String>,
     pub(super) public_api_entry_points: &'a FxHashSet<FileId>,
     pub(super) line_offsets_by_file: &'a LineOffsetsMap<'a>,
+    pub(super) root: &'a Path,
 }
 
 pub(super) struct ContractIndex<'a> {
@@ -895,6 +897,7 @@ pub(super) fn inspect_callers<'a>(index: &ContractIndex<'a>) -> CallerReview<'a>
             continue;
         };
         block_incomplete_frameworks(index, module.file_id, facts, &mut blocked);
+        block_vue_2_native_is(index, node, facts, &mut blocked);
         for escape in &facts.escapes {
             index.block_reference(
                 module.file_id,
@@ -1047,26 +1050,62 @@ fn block_incomplete_frameworks(
         .iter()
         .any(|framework| *framework != ComponentFramework::Lit)
     {
-        index.block_imported_surfaces(file, blocked);
-        // A Vue component can render itself by its own `name` option through
-        // `<component :is>`.
         if facts
             .incomplete_frameworks
             .contains(&ComponentFramework::Vue)
         {
-            blocked.extend(
-                index
-                    .declarations
-                    .keys()
-                    .filter(|id| id.file == file)
-                    .cloned(),
-            );
+            block_vue_dynamic_tag(index, file, blocked);
+        } else {
+            index.block_imported_surfaces(file, blocked);
         }
     } else if !facts.incomplete_frameworks.is_empty() {
         index.block_imported_svelte_surfaces(file, blocked);
     }
     if !facts.incomplete_frameworks.is_empty() {
         index.block_framework(ComponentFramework::Lit, blocked);
+    }
+}
+
+/// Block the components that a dynamic Vue tag in `file` can render: those
+/// that the file imports, and its own component, which can render itself by
+/// its `name` option.
+fn block_vue_dynamic_tag(
+    index: &ContractIndex<'_>,
+    file: FileId,
+    blocked: &mut FxHashSet<ComponentId>,
+) {
+    index.block_imported_surfaces(file, blocked);
+    blocked.extend(
+        index
+            .declarations
+            .keys()
+            .filter(|id| id.file == file)
+            .cloned(),
+    );
+}
+
+/// Block the components that native elements with an `is` attribute can render,
+/// unless the file uses Vue 3.
+fn block_vue_2_native_is(
+    index: &ContractIndex<'_>,
+    node: &ModuleNode,
+    facts: &ComponentContractFacts,
+    blocked: &mut FxHashSet<ComponentId>,
+) {
+    if facts.vue_2_native_is.is_empty()
+        || !node
+            .path
+            .parent()
+            .is_none_or(|dir| vue_renders_native_is(dir, index.input.root))
+    {
+        return;
+    }
+    block_vue_dynamic_tag(index, node.file_id, blocked);
+    index.block_framework(ComponentFramework::Lit, blocked);
+    for target in &facts.vue_2_native_is {
+        if *target != ComponentReference::Unknown {
+            index.block_reference(node.file_id, target, ComponentFramework::Vue, blocked);
+        }
     }
 }
 

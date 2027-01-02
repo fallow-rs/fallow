@@ -296,11 +296,14 @@ impl ClaimInputs<'_> {
         index: usize,
         claim: &Claim,
     ) -> ProgrammaticResult<MutationClaimResult> {
-        let authority_found =
-            fallow_io::read_guard::read_regular_text(self.root.join(&claim.authority_file))
-                .is_ok_and(|content| {
-                    authority_matches(&content, claim.authority_line, &claim.authority_text)
-                });
+        let authority_found = fallow_io::read_guard::read_to_string_inside(
+            self.root,
+            Path::new(&claim.authority_file),
+            fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+        )
+        .is_ok_and(|content| {
+            authority_matches(&content, claim.authority_line, &claim.authority_text)
+        });
         let current = run_side(context, self.root, claim, Side::Current)?;
         let mut control = None;
         let mut placebo = None;

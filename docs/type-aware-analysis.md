@@ -34,19 +34,17 @@ npx fallow dead-code --only-rules unused-class-member --type-aware --format json
 ```
 
 The `fallow` launcher looks for the companion next to the `fallow` package
-first (npm and Yarn hoist it there). This step uses the module resolution of
-Node.js, which includes the directories in `NODE_PATH`. The launcher then looks
-from the project root (pnpm links the companion only there). It accepts a
-companion from the second step only when it is in the same `node_modules` tree
-as the running `fallow` package. It accepts only an exact version match and
-passes the executable path to the native binary.
+first (npm and Yarn hoist it there) and then from the project root (pnpm links
+the companion only there). Both lookups accept a companion only when it lives
+in the same `node_modules` tree (or a workspace-root ancestor `node_modules`)
+as the running `fallow` package, so ambient `NODE_PATH` directories cannot
+supply an unrelated companion. The launcher accepts only an exact version and
+package-name match and passes the executable path to the native binary.
 
 `pnpm exec` in a project can run code of that project before `fallow` starts.
 It puts `node_modules/.bin` of the project first in `PATH`, so a package of the
-project can supply the `node` command. With the global virtual store, pnpm 11
-and 12 also put the `node_modules` of the project in `NODE_PATH`, so a global
-`fallow` can find the companion of the project. Use `pnpm exec` only in a
-project that you trust.
+project can supply the `node` command. Use `pnpm exec` only in a project that
+you trust.
 
 Bun with `linker = "isolated"` and `globalStore = true` puts `fallow` and the
 companion in separate directories of one shared store. The launcher then takes
@@ -60,11 +58,13 @@ pnpm with `enableGlobalVirtualStore: true` also puts each package in its own
 directory of a shared store. The launcher uses the same rule as for Bun, so a
 direct call of `node_modules/.bin/fallow` finds the companion with pnpm 10, 11,
 and 12. With pnpm 12, the shim passes the project path through `NODE_PATH` when
-`extendNodePath` is enabled (the default). When `extendNodePath` is disabled,
-use `pnpm exec fallow`. On Windows monorepos where `fallow` is installed only
-in a workspace package, the pnpm 12 shim writes the workspace root
-`.pnpm/node_modules` path into `NODE_PATH` without `.bin/..`, so use
-`pnpm exec fallow` or add `fallow` to the workspace root.
+`extendNodePath` is enabled (the default), and the launcher verifies that the
+tree links `fallow` to the running store package. When `extendNodePath` is
+disabled, set `FALLOW_TYPE_AWARE_BIN` to the companion executable. On Windows
+monorepos where `fallow` is installed only in a workspace package, the pnpm 12
+shim writes the workspace root `.pnpm/node_modules` path into `NODE_PATH`
+without `.bin/..`, so add `fallow` to the workspace root or set
+`FALLOW_TYPE_AWARE_BIN`.
 
 The type checker reads the package files of a pnpm or Bun global store only
 when a dependency link in a `node_modules` directory of the project leads into

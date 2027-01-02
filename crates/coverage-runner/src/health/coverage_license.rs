@@ -5,9 +5,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;
 
-use fallow_license::{
-    DEFAULT_HARD_FAIL_DAYS, Feature, LicenseStatus, load_and_verify, load_raw_jwt,
-};
+use fallow_license::{DEFAULT_HARD_FAIL_DAYS, Feature, LicenseStatus, load_and_verify_with_raw};
 use fallow_output::RuntimeCoverageWatermark;
 
 use crate::license::verifying_key;
@@ -53,12 +51,12 @@ pub(super) fn resolve_runtime_license(path: &Path) -> Result<RuntimeLicense, Str
 /// exists. `Err` holds the message for a license that exists but cannot be
 /// used for runtime coverage.
 fn load_license() -> Result<Option<(String, LicenseStatus)>, String> {
-    let Some(jwt) = load_raw_jwt().map_err(|err| format!("license: {err}"))? else {
+    let key = verifying_key()?;
+    let (Some(jwt), status) = load_and_verify_with_raw(&key, DEFAULT_HARD_FAIL_DAYS)
+        .map_err(|err| format!("license: {err}"))?
+    else {
         return Ok(None);
     };
-    let key = verifying_key()?;
-    let status =
-        load_and_verify(&key, DEFAULT_HARD_FAIL_DAYS).map_err(|err| format!("license: {err}"))?;
     validate_license_status(&status)?;
     Ok(Some((jwt, status)))
 }

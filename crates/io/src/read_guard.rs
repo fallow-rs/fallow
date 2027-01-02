@@ -13,8 +13,12 @@ use std::fmt;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use crate::link_walk::{Stop, resolve_below};
-use crate::snapshot_checkout::{CheckoutPath, checkout_path, is_shared_with_checkout};
+use crate::link_walk::{Stop, prefix_compatible, resolve_below};
+use crate::snapshot_checkout::{
+    CheckoutPath, checkout_path, has_checkout_for, is_shared_with_checkout,
+};
+#[cfg(windows)]
+use crate::windows_open::open_relative_inside_resolved;
 
 /// The default size limit for a project file that fallow reads in full.
 ///
@@ -150,9 +154,28 @@ pub fn is_inside_root(root: &Path, path: &Path) -> bool {
 fn resolves_inside(root: &Path, canonical_root: &Path, path: &Path) -> bool {
     match resolve_below(root, canonical_root, path) {
         Ok(_) => true,
-        Err(Stop::Outside) => canonicalize(&root.join(path))
-            .is_ok_and(|target| is_shared_with_checkout(canonical_root, &target)),
+        Err(Stop::Outside) => {
+            has_checkout_for(canonical_root)
+                && canonicalize(&root.join(path))
+                    .is_ok_and(|target| is_shared_with_checkout(canonical_root, &target))
+        }
         Err(_) => false,
+    }
+}
+
+/// Whether a link on `path` leaves `root`, or that cannot be decided. A
+/// missing entry inside `root`, also one that a link names, does not leave it.
+/// The check reads nothing outside `root` for a path that is spelled below it.
+#[must_use]
+pub fn leaves_root(root: &Path, path: &Path) -> bool {
+    let canonical_root = match canonicalize(root) {
+        Ok(canonical_root) => canonical_root,
+        Err(error) => return error.kind() != std::io::ErrorKind::NotFound,
+    };
+    match resolve_below(root, &canonical_root, path) {
+        Ok(_) | Err(Stop::Missing { .. }) => false,
+        Err(Stop::Outside) => !resolves_inside(root, &canonical_root, path),
+        Err(Stop::Unreadable(_)) => true,
     }
 }
 
@@ -175,9 +198,7 @@ pub fn read_bytes_inside(root: &Path, path: &Path, max_bytes: u64) -> Result<Vec
         path: path.to_path_buf(),
         source,
     })?;
-    read_bytes_in(root, &canonical_root, path, max_bytes, |dir| {
-        canonicalize(dir).ok()
-    })
+    read_bytes_inside_resolved(root, &canonical_root, path, max_bytes)
 }
 
 /// [`read_bytes_inside`] for a `canonical_root` that the caller resolved
@@ -193,8 +214,51 @@ pub fn read_bytes_inside_resolved(
     max_bytes: u64,
 ) -> Result<Vec<u8>, ReadRefusal> {
     read_bytes_in(root, canonical_root, path, max_bytes, |dir| {
-        canonicalize(dir).ok()
+        resolve_dir_below(root, canonical_root, dir)
     })
+}
+
+/// The first `max_bytes` bytes of `path`, with the checks of
+/// [`read_bytes_inside_resolved`]. A longer file is not refused.
+///
+/// # Errors
+///
+/// Returns a [`ReadRefusal`] when a check fails or the read fails.
+pub fn read_prefix_inside_resolved(
+    root: &Path,
+    canonical_root: &Path,
+    path: &Path,
+    max_bytes: u64,
+) -> Result<Vec<u8>, ReadRefusal> {
+    let io = |source: std::io::Error| ReadRefusal::Io {
+        path: path.to_path_buf(),
+        source,
+    };
+    let resolved = resolve_below(root, canonical_root, path).map_err(|stop| match stop {
+        Stop::Outside | Stop::Missing { in_link: true } => ReadRefusal::OutsideRoot {
+            path: path.to_path_buf(),
+            root: root.to_path_buf(),
+        },
+        Stop::Missing { in_link: false } => io(std::io::ErrorKind::NotFound.into()),
+        Stop::Unreadable(source) => io(source),
+    })?;
+    let file = open_file_inside_resolved(canonical_root, &resolved).map_err(io)?;
+    if !file.metadata().map_err(io)?.is_file() {
+        return Err(ReadRefusal::NotRegularFile {
+            path: path.to_path_buf(),
+        });
+    }
+    let mut bytes = Vec::new();
+    file.take(max_bytes).read_to_end(&mut bytes).map_err(io)?;
+    Ok(bytes)
+}
+
+/// The resolved form of the directory `dir`, a path joined to `root`, when
+/// each step of it stays in the root.
+fn resolve_dir_below(root: &Path, canonical_root: &Path, dir: &Path) -> Option<PathBuf> {
+    // A relative root is part of `dir` already.
+    let dir = dir.strip_prefix(root).unwrap_or(dir);
+    resolve_below(root, canonical_root, dir).ok()
 }
 
 /// [`is_inside_root`] for a `canonical_root` that the caller resolved from
@@ -261,12 +325,17 @@ impl ReadRoot {
             source: std::io::Error::from(*kind),
         })?;
         read_bytes_in(&self.root, canonical_root, path, max_bytes, |dir| {
-            self.dirs
-                .borrow_mut()
-                .entry(dir.to_path_buf())
-                .or_insert_with(|| canonicalize(dir).ok())
-                .clone()
+            self.resolved_dir(canonical_root, dir)
         })
+    }
+
+    /// [`resolve_dir_below`], one time for each directory.
+    fn resolved_dir(&self, canonical_root: &Path, dir: &Path) -> Option<PathBuf> {
+        self.dirs
+            .borrow_mut()
+            .entry(dir.to_path_buf())
+            .or_insert_with(|| resolve_dir_below(&self.root, canonical_root, dir))
+            .clone()
     }
 
     /// [`read_to_string_inside`] with this root.
@@ -287,15 +356,43 @@ impl ReadRoot {
             return false;
         };
         let joined = self.root.join(path);
+        if !is_on_volume_of_root(&self.root, canonical_root, &joined) {
+            return false;
+        }
         // A path with no entry does not resolve, so one `lstat` call answers.
-        if joined
-            .symlink_metadata()
-            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        let may_probe = !cfg!(windows)
+            || parent_is_inside(&self.root, canonical_root, &joined, |dir| {
+                self.resolved_dir(canonical_root, dir)
+            });
+        if may_probe
+            && joined
+                .symlink_metadata()
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
         {
             return false;
         }
         resolves_inside(&self.root, canonical_root, path)
     }
+}
+
+/// Whether `joined` can be below the root by its volume. A caller asks this
+/// before it reads the metadata of a path that a project names.
+fn is_on_volume_of_root(root: &Path, canonical_root: &Path, joined: &Path) -> bool {
+    joined.starts_with(root) || prefix_compatible(canonical_root, joined)
+}
+
+/// Whether the directory that holds `joined` is the root or resolves inside
+/// it. On Windows a metadata read below a link to a network share connects to
+/// that host, so a caller asks this before it.
+fn parent_is_inside(
+    root: &Path,
+    canonical_root: &Path,
+    joined: &Path,
+    resolve_dir: impl FnOnce(&Path) -> Option<PathBuf>,
+) -> bool {
+    joined.parent().is_some_and(|dir| {
+        dir == root || resolve_dir(dir).is_some_and(|dir| dir.starts_with(canonical_root))
+    })
 }
 
 /// The checks and the read of [`read_bytes_inside`] for the resolved root
@@ -323,8 +420,9 @@ fn read_bytes_in(
     let resolved = match resolve_below(root, canonical_root, path) {
         Ok(resolved) => resolved,
         Err(Stop::Outside) => {
-            let place = canonicalize(&joined)
-                .ok()
+            let place = has_checkout_for(canonical_root)
+                .then(|| canonicalize(&joined).ok())
+                .flatten()
                 .and_then(|target| checkout_path(canonical_root, &target));
             return match place {
                 Some(CheckoutPath::Shared {
@@ -353,8 +451,8 @@ fn read_bytes_in(
 /// of [`resolve_below`] cannot find a link out of the root. The walk up
 /// costs one `lstat` call for each missing directory. `None` sends the path
 /// to the full walk: an entry that exists, a dangling link, a `..`
-/// component, a directory that does not resolve, or a directory outside the
-/// root.
+/// component, a path on another volume, a directory that does not resolve, or
+/// a directory outside the root.
 fn missing_inside(
     root: &Path,
     canonical_root: &Path,
@@ -362,6 +460,19 @@ fn missing_inside(
     resolve_dir: impl FnOnce(&Path) -> Option<PathBuf>,
 ) -> Option<std::io::Error> {
     use std::path::Component;
+    // The system resolves a `..` outside the root, so the answer would show
+    // whether a directory exists there.
+    if joined.components().any(|part| part == Component::ParentDir)
+        || !is_on_volume_of_root(root, canonical_root, joined)
+    {
+        return None;
+    }
+    if cfg!(windows) {
+        return parent_is_inside(root, canonical_root, joined, resolve_dir)
+            .then(|| joined.symlink_metadata().err())
+            .flatten()
+            .filter(|error| error.kind() == std::io::ErrorKind::NotFound);
+    }
     let error = joined.symlink_metadata().err()?;
     if error.kind() != std::io::ErrorKind::NotFound {
         return None;
@@ -448,7 +559,7 @@ pub fn read_bytes_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, ReadRe
 /// [`read_bytes_bounded`] for a path that the caller already verified with
 /// `symlink_metadata` to be a regular file (not a symlink, device, or FIFO).
 ///
-/// The open refuses symlinks on Unix (`O_NOFOLLOW`) and checks the opened file
+/// The open refuses symlinks on Unix and Windows and checks the opened file
 /// descriptor for regular-file type and size before reading.
 ///
 /// # Errors
@@ -535,9 +646,9 @@ pub fn is_bounded_regular_file(path: &Path, max_bytes: u64) -> bool {
 /// `canonical_root` is the resolved base directory and `resolved_path` is a
 /// resolved file path below it. On Unix, this walks each path component from
 /// `canonical_root` with `openat` (`O_DIRECTORY | O_NOFOLLOW`) and opens the
-/// final entry with `O_NOFOLLOW | O_NONBLOCK`. On Windows, this opens
-/// `resolved_path` and verifies that `GetFinalPathNameByHandleW` still matches
-/// `resolved_path`.
+/// final entry with `O_NOFOLLOW | O_NONBLOCK | O_NOCTTY`. On Windows, this
+/// opens `resolved_path` without a follow of a final link and verifies that
+/// `GetFinalPathNameByHandleW` gives a path below `canonical_root`.
 ///
 /// # Errors
 ///
@@ -618,7 +729,11 @@ fn open_relative_inside_resolved(
             let file = openat(
                 &directory,
                 name,
-                OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+                OFlags::RDONLY
+                    | OFlags::CLOEXEC
+                    | OFlags::NOFOLLOW
+                    | OFlags::NONBLOCK
+                    | OFlags::NOCTTY,
                 Mode::empty(),
             )?;
             return Ok(file.into());
@@ -629,162 +744,6 @@ fn open_relative_inside_resolved(
         std::io::ErrorKind::InvalidInput,
         "target path must name a file below the resolved root directory",
     ))
-}
-
-#[cfg(windows)]
-#[expect(
-    unsafe_code,
-    reason = "final-path canonicalization requires Win32 FFI calls"
-)]
-fn compare_windows_final_path(
-    final_path: &[u16],
-    expected: &[u16],
-    ignore_case: bool,
-) -> std::io::Result<bool> {
-    use windows_sys::Win32::Globalization::{CSTR_EQUAL, CompareStringOrdinal};
-
-    // `GetFinalPathNameByHandleW` always returns a verbatim `\\?\` or `\\?\UNC\`
-    // prefix. Normalize when `expected` is a non-verbatim drive or UNC path.
-    const VERBATIM_PREFIX: [u16; 4] = [b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16];
-    const VERBATIM_UNC_PREFIX: [u16; 8] = [
-        b'\\' as u16,
-        b'\\' as u16,
-        b'?' as u16,
-        b'\\' as u16,
-        b'U' as u16,
-        b'N' as u16,
-        b'C' as u16,
-        b'\\' as u16,
-    ];
-    const PLAIN_UNC_PREFIX: [u16; 2] = [b'\\' as u16, b'\\' as u16];
-
-    let (final_slice, expected_slice): (&[u16], &[u16]) = if !expected.starts_with(&VERBATIM_PREFIX)
-        && final_path.starts_with(&VERBATIM_UNC_PREFIX)
-    {
-        if expected.starts_with(&PLAIN_UNC_PREFIX) {
-            (
-                &final_path[VERBATIM_UNC_PREFIX.len()..],
-                &expected[PLAIN_UNC_PREFIX.len()..],
-            )
-        } else {
-            (final_path, expected)
-        }
-    } else if !expected.starts_with(&VERBATIM_PREFIX) && final_path.starts_with(&VERBATIM_PREFIX) {
-        (&final_path[VERBATIM_PREFIX.len()..], expected)
-    } else {
-        (final_path, expected)
-    };
-
-    let expected_len = i32::try_from(expected_slice.len())
-        .map_err(|_| std::io::Error::other("expected file path exceeds platform limits"))?;
-    let final_len = i32::try_from(final_slice.len())
-        .map_err(|_| std::io::Error::other("opened file final path exceeds platform limits"))?;
-    // SAFETY: both UTF-16 slices remain alive for the duration of the call,
-    // and their checked lengths describe the initialized contents exactly.
-    let comparison = unsafe {
-        CompareStringOrdinal(
-            final_slice.as_ptr(),
-            final_len,
-            expected_slice.as_ptr(),
-            expected_len,
-            i32::from(ignore_case),
-        )
-    };
-    if comparison == 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(comparison == CSTR_EQUAL)
-}
-
-#[cfg(windows)]
-#[expect(
-    unsafe_code,
-    reason = "final-path canonicalization requires Win32 FFI calls"
-)]
-fn open_relative_inside_resolved(
-    _canonical_root: &Path,
-    relative: &Path,
-    resolved_path: &Path,
-) -> std::io::Result<std::fs::File> {
-    use std::os::windows::ffi::OsStrExt as _;
-    use std::os::windows::io::AsRawHandle as _;
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW, VOLUME_NAME_DOS,
-    };
-
-    let mut has_component = false;
-    for component in relative.components() {
-        let std::path::Component::Normal(_) = component else {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "target path contains an invalid path component",
-            ));
-        };
-        has_component = true;
-    }
-    if !has_component {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "target path must name a file below the resolved root directory",
-        ));
-    }
-
-    let file = std::fs::File::open(resolved_path)?;
-    let handle = file.as_raw_handle().cast();
-    let flags = FILE_NAME_NORMALIZED | VOLUME_NAME_DOS;
-    // SAFETY: the handle stays valid for both calls. The first call requests
-    // the required UTF-16 buffer length and writes no bytes through a null pointer.
-    let required = unsafe { GetFinalPathNameByHandleW(handle, std::ptr::null_mut(), 0, flags) };
-    if required == 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    let capacity = required
-        .checked_add(1)
-        .ok_or_else(|| std::io::Error::other("opened file final path is too long to validate"))?;
-    let mut buffer = vec![
-        0_u16;
-        usize::try_from(capacity).map_err(|_| {
-            std::io::Error::other("opened file final path exceeds platform limits")
-        })?
-    ];
-    // SAFETY: `buffer` is writable for the advertised length and `handle`
-    // remains owned by `file` for the duration of the call.
-    let written =
-        unsafe { GetFinalPathNameByHandleW(handle, buffer.as_mut_ptr(), capacity, flags) };
-    if written == 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    if written >= capacity {
-        return Err(std::io::Error::other(
-            "opened file final path changed while it was being validated",
-        ));
-    }
-    buffer
-        .truncate(usize::try_from(written).map_err(|_| {
-            std::io::Error::other("opened file final path exceeds platform limits")
-        })?);
-    let expected: Vec<u16> = resolved_path.as_os_str().encode_wide().collect();
-    // Compare case-sensitively first so case-sensitive NTFS directories cannot
-    // alias distinct objects or sibling roots. If only the case differs, verify
-    // against the canonical on-disk spelling of `resolved_path` case-sensitively.
-    let matches = if compare_windows_final_path(&buffer, &expected, false)? {
-        true
-    } else if compare_windows_final_path(&buffer, &expected, true)? {
-        let canonical_expected: Vec<u16> = std::fs::canonicalize(resolved_path)?
-            .as_os_str()
-            .encode_wide()
-            .collect();
-        compare_windows_final_path(&buffer, &canonical_expected, false)?
-    } else {
-        false
-    };
-    if !matches {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::PermissionDenied,
-            "opened target changed or escaped the resolved root directory",
-        ));
-    }
-    Ok(file)
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -817,7 +776,7 @@ fn read_resolved(path: &Path, resolved: &Path, max_bytes: u64) -> Result<Vec<u8>
 }
 
 /// `lookup` is `path` joined to the root that the caller gave.
-fn read_resolved_inside(
+pub(crate) fn read_resolved_inside(
     path: &Path,
     lookup: &Path,
     canonical_root: &Path,
@@ -858,7 +817,12 @@ fn read_resolved_inner(
     // The path can change between that check and the open, so the opened
     // file is checked again. The open does not wait for a FIFO writer.
     if check_metadata_before_open {
-        let pre = std::fs::metadata(resolved).map_err(io)?;
+        // A confined path has no links, so a link there is a swap.
+        let pre = match canonical_root {
+            Some(_) => std::fs::symlink_metadata(resolved),
+            None => std::fs::metadata(resolved),
+        }
+        .map_err(io)?;
         if !pre.is_file() {
             return Err(not_regular());
         }
@@ -918,23 +882,37 @@ fn read_opened(
 }
 
 /// Open `path` for reading. On Unix the open does not wait for the writer of
-/// a FIFO, so a FIFO that replaces a checked file cannot hang the read. When
-/// `no_follow` is true, Unix also refuses a final-component symlink.
+/// a FIFO, so a FIFO that replaces a checked file cannot hang the read, and a
+/// terminal does not become the controlling terminal. When `no_follow` is
+/// true, the open also refuses a final-component symlink.
+#[cfg(unix)]
 fn open_without_blocking(path: &Path, no_follow: bool) -> std::io::Result<std::fs::File> {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut flags = rustix::fs::OFlags::NONBLOCK;
-        if no_follow {
-            flags |= rustix::fs::OFlags::NOFOLLOW;
-        }
-        options.custom_flags(flags.bits().cast_signed());
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut flags = rustix::fs::OFlags::NONBLOCK | rustix::fs::OFlags::NOCTTY;
+    if no_follow {
+        flags |= rustix::fs::OFlags::NOFOLLOW;
     }
-    #[cfg(not(unix))]
-    let _ = no_follow;
-    options.open(path)
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(flags.bits().cast_signed())
+        .open(path)
+}
+
+/// Open `path` for reading, and refuse a pipe or another device. When
+/// `no_follow` is true, the open also refuses a final-component link.
+#[cfg(windows)]
+fn open_without_blocking(path: &Path, no_follow: bool) -> std::io::Result<std::fs::File> {
+    if no_follow {
+        return crate::windows_open::open_no_follow(path);
+    }
+    let file = std::fs::File::open(path)?;
+    crate::windows_open::ensure_disk_file(&file)?;
+    Ok(file)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn open_without_blocking(path: &Path, _no_follow: bool) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(path)
 }
 
 fn into_string(path: &Path, bytes: Vec<u8>) -> Result<String, ReadRefusal> {
@@ -1167,8 +1145,8 @@ mod tests {
         assert!(err.is_not_found(), "{err:?}");
     }
 
-    /// A missing file inside the root costs no path resolution beyond the
-    /// one of its directory, and a read root resolves that directory once.
+    /// A missing file inside the root costs no whole-path resolution beyond
+    /// the one of the root.
     #[test]
     #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
     fn a_missing_file_inside_the_root_costs_no_prefix_walk() {
@@ -1194,8 +1172,7 @@ mod tests {
             let err = reader.read_to_string(Path::new(name), 16).unwrap_err();
             assert!(err.is_not_found(), "{name}: {err:?}");
         }
-        // The `sub` directory only.
-        assert_eq!(canonicalize_calls() - before, 1);
+        assert_eq!(canonicalize_calls() - before, 0);
     }
 
     /// The kind of a read result, to compare two reads of one path.
@@ -1450,5 +1427,42 @@ mod tests {
         // Restore mode before asserting so tempdir cleanup always removes it.
         let _ = std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o755));
         assert_eq!(result.unwrap(), "{}");
+    }
+
+    /// A missing file behind a path that leaves the root and comes back must
+    /// not show whether the directory outside the root exists.
+    #[cfg(unix)]
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn a_missing_file_behind_a_reentering_path_does_not_probe_outside_the_root() {
+        for probe_exists in [true, false] {
+            let outer = tempfile::tempdir().unwrap();
+            let root = outer.path().join("project");
+            std::fs::create_dir(&root).unwrap();
+            if probe_exists {
+                std::fs::create_dir(outer.path().join("probe")).unwrap();
+            }
+            let path = Path::new("../probe/../project/none.json");
+            let free = kind(read_bytes_inside(&root, path, 16));
+            let reader = kind(ReadRoot::new(&root).read_bytes(path, 16));
+            assert_eq!((free.as_str(), reader.as_str()), ("outside", "outside"));
+        }
+    }
+
+    /// The working directory of a test is the crate directory.
+    #[test]
+    #[cfg_attr(miri, ignore = "file system access is blocked by Miri isolation")]
+    fn a_missing_file_below_a_relative_root_stays_not_found() {
+        for (root, path) in [(".", "src/none.rs"), ("src", "none.rs")] {
+            let (root, path) = (Path::new(root), Path::new(path));
+            assert!(
+                read_bytes_inside(root, path, 16)
+                    .unwrap_err()
+                    .is_not_found()
+            );
+            let reader = ReadRoot::new(root);
+            assert!(reader.read_bytes(path, 16).unwrap_err().is_not_found());
+            assert!(!reader.is_inside(path));
+        }
     }
 }

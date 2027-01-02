@@ -190,6 +190,7 @@ jobs:
               - 'crates/core/tests/integration_test/issue_3324_nested_package.rs'
               - 'crates/core/src/discover/entry_points.rs'
               - 'crates/core/src/discover/mod.rs'
+              - 'crates/core/src/discover/project_read_io.rs'
               - 'crates/core/src/discover/plugin_entries.rs'
               - 'crates/core/src/plugins/prefix_glob_index.rs'
               - 'crates/core/src/plugins/analog.rs'
@@ -910,7 +911,7 @@ jobs:
         run: |
           cd crates/napi
           if [ "$EVENT_NAME" = "pull_request" ]; then
-            npx napi build --platform --no-js
+            npx napi build --platform --no-js --features test-hooks
           else
             npx napi build --platform --profile napi-release --no-js
           fi
@@ -1552,7 +1553,8 @@ jobs:
           test -x node_modules/.bin/fallow-mcp
           PLATFORM_DIR=node_modules/@fallow-cli/linux-x64-gnu
           mkdir -p "$PLATFORM_DIR"
-          printf '%s' '{"name":"@fallow-cli/linux-x64-gnu","version":"3.5.0"}' > "$PLATFORM_DIR/package.json"
+          WRAPPER_VERSION=$(jq -er '.version' node_modules/fallow/package.json)
+          printf '{"name":"@fallow-cli/linux-x64-gnu","version":"%s"}' "$WRAPPER_VERSION" > "$PLATFORM_DIR/package.json"
           cat > "$PLATFORM_DIR/fallow" <<'NODE'
           #!/usr/bin/env node
           require('node:fs').writeFileSync(process.env.FALLOW_TEST_ARGS, JSON.stringify(process.argv.slice(2)));

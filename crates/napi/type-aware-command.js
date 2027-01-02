@@ -7,7 +7,8 @@ const path = require("node:path");
 // A relative folder and a folder in `node_modules` are skipped, so a project
 // cannot supply the interpreter.
 const windowsNodeOnPath = (pathValue, realpath = fs.realpathSync) => {
-  for (const dir of (pathValue ?? "").split(path.win32.delimiter)) {
+  for (const rawDir of (pathValue ?? "").split(path.win32.delimiter)) {
+    const dir = rawDir.trim().replace(/^"(.*)"$/, "$1");
     if (!path.win32.isAbsolute(dir) || dir.toLowerCase().split(/[\\/]/u).includes("node_modules")) {
       continue;
     }

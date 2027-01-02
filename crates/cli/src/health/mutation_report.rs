@@ -121,7 +121,11 @@ fn stale_reason(
     let Some(expected) = evidence.digests.get(file) else {
         return Some(HealthMutationStaleReason::NoDigest);
     };
-    let Ok(bytes) = fallow_io::read_guard::read_regular_file(root.join(file)) else {
+    let Ok(bytes) = fallow_io::read_guard::read_bytes_inside(
+        root,
+        Path::new(file),
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+    ) else {
         return Some(HealthMutationStaleReason::FileMissing);
     };
     (sha256_hex(&bytes) != *expected).then_some(HealthMutationStaleReason::SourceChanged)

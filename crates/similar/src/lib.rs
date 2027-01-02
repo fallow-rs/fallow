@@ -8,6 +8,11 @@
     )
 )]
 
+#[cfg(all(feature = "test-provider-key", not(debug_assertions)))]
+compile_error!(
+    "feature `test-provider-key` must never be enabled in release builds; it swaps the similar-code adapter verification key for a deterministic test keypair"
+);
+
 type ProgrammaticResult<T> = Result<T, fallow_output::ProgrammaticError>;
 
 /// Local advisory similar-code discovery and provider status.

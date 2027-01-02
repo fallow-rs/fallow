@@ -1,19 +1,193 @@
+const crypto = require("node:crypto");
 const fs = require("node:fs");
+const { createRequire } = require("node:module");
+const os = require("node:os");
 const path = require("node:path");
 const { configureTypeAwareCommand } = require("./type-aware-command.js");
 
 const packageVersion = require("./package.json").version;
 
+const isRegularFile = (filePath) => {
+  try {
+    const stat = fs.lstatSync(filePath);
+    return !stat.isSymbolicLink() && stat.isFile();
+  } catch {
+    return false;
+  }
+};
+
+const outerNodeModules = (file) => {
+  const parts = file.split(path.sep);
+  const index = parts.indexOf("node_modules");
+  return index === -1 ? null : parts.slice(0, index + 1).join(path.sep);
+};
+
+const installTree = (file) => {
+  let real;
+  try {
+    real = fs.realpathSync.native(file);
+  } catch {
+    return null;
+  }
+  return outerNodeModules(real);
+};
+
+const isAncestorDir = (ancestor, child) => {
+  const rel = path.relative(ancestor, child);
+  return rel.length > 0 && !rel.startsWith("..") && !path.isAbsolute(rel);
+};
+
+const bunStore = (real, name) => {
+  const nameParts = name.split("/");
+  const nodeModules =
+    nameParts.length === 2 ? path.dirname(path.dirname(real)) : path.dirname(real);
+  const entry = path.dirname(nodeModules);
+  const expectedPrefix = nameParts.length === 2 ? `${nameParts[0]}+${nameParts[1]}@` : `${name}@`;
+  const isEntry =
+    path.basename(nodeModules) === "node_modules" &&
+    real === path.join(nodeModules, ...nameParts) &&
+    path.basename(entry).startsWith(expectedPrefix);
+  return isEntry ? path.dirname(entry) : null;
+};
+
+const pnpmVirtualStore = (real, name) => {
+  const nameParts = name.split("/");
+  const nodeModules =
+    nameParts.length === 2 ? path.dirname(path.dirname(real)) : path.dirname(real);
+  if (path.basename(nodeModules) !== "node_modules") return null;
+  if (real !== path.join(nodeModules, ...nameParts)) return null;
+  const hashDir = path.dirname(nodeModules);
+  const versionDir = path.dirname(hashDir);
+  const pkgDir = path.dirname(versionDir);
+  if (nameParts.length === 2) {
+    const scopeDir = path.dirname(pkgDir);
+    if (path.basename(pkgDir) !== nameParts[1] || path.basename(scopeDir) !== nameParts[0]) {
+      return null;
+    }
+    const store = path.dirname(scopeDir);
+    return store !== path.dirname(store) ? store : null;
+  }
+  if (path.basename(pkgDir) !== name) return null;
+  const parent = path.dirname(pkgDir);
+  const store = path.basename(parent) === "@" ? path.dirname(parent) : parent;
+  return store !== path.dirname(store) ? store : null;
+};
+
+const sharedStore = (packageDir, name) => {
+  let real;
+  try {
+    real = fs.realpathSync.native(packageDir);
+  } catch {
+    return null;
+  }
+  return bunStore(real, name) ?? pnpmVirtualStore(real, name);
+};
+
+// Accept a companion only when it lives in the same (or workspace-root
+// ancestor) `node_modules` tree or the same Bun/pnpm global store as the
+// package resolving it. Blocks ambient `NODE_PATH` and `~/.node_modules`.
+const isAllowedCompanionOrigin = (baseDir, basePkg, candidateManifestPath, candidatePkg) => {
+  const baseTree = installTree(baseDir);
+  const candidateTree = installTree(candidateManifestPath);
+  if (baseTree !== null && candidateTree !== null) {
+    if (candidateTree === baseTree) return true;
+    try {
+      const realBase = fs.realpathSync.native(baseDir);
+      const candidateRoot = path.dirname(candidateTree);
+      let realHome = null;
+      try {
+        realHome = fs.realpathSync.native(os.homedir());
+      } catch {}
+      if (
+        candidateRoot !== path.parse(candidateRoot).root &&
+        (realHome === null || candidateRoot !== realHome) &&
+        isAncestorDir(candidateRoot, realBase)
+      ) {
+        return true;
+      }
+    } catch {}
+  }
+  const baseStore = sharedStore(baseDir, basePkg);
+  if (baseStore !== null) {
+    return sharedStore(path.dirname(candidateManifestPath), candidatePkg) === baseStore;
+  }
+  return false;
+};
+
+// Detect Linux libc without loading external npm packages (avoids unlisted
+// dependencies and NODE_PATH module execution).
+const detectLibcFamily = () => {
+  if (process.platform !== "linux") return undefined;
+  try {
+    if (fs.readFileSync("/usr/bin/ldd", "utf8").includes("musl")) return "musl";
+  } catch {}
+  try {
+    if (process.report && typeof process.report.getReport === "function") {
+      const report = process.report.getReport();
+      if (report && report.header && report.header.glibcVersionRuntime) return "glibc";
+      if (
+        report &&
+        Array.isArray(report.sharedObjects) &&
+        report.sharedObjects.some(
+          (entry) =>
+            typeof entry === "string" &&
+            (entry.includes("libc.musl-") || entry.includes("ld-musl-")),
+        )
+      ) {
+        return "musl";
+      }
+    }
+  } catch {}
+  return null;
+};
+
+const getSimilarCodePlatformCandidates = (platform, arch, libcFamily) => {
+  let primary = null;
+  if (platform === "win32") {
+    if (arch === "x64") primary = "@fallow-cli/fallow-similar-code-win32-x64-msvc";
+    else if (arch === "arm64") primary = "@fallow-cli/fallow-similar-code-win32-arm64-msvc";
+  } else if (platform === "darwin") {
+    if (arch === "x64" || arch === "arm64") {
+      primary = `@fallow-cli/fallow-similar-code-darwin-${arch}`;
+    }
+  } else if (platform === "linux") {
+    const libc = libcFamily === "glibc" ? "gnu" : "musl";
+    if (arch === "x64" || arch === "arm64") {
+      primary = `@fallow-cli/fallow-similar-code-linux-${arch}-${libc}`;
+    }
+  }
+  if (primary === null) return [];
+  return primary.endsWith("-gnu") ? [primary, primary.replace(/-gnu$/, "-musl")] : [primary];
+};
+
 const existingCompanion = (manifestPath) => {
   const companion = path.join(path.dirname(manifestPath), "fallow-type-aware.mjs");
-  return fs.existsSync(companion) ? companion : null;
+  return isRegularFile(companion) ? companion : null;
 };
 
 const resolveTypeAwareCompanion = () => {
   try {
-    const manifestPath = require.resolve("fallow-type-aware/package.json");
+    const manifestPath = require.resolve("fallow-type-aware/package.json", {
+      paths: [__dirname],
+    });
+    if (
+      !isAllowedCompanionOrigin(
+        __dirname,
+        "@fallow-cli/fallow-node",
+        manifestPath,
+        "fallow-type-aware",
+      )
+    ) {
+      return null;
+    }
+    if (!isRegularFile(manifestPath)) return null;
     const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-    return manifest.version === packageVersion ? existingCompanion(manifestPath) : null;
+    return manifest &&
+      typeof manifest === "object" &&
+      manifest.name === "fallow-type-aware" &&
+      manifest.version === packageVersion
+      ? existingCompanion(manifestPath)
+      : null;
   } catch {
     return null;
   }
@@ -29,31 +203,148 @@ const configureTypeAwareCompanion = () => {
 
 let similarCodeCompanion;
 
+const companionError = (code, message) => {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+};
+
 const resolveSimilarCodeCompanion = () => {
   if (similarCodeCompanion !== undefined) return similarCodeCompanion;
   try {
-    const manifestPath = require.resolve("fallow-similar-code/package.json");
+    const manifestPath = require.resolve("fallow-similar-code/package.json", {
+      paths: [__dirname],
+    });
+    if (
+      !isAllowedCompanionOrigin(
+        __dirname,
+        "@fallow-cli/fallow-node",
+        manifestPath,
+        "fallow-similar-code",
+      )
+    ) {
+      throw companionError(
+        "install-tree-mismatch",
+        "similar-code companion resolved outside the fallow-node install tree",
+      );
+    }
+    if (!isRegularFile(manifestPath)) {
+      throw companionError(
+        "manifest-invalid",
+        "similar-code companion manifest is not a regular file",
+      );
+    }
     const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-    if (manifest.version !== packageVersion) {
-      throw new Error(
-        `similar-code companion version mismatch, expected ${packageVersion} but got ${manifest.version}`,
+    if (
+      !manifest ||
+      typeof manifest !== "object" ||
+      manifest.name !== "fallow-similar-code" ||
+      manifest.version !== packageVersion
+    ) {
+      throw companionError(
+        "version-mismatch",
+        `similar-code companion mismatch, expected fallow-similar-code@${packageVersion} but got ${String(manifest && manifest.name)}@${String(manifest && manifest.version)}`,
       );
     }
-    const {
-      resolveBinaryArtifact,
-      resolvePlatformPackage,
-    } = require("fallow-similar-code/scripts/run-binary.js");
-    const { verifyBinary } = require("fallow-similar-code/scripts/verify-binary.js");
-    const artifact = resolveBinaryArtifact(resolvePlatformPackage());
-    const verification = verifyBinary(artifact);
-    if (!verification.ok) {
-      const error = new Error(
-        `similar-code companion verification failed: ${verification.message}`,
+
+    const companionRequire = createRequire(manifestPath);
+    const companionDir = path.dirname(manifestPath);
+    const libcFamily = detectLibcFamily();
+    const candidates = getSimilarCodePlatformCandidates(process.platform, process.arch, libcFamily);
+    if (candidates.length === 0) {
+      throw companionError(
+        "platform-unsupported",
+        `unsupported platform for similar-code companion: ${process.platform}-${process.arch}`,
       );
-      error.code = verification.code;
-      throw error;
     }
-    similarCodeCompanion = { binary: artifact.binaryPath };
+
+    let resolvedPlatform = null;
+    for (const pkg of candidates) {
+      let platformManifestPath;
+      try {
+        platformManifestPath = companionRequire.resolve(`${pkg}/package.json`);
+      } catch {
+        continue;
+      }
+      if (
+        !isAllowedCompanionOrigin(companionDir, "fallow-similar-code", platformManifestPath, pkg)
+      ) {
+        continue;
+      }
+      resolvedPlatform = { pkg, manifestPath: platformManifestPath };
+      break;
+    }
+    if (resolvedPlatform === null) {
+      throw companionError(
+        "platform-package-missing",
+        `similar-code platform package ${candidates[0]} is not installed in the fallow-node tree`,
+      );
+    }
+
+    const { pkg, manifestPath: platformManifestPath } = resolvedPlatform;
+    if (
+      manifest.optionalDependencies &&
+      manifest.optionalDependencies[pkg] !== undefined &&
+      manifest.optionalDependencies[pkg] !== packageVersion
+    ) {
+      throw companionError(
+        "version-mismatch",
+        `similar-code companion optionalDependencies version mismatch for ${pkg}`,
+      );
+    }
+    if (!isRegularFile(platformManifestPath)) {
+      throw companionError(
+        "manifest-invalid",
+        `similar-code platform manifest is not a regular file: ${platformManifestPath}`,
+      );
+    }
+    const platformManifest = JSON.parse(fs.readFileSync(platformManifestPath, "utf8"));
+    if (
+      !platformManifest ||
+      typeof platformManifest !== "object" ||
+      platformManifest.name !== pkg ||
+      platformManifest.version !== packageVersion
+    ) {
+      throw companionError(
+        "package-mismatch",
+        `similar-code platform package mismatch, expected ${pkg}@${packageVersion}`,
+      );
+    }
+
+    const binaryName =
+      process.platform === "win32" ? "fallow-similar-code.exe" : "fallow-similar-code";
+    const binaryPath = path.join(path.dirname(platformManifestPath), binaryName);
+    if (!isRegularFile(binaryPath)) {
+      throw companionError(
+        "binary-missing",
+        `similar-code native binary is not a regular file: ${binaryPath}`,
+      );
+    }
+
+    const digests = platformManifest.fallowDigests;
+    if (!digests || typeof digests !== "object" || digests[binaryName] === undefined) {
+      throw companionError(
+        "digest-missing",
+        `similar-code platform manifest has no SHA-256 digest for ${binaryName}`,
+      );
+    }
+    const rawDigest = digests[binaryName];
+    if (typeof rawDigest !== "string" || !/^sha256:[0-9a-f]{64}$/i.test(rawDigest)) {
+      throw companionError(
+        "digest-invalid",
+        `similar-code platform manifest has an invalid SHA-256 digest for ${binaryName}`,
+      );
+    }
+    const expectedDigest = Buffer.from(rawDigest.slice("sha256:".length).toLowerCase(), "hex");
+    const actualDigest = crypto.createHash("sha256").update(fs.readFileSync(binaryPath)).digest();
+    if (!crypto.timingSafeEqual(actualDigest, expectedDigest)) {
+      throw companionError(
+        "digest-mismatch",
+        `similar-code binary SHA-256 digest does not match ${pkg} manifest`,
+      );
+    }
+
+    similarCodeCompanion = { binary: binaryPath };
   } catch (error) {
     similarCodeCompanion = { error };
   }

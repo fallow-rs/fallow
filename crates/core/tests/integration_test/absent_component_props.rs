@@ -2252,3 +2252,55 @@ fn vue_listeners_models_and_kebab_v_bind_supply_declared_props() {
         );
     }
 }
+
+/// Issue #8227: Vue 3 renders a native element with an ordinary `is` as it is.
+/// Vue 2 and `@vue/compat` render a component, so its props stay unknown.
+#[test]
+fn an_is_attribute_on_a_native_element_follows_the_vue_version() {
+    let notice = "<script setup lang='ts'>const props = defineProps<{ detail?: boolean }>();</script><template><span>{{ props.detail }}</span></template>";
+    let props_of = |deps: serde_json::Value, markup: &str| -> Vec<String> {
+        let app = format!(
+            "<script setup lang='ts'>import Notice from './Notice.vue'; const kind = 'Notice';</script><template><Notice /><button {markup} detail>Save</button></template>"
+        );
+        analyze_project(
+            deps,
+            "src/App.vue",
+            &[("src/App.vue", &app), ("src/Notice.vue", notice)],
+        )
+        .absent_component_props
+        .into_iter()
+        .map(|finding| finding.prop.prop_name)
+        .collect()
+    };
+    for markup in [
+        "is='Notice'",
+        ":is='kind'",
+        "v-bind:is='kind'",
+        ":is=\"'vue:' + kind\"",
+    ] {
+        for deps in [
+            serde_json::json!({"vue": "^3.5.0"}),
+            serde_json::json!({"nuxt": "^4.0.0"}),
+        ] {
+            assert_eq!(
+                props_of(deps.clone(), markup),
+                ["detail"],
+                "{deps} {markup}"
+            );
+        }
+        for deps in [
+            serde_json::json!({"vue": "^2.7.16"}),
+            serde_json::json!({"vue": "^2.7.0 || ^3.0.0"}),
+            serde_json::json!({"nuxt": "^2.17.0"}),
+            serde_json::json!({"vue": "*"}),
+            serde_json::json!({"vue": "^3.5.0", "@vue/compat": "^3.5.0"}),
+            serde_json::json!({"vue": "npm:@vue/compat@^3.5.0"}),
+        ] {
+            assert!(props_of(deps.clone(), markup).is_empty(), "{deps} {markup}");
+        }
+    }
+    let vue_3 = serde_json::json!({"vue": "^3.5.0"});
+    assert!(props_of(vue_3, "is='vue:Notice'").is_empty());
+    let vue_2 = serde_json::json!({"vue": "^2.7.16"});
+    assert_eq!(props_of(vue_2, ""), ["detail"]);
+}

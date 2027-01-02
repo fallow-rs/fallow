@@ -1,19 +1,44 @@
 // Shared launcher for bin/fallow, bin/fallow-lsp, and bin/fallow-mcp.
 // Version queries include a `verified:` status line on stdout for integrity checks.
 
-const { execFileSync } = require("node:child_process");
+const { spawn } = require("node:child_process");
+const { createRequire } = require("node:module");
 const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
+const tty = require("node:tty");
 
 const {
   getPlatformPackageCandidates,
+  getSimilarCodePlatformPackageCandidates,
   resolveInstalledPlatformPackage,
 } = require("./platform-package");
 const { ensureVerified } = require("./lazy-verify");
-const { isPreSigningVersion } = require("./verify-binary");
+const {
+  isPreSigningVersion,
+  normalizeDigest,
+  verifyBinaryAt,
+  verifyDigestAt,
+  verifyDigestHex,
+} = require("./verify-binary");
+
+const ownPackageVersion = require("../package.json").version;
 
 const SIMILAR_CODE_PROVIDER_ENV = "FALLOW_SIMILAR_CODE_PROVIDER";
+// Allow more than Rust's 10-second REPORT_WAIT so `fallow mutation` can write
+// its partial report after a first Ctrl+C or SIGTERM before escalation.
+const TERMINATE_GRACE_MS = 12_000;
+const HARD_EXIT_GRACE_MS = 1_000;
+const POSIX_FORWARDED_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
+
+function isRegularFile(filePath) {
+  try {
+    const stat = fs.lstatSync(filePath);
+    return !stat.isSymbolicLink() && stat.isFile();
+  } catch {
+    return false;
+  }
+}
 
 function detectLibcFamily() {
   if (process.platform !== "linux") return undefined;
@@ -182,21 +207,53 @@ function describeVerifiedStatus(result) {
   return `verified: no (${result.code})`;
 }
 
-// Resolve the platform package directory + manifest path, or print an
-// actionable error and exit. Keeps `runBinary` a flat top-level sequence.
+// Resolve the platform package directory + manifest path, verify manifest
+// ownership and version lockstep with this wrapper package, or print an
+// actionable error and exit.
 function resolvePlatformPaths() {
   const libcFamily = detectLibcFamily();
   const candidates = getPlatformPackageCandidates(process.platform, process.arch, libcFamily);
   if (candidates.length === 0) {
-    process.stderr.write(`Unsupported platform: ${process.platform}-${process.arch}\n`);
+    reportToStderr(`Unsupported platform: ${process.platform}-${process.arch}\n`);
     process.exit(1);
   }
   const resolved = resolveInstalledPlatformPackage(candidates);
   if (resolved === null) {
-    process.stderr.write(missingPlatformPackageMessage(candidates[0], libcFamily));
+    reportToStderr(missingPlatformPackageMessage(candidates[0], libcFamily));
     process.exit(1);
   }
-  return { ...resolved, platformPkgDir: path.dirname(resolved.manifestPath) };
+  if (!isRegularFile(resolved.manifestPath)) {
+    reportToStderr(
+      `fallow: platform package manifest at ${resolved.manifestPath} is not a regular file.\n`,
+    );
+    process.exit(1);
+  }
+  let manifest;
+  try {
+    manifest = JSON.parse(fs.readFileSync(resolved.manifestPath, "utf8"));
+  } catch (err) {
+    reportToStderr(
+      `fallow: cannot read platform package manifest at ${resolved.manifestPath}: ${err.message}\n`,
+    );
+    process.exit(1);
+  }
+  if (!manifest || typeof manifest !== "object" || manifest.name !== resolved.pkg) {
+    reportToStderr(
+      `fallow: platform package manifest mismatch at ${resolved.manifestPath}: expected ${resolved.pkg}, got ${String(manifest && manifest.name)}.\n`,
+    );
+    process.exit(1);
+  }
+  if (manifest.version !== ownPackageVersion) {
+    reportToStderr(
+      `fallow: platform package ${resolved.pkg} version ${String(manifest.version)} does not match fallow ${ownPackageVersion}. Reinstall fallow so the wrapper and platform package match.\n`,
+    );
+    process.exit(1);
+  }
+  return {
+    ...resolved,
+    platformPkgDir: path.dirname(resolved.manifestPath),
+    resolvedVersion: manifest.version,
+  };
 }
 
 // npm installs a Linux platform package only for the libc that it detects at
@@ -211,55 +268,72 @@ function missingPlatformPackageMessage(pkg, libcFamily) {
 
 function printVerifyError(verifyResult) {
   const where = verifyResult.binary ? ` ${verifyResult.binary}` : "";
-  process.stderr.write(
+  reportToStderr(
     `fallow: binary verification failed${where} (${verifyResult.code}): ${verifyResult.message}\n` +
       `See https://github.com/fallow-rs/fallow/blob/main/SECURITY.md for the trust model. ` +
       `Set FALLOW_SKIP_BINARY_VERIFY=1 only when you deliberately replace the published binary.\n`,
   );
 }
 
-// Call only after the child exits. Bun sets O_NONBLOCK on fd 1 when a script
-// first reads `process.stdout`. The child inherits that open file description,
-// so a large write from the binary fails with EAGAIN and the output is cut
-// short (issue #3276).
+// Call only after the child exits. Writes directly to fd 1 so a trailing
+// status line flushes synchronously before process.exit(0) and never sets
+// O_NONBLOCK on stdout under Bun (issue #3276).
 function writeVerifiedLineIfVersionQuery(verifyResult, version) {
-  if (isVersionQuery(process.argv)) {
-    guardBrokenStdout();
-    process.stdout.write(`${describeVerified(verifyResult, version)}\n`);
+  if (!isVersionQuery(process.argv)) return;
+  try {
+    fs.writeSync(1, `${describeVerified(verifyResult, version)}\n`);
+  } catch (err) {
+    if (err && err.code === "EPIPE") {
+      process.exit(0);
+    }
+    throw err;
   }
 }
 
-// Exit code for a child failure caught from execFileSync. A signal death has
-// status === null; map it to the shell convention 128 + signal number so CI
-// gates see a crash, never a success.
+// Exit code for a child failure. A signal death has status === null; map it to
+// the shell convention 128 + signal number so CI gates see a crash, never a
+// success.
 function exitCodeForChildFailure(e) {
   if (e.status !== null) return e.status;
   const signalNumber = os.constants.signals[e.signal];
   return signalNumber ? 128 + signalNumber : 1;
 }
 
-// Read the resolved CLI version from the platform package manifest (its version
-// is released in lockstep with the CLI). Best-effort: never throws, so a
-// missing/garbled manifest just omits the signing annotation on --version.
-function readResolvedVersion(manifestPath) {
+// True when `candidatePath` resides in the same `node_modules` tree as
+// `basePath`, or in a workspace-root ancestor `node_modules` above `basePath`
+// (excluding the filesystem root and home directory). Rejects ambient
+// `NODE_PATH` and `~/.node_modules` entries outside the install ancestry.
+function isSameOrAncestorInstallTree(basePath, candidatePath) {
+  const baseTree = installTree(basePath);
+  const candidateTree = installTree(candidatePath);
+  if (baseTree === null || candidateTree === null) return false;
+  if (candidateTree === baseTree) return true;
+  let realBase;
   try {
-    const version = JSON.parse(fs.readFileSync(manifestPath, "utf8")).version;
-    return typeof version === "string" ? version : undefined;
+    realBase = fs.realpathSync.native(basePath);
   } catch {
-    return undefined;
+    return false;
   }
+  const candidateRoot = path.dirname(candidateTree);
+  if (candidateRoot === path.parse(candidateRoot).root) return false;
+  let realHome = null;
+  try {
+    realHome = fs.realpathSync.native(os.homedir());
+  } catch {}
+  if (realHome !== null && candidateRoot === realHome) return false;
+  return isAncestorDir(candidateRoot, realBase);
 }
 
 // `fallow` does not depend on its companions (`fallow-type-aware`,
 // `fallow-similar-code`): a project installs one at the same version when it
-// uses it. npm and Yarn hoist it next to `fallow`. pnpm links it only into the
-// project node_modules, so a second lookup starts at the project root. That
-// lookup accepts a companion only when it is in the same node_modules tree as
-// the running `fallow` package. The first lookup also reads the directories in
-// `NODE_PATH`, and `pnpm exec` can put those of the project there. Bun with
+// uses it. Both the launcher-local and project-root lookups require the
+// resolved package to live inside the same (or workspace-root ancestor)
+// node_modules tree as the running `fallow` package so ambient `NODE_PATH` or
+// `~/.node_modules` entries cannot supply an unrelated companion. Bun with
 // `globalStore` and pnpm with `enableGlobalVirtualStore` put each package in
-// its own store directory, so `sharedStoreCompanion` does the last lookup.
-// Only an exact version match is accepted.
+// its own store directory, so `sharedStoreCompanion` handles those layouts
+// after verifying the shared store identity. Only an exact version and name
+// match is accepted.
 function resolveCompanionManifest(
   packageName,
   fallowVersion,
@@ -272,13 +346,18 @@ function resolveCompanionManifest(
     nodePath = process.env.NODE_PATH,
   } = {},
 ) {
-  const local = matchingManifest(packageName, fallowVersion, resolvePackage, readFile, undefined);
-  if (local !== undefined) return local;
+  const local = matchingManifest(packageName, fallowVersion, resolvePackage, readFile, {
+    paths: [launcherDir],
+  });
+  if (local !== undefined && isSameOrAncestorInstallTree(launcherDir, local)) {
+    return local;
+  }
   const project = matchingManifest(packageName, fallowVersion, resolvePackage, readFile, {
     paths: [projectRoot],
   });
-  const tree = installTree(launcherDir);
-  if (project !== undefined && tree !== null && tree === installTree(project)) return project;
+  if (project !== undefined && isSameOrAncestorInstallTree(launcherDir, project)) {
+    return project;
+  }
   return sharedStoreCompanion(packageName, fallowVersion, {
     readFile,
     launcherDir,
@@ -426,11 +505,19 @@ function sharedStore(packageDir, name) {
   return bunStore(real, name) ?? pnpmVirtualStore(real, name);
 }
 
-// Bun global store: `<store>/<name>@<version>-<hash>/node_modules/<name>`.
+// Bun global store:
+// - unscoped: `<store>/<name>@<version>-<hash>/node_modules/<name>`
+// - scoped:   `<store>/@scope+<pkg>@<version>-<hash>/node_modules/@scope/<pkg>`
 function bunStore(real, name) {
-  const entry = path.dirname(path.dirname(real));
+  const nameParts = name.split("/");
+  const nodeModules =
+    nameParts.length === 2 ? path.dirname(path.dirname(real)) : path.dirname(real);
+  const entry = path.dirname(nodeModules);
+  const expectedPrefix = nameParts.length === 2 ? `${nameParts[0]}+${nameParts[1]}@` : `${name}@`;
   const isEntry =
-    real === path.join(entry, "node_modules", name) && path.basename(entry).startsWith(`${name}@`);
+    path.basename(nodeModules) === "node_modules" &&
+    real === path.join(nodeModules, ...nameParts) &&
+    path.basename(entry).startsWith(expectedPrefix);
   return isEntry ? path.dirname(entry) : null;
 }
 
@@ -464,8 +551,14 @@ function pnpmVirtualStore(real, name) {
 function matchingManifest(packageName, fallowVersion, resolvePackage, readFile, options) {
   try {
     const manifestPath = resolvePackage(`${packageName}/package.json`, options);
+    if (!isRegularFile(manifestPath)) return undefined;
     const manifest = JSON.parse(readFile(manifestPath, "utf8"));
-    return manifest.version === fallowVersion ? manifestPath : undefined;
+    return manifest &&
+      typeof manifest === "object" &&
+      manifest.name === packageName &&
+      manifest.version === fallowVersion
+      ? manifestPath
+      : undefined;
   } catch {
     return undefined;
   }
@@ -507,26 +600,134 @@ function resolveTypeAwareCompanion(
   });
   if (manifestPath === undefined) return undefined;
   const companion = path.join(path.dirname(manifestPath), "fallow-type-aware.mjs");
-  return fs.existsSync(companion) ? companion : undefined;
+  return isRegularFile(companion) ? companion : undefined;
 }
 
-// The binary of the exact-version `fallow-similar-code` package, after its own
-// resolver and verifier accept it (the Node API loader uses the same pair).
-// The Rust code checks the signature again before it runs the binary.
+function sameInstallOrigin(companionManifestPath, platformManifestPath, platformPkg) {
+  if (isSameOrAncestorInstallTree(companionManifestPath, platformManifestPath)) {
+    return true;
+  }
+  const companionStore = sharedStore(path.dirname(companionManifestPath), "fallow-similar-code");
+  if (companionStore === null) return false;
+  return sharedStore(path.dirname(platformManifestPath), platformPkg) === companionStore;
+}
+
+// Resolve and verify the native similar-code binary directly from the
+// companion package's manifest and platform sub-package without executing any
+// JavaScript from `fallow-similar-code`. The Rust host re-verifies the
+// detached signatures before spawning the binary.
 function resolveSimilarCodeProvider(fallowVersion, options = {}) {
-  const { report = reportToStderr } = options;
+  const {
+    report = reportToStderr,
+    readFile = fs.readFileSync,
+    platform = process.platform,
+    arch = process.arch,
+    libcFamily = platform === "linux" ? detectLibcFamily() : undefined,
+    platformPackages,
+    verifyBinary = verifyBinaryAt,
+  } = options;
   const manifestPath = resolveCompanionManifest("fallow-similar-code", fallowVersion, options);
   if (manifestPath === undefined) return undefined;
-  const scripts = path.join(path.dirname(manifestPath), "scripts");
   try {
-    const { resolveBinaryArtifact, resolvePlatformPackage } = require(
-      path.join(scripts, "run-binary.js"),
-    );
-    const { verifyBinary } = require(path.join(scripts, "verify-binary.js"));
-    const artifact = resolveBinaryArtifact(resolvePlatformPackage());
-    const verification = verifyBinary(artifact);
-    if (verification.ok) return artifact.binaryPath;
-    report(`fallow: the similar-code companion failed verification: ${verification.message}\n`);
+    const companionManifest = JSON.parse(readFile(manifestPath, "utf8"));
+    const candidates =
+      platformPackages ?? getSimilarCodePlatformPackageCandidates(platform, arch, libcFamily);
+    if (candidates.length === 0) {
+      report(
+        `fallow: the similar-code companion failed verification: unsupported platform ${platform}-${arch}\n`,
+      );
+      return undefined;
+    }
+
+    const companionRequire = createRequire(manifestPath);
+    let resolvedPlatform = null;
+    for (const pkg of candidates) {
+      let platformManifestPath;
+      try {
+        platformManifestPath = companionRequire.resolve(`${pkg}/package.json`);
+      } catch {
+        continue;
+      }
+      if (!sameInstallOrigin(manifestPath, platformManifestPath, pkg)) {
+        continue;
+      }
+      resolvedPlatform = { pkg, manifestPath: platformManifestPath };
+      break;
+    }
+    if (resolvedPlatform === null) {
+      report(
+        `fallow: the similar-code companion failed verification: platform package ${candidates[0]} is not installed\n`,
+      );
+      return undefined;
+    }
+
+    const { pkg, manifestPath: platformManifestPath } = resolvedPlatform;
+    if (
+      companionManifest.optionalDependencies &&
+      companionManifest.optionalDependencies[pkg] !== undefined &&
+      companionManifest.optionalDependencies[pkg] !== fallowVersion
+    ) {
+      report(
+        `fallow: the similar-code companion failed verification: optionalDependencies version mismatch for ${pkg}\n`,
+      );
+      return undefined;
+    }
+    if (!isRegularFile(platformManifestPath)) {
+      report(
+        `fallow: the similar-code companion failed verification: platform manifest is not a regular file\n`,
+      );
+      return undefined;
+    }
+    const platformManifest = JSON.parse(readFile(platformManifestPath, "utf8"));
+    if (
+      !platformManifest ||
+      typeof platformManifest !== "object" ||
+      platformManifest.name !== pkg ||
+      platformManifest.version !== fallowVersion
+    ) {
+      report(
+        `fallow: the similar-code companion failed verification: platform package ownership or version mismatch for ${pkg}\n`,
+      );
+      return undefined;
+    }
+
+    const binaryName = platform === "win32" ? "fallow-similar-code.exe" : "fallow-similar-code";
+    const binaryPath = path.join(path.dirname(platformManifestPath), binaryName);
+    if (!isRegularFile(binaryPath)) {
+      report(
+        `fallow: the similar-code companion failed verification: native binary is not a regular file\n`,
+      );
+      return undefined;
+    }
+
+    const rawDigest =
+      platformManifest.fallowDigests && typeof platformManifest.fallowDigests === "object"
+        ? platformManifest.fallowDigests[binaryName]
+        : undefined;
+    const expectedDigest = normalizeDigest(rawDigest);
+    if (!expectedDigest) {
+      report(
+        `fallow: the similar-code companion failed verification: missing or invalid SHA-256 digest for ${binaryName}\n`,
+      );
+      return undefined;
+    }
+
+    const sigResult = verifyBinary(binaryPath, fallowVersion);
+    if (!sigResult || !sigResult.ok) {
+      report(
+        `fallow: the similar-code companion failed verification: ${sigResult ? sigResult.message : "verification failed"}\n`,
+      );
+      return undefined;
+    }
+    const digestResult =
+      typeof sigResult.sha256 === "string" && sigResult.sha256.length === 64
+        ? verifyDigestHex(sigResult.sha256, expectedDigest, binaryPath)
+        : verifyDigestAt(binaryPath, expectedDigest);
+    if (!digestResult.ok) {
+      report(`fallow: the similar-code companion failed verification: ${digestResult.message}\n`);
+      return undefined;
+    }
+    return binaryPath;
   } catch (error) {
     report(`fallow: the similar-code companion failed verification: ${error.message}\n`);
   }
@@ -555,7 +756,8 @@ function usesSimilarCode(args) {
 // a folder in `node_modules` are skipped, so a project cannot supply the
 // interpreter.
 function windowsNodeOnPath(pathValue, realpath = fs.realpathSync) {
-  for (const dir of (pathValue ?? "").split(path.win32.delimiter)) {
+  for (const rawDir of (pathValue ?? "").split(path.win32.delimiter)) {
+    const dir = rawDir.trim().replace(/^"(.*)"$/, "$1");
     if (!path.win32.isAbsolute(dir) || dir.toLowerCase().split(/[\\/]/u).includes("node_modules")) {
       continue;
     }
@@ -652,15 +854,14 @@ function guardBrokenStdout() {
 // handling stay identical to a bare `fallow` invocation.
 function runBinary(binaryBaseName, options = {}) {
   const prependArgs = Array.isArray(options.prependArgs) ? options.prependArgs : [];
-  // Do not read `process.stdout` or write to `process.stderr` before the child
-  // exits: under Bun that makes the inherited pipes non-blocking for the child.
-  const { pkg, manifestPath, platformPkgDir } = resolvePlatformPaths();
-  const resolvedVersion = readResolvedVersion(manifestPath);
+  // Do not access `process.stdout` or `process.stderr` before the child exits:
+  // under Bun that sets O_NONBLOCK on the inherited pipes (issue #3276).
+  const { pkg, manifestPath, platformPkgDir, resolvedVersion } = resolvePlatformPaths();
 
   const binaryName = process.platform === "win32" ? `${binaryBaseName}.exe` : binaryBaseName;
   const binaryPath = path.join(platformPkgDir, binaryName);
-  if (!fs.existsSync(binaryPath)) {
-    process.stderr.write(`Binary not found at ${binaryPath}\n`);
+  if (!isRegularFile(binaryPath)) {
+    reportToStderr(`Binary not found or not a regular file at ${binaryPath}\n`);
     process.exit(1);
   }
 
@@ -670,25 +871,131 @@ function runBinary(binaryBaseName, options = {}) {
     process.exit(1);
   }
 
-  try {
-    execFileSync(binaryPath, [...prependArgs, ...process.argv.slice(2)], {
-      stdio: "inherit",
-      env: childEnvironment(resolvedVersion, undefined, undefined, {
-        args: [...prependArgs, ...process.argv.slice(2)],
-      }),
-    });
-  } catch (e) {
-    if (e.status === undefined) throw e;
-    if (e.status === null) {
-      process.stderr.write(`fallow binary terminated by signal ${e.signal ?? "unknown"}\n`);
+  const childArgs = [...prependArgs, ...process.argv.slice(2)];
+  const child = spawn(binaryPath, childArgs, {
+    stdio: "inherit",
+    env: childEnvironment(resolvedVersion, undefined, undefined, { args: childArgs }),
+  });
+
+  let settled = false;
+  let forwardedSignal = null;
+  let forceTimer = null;
+  let hardExitTimer = null;
+  const signalHandlers = new Map();
+
+  const cleanup = () => {
+    if (forceTimer) {
+      clearTimeout(forceTimer);
+      forceTimer = null;
     }
-    // Child has already written its --version line via inherited stdio;
-    // append the verified line here only on a clean exit.
-    if (e.status === 0) writeVerifiedLineIfVersionQuery(verifyResult, resolvedVersion);
-    process.exit(exitCodeForChildFailure(e));
+    if (hardExitTimer) {
+      clearTimeout(hardExitTimer);
+      hardExitTimer = null;
+    }
+    for (const [sig, handler] of signalHandlers) {
+      process.removeListener(sig, handler);
+    }
+    signalHandlers.clear();
+  };
+
+  if (process.platform === "win32") {
+    // Windows console Ctrl+C is delivered directly to the child process group.
+    // Keep the wrapper alive until the child exits cleanly.
+    const ignoreSigint = () => {};
+    signalHandlers.set("SIGINT", ignoreSigint);
+    process.on("SIGINT", ignoreSigint);
+
+    const forwardSigterm = () => {
+      if (
+        settled ||
+        forwardedSignal !== null ||
+        child.exitCode !== null ||
+        child.signalCode !== null
+      ) {
+        return;
+      }
+      forwardedSignal = "SIGTERM";
+      try {
+        child.kill();
+      } catch {}
+    };
+    signalHandlers.set("SIGTERM", forwardSigterm);
+    process.on("SIGTERM", forwardSigterm);
+  } else {
+    // On an interactive TTY, Ctrl+C delivers SIGINT to the whole foreground
+    // process group, including the child binary. Forwarding the first SIGINT
+    // would send a duplicate signal and abort `fallow mutation` before it
+    // writes its partial report.
+    const interactiveTty = Boolean(tty.isatty(0));
+    let ttySigintCount = 0;
+    for (const sig of POSIX_FORWARDED_SIGNALS) {
+      const handler = () => {
+        if (settled || child.exitCode !== null || child.signalCode !== null) return;
+        if (forwardedSignal === null) {
+          forwardedSignal = sig;
+        }
+        let deliverToChild = true;
+        if (sig === "SIGINT" && interactiveTty) {
+          ttySigintCount += 1;
+          deliverToChild = ttySigintCount > 1;
+        }
+        if (deliverToChild) {
+          try {
+            child.kill(sig);
+          } catch {}
+        }
+        if (!forceTimer) {
+          forceTimer = setTimeout(() => {
+            if (settled || child.exitCode !== null || child.signalCode !== null) return;
+            try {
+              child.kill("SIGKILL");
+            } catch {}
+            hardExitTimer = setTimeout(() => {
+              if (settled) return;
+              settled = true;
+              cleanup();
+              child.unref();
+              const signalNumber = os.constants.signals[forwardedSignal];
+              process.exit(signalNumber ? 128 + signalNumber : 1);
+            }, HARD_EXIT_GRACE_MS);
+            hardExitTimer.unref();
+          }, TERMINATE_GRACE_MS);
+          forceTimer.unref();
+        }
+      };
+      signalHandlers.set(sig, handler);
+      process.on(sig, handler);
+    }
   }
 
-  writeVerifiedLineIfVersionQuery(verifyResult, resolvedVersion);
+  child.on("error", (err) => {
+    if (settled) return;
+    settled = true;
+    cleanup();
+    reportToStderr(`fallow: failed to start binary ${binaryPath}: ${err.message}\n`);
+    process.exit(1);
+  });
+
+  child.on("exit", (code, signal) => {
+    if (settled) return;
+    settled = true;
+    cleanup();
+    if (code !== null) {
+      if (code === 0 && forwardedSignal === null) {
+        writeVerifiedLineIfVersionQuery(verifyResult, resolvedVersion);
+      }
+      process.exit(code);
+    }
+    if (forwardedSignal !== null) {
+      const signalNumber = os.constants.signals[forwardedSignal];
+      process.exit(signalNumber ? 128 + signalNumber : 1);
+    }
+    if (signal !== null) {
+      reportToStderr(`fallow binary terminated by signal ${signal}\n`);
+      process.exit(exitCodeForChildFailure({ status: null, signal }));
+    }
+    process.exit(1);
+  });
 }
 
 module.exports = {

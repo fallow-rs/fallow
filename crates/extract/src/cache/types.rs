@@ -98,6 +98,8 @@ use crate::MemberKind;
 /// run-time path join.
 /// 4120: decode HTML character references in Vue slot outlet and legacy slot
 /// attribute names.
+/// 4121: record the `is` of a native Vue element apart from the dynamic
+/// component tags, because only Vue 2 renders a component there.
 /// 4122: store the exact source position of each security fact in Vue, Svelte
 /// and Astro markup expressions, and the markup anchor of each sink.
 pub const CACHE_VERSION: u32 = 4122;

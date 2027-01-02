@@ -6,7 +6,7 @@
 use std::fs;
 use std::path::Path;
 
-use crate::common::{parse_analysis, run_fallow_in_root};
+use crate::common::{parse_analysis, run_fallow_raw_with_env};
 
 fn write(path: &Path, contents: &str) {
     fs::create_dir_all(path.parent().expect("parent")).expect("parent directory");
@@ -19,6 +19,8 @@ fn write(path: &Path, contents: &str) {
 #[test]
 fn snapshot_lookups_do_not_read_the_directory_above_the_snapshot_root() {
     let temp = tempfile::tempdir().expect("temp dir");
+    // Only a directory in the temp dir of the process holds snapshots.
+    let temp_dir = temp.path().to_str().expect("UTF-8 temp dir");
     let snapshots = dunce::canonicalize(temp.path())
         .expect("canonical temp dir")
         .join(fallow_io::audit_snapshot::snapshot_dir_name());
@@ -38,10 +40,18 @@ fn snapshot_lookups_do_not_read_the_directory_above_the_snapshot_root() {
         ),
     );
 
-    let output = run_fallow_in_root(
-        "dead-code",
-        &root,
-        &["--format", "json", "--quiet", "--no-cache"],
+    let root = root.to_str().expect("UTF-8 root");
+    let output = run_fallow_raw_with_env(
+        &[
+            "dead-code",
+            "--root",
+            root,
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+        ],
+        &[("TMPDIR", temp_dir)],
     );
     let json = parse_analysis(&output);
     let unresolved: Vec<&str> = json["unresolved_imports"]
