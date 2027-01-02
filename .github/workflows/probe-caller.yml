@@ -1,0 +1,62 @@
+name: Probe caller
+on:
+  push:
+    branches: [chore/release-v0.0.0-probe]
+permissions: {}
+jobs:
+  plan:
+    runs-on: ubuntu-26.04
+    outputs:
+      mode: ${{ steps.m.outputs.mode }}
+    steps:
+      - id: m
+        run: echo mode=reuse >> "$GITHUB_OUTPUT"
+  a-validate:
+    needs: plan
+    if: ${{ needs.plan.outputs.mode != 'reuse' }}
+    uses: ./.github/workflows/probe-called.yml
+    with:
+      scope: tree
+  a-day:
+    needs: plan
+    uses: ./.github/workflows/probe-called.yml
+    with:
+      scope: day
+  a-verified:
+    needs: [plan, a-validate, a-day]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-26.04
+    steps:
+      - run: echo "$N"
+        env:
+          N: ${{ toJSON(needs) }}
+  a-down:
+    needs: [a-verified]
+    if: ${{ !inputs.auth_check }}
+    runs-on: ubuntu-26.04
+    steps:
+      - run: echo a-down
+  b-validate:
+    needs: plan
+    uses: ./.github/workflows/probe-called.yml
+    with:
+      scope: ${{ needs.plan.outputs.mode == 'reuse' && 'day' || 'full' }}
+  b-verified:
+    needs: [plan, b-validate]
+    if: ${{ !inputs.auth_check }}
+    runs-on: ubuntu-26.04
+    steps:
+      - run: echo "$N"
+        env:
+          N: ${{ toJSON(needs) }}
+  b-down:
+    needs: [b-verified]
+    if: ${{ !inputs.auth_check }}
+    runs-on: ubuntu-26.04
+    steps:
+      - run: echo b-down
+  c-tree:
+    needs: plan
+    uses: ./.github/workflows/probe-called.yml
+    with:
+      scope: tree
