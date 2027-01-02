@@ -144,6 +144,23 @@ fn only_a_new_duplication_suppression_marks_a_vanished_clone_as_suppressed() {
     }
 }
 
+/// The first run changes only `b`, so `a` enters the store as its partner.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn an_old_suppression_in_an_unchanged_clone_partner_is_not_new_later() {
+    let (_config, dir) = test_env();
+    let root = dir.path();
+    enable(root).unwrap();
+    let a = touch(root, "src/a.ts");
+    let b = touch(root, "src/b.ts");
+    let marker = [supp(&a, CODE_DUPLICATION_KIND)];
+    let clone = vec![clone_at("dup:1", &[&a, &b])];
+    run(root, &[&b], vec![], clone, &marker, "t0");
+    run(root, &[&a, &b], vec![], vec![], &marker, "t1");
+    let store = load(root);
+    assert_eq!((store.resolved_total, store.suppressed_total), (1, 0));
+}
+
 #[test]
 #[cfg_attr(miri, ignore)]
 fn branch_token_follows_the_checkout_of_each_worktree() {
@@ -159,6 +176,16 @@ fn branch_token_follows_the_checkout_of_each_worktree() {
         current_branch_token(&second.join("packages")),
         Some(format!("detached:{oid}"))
     );
+    assert_eq!(
+        fallow_engine::repo_refs::current_branch_token_from_git(&second),
+        Some(format!("detached:{oid}"))
+    );
+
+    // A submodule names its git directory with a relative path.
+    let submodule = first.join("lib");
+    std::fs::create_dir(&submodule).unwrap();
+    std::fs::write(submodule.join(".git"), "gitdir: ../.git\n").unwrap();
+    assert_eq!(current_branch_token(&submodule).as_deref(), Some("feat/a"));
 
     // A reftable repository keeps this placeholder in `HEAD`, so git answers.
     fixture_git(&second, &["checkout", "-qb", "feat/b"]);

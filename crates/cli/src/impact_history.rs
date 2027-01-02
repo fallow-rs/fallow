@@ -1,8 +1,10 @@
 //! Worktree-scoped gate and resolution history in the shared Impact store.
 
 use super::{
-    AuditVerdict, ContainmentEvent, Deserialize, FlatFrontier, FxHashMap, FxHashSet, ID_SEP,
+    ActiveSuppression, AttributionInput, AuditVerdict, BLANKET_SUPPRESSION, ContainmentEvent,
+    Deserialize, FileFrontier, FlatCloneFrontier, FlatFrontier, FxHashMap, FxHashSet, ID_SEP,
     ImpactCounts, ImpactStore, MAX_CONTAINMENT, PendingContainment, ResolutionEvent, Serialize,
+    format_display_path,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -121,6 +123,48 @@ impl ImpactStore {
             self.pending_by_worktree.remove(&key);
         }
     }
+}
+
+/// The kind that a valid suppression covers, or [`BLANKET_SUPPRESSION`].
+pub(super) fn suppression_key(suppression: &ActiveSuppression) -> Option<String> {
+    if suppression.range_problem.is_some() || !suppression.kind_known {
+        return None;
+    }
+    let kind = suppression.kind.as_deref();
+    Some(kind.unwrap_or(BLANKET_SUPPRESSION).to_owned())
+}
+
+/// Store the suppressions of each tracked clone file that the frontier does
+/// not hold. A clone group can name a file outside the changed files. Without
+/// this entry, an old suppression in that file looks new in a later run.
+pub(super) fn remember_partner_suppressions(
+    frontier: &mut FlatFrontier,
+    clone_frontier: &FlatCloneFrontier,
+    input: &AttributionInput<'_>,
+) {
+    let partners: FxHashSet<&str> = clone_frontier
+        .values()
+        .flatten()
+        .map(String::as_str)
+        .filter(|path| !frontier.contains_key(*path))
+        .collect();
+    if partners.is_empty() {
+        return;
+    }
+    let mut found: FxHashMap<String, FileFrontier> = FxHashMap::default();
+    for suppression in input.suppressions {
+        let path = format_display_path(&suppression.path, input.root);
+        if partners.contains(path.as_str())
+            && let Some(key) = suppression_key(suppression)
+        {
+            found.entry(path).or_default().suppressions.push(key);
+        }
+    }
+    for file in found.values_mut() {
+        file.suppressions.sort_unstable();
+        file.suppressions.dedup();
+    }
+    frontier.extend(found);
 }
 
 /// The suppression kinds in `rel` that the prior run did not see.

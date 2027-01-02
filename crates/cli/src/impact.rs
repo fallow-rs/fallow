@@ -395,7 +395,8 @@ fn impact_config_dir() -> Option<PathBuf> {
 #[path = "impact_history.rs"]
 mod history;
 use history::{
-    StoredResolution, consume_appearance, new_suppression_kinds, uncredit_cross_run_moves,
+    StoredResolution, consume_appearance, new_suppression_kinds, remember_partner_suppressions,
+    suppression_key, uncredit_cross_run_moves,
 };
 #[path = "impact_record_gate.rs"]
 mod record_gate;
@@ -872,6 +873,7 @@ fn apply_attribution(
         timestamp,
     });
     update_file_frontier(&mut frontier, &changed, current_findings, current_supps);
+    remember_partner_suppressions(&mut frontier, &clone_frontier, input);
     prune_frontier(&mut frontier, root);
     bound_recent_resolved(store);
 
@@ -925,14 +927,9 @@ fn collect_current_state(
     let mut current_supps: FxHashMap<String, FxHashSet<String>> = FxHashMap::default();
     for s in input.suppressions {
         let rel = format_display_path(&s.path, root);
-        if s.range_problem.is_some() || !s.kind_known || !changed.contains(&rel) {
-            continue;
+        if let Some(key) = suppression_key(s).filter(|_| changed.contains(&rel)) {
+            current_supps.entry(rel).or_default().insert(key);
         }
-        let key = s
-            .kind
-            .clone()
-            .unwrap_or_else(|| BLANKET_SUPPRESSION.to_owned());
-        current_supps.entry(rel).or_default().insert(key);
     }
     (current_findings, current_supps)
 }

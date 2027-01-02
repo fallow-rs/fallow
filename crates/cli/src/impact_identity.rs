@@ -73,7 +73,7 @@ pub(super) fn current_branch_token(root: &Path) -> Option<String> {
     let dot_git = root
         .ancestors()
         .map(|dir| dir.join(".git"))
-        .find(|path| path.exists())?;
+        .find(|path| path.symlink_metadata().is_ok())?;
     head_file(&dot_git)
         .and_then(|head| {
             fallow_io::read_guard::read_to_string_bounded(&head, MAX_GIT_POINTER_BYTES).ok()
@@ -91,6 +91,9 @@ fn head_file(dot_git: &Path) -> Option<PathBuf> {
     let pointer =
         fallow_io::read_guard::read_to_string_bounded(dot_git, MAX_GIT_POINTER_BYTES).ok()?;
     let git_dir = pointer.lines().next()?.strip_prefix("gitdir:")?.trim();
+    if git_dir.is_empty() {
+        return None;
+    }
     Some(dot_git.parent()?.join(git_dir).join("HEAD"))
 }
 

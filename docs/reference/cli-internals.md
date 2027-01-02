@@ -1699,7 +1699,8 @@ finding of its changed files in the checkout. `sees_every_finding` in
 `audit_impact_record.rs` holds that rule. A `--staged` run, a production run, a
 workspace or path scope, a diff filter and a baseline each give
 `attribution: None`. The run still adds its verdict, its gate and its
-containment event.
+containment event. A bare run with a baseline adds its counts and gives
+`attribution: None` too. A bare run with a narrower scope writes no record.
 
 The store keeps the last branch of each worktree in `last_branch_by_worktree`.
 `ImpactStore::reconcile_branch` runs before each record. After a branch switch,
