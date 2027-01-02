@@ -3881,7 +3881,10 @@ test("only the ARM64 Linux release builds add swap, before the first Cargo call"
   const selected = legs.filter(({ target }) => target.includes("aarch64-unknown-linux"));
   assert.deepEqual(selected.map(({ target }) => target).toSorted(), swapTargets);
 
-  const swapSteps = build.steps.filter(({ run }) => /\bswapon "/u.test(run ?? ""));
+  const swaponSteps = build.steps.filter(({ run }) => /\bswapon\b/u.test(run ?? ""));
+  const report = build.steps.find(({ run }) => /memory\.swap\.peak/u.test(run ?? ""));
+  assert.ok(report, "the memory report step must exist");
+  const swapSteps = swaponSteps.filter((step) => step !== report);
   assert.equal(swapSteps.length, 1, "one step adds swap");
   const [swap] = swapSteps;
   assert.equal(swap.if, swapCondition);
@@ -3895,8 +3898,12 @@ test("only the ARM64 Linux release builds add swap, before the first Cargo call"
   );
   assert.ok(firstCargo !== -1 && build.steps.indexOf(swap) < firstCargo);
 
-  const report = build.steps.find(({ run }) => /memory\.swap\.peak/u.test(run ?? ""));
-  assert.equal(report?.if, `${swapCondition} && (success() || failure())`);
+  assert.equal(report.if, `${swapCondition} && (success() || failure())`);
+  assert.doesNotMatch(
+    report.run.replaceAll(/\bswapon --show\b/gu, ""),
+    /\bswapon\b/u,
+    "the report step only reads swap state",
+  );
   const lastCargo = build.steps.findLastIndex(({ run }) => /\bcargo \w*build\b/u.test(run ?? ""));
   assert.ok(build.steps.indexOf(report) > lastCargo, "the report follows the last build");
 

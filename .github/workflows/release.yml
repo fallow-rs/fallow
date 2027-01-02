@@ -999,9 +999,9 @@ jobs:
         if: contains(matrix.target, 'aarch64-unknown-linux') && (success() || failure())
         shell: bash
         run: |
-          free -m
-          swapon --show
-          group="/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)"
+          free -m || true
+          swapon --show || true
+          group="/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup || true)"
           grep -s . "$group"/memory.peak "$group"/memory.swap.peak "$group"/memory.events || true
 
       # The CLI binary that this job ships is a copy of the multicall binary.
