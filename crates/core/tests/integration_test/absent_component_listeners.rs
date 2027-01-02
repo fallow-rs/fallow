@@ -254,6 +254,32 @@ fn a_caller_at_the_root_of_another_component_gives_no_finding() {
 }
 
 #[test]
+fn instance_listeners_use_the_event_constants_in_scope() {
+    let events = |listener: &str| {
+        let app = app("<div><Notice /><Other /></div>").replace(
+            "</script>",
+            &format!("const key = 'close';\n{listener}\n</script>"),
+        );
+        absent_listeners(
+            &serde_json::json!({"vue": "3"}),
+            &[
+                ("src/App.vue", &app),
+                ("src/Notice.vue", NOTICE),
+                ("src/Other.vue", &emits("close")),
+            ],
+        )
+    };
+    assert_eq!(events("bus.$on(key, handler);"), ["reset"]);
+    assert_eq!(events("bus.$once(['save', key], handler);"), ["reset"]);
+    assert_eq!(
+        events("{ const key = 're-set'; bus.$on(key, handler); }"),
+        ["close"]
+    );
+    assert!(events("function listen(key) { bus.$once(key, handler); }").is_empty());
+    assert!(events("bus.$on([key, unknown], handler);").is_empty());
+}
+
+#[test]
 fn a_caller_outside_a_template_gives_no_finding() {
     let app = "<script setup lang=\"ts\">\nimport Notice from './Notice.vue';\nimport Second from './Second';\n</script>\n<template><div><Notice /><Second /></div></template>";
     for (path, second) in [
@@ -276,6 +302,18 @@ fn a_caller_outside_a_template_gives_no_finding() {
         (
             "src/Second.ts",
             "export default (notice, name) => notice.$on(name, () => {});",
+        ),
+        (
+            "src/Second.ts",
+            "declare const key = 'close'; bus.$on(key, handler);",
+        ),
+        (
+            "src/Second.cjs",
+            "const key = 'close'; bus.$on(key, handler); with ({ key: 'reset' }) { bus.$once(key, handler); }",
+        ),
+        (
+            "src/Second.cjs",
+            r#"const key = 'close'; function listen() { eval("var key = 'reset'"); bus.$on(key, handler); } listen();"#,
         ),
     ] {
         let app = app.replace(

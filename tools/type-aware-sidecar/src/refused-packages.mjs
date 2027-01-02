@@ -27,13 +27,19 @@ const canNamePackage = (text, name) =>
     (quote) => text.includes(`${quote}${name}${quote}`) || text.includes(`${quote}${name}/`),
   );
 
+/** True when the JSON text of the compiler options has a path in the package. */
+const hasPackagePath = (options, name) =>
+  ["/", '"'].some((end) => options.includes(`node_modules/${name}${end}`));
+
 /**
  * True when `project` can still use the package of a carried file: its
  * compiler options name the package, or a program file below the holder does.
  * The compiler can include a `@types` package without a specifier.
  */
 const canUsePackage = (project, { name, holder }) => {
-  if (JSON.stringify(projectCompilerOptions(project)).includes(name)) return true;
+  // The options also hold absolute paths, and the project path can contain the name.
+  const options = JSON.stringify(projectCompilerOptions(project));
+  if (canNamePackage(options, name) || hasPackagePath(options, name)) return true;
   const files = project.program.getSourceFileNames().filter((file) => isWithin(holder, file));
   return (
     files.some(() => name.startsWith(TYPES_SCOPE)) ||

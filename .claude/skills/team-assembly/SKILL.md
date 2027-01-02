@@ -30,5 +30,5 @@ required set.
    the condition in `review` step 3. Give that reviewer the diff, the plan,
    and the primary source files, not your conclusion.
 4. A reviewer reports findings. The coordinator rules on each finding with
-   the filter of `review` step 7. A majority of approvals does not outweigh
+   the filter of `review` step 8. A majority of approvals does not outweigh
    a demonstrated defect.

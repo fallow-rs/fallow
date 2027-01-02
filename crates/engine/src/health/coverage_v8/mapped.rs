@@ -10,6 +10,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use oxc_coverage_instrument::{FileCoverage, Location, Position, V8FunctionCoverage};
 use rayon::prelude::*;
@@ -84,7 +85,15 @@ impl GeneratedScript {
         scope: &V8ScriptScope<'_>,
         files: &mut Files,
     ) {
-        for (base, runs) in groups {
+        for (base, mut runs) in groups {
+            // A direct match can exclude a run for one original source only.
+            // Combine only runs that make the same choice for every source.
+            runs.dedup_by(|next, total| {
+                next.direct == total.direct
+                    && next.url == total.url
+                    && Arc::get_mut(total)
+                        .is_some_and(|run| add_matching_ranges(&mut run.functions, &next.functions))
+            });
             let generated_len = self.generated_len;
             let ranges: Vec<_> = runs
                 .par_iter()
@@ -251,6 +260,27 @@ fn contains(location: &Location, position: &Position) -> bool {
     key(&location.start) <= key(position) && key(position) < key(&location.end)
 }
 
+/// Equal ranges in the same order select the same winner at every offset,
+/// including ties. Check the whole layout before updating any counts.
+fn add_matching_ranges(total: &mut [V8FunctionCoverage], next: &[V8FunctionCoverage]) -> bool {
+    let bounds =
+        |range: &oxc_coverage_instrument::V8CoverageRange| (range.start_offset, range.end_offset);
+    if total.len() != next.len()
+        || total
+            .iter()
+            .zip(next)
+            .any(|(a, b)| a.ranges.iter().map(bounds).ne(b.ranges.iter().map(bounds)))
+    {
+        return false;
+    }
+    for (a, b) in total.iter_mut().zip(next) {
+        for (x, y) in a.ranges.iter_mut().zip(&b.ranges) {
+            x.count = x.count.saturating_add(y.count);
+        }
+    }
+    true
+}
+
 /// The hit count changes only at a range boundary. Record the count at
 /// each boundary once, even when the dumps have different ranges.
 struct RangeCounts(Vec<(u32, u32)>);
@@ -382,6 +412,38 @@ mod tests {
         assert_eq!(paths.len(), 1);
         assert_eq!(paths[0].0, 0);
         assert!(paths[0].1.ends_with(Path::new("dist/../src/a.ts")));
+    }
+
+    #[test]
+    fn matching_ranges_add_counts_only_after_the_last_boundary_agrees() {
+        let mut total = [V8FunctionCoverage {
+            function_name: String::new(),
+            is_block_coverage: true,
+            ranges: vec![
+                V8CoverageRange {
+                    start_offset: 0,
+                    end_offset: 100,
+                    count: 2,
+                },
+                V8CoverageRange {
+                    start_offset: 40,
+                    end_offset: 60,
+                    count: 0,
+                },
+            ],
+        }];
+        let mut next = total.clone();
+        next[0].ranges[0].count = u32::MAX;
+        next[0].ranges[1].count = 3;
+        next[0].ranges[1].end_offset = 61;
+        assert!(!add_matching_ranges(&mut total, &next));
+        assert_eq!(total[0].ranges[0].count, 2);
+        next[0].ranges[1].end_offset = 60;
+        assert!(add_matching_ranges(&mut total, &next));
+        let counts = RangeCounts::new(&total);
+        assert_eq!(counts.at(39), u32::MAX);
+        assert_eq!(counts.at(40), 3);
+        assert_eq!(counts.at(60), u32::MAX);
     }
 
     #[test]

@@ -128,8 +128,7 @@ use fallow_types::output_dead_code::{
 };
 
 use crate::results::{
-    AnalysisResults, CircularDependency, StaleSuppression, UnusedDependency, UnusedExport,
-    UnusedMember,
+    AnalysisResults, CircularDependency, StaleSuppression, UnusedDependency, UnusedMember,
 };
 use crate::suppress::{Rule, SuppressionContext};
 use unconfigured_check::record_unconfigured_check;
@@ -765,6 +764,11 @@ fn populate_post_detection_findings(
             input.suppressions,
             input.results,
         );
+    }
+    // The export pass also runs for `unused-server-action` alone. The exports
+    // that are not server actions then have no rule that reports them.
+    if input.config.rules.unused_exports == Severity::Off {
+        input.results.unused_exports.clear();
     }
 
     let post_diags = post_detect::run_parallel_post_detection(input);
@@ -1455,6 +1459,7 @@ fn run_file_and_export_detectors(
                 input.suppressions,
                 input.line_offsets_by_file,
                 input.contract_credits,
+                input.declared_deps,
             )
         },
     )
@@ -1738,9 +1743,11 @@ fn run_export_detectors(
     suppressions: &crate::suppress::SuppressionContext<'_>,
     line_offsets_by_file: &LineOffsetsMap<'_>,
     contract_credits: Option<&contract_consumers::ContractConsumerCredits>,
+    declared_deps: &FxHashSet<String>,
 ) -> AnalysisResults {
     let mut results = AnalysisResults::default();
-    if export_rules_are_disabled(config) {
+    let needs_exports = needs_unused_exports(config, declared_deps);
+    if !needs_exports && other_export_rules_are_disabled(config) {
         return results;
     }
 
@@ -1758,7 +1765,12 @@ fn run_export_detectors(
         results.cascade.suppressed_unused_exports = suppressed_exports;
     }
     populate_unused_type_findings(&mut results, config, graph, modules, types, &exports);
-    populate_unused_export_findings(&mut results, config, exports);
+    if needs_exports {
+        results.unused_exports = exports
+            .into_iter()
+            .map(UnusedExportFinding::with_actions)
+            .collect();
+    }
     populate_private_type_leak_findings(
         &mut results,
         graph,
@@ -1781,25 +1793,17 @@ fn run_export_detectors(
     results
 }
 
-fn export_rules_are_disabled(config: &ResolvedConfig) -> bool {
-    config.rules.unused_exports == Severity::Off
-        && config.rules.unused_types == Severity::Off
+fn other_export_rules_are_disabled(config: &ResolvedConfig) -> bool {
+    config.rules.unused_types == Severity::Off
         && config.rules.private_type_leaks == Severity::Off
         && config.rules.deprecated_exports_in_use == Severity::Off
 }
 
-fn populate_unused_export_findings(
-    results: &mut AnalysisResults,
-    config: &ResolvedConfig,
-    exports: Vec<UnusedExport>,
-) {
-    if config.rules.unused_exports == Severity::Off {
-        return;
-    }
-    results.unused_exports = exports
-        .into_iter()
-        .map(UnusedExportFinding::with_actions)
-        .collect();
+/// An unused server action starts as an unused export, so in a Next.js project
+/// either rule needs the unused-export findings.
+fn needs_unused_exports(config: &ResolvedConfig, declared_deps: &FxHashSet<String>) -> bool {
+    config.rules.unused_exports != Severity::Off
+        || (config.rules.unused_server_actions != Severity::Off && declared_deps.contains("next"))
 }
 
 fn populate_private_type_leak_findings(

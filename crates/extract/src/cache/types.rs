@@ -84,9 +84,12 @@ use crate::MemberKind;
 /// and mark non-relative `require.context` calls as opaque module loads.
 /// 4113: record the events that each Vue caller listens to, the component that
 /// receives a tag as a slot child, and the events of `$on` calls.
-/// 4114: record the imports that an Angular module only registers in metadata,
+/// 4114: resolve local string constants in Vue `$on` and `$once` calls.
+/// 4115: a `<this.x />` tag, a dynamic Svelte or Astro tag and a Nuxt route
+/// middleware option no longer make unrelated components ineligible.
+/// 4116: record the imports that an Angular module only registers in metadata,
 /// and the components that their own module uses as a run-time value.
-pub const CACHE_VERSION: u32 = 4114;
+pub const CACHE_VERSION: u32 = 4116;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the

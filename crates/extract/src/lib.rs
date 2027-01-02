@@ -184,7 +184,7 @@ pub use sfc_css::{
 pub use similar_code::extract_similar_code_functions;
 pub use sink_identity::sink_identity_text;
 pub use source_map::{ExtractionResult, ScriptSection, embedded_script_sections};
-pub use stack::register_thread_stack;
+pub use stack::{holds_pool_worker, register_thread_stack};
 pub use suppress_literals::parse_suppressions_for_file;
 pub use suppress_markers::{SuppressionMarker, suppression_markers_for_file};
 pub use tailwind::{TailwindArbitraryUse, scan_tailwind_arbitrary_values};

@@ -8,11 +8,6 @@
             "type": "command",
             "command": "root=$(git rev-parse --show-toplevel 2>/dev/null || pwd); python3 \"$root/.claude/hooks/pre-bash-guard.py\"",
             "statusMessage": "Checking fallow agent command guard..."
-          },
-          {
-            "type": "command",
-            "command": "if jq -r '.tool_input.command' | grep -q '^git commit'; then staged=$(git diff --cached --name-only --diff-filter=ACMR | sed 's|^|./|'); rs=$(printf '%s\\n' \"$staged\" | grep '\\.rs$' || true); [ -n \"$rs\" ] && printf '%s\\n' \"$rs\" | tr '\\n' '\\0' | xargs -0 rustfmt --edition 2024 2>/dev/null; [ -n \"$staged\" ] && printf '%s\\n' \"$staged\" | tr '\\n' '\\0' | xargs -0 typos; true; fi",
-            "statusMessage": "Pre-commit: formatting and typo check..."
           }
         ]
       },

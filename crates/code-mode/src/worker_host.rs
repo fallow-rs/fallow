@@ -45,11 +45,15 @@ pub struct EvalConfigRequest {
     pub workspaces: Vec<WorkspaceHint>,
     pub fallback_roots: Vec<PathBuf>,
     pub install_dir: WorkerInstallDir,
+    /// Maximum time from the first host frame to the worker's `ready` frame.
+    pub ready_timeout: Duration,
+    /// Maximum time to evaluate the config after the worker is ready.
     pub eval_timeout: Duration,
 }
 
 impl EvalConfigRequest {
-    /// Creates an evaluation request with the default 10-second timeout.
+    /// Creates an evaluation request with the default 5-second startup timeout
+    /// and 10-second evaluation timeout.
     #[must_use]
     pub fn new(
         config_path: PathBuf,
@@ -64,6 +68,7 @@ impl EvalConfigRequest {
             workspaces: Vec::new(),
             fallback_roots: Vec::new(),
             install_dir,
+            ready_timeout: READY_TIMEOUT,
             eval_timeout: EVAL_TIMEOUT,
         }
     }
@@ -880,7 +885,7 @@ fn handshake_worker_ready(
     stdin: &mut std::process::ChildStdin,
     stdout_rx: &mpsc::Receiver<ReaderEvent>,
     nonce: &str,
-    fallow_version: &str,
+    request: &EvalConfigRequest,
     cancellation: Option<&Arc<AtomicBool>>,
 ) -> Result<(WorkerRuntimeInfo, bool), WorkerError> {
     send_host_frame(
@@ -889,7 +894,7 @@ fn handshake_worker_ready(
             n: nonce,
             payload: HostPayload::Hello {
                 protocol: PROTOCOL_VERSION,
-                fallow_version,
+                fallow_version: &request.fallow_version,
             },
         },
     )
@@ -901,8 +906,8 @@ fn handshake_worker_ready(
         }
     })?;
 
-    let ready_deadline = Instant::now() + READY_TIMEOUT;
-    match recv_frame_with_deadline(stdout_rx, ready_deadline, "startup", READY_TIMEOUT) {
+    let ready_deadline = Instant::now() + request.ready_timeout;
+    match recv_frame_with_deadline(stdout_rx, ready_deadline, "startup", request.ready_timeout) {
         Ok(WorkerPayload::Ready {
             protocol,
             runtime,
@@ -925,11 +930,16 @@ fn handshake_worker_ready(
         Ok(other) => Err(protocol_error(&format!(
             "expected ready frame from code-config worker, got {other:?}"
         ))),
-        Err(err) => Err(if is_cancelled(cancellation) {
-            cancelled_error()
-        } else {
-            err
-        }),
+        Err(_) if is_cancelled(cancellation) => Err(cancelled_error()),
+        Err(mut err) => {
+            if err.kind == WorkerErrorKind::Timeout {
+                err.hint = Some(
+                    "The JavaScript runtime did not start in time. A busy machine, a cold disk or an antivirus scan can cause this. Run the command again."
+                        .to_owned(),
+                );
+            }
+            Err(err)
+        }
     }
 }
 
@@ -946,19 +956,14 @@ fn run_eval_exchange(
     }
     let _watchdog = cancellation.map(|flag| {
         spawn_deadline_watchdog(
-            Instant::now() + READY_TIMEOUT + request.eval_timeout,
+            Instant::now() + request.ready_timeout + request.eval_timeout,
             terminator,
             Some(Arc::clone(flag)),
         )
     });
 
-    let (worker_runtime, load_hook) = handshake_worker_ready(
-        stdin,
-        stdout_rx,
-        nonce,
-        &request.fallow_version,
-        cancellation,
-    )?;
+    let (worker_runtime, load_hook) =
+        handshake_worker_ready(stdin, stdout_rx, nonce, request, cancellation)?;
 
     if is_cancelled(cancellation) {
         return Err(cancelled_error());
@@ -1077,6 +1082,41 @@ mod tests {
         resolve_supported_runtime(Path::new(".")).is_ok()
     }
 
+    /// Limit for tests that check behavior, not timing. The first worker start on a
+    /// Windows CI runner can take more than 10 s, and later starts take about 0.2 s.
+    /// A worker that hangs still fails the test.
+    const HANG_GUARD: Duration = Duration::from_secs(60);
+
+    fn eval_request(config_path: PathBuf, root: PathBuf) -> EvalConfigRequest {
+        let mut request = EvalConfigRequest::new(
+            config_path,
+            root,
+            "4.0.1".to_owned(),
+            WorkerInstallDir::Ephemeral,
+        );
+        request.ready_timeout = HANG_GUARD;
+        request.eval_timeout = HANG_GUARD;
+        request
+    }
+
+    #[test]
+    fn an_expired_startup_limit_gives_a_timeout_error() {
+        if !has_supported_runtime() {
+            return;
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config_path = dir.path().join("fallow.config.mjs");
+        fs::write(&config_path, "export default {};\n").expect("write");
+        let mut req = eval_request(config_path, dir.path().to_owned());
+        req.ready_timeout = Duration::ZERO;
+
+        let err = evaluate_config_once(&req).expect_err("must time out");
+        assert_eq!(err.kind, WorkerErrorKind::Timeout);
+        assert!(err.message.contains("startup"), "{err}");
+        let hint = err.hint.expect("hint");
+        assert!(hint.contains("did not start in time"), "{hint}");
+    }
+
     #[test]
     fn evaluates_ts_config_with_console_log_and_custom_serializer() {
         if !has_supported_runtime() {
@@ -1103,12 +1143,7 @@ export default async (ctx) => ({
         )
         .expect("write config");
 
-        let mut req = EvalConfigRequest::new(
-            config_path,
-            root,
-            "4.0.1".to_owned(),
-            WorkerInstallDir::Ephemeral,
-        );
+        let mut req = eval_request(config_path, root);
         req.workspaces = vec![WorkspaceHint {
             name: "@acme/web".to_owned(),
             root: "apps/web".to_owned(),
@@ -1130,12 +1165,7 @@ export default async (ctx) => ({
         }
         assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
         let dir = tempfile::tempdir().expect("tempdir");
-        let req = EvalConfigRequest::new(
-            dir.path().join("fallow.config.mjs"),
-            dir.path().to_owned(),
-            "4.0.1".to_owned(),
-            WorkerInstallDir::Ephemeral,
-        );
+        let req = eval_request(dir.path().join("fallow.config.mjs"), dir.path().to_owned());
         fs::write(
             &req.config_path,
             r#"export default ctx => ({
@@ -1162,23 +1192,16 @@ export default async (ctx) => ({
         let root = dir.path();
         fs::create_dir(root.join("..cfg")).expect("config directory");
         fs::write(root.join("..cfg/f"), "index.ts").expect("entry");
-        let req = EvalConfigRequest::new(
-            root.join("fallow.config.mjs"),
-            root.to_owned(),
-            "4.0.1".to_owned(),
-            WorkerInstallDir::Ephemeral,
-        );
+        let req = eval_request(root.join("fallow.config.mjs"), root.to_owned());
         fs::write(
             &req.config_path,
             r#"export default async ctx => ({ entry: [await ctx.fs.readText("..cfg/f")] });"#,
         )
         .expect("config");
         // On Windows, `fs::canonicalize` gives a root with a `\\?\` prefix.
-        let verbatim = EvalConfigRequest::new(
+        let verbatim = eval_request(
             fs::canonicalize(&req.config_path).expect("canonical config"),
             fs::canonicalize(root).expect("canonical root"),
-            "4.0.1".to_owned(),
-            WorkerInstallDir::Ephemeral,
         );
         for request in [&req, &verbatim] {
             let result = evaluate_config_once(request).expect("in-root file");
@@ -1210,24 +1233,14 @@ export default async (ctx) => ({
 
         let throw_path = root.join("throw.config.ts");
         fs::write(&throw_path, "throw new Error('boom from config');\n").expect("write");
-        let req = EvalConfigRequest::new(
-            throw_path,
-            root.clone(),
-            "4.0.1".to_owned(),
-            WorkerInstallDir::Ephemeral,
-        );
+        let req = eval_request(throw_path, root.clone());
         let err = evaluate_config_once(&req).expect_err("must fail");
         assert_eq!(err.kind, WorkerErrorKind::EvalFailed);
         assert!(err.message.contains("boom from config"), "{err}");
 
         let bad_export = root.join("bad.config.ts");
         fs::write(&bad_export, "export default { fn: () => 1 };\n").expect("write");
-        let req2 = EvalConfigRequest::new(
-            bad_export,
-            root,
-            "4.0.1".to_owned(),
-            WorkerInstallDir::Ephemeral,
-        );
+        let req2 = eval_request(bad_export, root);
         let err2 = evaluate_config_once(&req2).expect_err("must fail");
         assert_eq!(err2.kind, WorkerErrorKind::InvalidExport);
         assert!(err2.message.contains("config.fn"), "{err2}");
@@ -1266,12 +1279,7 @@ export default await new Promise(() => {{}});
         )
         .expect("write");
 
-        let mut req = EvalConfigRequest::new(
-            config_path,
-            root,
-            "4.0.1".to_owned(),
-            WorkerInstallDir::Ephemeral,
-        );
+        let mut req = eval_request(config_path, root);
         req.eval_timeout = Duration::from_secs(1);
 
         let err = evaluate_config_once(&req).expect_err("must time out");
@@ -1309,12 +1317,7 @@ export default await new Promise(() => {{}});
         let config_path = root.join("fallow.config.mjs");
         fs::write(&config_path, "export default { customRules: [] };\n").expect("write");
 
-        let eval_req = EvalConfigRequest::new(
-            config_path,
-            root,
-            "4.0.1".to_owned(),
-            WorkerInstallDir::Ephemeral,
-        );
+        let eval_req = eval_request(config_path, root);
         let run_req = RunRulesRequest::new(
             eval_req,
             vec![RuleTarget {
@@ -1347,12 +1350,7 @@ export default await new Promise(() => {{}});
         )
         .expect("write");
 
-        let eval_req = EvalConfigRequest::new(
-            config_path,
-            root,
-            "4.0.1".to_owned(),
-            WorkerInstallDir::Ephemeral,
-        );
+        let eval_req = eval_request(config_path, root);
         let expected_manifest = WorkerManifest {
             rules: vec![crate::WorkerRuleMeta {
                 namespace: "acme".to_owned(),
@@ -1378,12 +1376,7 @@ export default await new Promise(() => {{}});
 
     #[test]
     fn validate_rules_result_rejects_missing_stats_row() {
-        let eval_req = EvalConfigRequest::new(
-            PathBuf::from("fallow.config.mjs"),
-            PathBuf::from("."),
-            "4.0.1".to_owned(),
-            WorkerInstallDir::Ephemeral,
-        );
+        let eval_req = eval_request(PathBuf::from("fallow.config.mjs"), PathBuf::from("."));
         let run_req = RunRulesRequest::new(
             eval_req,
             vec![

@@ -138,6 +138,10 @@ fn reclassify_unused_export(
 /// Gated on the project declaring `next`. The caller only invokes this when the
 /// `unused-server-action` rule is enabled; when it is `off`, the findings stay
 /// under `unused_exports` unchanged (no reclassification, no gate relaxation).
+/// The findings exist when either rule is on, so `unused-export: off` does not
+/// turn this rule off.
+/// A comment that suppresses `unused-export` also hides the action, with each
+/// severity of `unused-export`.
 ///
 /// A finding suppressed under `unused-server-action` is dropped from BOTH buckets
 /// and the suppression is recorded as consumed, so it is not later reported stale.

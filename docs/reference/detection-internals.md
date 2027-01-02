@@ -2912,7 +2912,8 @@ Both rules apply the same narrower block for a dynamic Vue `<component :is>` tag
   in reachable code makes every Vue component ineligible.
 - Vue can also find a component by name. `app.component(name, Component)` is a
   script value too. Nuxt registers names from `components/global/`,
-  `*.global.vue` and `global: true`, and `*.ce.vue` components can receive
+  `*.global.vue` and `global: true` (not in the options of an
+  `addRouteMiddleware` call), and `*.ce.vue` components can receive
   attributes and slots from external HTML, so the review excludes these
   components. Aliased or re-exported `#components` entries exclude the matching
   component by name, and namespace, star, or dynamic `#components` loads exclude
@@ -2927,6 +2928,13 @@ Both rules apply the same narrower block for a dynamic Vue `<component :is>` tag
 
 Almost every Vue application has a dynamic tag. A block on every component
 would leave both rules without findings.
+
+A dynamic Svelte or Astro tag (`<svelte:component>`, `<svelte:element>` or an
+`is` attribute) makes only the Lit elements and the Svelte components that its
+file imports ineligible. Other code that supplies a component object names the
+component, and the review excludes a component that code uses as a value. A
+Svelte template tag such as `{@const Row = Card}` counts as such a use. The
+same reason applies to a JSX tag on an instance, such as `<this.props.icon />`.
 
 The extraction gives each slot to the nearest component tag above it. An
 element without a closing tag makes the slots of the open components unknown.
@@ -2946,7 +2954,9 @@ it. An event without an emission stays with `unused-component-emit`.
   modifiers. `@update:modelValue` and `@update:model-value` are one listener.
 - `v-model`, `v-model:arg`, `:prop.sync` and an `onEvent` prop are listeners.
   Code that calls `$on` or `$once` can hold any instance, so its static event
-  name is a listener for every component. A computed name there stops the rule.
+  name is a listener for every component. A local `const` initialized with a
+  string literal counts like the literal itself, including in an array of
+  names. An unknown name stops the rule.
 - `v-on="object"`, `@="object"`, a dynamic argument and an object spread with
   unknown keys make the listeners of the caller unknown.
 - A component can clone its slot content and add listeners, as `cloneVNode`
@@ -2996,6 +3006,28 @@ The same holds for a type on the called function, on `this` in a method, or on a
 The detector also skips a function with a copied result if a `typeof` type names the function or a function that returns the copy, such as `ReturnType<typeof getTax>`. The same applies to a function whose name a module augmentation (`declare module`) uses or declares. An augmentation name matches each function in the project that has the name, or that a module exports or re-exports with the name. An augmentation can also declare the receiver of an exported function, so the detector skips the result if a caller invokes such a function as a method of the copy.
 A type-only import, export or re-export also counts as such a type, because it can only serve types.
 These type checks do not apply to a function whose result no caller copies.
+
+## Findings that other files can hide
+
+A rule that needs all callers, readers or providers must skip a finding when
+one of them can be unknown. Keep that skip as narrow as the evidence allows:
+the file, the modules that it imports, or the names that it reads. A skip of
+each finding in the project makes one line of code silence the rule without a
+message.
+
+`crates/core/tests/integration_test/sibling_isolation.rs` checks this. It adds
+one sibling file to a project with findings in every framework, and compares
+the findings of the other files.
+
+- `ISOLATED` lists the constructs that hide nothing in other files.
+- `PROJECT_WIDE` lists the constructs that hide unrelated findings, with the
+  exact rules and frameworks.
+- `NAMED_COMPONENT` lists the constructs that hide only a component that the
+  sibling names.
+
+Add a case when a rule starts to skip findings because of code in another
+file. A new `PROJECT_WIDE` case needs a reason that no narrower evidence is
+available.
 
 ## Framework and analysis regression boundaries
 

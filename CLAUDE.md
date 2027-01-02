@@ -1,7 +1,6 @@
 # Fallow repository adapter for Claude
 
 @AGENTS.md
-@docs/README.md
 
 `AGENTS.md` is the repository contract for every agent host. It holds the
 lifecycle, the definition of done, and the publication boundaries.

@@ -79,6 +79,7 @@ pub fn collect(
         requires: requires::RequireBindings::default(),
         objects: FxHashMap::default(),
         object_keys_memo: RefCell::default(),
+        listener_bindings: FxHashSet::default(),
         inspected_references: FxHashSet::default(),
         components: FxHashSet::default(),
     };
@@ -122,6 +123,7 @@ struct ContractCollector<'s, 'a> {
     /// Keys of each `objects` entry, so that an object that many spreads
     /// name resolves once.
     object_keys_memo: RefCell<FxHashMap<u32, KeysMemo>>,
+    listener_bindings: FxHashSet<oxc_semantic::SymbolId>,
     inspected_references: FxHashSet<u32>,
     components: FxHashSet<u32>,
 }
@@ -368,7 +370,8 @@ impl ContractCollector<'_, '_> {
                 }
                 AstKind::ObjectProperty(property) => {
                     self.facts.registers_global_components |= matches!(&property.value, Expression::BooleanLiteral(value) if value.value)
-                        && static_key(&property.key).as_deref() == Some("global");
+                        && static_key(&property.key).as_deref() == Some("global")
+                        && !self.is_route_middleware_option(node.id());
                 }
                 AstKind::Class(class) => self.class_props(class),
                 AstKind::TaggedTemplateExpression(tagged) => self.tagged_template_callers(tagged),
@@ -932,12 +935,17 @@ impl ContractCollector<'_, '_> {
                         } else {
                             // A dotted tag can call a component exposed by the root object.
                             // An unknown invocation would block every unrelated component too.
-                            self.facts.escapes.push(root);
+                            // An undeclared root, such as the global `React`, names no component.
+                            if root != ComponentReference::Unknown {
+                                self.facts.escapes.push(root);
+                            }
                             continue;
                         }
                     } else {
-                        self.facts.incomplete_frameworks.push(self.framework);
-                        ComponentReference::Unknown
+                        // `<this.props.icon />` renders a value that other code stored
+                        // on the instance. That code names the component, and the name
+                        // is an escape of that component.
+                        continue;
                     }
                 }
                 _ => continue,
@@ -1407,29 +1415,85 @@ impl ContractCollector<'_, '_> {
         if !matches!(member.property.name.as_str(), "$on" | "$once") {
             return;
         }
-        let names: Option<Vec<String>> =
-            match call.arguments.first().and_then(Argument::as_expression) {
-                Some(Expression::StringLiteral(name)) => Some(vec![name.value.text().into_owned()]),
-                Some(Expression::ArrayExpression(names)) => names
-                    .elements
-                    .iter()
-                    .map(|name| match name {
-                        ArrayExpressionElement::StringLiteral(name) => {
-                            Some(name.value.text().into_owned())
-                        }
-                        _ => None,
-                    })
-                    .collect(),
-                _ => None,
-            };
-        match names {
-            Some(names) => self
-                .facts
-                .vue_2_events
-                .instance_listeners
-                .extend(names.iter().map(|name| normalized_event_name(name))),
-            None => self.facts.vue_2_events.dynamic_instance_listener = true,
+        if self.facts.vue_2_events.dynamic_instance_listener {
+            return;
         }
+        let known = match call.arguments.first().and_then(Argument::as_expression) {
+            Some(Expression::ArrayExpression(names)) => names
+                .elements
+                .iter()
+                .try_for_each(|name| self.record_listener_name(name.as_expression()?)),
+            Some(name) => self.record_listener_name(name),
+            None => None,
+        };
+        self.facts.vue_2_events.dynamic_instance_listener = known.is_none();
+    }
+
+    fn record_listener_name(&mut self, name: &Expression<'_>) -> Option<()> {
+        let literal = match name.without_parentheses() {
+            Expression::StringLiteral(literal) => literal,
+            Expression::Identifier(id) => {
+                let symbol = self.listener_symbol(id)?;
+                // Check writes and normalize the literal only once per binding.
+                if !self.listener_bindings.insert(symbol) {
+                    return Some(());
+                }
+                let scoping = self.semantic.scoping();
+                let AstKind::VariableDeclarator(decl) = self
+                    .semantic
+                    .nodes()
+                    .kind(scoping.symbol_declaration(symbol))
+                else {
+                    return None;
+                };
+                let BindingPattern::BindingIdentifier(binding) = &decl.id else {
+                    return None;
+                };
+                if !self.is_immutable_binding(binding) {
+                    return None;
+                }
+                let Expression::StringLiteral(literal) = decl.init.as_ref()?.without_parentheses()
+                else {
+                    return None;
+                };
+                literal
+            }
+            _ => return None,
+        };
+        self.facts
+            .vue_2_events
+            .instance_listeners
+            .push(normalized_event_name(&literal.value.text()));
+        Some(())
+    }
+
+    fn listener_symbol(&self, id: &IdentifierReference<'_>) -> Option<oxc_semantic::SymbolId> {
+        let scoping = self.semantic.scoping();
+        let reference = scoping.get_reference(id.reference_id.get()?);
+        let symbol = reference.symbol_id()?;
+        // A `with` object or a non-strict direct eval can shadow the binding at runtime.
+        if scoping.symbol_flags(symbol).is_ambient()
+            || scoping
+                .scope_ancestors(reference.scope_id())
+                .take_while(|&scope| scope != scoping.symbol_scope_id(symbol))
+                .any(|scope| {
+                    let flags = scoping.scope_flags(scope);
+                    flags.is_with() || (!flags.is_strict_mode() && flags.contains_direct_eval())
+                })
+        {
+            return None;
+        }
+        Some(symbol)
+    }
+
+    /// Whether the property belongs to the options of a Nuxt
+    /// `addRouteMiddleware` call. Its `global: true` applies to routes, not to
+    /// components.
+    fn is_route_middleware_option(&self, property: oxc_semantic::NodeId) -> bool {
+        let nodes = self.semantic.nodes();
+        let object = nodes.parent_id(property);
+        matches!(nodes.parent_kind(object), AstKind::CallExpression(call)
+            if matches!(&call.callee, Expression::Identifier(callee) if callee.name == "addRouteMiddleware"))
     }
 
     fn dynamic_dom_call(&mut self, call: &CallExpression<'_>) {

@@ -131,6 +131,11 @@ Shared extraction result types live in `crates/types/src/extract.rs` and its
     sized thread.
   - A pool worker keeps a parse of a file up to about 15 KB on its own stack.
     A larger file parses on a scoped thread.
+  - The worker waits for that thread and runs no pool jobs in the meantime. So
+    code that reads the parse, such as a config plugin, must not start
+    parallel work when `fallow_extract::holds_pool_worker` is true. When every
+    worker waits, nothing is left to run the work, and the analysis stops.
+    `config_workers.rs` checks this with one worker.
   - The fuzz build (`cfg(fuzzing)`) reserves 8 times the debug stack per byte
     and per bracket level, because AddressSanitizer pads every frame.
 - Run every lightningcss parse of stylesheet source through
