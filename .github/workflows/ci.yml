@@ -278,6 +278,7 @@ jobs:
               - 'crates/cli/src/base_worktree.rs'
               - 'crates/cli/src/base_worktree_scan.rs'
               - 'crates/cli/src/base_worktree_lock.rs'
+              - 'crates/cli/src/base_worktree_sidecar.rs'
               - 'crates/cli/src/ci_template.rs'
               - 'crates/coverage-runner/**'
               - 'crates/output/src/host/sink.rs'

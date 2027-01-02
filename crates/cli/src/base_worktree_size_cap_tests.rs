@@ -443,3 +443,57 @@ fn size_cap_keeps_an_entry_used_after_the_pick_with_its_age_pass_reason() {
     );
     assert_eq!(report.removed, 0);
 }
+
+#[test]
+fn apply_size_cap_does_not_seed_size_sidecar_for_locked_entry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let current = tmp.path().join("current-missing");
+    let locked = cache_entry(tmp.path(), "locked-entry", None, 0);
+    let other = cache_entry(tmp.path(), "other-entry", Some(2 * MB), 2);
+    let held = super::super::ReusableWorktreeLock::try_acquire(&locked, "test").unwrap();
+
+    let mut report = report_of(vec![
+        kept(&locked, SweepPass::Owned),
+        kept(&other, SweepPass::Owned),
+    ]);
+
+    apply_size_cap_with_current(
+        tmp.path(),
+        &current,
+        &mut report,
+        Some(MB),
+        SweepMode::Apply,
+    );
+
+    assert!(
+        !reusable_worktree_size_path(&locked).exists(),
+        "apply_size_cap must not persist .size while an active builder holds the lock",
+    );
+    assert!(
+        !other.exists(),
+        "over-capacity unlocked entry is still reclaimed while locked entry is accounted read-only",
+    );
+    drop(held);
+}
+
+#[cfg(unix)]
+#[test]
+fn write_entry_size_refuses_symlink_sidecar_without_modifying_target() {
+    let tmp = tempfile::tempdir().unwrap();
+    let entry = cache_entry(tmp.path(), "symlink-size", None, 0);
+    let target = tmp.path().join("outside-size-target");
+    std::fs::write(&target, "untouched\n").unwrap();
+    let size_path = reusable_worktree_size_path(&entry);
+    std::os::unix::fs::symlink(&target, &size_path).unwrap();
+
+    write_entry_size(&entry, 1234);
+
+    assert!(
+        std::fs::symlink_metadata(&size_path)
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        ".size symlink must not be replaced",
+    );
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "untouched\n");
+}

@@ -640,3 +640,216 @@ fn a_reusable_snapshot_without_a_cache_version_loses_its_caches() {
 
     let _ = remove_reusable_audit_caches(&repo, false);
 }
+
+#[test]
+fn sweeps_skip_locked_entries_without_seeding_last_used_sidecar() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let repo = tmp.path().join("repo");
+    let other_repo = tmp.path().join("other-repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&other_repo).unwrap();
+
+    let entry = tmp
+        .path()
+        .join("fallow-audit-base-cache-0123456789abcdef-scope-fedcba9876543210");
+    std::fs::create_dir_all(&entry).unwrap();
+    std::fs::write(entry.join("index.ts"), "export const v = 1;\n").unwrap();
+    let last_used = reusable_worktree_last_used_path(&entry);
+    assert!(!last_used.exists());
+
+    let held = ReusableWorktreeLock::try_acquire(&entry, "test").expect("lock held");
+
+    let owned_disp = reclaim_aged_cache_entry(
+        &repo,
+        &entry,
+        Duration::from_hours(30 * 24),
+        SystemTime::now(),
+    );
+    assert_eq!(owned_disp, SweepDisposition::SkippedLocked);
+    assert!(
+        !last_used.exists(),
+        "owned sweep must not seed .last-used while entry is locked",
+    );
+
+    let foreign_disp = reclaim_foreign_cache_entry(
+        &other_repo,
+        &entry,
+        Some(Duration::from_hours(30 * 24)),
+        SystemTime::now(),
+    );
+    assert_eq!(foreign_disp, SweepDisposition::SkippedLocked);
+    assert!(
+        !last_used.exists(),
+        "foreign sweep must not seed .last-used while entry is locked",
+    );
+
+    drop(held);
+}
+
+#[cfg(unix)]
+#[test]
+fn sidecar_writers_refuse_symlink_sidecars_without_modifying_targets() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let entry = tmp
+        .path()
+        .join("fallow-audit-base-cache-0123456789abcdef-scope-fedcba9876543210");
+    std::fs::create_dir_all(&entry).unwrap();
+
+    let target = tmp.path().join("outside-target");
+    std::fs::write(&target, "untouched\n").unwrap();
+
+    let last_used = reusable_worktree_last_used_path(&entry);
+    std::os::unix::fs::symlink(&target, &last_used).unwrap();
+    let last_used_err =
+        write_trusted_sidecar_atomic(&entry, REUSABLE_LAST_USED_SUFFIX, b"/owner\n")
+            .expect_err(".last-used symlink must be refused with PermissionDenied");
+    assert_eq!(last_used_err.kind(), std::io::ErrorKind::PermissionDenied);
+    record_last_used(&entry, tmp.path());
+    touch_last_used(&entry);
+    assert!(
+        std::fs::symlink_metadata(&last_used)
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        ".last-used symlink must not be replaced",
+    );
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "untouched\n");
+
+    let size_path = reusable_worktree_size_path(&entry);
+    std::os::unix::fs::symlink(&target, &size_path).unwrap();
+    let size_err = write_trusted_sidecar_atomic(&entry, REUSABLE_SIZE_SUFFIX, b"42\n")
+        .expect_err(".size symlink must be refused with PermissionDenied");
+    assert_eq!(size_err.kind(), std::io::ErrorKind::PermissionDenied);
+    assert!(
+        std::fs::symlink_metadata(&size_path)
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        ".size symlink must not be replaced",
+    );
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "untouched\n");
+
+    let sha_path = reusable_worktree_sha_path(&entry);
+    std::os::unix::fs::symlink(&target, &sha_path).unwrap();
+    let sha_err = write_reusable_sha(&entry, "abc").expect_err(".sha symlink must be refused");
+    assert_eq!(sha_err.kind(), std::io::ErrorKind::PermissionDenied);
+    assert!(
+        std::fs::symlink_metadata(&sha_path)
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        ".sha symlink must not be replaced",
+    );
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "untouched\n");
+}
+
+#[test]
+fn touch_last_used_preserves_recorded_owner_and_updates_mtime() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let owner = tmp.path().join("owner-repo");
+    std::fs::create_dir_all(&owner).unwrap();
+    let entry = tmp
+        .path()
+        .join("fallow-audit-base-cache-0123456789abcdef-scope-fedcba9876543210");
+    std::fs::create_dir_all(&entry).unwrap();
+
+    record_last_used(&entry, &owner);
+    let last_used = reusable_worktree_last_used_path(&entry);
+    let old_mtime = SystemTime::now() - Duration::from_hours(48);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&last_used)
+        .unwrap()
+        .set_modified(old_mtime)
+        .unwrap();
+
+    touch_last_used(&entry);
+
+    assert_eq!(read_last_used_owner(&entry), Some(owner));
+    let updated_mtime = last_used_mtime(&entry).expect("updated mtime");
+    assert!(
+        updated_mtime > old_mtime,
+        "touch_last_used must advance mtime while preserving owner bytes",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn untrusted_overlays_sidecar_falls_back_to_non_reusable_worktree() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let main_repo = tmp.path().join("main-repo");
+    let linked_wt = tmp.path().join("linked-wt");
+    init_fixture_repo(&main_repo);
+    add_linked_worktree(&main_repo, &linked_wt, "feature");
+
+    std::fs::create_dir_all(main_repo.join("node_modules/from-w1")).expect("w1 nm");
+    std::fs::write(
+        main_repo.join("node_modules/from-w1/index.js"),
+        "export const w1 = 1;\n",
+    )
+    .expect("w1 dep");
+    std::fs::create_dir_all(linked_wt.join("node_modules/from-w2")).expect("w2 nm");
+    std::fs::write(
+        linked_wt.join("node_modules/from-w2/index.js"),
+        "export const w2 = 2;\n",
+    )
+    .expect("w2 dep");
+
+    let base_sha = git_rev_parse(&main_repo, "HEAD").expect("HEAD sha");
+    let first =
+        BaseWorktree::reuse_or_create(&main_repo, &base_sha, &[]).expect("W1 creates shared cache");
+    let shared_path = first.path().to_path_buf();
+    assert!(shared_path.join("node_modules/from-w1/index.js").is_file());
+    drop(first);
+
+    let overlays_path = reusable_worktree_overlays_path(&shared_path);
+
+    // Case 1: `.overlays` is replaced with a directory (untrusted).
+    std::fs::remove_file(&overlays_path).unwrap();
+    std::fs::create_dir(&overlays_path).unwrap();
+
+    assert!(
+        BaseWorktree::reuse_or_create(&linked_wt, &base_sha, &[]).is_none(),
+        "W2 must not silently reuse W1's cache when .overlays is a directory",
+    );
+    assert!(
+        overlays_path.is_dir(),
+        "W1's untrusted .overlays entry must not be overwritten",
+    );
+    assert!(
+        shared_path.join("node_modules/from-w1/index.js").is_file(),
+        "W1's overlay tree must remain undisturbed",
+    );
+
+    // BaseWorktree::create must fall back cleanly to a non-reusable worktree with W2's overlays.
+    let fallback = BaseWorktree::create(&linked_wt, "HEAD", Some(&base_sha), &[])
+        .expect("W2 falls back to non-reusable worktree");
+    assert_ne!(fallback.path(), shared_path.as_path());
+    assert!(
+        fallback
+            .path()
+            .join("node_modules/from-w2/index.js")
+            .is_file()
+    );
+    assert!(!fallback.path().join("node_modules/from-w1").exists());
+    drop(fallback);
+
+    // Case 2: `.overlays` is replaced with a symlink to an external file.
+    std::fs::remove_dir(&overlays_path).unwrap();
+    let target = tmp.path().join("overlays-symlink-target");
+    std::fs::write(&target, "untouched\n").unwrap();
+    std::os::unix::fs::symlink(&target, &overlays_path).unwrap();
+
+    assert!(
+        BaseWorktree::reuse_or_create(&linked_wt, &base_sha, &[]).is_none(),
+        "W2 must not silently reuse W1's cache when .overlays is a symlink",
+    );
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "untouched\n");
+    assert!(
+        shared_path.join("node_modules/from-w1/index.js").is_file(),
+        "W1's overlay tree must remain undisturbed when .overlays is a symlink",
+    );
+
+    std::fs::remove_file(&overlays_path).unwrap();
+    let _ = remove_reusable_audit_caches(&main_repo, false);
+}
