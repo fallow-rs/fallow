@@ -52,6 +52,9 @@ thread_local! {
     /// Address near the top of this thread's stack and the stack size, when
     /// the thread was started with a known size.
     static KNOWN_STACK: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
+
+    /// Whether a pool worker waits for this thread.
+    static HOLDS_POOL_WORKER: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Record that the current thread was started with `size` bytes of stack.
@@ -74,7 +77,19 @@ pub fn stack_need(source_len: usize, bracket_depth: usize) -> Option<usize> {
     (need <= MAX_STACK).then_some(need)
 }
 
+/// Whether the current thread is a sized parse thread that a Rayon worker
+/// waits for.
+///
+/// Such a thread must not start parallel work. The work goes to the pool, and
+/// when every worker waits like this, no worker is left to run it.
+pub fn holds_pool_worker() -> bool {
+    HOLDS_POOL_WORKER.with(Cell::get)
+}
+
 /// Run `run` with at least `need` bytes of stack.
+///
+/// The sized thread holds the slot of a pool worker that calls this, see
+/// [`holds_pool_worker`].
 ///
 /// When the sized thread cannot start, `run` runs on the current thread, as
 /// it did before stack sizing existed.
@@ -92,12 +107,14 @@ pub fn run_with_stack<R: Send>(need: usize, run: impl FnOnce() -> R + Send) -> R
     };
     // A config parser can read installed presets on the sized thread.
     let pool = PoolId::current();
+    let holds_worker = holds_pool_worker() || rayon::current_thread_index().is_some();
     let spawned = std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(need)
             .spawn_scoped(scope, || {
                 register_thread_stack(need);
                 PoolId::enter(pool);
+                HOLDS_POOL_WORKER.with(|holds| holds.set(holds_worker));
                 take().map(|run| run())
             })
             .map(|handle| {
