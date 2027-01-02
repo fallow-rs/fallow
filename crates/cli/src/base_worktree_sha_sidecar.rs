@@ -1,11 +1,11 @@
 //! The `.sha` sidecar of a reusable audit snapshot: the identity of the
 //! snapshot that readiness compares before a reuse.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::{REUSABLE_SHA_SUFFIX, read_trusted_sidecar, sidecar_path};
+use super::{
+    REUSABLE_SHA_SUFFIX, read_trusted_sidecar, sidecar_path, write_trusted_sidecar_atomic,
+};
 
 /// Sidecar path recording the base SHA a reusable cache entry was
 /// materialized at. Lives next to the cache directory like the `.last-used` /
@@ -45,32 +45,13 @@ pub(super) fn legacy_snapshot_identity(base_sha: &str) -> String {
 /// holds. Failure is non-fatal: this run proceeds and the next run rebuilds
 /// (a missing `.sha` reads as not-ready).
 pub(super) fn write_reusable_sha(reusable_path: &Path, identity: &str) -> std::io::Result<()> {
-    static SEQ: AtomicU64 = AtomicU64::new(0);
-
     let sha_path = reusable_worktree_sha_path(reusable_path);
-    let sequence = SEQ.fetch_add(1, Ordering::Relaxed);
-    let temp_path = sidecar_path(
+    let result = write_trusted_sidecar_atomic(
         reusable_path,
-        &format!(
-            "{REUSABLE_SHA_SUFFIX}.tmp-{}-{sequence}",
-            std::process::id()
-        ),
+        REUSABLE_SHA_SUFFIX,
+        format!("{identity}\n").as_bytes(),
     );
-    let result = (|| {
-        let mut options = std::fs::OpenOptions::new();
-        options.create_new(true).write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&temp_path)?;
-        file.write_all(format!("{identity}\n").as_bytes())?;
-        file.sync_all()?;
-        std::fs::rename(&temp_path, &sha_path)
-    })();
     if let Err(err) = &result {
-        let _ = std::fs::remove_file(&temp_path);
         tracing::debug!(
             path = %sha_path.display(),
             error = %err,

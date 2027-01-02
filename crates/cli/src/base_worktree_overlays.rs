@@ -7,12 +7,11 @@
 //! paths in a trusted sibling `.overlays` sidecar lets the next run clean up
 //! overlays that its own checkout does not supply.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::{
-    read_trusted_sidecar, remove_file_if_exists, sidecar_metadata_is_trusted, sidecar_path,
+    ensure_sidecar_is_trusted_or_absent, read_trusted_sidecar, remove_file_if_exists, sidecar_path,
+    write_trusted_sidecar_atomic,
 };
 
 /// Sidecar filename suffix recording applied host overlay relative paths.
@@ -38,7 +37,14 @@ pub(super) fn sync_reusable_worktree_overlays(
     repo_root: &Path,
     worktree_path: &Path,
     workspace_patterns: &[String],
-) {
+) -> std::io::Result<()> {
+    let overlays_path = reusable_worktree_overlays_path(worktree_path);
+    if let Err(err) = ensure_sidecar_is_trusted_or_absent(&overlays_path, REUSABLE_OVERLAYS_SUFFIX)
+    {
+        fallow_config::forget_snapshot_checkout(worktree_path);
+        return Err(err);
+    }
+
     let previous = read_reusable_overlays(worktree_path);
     let planned = fallow_engine::repo_refs::planned_base_dependency_overlays(
         repo_root,
@@ -51,12 +57,12 @@ pub(super) fn sync_reusable_worktree_overlays(
         union.extend(planned);
         union.sort();
         union.dedup();
-        if write_reusable_overlays(worktree_path, &union).is_err() {
+        if let Err(err) = write_reusable_overlays(worktree_path, &union) {
             // Do not create untracked overlays if the pre-mutation sidecar
             // could not be persisted safely. The overlays of an earlier run
             // may belong to another checkout, so no relation stays recorded.
             fallow_config::forget_snapshot_checkout(worktree_path);
-            return;
+            return Err(err);
         }
     }
 
@@ -66,7 +72,11 @@ pub(super) fn sync_reusable_worktree_overlays(
         workspace_patterns,
         &previous,
     );
-    let _ = write_reusable_overlays(worktree_path, &surviving);
+    if let Err(err) = write_reusable_overlays(worktree_path, &surviving) {
+        fallow_config::forget_snapshot_checkout(worktree_path);
+        return Err(err);
+    }
+    Ok(())
 }
 
 pub(super) fn read_reusable_overlays(reusable_path: &Path) -> Vec<PathBuf> {
@@ -91,20 +101,8 @@ pub(super) fn write_reusable_overlays(
     reusable_path: &Path,
     overlays: &[PathBuf],
 ) -> std::io::Result<()> {
-    static SEQ: AtomicU64 = AtomicU64::new(0);
-
     let sidecar = reusable_worktree_overlays_path(reusable_path);
-    match std::fs::symlink_metadata(&sidecar) {
-        Ok(metadata) if sidecar_metadata_is_trusted(&metadata) => {}
-        Ok(_) => {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                "refusing to replace an untrusted audit cache .overlays sidecar",
-            ));
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
-    }
+    ensure_sidecar_is_trusted_or_absent(&sidecar, REUSABLE_OVERLAYS_SUFFIX)?;
 
     let mut body = String::new();
     for path in overlays {
@@ -121,29 +119,9 @@ pub(super) fn write_reusable_overlays(
         return remove_file_if_exists(&sidecar);
     }
 
-    let sequence = SEQ.fetch_add(1, Ordering::Relaxed);
-    let temp_path = sidecar_path(
-        reusable_path,
-        &format!(
-            "{REUSABLE_OVERLAYS_SUFFIX}.tmp-{}-{sequence}",
-            std::process::id()
-        ),
-    );
-    let result = (|| {
-        let mut options = std::fs::OpenOptions::new();
-        options.create_new(true).write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&temp_path)?;
-        file.write_all(body.as_bytes())?;
-        file.sync_all()?;
-        std::fs::rename(&temp_path, &sidecar)
-    })();
+    let result =
+        write_trusted_sidecar_atomic(reusable_path, REUSABLE_OVERLAYS_SUFFIX, body.as_bytes());
     if let Err(err) = &result {
-        let _ = std::fs::remove_file(&temp_path);
         tracing::debug!(
             path = %sidecar.display(),
             error = %err,

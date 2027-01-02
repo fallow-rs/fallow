@@ -17,7 +17,6 @@
 //! An entry with no readable sidecar (built before the sidecar existed) is
 //! measured one time and the sweep seeds the sidecar.
 
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -26,10 +25,11 @@ use rustc_hash::FxHashSet;
 use fallow_engine::repo_refs::reusable_worktree_cache_dir;
 
 use super::{
-    CacheLimitSource, SweepDecision, SweepDisposition, SweepMode, SweepPass, SweepReport,
-    cache_entry_size_bytes, classify_would_remove, directory_size_bytes, last_used_mtime,
-    open_or_create_owned_sidecar, paths_equal, read_trusted_sidecar, remove_cache_entry_under_lock,
-    reusable_audit_worktree_path, sidecar_path,
+    CacheLimitSource, GC_LOCK_CONTEXT, ReusableWorktreeLock, SweepDecision, SweepDisposition,
+    SweepMode, SweepPass, SweepReport, cache_entry_size_bytes, classify_would_remove,
+    directory_size_bytes, last_used_mtime, paths_equal, read_trusted_sidecar,
+    remove_cache_entry_under_lock, reusable_audit_worktree_path, sidecar_path,
+    write_trusted_sidecar_atomic,
 };
 
 /// Sidecar filename suffix recording the byte size of a reusable cache entry.
@@ -90,11 +90,11 @@ fn sibling_cache_bytes(reusable_path: &Path) -> u64 {
 
 fn write_entry_size(reusable_path: &Path, size: u64) {
     let sidecar = reusable_worktree_size_path(reusable_path);
-    let result = open_or_create_owned_sidecar(&sidecar).and_then(|mut file| {
-        file.set_len(0)?;
-        file.write_all(format!("{size}\n").as_bytes())
-    });
-    if let Err(error) = result {
+    if let Err(error) = write_trusted_sidecar_atomic(
+        reusable_path,
+        REUSABLE_SIZE_SUFFIX,
+        format!("{size}\n").as_bytes(),
+    ) {
         tracing::debug!(
             path = %sidecar.display(),
             error = %error,
@@ -243,7 +243,17 @@ fn entry_size(path: &Path, measured: Option<u64>, mode: SweepMode) -> Option<u64
         return Some(tree.saturating_add(sibling_cache_bytes(path)));
     }
     match mode {
-        SweepMode::Apply => record_entry_size(path),
+        SweepMode::Apply => {
+            let Some(_lock) = ReusableWorktreeLock::try_acquire(path, GC_LOCK_CONTEXT) else {
+                // Locked by an active builder; read-only size for cap accounting,
+                // never persist a partial `.size` sidecar.
+                return cache_entry_size_bytes(path);
+            };
+            if let Some(tree) = read_entry_size(path) {
+                return Some(tree.saturating_add(sibling_cache_bytes(path)));
+            }
+            record_entry_size(path)
+        }
         SweepMode::DryRun => cache_entry_size_bytes(path),
     }
 }

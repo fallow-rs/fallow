@@ -182,3 +182,61 @@ fn sweep_removes_an_aged_entry_that_nobody_used_after_the_decision() {
     assert_eq!(disposition, SweepDisposition::ReclaimedAged);
     assert!(!path.exists());
 }
+
+/// A concurrent builder writes a live owner's `.last-used` while a foreign
+/// sweep acquires the lock to seed a missing sidecar. Under the lock the
+/// sweep sees the live owner and keeps the entry without overwriting it.
+#[test]
+fn foreign_sweep_seed_rechecks_live_owner_under_lock() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let sweeping_repo = tmp.path().join("sweeping");
+    let live_owner = tmp.path().join("live-owner");
+    std::fs::create_dir(&sweeping_repo).unwrap();
+    std::fs::create_dir(&live_owner).unwrap();
+    let path = cache_path(tmp.path());
+    std::fs::create_dir_all(&path).unwrap();
+    let lock_path = reusable_worktree_lock_path(&path);
+    let builder_path = path.clone();
+    let builder_owner = live_owner.clone();
+    let (_guard, fired) = once_at(RacePoint::LockOpened, lock_path, move || {
+        record_last_used(&builder_path, &builder_owner);
+    });
+
+    let disposition =
+        reclaim_foreign_cache_entry(&sweeping_repo, &path, Some(30 * DAY), SystemTime::now());
+
+    assert!(fired.get(), "the race window was not reached");
+    assert_eq!(disposition, SweepDisposition::KeptOwnerLive);
+    assert_eq!(read_last_used_owner(&path), Some(live_owner));
+}
+
+/// A concurrent audit publishes an aged `.last-used` while an owned sweep
+/// acquires the lock to seed a missing sidecar. The sweep releases its lock
+/// before delegating to `remove_entry_past_max_age`, avoiding self-contention.
+#[test]
+fn owned_sweep_seed_releases_lock_before_reclaiming_newly_visible_aged_entry() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let path = cache_path(tmp.path());
+    std::fs::create_dir_all(&path).unwrap();
+    std::fs::write(path.join("index.ts"), "export const v = 1;\n").unwrap();
+    let lock_path = reusable_worktree_lock_path(&path);
+    let writer_path = path.clone();
+    let writer_owner = repo.clone();
+    let (_guard, fired) = once_at(RacePoint::LockOpened, lock_path, move || {
+        record_last_used(&writer_path, &writer_owner);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(reusable_worktree_last_used_path(&writer_path))
+            .unwrap()
+            .set_modified(SystemTime::now() - 40 * DAY)
+            .unwrap();
+    });
+
+    let disposition = reclaim_aged_cache_entry(&repo, &path, 30 * DAY, SystemTime::now());
+
+    assert!(fired.get(), "the race window was not reached");
+    assert_eq!(disposition, SweepDisposition::ReclaimedAged);
+    assert!(!path.exists());
+}
