@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import {
   appendFileSync,
+  existsSync,
   globSync,
   mkdtempSync,
   readFileSync,
@@ -10,7 +11,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const path = "benchmarks/ledger/binary-size.json";
 const mac = process.platform === "darwin";
@@ -193,25 +195,86 @@ function run(command, ...args) {
   });
 }
 
+const wrapper = fileURLToPath(new URL("size-rustc-wrapper.sh", import.meta.url));
+
+// The wrapper needs opt and llvm-ar of the same LLVM version as rustc.
+export function llvmTools(libdir = run("rustc", "--print", "target-libdir").trim()) {
+  const dir = join(dirname(libdir), "bin");
+  for (const tool of ["opt", "llvm-ar"]) {
+    if (!existsSync(join(dir, tool)))
+      throw new Error(`Missing ${tool}. Run "rustup component add llvm-tools"`);
+  }
+  return dir;
+}
+
+// The wrapper finds its libraries in the rustc arguments. Cargo's own messages
+// show which libraries it built, so a changed argument cannot hide from both.
+export function checkStripped(messages, stripped) {
+  const artifacts = messages
+    .split("\n")
+    .filter((line) => line.startsWith("{"))
+    .map((line) => JSON.parse(line))
+    .filter(({ reason }) => reason === "compiler-artifact");
+  if (!artifacts.length) throw new Error("Cargo reported no build artifacts");
+  // Build scripts and procedural macros use libraries outside the target folder.
+  const compiled = artifacts.filter(
+    ({ fresh, filenames }) =>
+      !fresh && filenames.some((file) => file.endsWith(".rlib") && file.includes(`/${target}/`)),
+  ).length;
+  const count = stripped.split("\n").filter(Boolean).length;
+  if (compiled && !count)
+    throw new Error(
+      `size-rustc-wrapper.sh removed debug information from none of ${compiled} compiled libraries`,
+    );
+  return `Removed debug information from ${count} of ${compiled} compiled libraries`;
+}
+
 // Cargo 1.100 reads cargo-bloat 0.12.1's CARGO_PROFILE_RELEASE_DEBUG_STRIP
 // as release.debug. The release-debug profile already keeps symbols.
-function bloat(...args) {
+//
+// cargo-bloat builds two times. The first build prints no messages, so the
+// script asks for them. The second build reads the finished files as JSON.
+// cargo-bloat ignores a failed first build, so the script stops the second one.
+export function bloat(...args) {
   const dir = mkdtempSync(join(tmpdir(), "fallow-bloat-"));
+  const messages = join(dir, "messages");
+  const stripped = join(dir, "stripped");
   try {
+    writeFileSync(messages, "");
+    writeFileSync(stripped, "");
     writeFileSync(
       join(dir, "cargo"),
       `#!/bin/sh
 unset CARGO_PROFILE_RELEASE_DEBUG_STRIP
 PATH=\${PATH#*:}
+case "$*" in
+  build*--message-format=*)
+    if [ -e "$FALLOW_SIZE_MESSAGES.failed" ]; then exit 1; fi
+    ;;
+  build*)
+    cargo "$@" --message-format=json-render-diagnostics > "$FALLOW_SIZE_MESSAGES" ||
+      : > "$FALLOW_SIZE_MESSAGES.failed"
+    exit
+    ;;
+esac
 exec cargo "$@"
 `,
       { mode: 0o700 },
     );
-    return execFileSync("cargo-bloat", ["bloat", ...args], {
+    const output = execFileSync("cargo-bloat", ["bloat", ...args], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "inherit"],
-      env: { ...process.env, PATH: dir + ":" + process.env.PATH },
+      env: {
+        ...process.env,
+        PATH: dir + ":" + process.env.PATH,
+        RUSTC_WRAPPER: wrapper,
+        FALLOW_SIZE_LLVM_BIN: llvmTools(),
+        FALLOW_SIZE_MESSAGES: messages,
+        FALLOW_SIZE_STRIPPED: stripped,
+      },
     });
+    console.log(checkStripped(readFileSync(messages, "utf8"), readFileSync(stripped, "utf8")));
+    return output;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -300,8 +363,14 @@ export function payloads(binary, dir, root = "crates/output/src/explain") {
   };
 }
 
+// Cargo does not rebuild a library when RUSTC_WRAPPER changes. A separate folder
+// keeps the stripped libraries out of other release-debug builds.
+export function sizeTargetDir(base = process.env.CARGO_TARGET_DIR || "target") {
+  return join(base, "binary-size");
+}
+
 function measure(minimal, symbolCount = 300) {
-  const root = process.env.CARGO_TARGET_DIR || "target";
+  const root = sizeTargetDir();
   const dir = join(root, target, "release-debug");
   const binary = join(dir, "fallow");
   const args = [

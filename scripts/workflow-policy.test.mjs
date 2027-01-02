@@ -6147,6 +6147,68 @@ const assertExactRustTestExists = (rustSource, filter, crateDir) => {
   );
 };
 
+test("the CLI size build stops at the first memory kill and names the limit", (t) => {
+  const job = readParsedWorkflow(".github/workflows/release-validation.yml").jobs[
+    "binary-size-build"
+  ];
+  // The size script strips debug information with the LLVM tools of rustc.
+  assert.equal(
+    job.steps.find(({ uses }) => uses?.endsWith("/setup-rust")).with.components,
+    "llvm-tools",
+  );
+
+  const dir = mkdtempSync(join(tmpdir(), "fallow-size-build-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  const fake = (name, body) =>
+    writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  for (const name of ["df", "free"]) fake(name, "echo 1 1");
+  fake("sleep", "exec /bin/sleep 0.1");
+  fake("sudo", '"$@"\nif [ "$1" = mkdir ]; then cp "$FILES"/* "$2"; fi');
+  fake("node", 'echo run >> "$CALLS"\ncp "$EVENTS" "$GROUP/memory.events"\nexit "$STATUS"');
+
+  const files = join(dir, "files");
+  mkdirSync(files);
+  for (const name of ["io.pressure", "memory.pressure", "memory.current", "memory.swap.current"]) {
+    writeFileSync(join(files, name), "0\n");
+  }
+  writeFileSync(join(files, "memory.peak"), "111\n");
+  writeFileSync(join(files, "memory.swap.peak"), "222\n");
+  writeFileSync(join(files, "memory.events"), "oom_kill 0\n");
+
+  const build = (status, kills) => {
+    const group = join(dir, `group-${status}-${kills}`);
+    const calls = join(dir, `calls-${status}-${kills}`);
+    const events = join(dir, "events");
+    writeFileSync(events, `oom_kill ${kills}\n`);
+    const run = job.steps
+      .find(({ name }) => name === "Measure one CLI build")
+      .run.replace("/sys/fs/cgroup/fallow-ledger", group)
+      .replace(/exec nice .* node /u, "exec node ");
+    const result = runProcess("bash", ["-eo", "pipefail", "-c", run], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH}`,
+        RUNNER_TEMP: dir,
+        BUILD: "default",
+        FILES: files,
+        CALLS: calls,
+        EVENTS: events,
+        GROUP: group,
+        STATUS: String(status),
+      },
+    });
+    assert.equal(readFileSync(calls, "utf8"), "run\n", result.stderr);
+    assert.equal(result.status, status, result.stderr);
+    return result.stdout.match(/^::error.*$/mu)?.[0];
+  };
+  assert.equal(build(0, 0), undefined);
+  assert.equal(build(2, 0), undefined);
+  assert.match(build(2, 1), /memory\.max: 12G B, memory\.peak: 111 B, memory\.swap\.peak: 222 B/u);
+});
+
 test("every --exact Rust test in release-validation.yml exists in its crate", () => {
   // Rust's test harness exits 0 with 0 passed tests when an --exact filter
   // misses. Release-only Windows lifecycle tests must stay wired to real

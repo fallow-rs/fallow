@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
+  bloat,
   combine,
   compare,
   groupReport,
+  llvmTools,
   machSections,
   machSymbols,
   parseCrates,
@@ -15,6 +19,7 @@ import {
   payloads,
   record,
   sectionSizes,
+  sizeTargetDir,
 } from "./binary-size-ledger.mjs";
 
 test("size addresses are decimal and nm keeps the largest alias in either order", () => {
@@ -237,4 +242,124 @@ test("two parts must describe the same build and include every section", () => {
   parts.default.source.debug = "full";
   delete parts.default.measurement.sections[".text"];
   assert.throws(() => combine(parts, "abc"), /Invalid default/u);
+});
+
+test("the size build has its own folder below the default and a set target folder", () => {
+  assert.equal(sizeTargetDir("target"), join("target", "binary-size"));
+  assert.equal(sizeTargetDir("/build"), join("/build", "binary-size"));
+});
+
+const sizeTarget =
+  process.platform === "darwin" ? "aarch64-apple-darwin" : "x86_64-unknown-linux-musl";
+
+// The fake archive is a text file that holds the content of its one object.
+function fakeTools(t) {
+  const dir = mkdtempSync(join(tmpdir(), "fallow-size-wrapper-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  const script = (name, body) =>
+    writeFileSync(join(bin, name), "#!/bin/sh\n" + body, { mode: 0o755 });
+  script("llvm-ar", 'case "$1" in x) cp "$2" demo.rcgu.o ;; r) cp "$3" "$2" ;; esac\n');
+  script("opt", '[ "$1" = --strip-debug ] && sed "s/ debug//" "$2" > "$4"\n');
+  return { dir, bin, script };
+}
+
+test("the compiler wrapper strips debug information only from the LTO bitcode of libraries", (t) => {
+  const { dir, bin, script } = fakeTools(t);
+  assert.equal(llvmTools(join(dir, "lib")), bin);
+  assert.throws(() => llvmTools(join(dir, "other", "lib")), /rustup component add llvm-tools/u);
+  script("rustc", 'printf "code debug" > "$OUT/libdemo-1a.rlib"\nexit "${STATUS:-0}"\n');
+  const wrapper = fileURLToPath(new URL("size-rustc-wrapper.sh", import.meta.url));
+  const stripped = join(dir, "stripped");
+  const compile = (args, status = "0") => {
+    writeFileSync(stripped, "");
+    const result = spawnSync(wrapper, [join(bin, "rustc"), ...args], {
+      env: {
+        ...process.env,
+        FALLOW_SIZE_LLVM_BIN: bin,
+        FALLOW_SIZE_STRIPPED: stripped,
+        OUT: dir,
+        STATUS: status,
+      },
+      encoding: "utf8",
+    });
+    const library = readFileSync(join(dir, "libdemo-1a.rlib"), "utf8");
+    return [result.status, library, readFileSync(stripped, "utf8")];
+  };
+  const separate = (type, ...flags) => {
+    const args = ["--crate-name", "demo", "--crate-type", type, ...flags];
+    return args.concat("-C", "extra-filename=-1a", "--out-dir", dir);
+  };
+  const lto = ["-C", "linker-plugin-lto"];
+  assert.deepEqual(compile(separate("lib", ...lto)), [0, "code", "demo\n"]);
+  assert.deepEqual(compile(separate("lib", ...lto), "7"), [7, "code debug", ""]);
+  assert.deepEqual(compile(separate("lib")), [0, "code debug", ""]);
+  assert.deepEqual(compile(separate("bin", ...lto)), [0, "code debug", ""]);
+
+  const joined = (type) => [
+    "--crate-name=demo",
+    `--crate-type=${type}`,
+    "-Clinker-plugin-lto",
+    "-Cextra-filename=-1a",
+    `--out-dir=${dir}`,
+  ];
+  assert.deepEqual(compile(joined("lib")), [0, "code", "demo\n"]);
+  assert.deepEqual(compile(joined("rlib")), [0, "code", "demo\n"]);
+  assert.deepEqual(compile(joined("bin")), [0, "code debug", ""]);
+});
+
+test("the measurement fails when Cargo compiles libraries and the wrapper strips none", (t) => {
+  const { dir, bin, script } = fakeTools(t);
+  const library = join(dir, sizeTarget, "libdemo-1a.rlib");
+  mkdirSync(join(dir, sizeTarget));
+  script(
+    "rustc",
+    `if [ "$1" = --print ]; then echo "${dir}/lib"; else printf "code debug" > "${library}"; fi\n`,
+  );
+  // cargo-bloat 0.12.1 ignores the result of its first build. Its second build
+  // reports each library of the first build as fresh.
+  script(
+    "cargo-bloat",
+    "cargo build --bin=demo\ncargo build --message-format=json --bin=demo > /dev/null && echo report\n",
+  );
+  script(
+    "cargo",
+    `echo build >> "$CALLS"
+case "$*" in *--message-format=json\\ *) exit 0 ;; *--message-format=*) echo "$MESSAGE" ;; esac
+if [ -n "$RUSTC_ARGS" ]; then "$RUSTC_WRAPPER" rustc $RUSTC_ARGS; fi
+exit "$STATUS"
+`,
+  );
+  const artifact = (fresh, file = library) =>
+    JSON.stringify({ reason: "compiler-artifact", fresh, filenames: [file] });
+  const calls = join(dir, "calls");
+  const build = (args, message, status = "0") => {
+    writeFileSync(calls, "");
+    const env = {
+      PATH: `${bin}:${process.env.PATH}`,
+      CALLS: calls,
+      RUSTC_ARGS: args,
+      MESSAGE: message,
+      STATUS: status,
+    };
+    const path = process.env.PATH;
+    Object.assign(process.env, env);
+    try {
+      return bloat();
+    } finally {
+      for (const name of Object.keys(env)) delete process.env[name];
+      process.env.PATH = path;
+    }
+  };
+  const args = `--crate-name demo --crate-type lib --out-dir ${join(dir, sizeTarget)} -C extra-filename=-1a`;
+  const compiled = artifact(false);
+  assert.equal(build(args + " -C linker-plugin-lto", compiled), "report\n");
+  assert.throws(() => build(args + " -C new-lto-flag", compiled), /none of 1 compiled/u);
+  // A build with no new library has nothing to strip.
+  assert.equal(build("", artifact(true)), "report\n");
+  assert.equal(build("", artifact(false, join(dir, "release-debug", "libsyn.rlib"))), "report\n");
+  assert.throws(() => build("", "{}"), /no build artifacts/u);
+  assert.throws(() => build("", compiled, "9"), /Command failed/u);
+  assert.equal(readFileSync(calls, "utf8"), "build\n");
 });
