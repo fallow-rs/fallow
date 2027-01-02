@@ -100,7 +100,9 @@ use crate::MemberKind;
 /// attribute names.
 /// 4121: record the `is` of a native Vue element apart from the dynamic
 /// component tags, because only Vue 2 renders a component there.
-pub const CACHE_VERSION: u32 = 4121;
+/// 4122: store the exact source position of each security fact in Vue, Svelte
+/// and Astro markup expressions, and the markup anchor of each sink.
+pub const CACHE_VERSION: u32 = 4122;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
@@ -155,7 +157,7 @@ assert_cached_type_size!(CachedModule, 312);
 // A pointer or byte block hides the layout of its contents.
 assert_cached_type_size!(super::conversion::Payload, 360);
 assert_cached_type_size!(super::conversion::FlagPayload, 32);
-assert_cached_type_size!(fallow_types::extract::SecurityFacts, 152);
+assert_cached_type_size!(fallow_types::extract::SecurityFacts, 176);
 assert_cached_type_size!(fallow_types::extract::BoundaryFacts, 120);
 assert_cached_type_size!(fallow_types::extract::AngularFacts, 176);
 assert_cached_type_size!(fallow_types::extract::SfcComponentFacts, 160);

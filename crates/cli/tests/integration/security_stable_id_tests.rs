@@ -199,8 +199,7 @@ fn stable_id_ignores_crlf_inside_a_string_continuation() {
     );
 }
 
-/// A sink in Vue template markup has no exact expression span, so it gets
-/// no stable id. A sink in the script block of the same file gets one, and
+/// A `v-html` sink has no exact expression span, so it gets no stable id. A sink in the script block of the same file gets one, and
 /// markup below the template sink does not change that id.
 #[test]
 fn stable_id_is_absent_for_a_template_sink_and_exact_for_a_script_sink() {
@@ -231,6 +230,22 @@ fn stable_id_is_absent_for_a_template_sink_and_exact_for_a_script_sink() {
         script.replace("exec(props.cmd)", "exec(\n  props.cmd,\n)")
     ));
     assert_eq!(exec[0]["stable_finding_id"], exec_id);
+}
+
+/// A Vue tag has no comment syntax inside it, so the comment above a tag that
+/// spans several lines must also cover a sink on a later line of the tag.
+#[test]
+fn a_comment_above_a_multi_line_tag_suppresses_the_sinks_in_the_tag() {
+    let tag = "<div\n  class=\"card\"\n  :a=\"{ apiKey: 'A9xK2mP7qL4zR8wN3vB6yT1cD5eF0gH' }\"\n/>";
+    let lines = |comment: &str| -> Vec<u64> {
+        let source = format!("<template>\n{comment}\n{tag}\n</template>\n");
+        findings_with_config("src/App.vue", &source, Some(SECRET_CONFIG))
+            .iter()
+            .filter_map(|finding| finding["line"].as_u64())
+            .collect()
+    };
+    assert_eq!(lines("<!-- a card -->"), [5]);
+    assert!(lines("<!-- fallow-ignore-next-line hardcoded-secret -->").is_empty());
 }
 
 /// A hard-coded secret hashes the binding name and the detector signal, never

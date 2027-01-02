@@ -167,6 +167,7 @@ impl<'a> SvelteTemplateUsageScanner<'a> {
             return self.markup.len();
         };
         self.usage.set_markup_anchor(index);
+        self.usage.set_markup_text(tag, index + 1);
         apply_tag(&mut SvelteTagInput {
             tag: tag.trim(),
             tag_start: index,
@@ -185,9 +186,11 @@ impl<'a> SvelteTemplateUsageScanner<'a> {
             return self.markup.len();
         };
         self.usage.set_markup_anchor(index);
+        self.usage.set_markup_text(tag, index);
         collect_srcdoc_sink(tag, index, next_index, &mut self.usage);
         apply_markup_tag(
             tag,
+            index,
             self.imported_bindings,
             self.bound_targets,
             &mut self.scopes,
@@ -727,6 +730,7 @@ fn svelte_attr_value_expression(value: &str) -> Option<String> {
 
 fn apply_markup_tag(
     tag: &str,
+    tag_start: usize,
     imported_bindings: &FxHashSet<String>,
     bound_targets: &FxHashMap<String, String>,
     scopes: &mut ScopeStack<SvelteBlockKind>,
@@ -744,7 +748,8 @@ fn apply_markup_tag(
         return;
     }
 
-    let parsed = parse_tag_attrs(trimmed, true);
+    let trimmed_offset = tag_start + (tag.len() - tag.trim_start().len());
+    let parsed = parse_tag_attrs(trimmed, true).at_source_offset(trimmed_offset);
     if parsed.name.is_empty() {
         return;
     }
@@ -786,6 +791,7 @@ fn merge_markup_attr_usage(
 ) -> Vec<String> {
     let mut element_locals = Vec::new();
     for attr in attrs {
+        attr.set_markup_text(usage);
         if let Some(binding) = directive_binding_name(&attr.name) {
             merge_expression_usage_allow_dollar_refs_with_bound_targets(
                 usage,

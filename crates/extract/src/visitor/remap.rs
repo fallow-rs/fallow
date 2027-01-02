@@ -5,7 +5,7 @@
 //! remap, or the detector reports a position in the body as a position in the
 //! file.
 
-use fallow_types::extract::{ArgFact, ObjectReads};
+use fallow_types::extract::{ArgFact, MarkupSinkAnchor, ObjectReads};
 use oxc_span::Span;
 
 use super::{ModuleInfoExtractor, PendingBindingForward};
@@ -21,12 +21,29 @@ fn object_key_starts(arg: &mut ArgFact) -> impl Iterator<Item = &mut u32> {
 
 impl ModuleInfoExtractor {
     pub(crate) fn remap_spans_with(&mut self, mut remap: impl FnMut(Span) -> Span) {
-        self.remap_graph_spans(&mut remap);
-        self.remap_type_and_signature_spans(&mut remap);
-        self.remap_handled_spans(&mut remap);
+        self.remap_non_security_spans_with(&mut remap);
         self.remap_security_spans(&mut remap);
-        self.remap_site_offsets(&mut remap);
-        self.remap_shared_state(&mut remap);
+    }
+
+    /// Move the security spans of a markup snippet with `remap` and each other
+    /// span to `anchor`. Record the anchor of each sink, because a suppression
+    /// comment can only precede the whole tag.
+    pub(crate) fn remap_markup_spans(&mut self, anchor: u32, mut remap: impl FnMut(Span) -> Span) {
+        self.remap_non_security_spans_with(&mut |_| Span::new(anchor, anchor));
+        self.remap_security_spans(&mut remap);
+        self.markup_sink_anchors
+            .extend(self.security_sinks.iter().map(|sink| MarkupSinkAnchor {
+                sink_start: sink.span_start,
+                anchor,
+            }));
+    }
+
+    fn remap_non_security_spans_with(&mut self, remap: &mut impl FnMut(Span) -> Span) {
+        self.remap_graph_spans(remap);
+        self.remap_type_and_signature_spans(remap);
+        self.remap_handled_spans(remap);
+        self.remap_site_offsets(remap);
+        self.remap_shared_state(remap);
     }
 
     /// Remap the facts that store only the start offset of a site.
@@ -64,12 +81,6 @@ impl ModuleInfoExtractor {
         }
         for read in &mut self.env_reads {
             read.span_start = remap_start(read.span_start);
-        }
-        for binding in &mut self.tainted_bindings {
-            // `0` means that the binding has no source read.
-            if binding.source_span_start != 0 {
-                binding.source_span_start = remap_start(binding.source_span_start);
-            }
         }
         for fact in &mut self.semantic_facts {
             if let fallow_types::extract::SemanticFact::NewDynamicImportMember(span_start)
@@ -208,7 +219,8 @@ impl ModuleInfoExtractor {
             .collect();
     }
 
-    /// Remap inline-template, security sink, and security control site spans.
+    /// Remap inline-template, security sink, security control and taint source
+    /// spans.
     fn remap_security_spans(&mut self, remap: &mut impl FnMut(Span) -> Span) {
         for finding in &mut self.inline_template_findings {
             finding.decorator_start =
@@ -231,6 +243,13 @@ impl ModuleInfoExtractor {
             let span = remap(Span::new(control.span_start, control.span_end));
             control.span_start = span.start;
             control.span_end = span.end;
+        }
+        for binding in &mut self.tainted_bindings {
+            // `0` means that the binding has no source read.
+            let start = binding.source_span_start;
+            if start != 0 {
+                binding.source_span_start = remap(Span::new(start, start + 1)).start;
+            }
         }
     }
 }

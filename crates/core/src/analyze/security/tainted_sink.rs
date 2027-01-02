@@ -968,10 +968,33 @@ fn calls_imported_inert_function(
         })
 }
 
-/// Match every sink in one module against the active catalogue and push a
-/// finding per admitted, non-sanitized sink. A sink that an inline comment
-/// suppresses goes to `suppressed` instead. Low-value-anchor and
-/// file-level-suppressed modules are skipped wholesale.
+/// Whether an inline comment suppresses `rule` for the sink at `line`.
+///
+/// A sink in markup also accepts the comment above the tag that holds it,
+/// because most markup languages have no comment inside a tag.
+pub(super) fn is_sink_suppressed(
+    suppressions: &SuppressionContext<'_>,
+    line_offsets_by_file: &LineOffsetsMap<'_>,
+    module: &ModuleInfo,
+    sink: &SinkSite,
+    line: u32,
+    rule: Rule,
+) -> bool {
+    if module.suppressions.is_empty() {
+        return false;
+    }
+    let file_id = module.file_id;
+    suppressions.is_suppressed(file_id, line, rule)
+        || module
+            .markup_sink_anchors()
+            .iter()
+            .filter(|site| site.sink_start == sink.span_start)
+            .map(|site| byte_offset_to_line_col(line_offsets_by_file, file_id, site.anchor).0)
+            .any(|anchor_line| {
+                anchor_line != line && suppressions.is_suppressed(file_id, anchor_line, rule)
+            })
+}
+
 /// Whether a server-side request candidate sits in code that only the
 /// browser runs (issue #5397). A request from the browser is not a
 /// server-side request.
@@ -984,6 +1007,10 @@ fn is_browser_only_request(
     matcher.id == SSRF_CATEGORY && run.browser_only.runs_code_at(file_id, sink.span_start)
 }
 
+/// Match every sink in one module against the active catalogue and push a
+/// finding per admitted, non-sanitized sink. A sink that an inline comment
+/// suppresses goes to `suppressed` instead. Low-value-anchor and
+/// file-level-suppressed modules are skipped wholesale.
 fn collect_module_tainted_sinks(
     run: &TaintedSinkRun<'_>,
     node: &ModuleNode,
@@ -1041,9 +1068,16 @@ fn collect_module_tainted_sinks(
         });
         // The line and the category decide the suppression, so each argument of
         // one call goes to the same list.
-        let target = if Rule::from_code(&matcher.id)
-            .is_some_and(|rule| run.suppressions.is_suppressed(file_id, line, rule))
-        {
+        let target = if Rule::from_code(&matcher.id).is_some_and(|rule| {
+            is_sink_suppressed(
+                run.suppressions,
+                run.line_offsets_by_file,
+                module,
+                sink,
+                line,
+                rule,
+            )
+        }) {
             &mut *suppressed
         } else {
             &mut *findings

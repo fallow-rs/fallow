@@ -342,6 +342,7 @@ fn scan_style_vbind_usage(
                 && let Some((expr, next)) = scan_paren_section(body, paren)
             {
                 usage.set_markup_anchor(body_start + start);
+                usage.set_markup_text(body, body_start);
                 credit_style_vbind_expr(expr.trim(), imported_bindings, bound_targets, usage);
                 index = next;
                 continue;
@@ -497,9 +498,10 @@ fn scan_template_body(
                 break;
             };
             usage.set_markup_anchor(body_offset + index);
+            usage.set_markup_text(expr, body_offset + index + 2);
             merge_expression_usage_with_bound_targets(
                 &mut usage,
-                expr.trim(),
+                expr,
                 imported_bindings,
                 bound_targets,
                 scopes.locals(),
@@ -566,7 +568,7 @@ fn apply_tag(input: VueTagInput<'_>) {
         return;
     }
 
-    let parsed = parse_tag_attrs(trimmed, false);
+    let parsed = parse_tag_attrs(trimmed, false).at_source_offset(tag_start);
     mark_tag_usage(&parsed.name, imported_bindings, scopes.locals(), usage);
     collect_v_html_sink(&parsed, tag_start, tag_end, usage);
 
@@ -631,12 +633,16 @@ fn collect_v_for_locals(
     current: &[String],
     usage: &mut TemplateUsage,
 ) -> Vec<String> {
-    let Some(value) = attr_value(parsed, "v-for") else {
+    let Some(attr) = parsed.attrs.iter().find(|attr| attr.name == "v-for") else {
+        return Vec::new();
+    };
+    let Some(value) = attr.value.as_deref() else {
         return Vec::new();
     };
     let Some(captures) = VUE_FOR_RE.captures(value) else {
         return Vec::new();
     };
+    attr.set_markup_text(usage);
     let binding = captures.name("binding").map_or("", |m| m.as_str()).trim();
     let source_expr = captures.name("source").map_or("", |m| m.as_str()).trim();
     merge_expression_usage_with_bound_targets(
@@ -672,8 +678,9 @@ fn collect_slot_locals(
                 || attr.name.starts_with("v-slot")
                 || attr.name.starts_with('#')
         })
-        .and_then(|attr| attr.value.as_deref())
-        .map_or_else(Vec::new, |value| {
+        .and_then(|attr| Some((attr, attr.value.as_deref()?)))
+        .map_or_else(Vec::new, |(attr, value)| {
+            attr.set_markup_text(usage);
             merge_pattern_binding_usage(usage, value, imported_bindings, current)
         })
 }
@@ -730,6 +737,7 @@ fn scan_vue_attr_value(
         return;
     }
 
+    attr.set_markup_text(usage);
     if is_statement_attr(&attr.name) {
         merge_statement_usage_with_bound_targets(
             usage,

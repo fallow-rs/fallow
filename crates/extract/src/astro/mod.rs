@@ -324,10 +324,11 @@ impl TemplateRegionContext {
 /// Each region is parsed as a standalone TSX expression (Astro template
 /// expressions contain JSX) and visited by its own extractor. The other facts
 /// of the region (calls, dynamic imports, security sinks) merge into `info`
-/// through `merge_into`, the same merge that SFC scripts use, with each span
-/// at the region start. A bare mention of a frontmatter import binding inside a
-/// parsed region (`all={SC}`) is the one shape the visitor does not record as
-/// a whole-object use, so the text scan adds it.
+/// through `merge_into`, the same merge that SFC scripts use. A security span
+/// keeps its source position, and each other span is at the region start. A
+/// bare mention of a frontmatter import binding inside a parsed region
+/// (`all={SC}`) is the one shape the visitor does not record as a whole-object
+/// use, so the text scan adds it.
 ///
 /// Returns the byte ranges of the regions the parser accepted. Inside those,
 /// every mention of an import binding is either a member access the visitor
@@ -358,16 +359,16 @@ fn extend_template_expression_usage(
     let mut region_extractors = Vec::new();
     let mut allocator = Allocator::default();
     for &(start, end) in regions {
-        let Some(region) = template.get(start..end) else {
+        let Some(region_raw) = template.get(start..end) else {
             continue;
         };
-        let region = region.trim();
+        let region = region_raw.trim();
+        let leading = region_raw.len() - region_raw.trim_start().len();
         if region.is_empty() {
             continue;
         }
         // Wrap as a parenthesized expression statement so the region parses as a
-        // valid TSX program. Spans are irrelevant: only span-less name pairs are
-        // drained.
+        // valid TSX program.
         let wrapped = format!("({region});");
         if !crate::nesting::fragment_within_limits(&wrapped) {
             continue;
@@ -394,7 +395,10 @@ fn extend_template_expression_usage(
         whole_object_uses.extend(visited_whole_object_uses);
         extractor.clear_script_only_facts();
         let anchor = u32::try_from(template_offset + start).unwrap_or(u32::MAX);
-        extractor.remap_spans_with(|_| Span::new(anchor, anchor));
+        let offset = u32::try_from(template_offset + start + leading).unwrap_or(u32::MAX);
+        extractor.remap_markup_spans(anchor, |span| {
+            crate::template_usage::remap_wrapped_span(span, 1, region.len(), offset)
+        });
         region_extractors.push(extractor);
         parsed_regions.push((start, end));
     }

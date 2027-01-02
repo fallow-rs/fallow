@@ -14,7 +14,9 @@ use fallow_types::results::{
 use fallow_types::security_stable_id::SecurityStableIdInput;
 use fallow_types::suppress::Rule;
 
-use super::tainted_sink::{TaintedSinkContext, build_actions, is_low_value_anchor};
+use super::tainted_sink::{
+    TaintedSinkContext, build_actions, is_low_value_anchor, is_sink_suppressed,
+};
 use super::{LineOffsetsMap, byte_offset_to_line_col};
 use crate::discover::FileId;
 use crate::graph::{ModuleGraph, ModuleNode};
@@ -118,10 +120,14 @@ fn collect_module_secret_candidates(
         let Some(finding) = build_hardcoded_secret_finding(node, file_id, sink, ctx) else {
             continue;
         };
-        if ctx
-            .suppressions
-            .is_suppressed(file_id, finding.line, Rule::HardcodedSecret)
-        {
+        if is_sink_suppressed(
+            ctx.suppressions,
+            ctx.line_offsets_by_file,
+            module,
+            sink,
+            finding.line,
+            Rule::HardcodedSecret,
+        ) {
             candidates.suppressed.push(finding);
         } else {
             candidates.findings.push(finding);

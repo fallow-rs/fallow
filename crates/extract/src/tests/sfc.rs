@@ -2622,3 +2622,85 @@ fn sfc_catch_parameter_does_not_use_namespace_import_as_whole() {
         );
     }
 }
+
+/// Two secrets in one template expression need distinct source positions. With
+/// one position, both get the same `finding_id`, and `fallow security
+/// survivors` rejects the candidate file (issue #8244).
+#[test]
+fn template_expressions_keep_exact_secret_positions() {
+    const FIRST: &str = "A9xK2mP7qL4zR8wN3vB6yT1cD5eF0gH";
+    const SECOND: &str = "Z1qW8eR4tY6uI2oP9aS3dF7gH5jK0lM";
+    let object = format!("{{ apiKey: '{FIRST}', secretKey: '{SECOND}' }}");
+    let cases = [
+        ("App.vue", "<div é=\"x\"  :a=\"OBJECT\"></div>"),
+        (
+            "App.vue",
+            "<div\r\n  :a=\"\r\n  f('é', OBJECT)\"\r\n></div>",
+        ),
+        ("App.vue", "<p>é {{  f(OBJECT) }}</p>"),
+        ("App.vue", "<p @click=\"save(OBJECT)\" />"),
+        ("App.vue", "<p v-for=\"x in f(OBJECT)\" />"),
+        ("App.vue", "<Foo v-slot=\"{ x = f(OBJECT) }\" />"),
+        ("App.vue", "<Foo v-slot=\"{ x = f(OBJECT) }: Props\" />"),
+        ("App.svelte", "<!-- é --><div a={  OBJECT} />"),
+        ("App.svelte", "<div a=\"é {q} {f(OBJECT)}\" />"),
+        ("App.svelte", "<div {...OBJECT} />"),
+        ("App.svelte", "<p>{  f(OBJECT) }</p>"),
+        ("App.svelte", "{#if f(OBJECT)}x{/if}"),
+        ("App.svelte", "{#if q}x{:else if f(OBJECT)}y{/if}"),
+        ("App.svelte", "{#each f(OBJECT) as { id = 1 } (id)}x{/each}"),
+        ("App.svelte", "{#await f(OBJECT) then v}x{/await}"),
+        ("App.svelte", "{@html f(OBJECT)}"),
+        ("App.svelte", "{#if q}{@const z = OBJECT}x{/if}"),
+        ("App.astro", "<p>é {  f(OBJECT) }</p>"),
+        ("App.astro", "<p>{q && <b a={OBJECT}>é</b>}</p>"),
+    ];
+
+    for (filename, markup) in cases {
+        let markup = markup.replace("OBJECT", &object);
+        let source = match filename {
+            "App.vue" => format!("<template>{markup}</template>\n"),
+            "App.astro" => format!("---\n---\n{markup}\n"),
+            _ => markup,
+        };
+        let info = parse_sfc(&source, filename);
+        let mut texts: Vec<&str> = info
+            .security_sinks()
+            .iter()
+            .filter(|sink| sink.sink_shape == fallow_types::extract::SinkShape::SecretLiteral)
+            .map(|sink| &source[sink.span_start as usize..sink.span_end as usize])
+            .collect();
+        texts.sort_unstable();
+        assert_eq!(
+            texts,
+            [
+                format!("apiKey: '{FIRST}'"),
+                format!("secretKey: '{SECOND}'")
+            ],
+            "{filename}: {source}"
+        );
+    }
+}
+
+/// Each attribute holds its own sink, also when two attributes of one tag have
+/// the same text.
+#[test]
+fn equal_template_expressions_of_one_tag_are_separate_sinks() {
+    let secret = "{ apiKey: 'A9xK2mP7qL4zR8wN3vB6yT1cD5eF0gH' }";
+    for (filename, source) in [
+        (
+            "App.vue",
+            format!("<template><p :a=\"{secret}\" :b=\"{secret}\" /></template>"),
+        ),
+        ("App.svelte", format!("<p a={{{secret}}} b={{{secret}}} />")),
+    ] {
+        let info = parse_sfc(&source, filename);
+        let starts: Vec<usize> = info
+            .security_sinks()
+            .iter()
+            .map(|sink| sink.span_start as usize)
+            .collect();
+        let expected: Vec<usize> = source.match_indices("apiKey").map(|(at, _)| at).collect();
+        assert_eq!(starts, expected, "{filename}");
+    }
+}

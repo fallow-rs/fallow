@@ -224,6 +224,7 @@ impl ModuleInfoExtractor {
                 tainted_bindings: self.tainted_bindings,
                 sanitized_sink_args: self.sanitized_sink_args,
                 security_control_sites: self.security_control_sites,
+                markup_sink_anchors: self.markup_sink_anchors,
             }
             .into_option(),
             boundary_facts: fallow_types::extract::BoundaryFacts {

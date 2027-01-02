@@ -148,9 +148,11 @@ In a module that imports a server-only module, the comment also hides a
 secret that the client file reaches only through that import.
 
 `stable_finding_id` is absent when fallow does not know the exact sink text.
-This is the case for a sink in Vue, Svelte or Angular template markup, because
-its span covers the tag or the attribute and not the sink expression. It is
-also the case for a span whose text does not lex as one complete expression,
+This is the case for a raw HTML binding in template markup (`v-html`,
+`{@html}`, `srcdoc` or an Angular `[innerHTML]`), because its span covers the
+tag or the attribute and not the sink expression. A call in a Vue, Svelte or
+Astro markup expression has an exact span and a stable id. The id is also
+absent for a span whose text does not lex as one complete expression,
 object property or JSX attribute without a syntax error, and for an anchor
 file that fallow cannot read. Key the verdict of such a finding by
 `finding_id`.
@@ -335,7 +337,7 @@ Carry through:
 - `taint_flow` or `reachability_trace`
 - verifier `impact`, `reason`, and `fix_direction`
 
-Do not rewrite fallow's original JSON with verdict fields. Store verifier output beside it, keyed by `stable_finding_id`, so reruns can correlate after a rebase without changing the fallow contract. When a finding has no `stable_finding_id` (a template markup sink, or an anchor file that fallow could not read), key its verdict by `finding_id`.
+Do not rewrite fallow's original JSON with verdict fields. Store verifier output beside it, keyed by `stable_finding_id`, so reruns can correlate after a rebase without changing the fallow contract. When a finding has no `stable_finding_id` (a raw HTML binding in template markup, or an anchor file that fallow could not read), key its verdict by `finding_id`.
 
 ## Rendering Blind Spots
 

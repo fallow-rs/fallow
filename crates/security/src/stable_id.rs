@@ -25,8 +25,9 @@
 //! through one module has the same group id. A direct leak has no cause hop
 //! other than the client file, so it gets no group id.
 //!
-//! A finding without such a name gets no stable id. Examples are a sink in
-//! template markup and a sink whose span does not parse.
+//! A finding without such a name gets no stable id. Examples are a raw HTML
+//! binding in template markup (`v-html`, `{@html}`, `srcdoc`) and a sink whose
+//! span does not parse.
 //!
 //! The id has the form `sec1:<16 hex digits>`. When several candidates in one
 //! file have the same hash input, they are sorted by line, column and sink

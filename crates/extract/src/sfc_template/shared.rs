@@ -274,10 +274,17 @@ pub(super) fn merge_pattern_binding_usage(
         // Vue allows an omitted loop alias in `(item: Row, , index)`.
         // Only top-level holes are invalid in an arrow parameter list.
         let mut aliases = split_top_level(params, ',');
+        let count = aliases.len();
         aliases.retain(|alias| !alias.trim().is_empty());
+        // The original text keeps the source position of each default value.
+        let params = if aliases.len() == count {
+            std::borrow::Cow::Borrowed(params)
+        } else {
+            std::borrow::Cow::Owned(aliases.join(","))
+        };
         return merge_snippet_usage(
             usage,
-            &aliases.join(","),
+            &params,
             TemplateSnippetKind::Parameters,
             imported_bindings,
             locals,
@@ -533,11 +540,39 @@ pub(super) struct ParsedTag {
     pub self_closing: bool,
 }
 
+impl ParsedTag {
+    /// Move the attribute offsets of a tag that starts at `tag_start` from the
+    /// tag to the source.
+    pub fn at_source_offset(mut self, tag_start: usize) -> Self {
+        for offset in self
+            .attrs
+            .iter_mut()
+            .filter_map(|attr| attr.value_offset.as_mut())
+        {
+            *offset += tag_start;
+        }
+        self
+    }
+}
+
+impl ParsedAttr {
+    /// Tell `usage` that the next snippets borrow from the value of this
+    /// attribute.
+    pub fn set_markup_text(&self, usage: &mut TemplateUsage) {
+        if let (Some(value), Some(offset)) = (&self.value, self.value_offset) {
+            usage.set_markup_text(value, offset);
+        }
+    }
+}
+
 /// A single attribute on an HTML/SFC tag.
 #[derive(Debug)]
 pub(super) struct ParsedAttr {
     pub name: String,
     pub value: Option<String>,
+    /// Byte offset of `value` in the tag, or in the source after
+    /// [`ParsedTag::at_source_offset`].
+    pub value_offset: Option<usize>,
 }
 
 /// Parse an HTML tag string into its name, attributes, and self-closing status.
@@ -546,6 +581,7 @@ pub(super) struct ParsedAttr {
 /// (Svelte syntax). When false, only quoted and unquoted values are recognized (Vue).
 pub(super) fn parse_tag_attrs(tag: &str, braced_values: bool) -> ParsedTag {
     let inner = tag.trim_start_matches('<').trim_end_matches('>').trim();
+    let inner_offset = inner.as_ptr().addr() - tag.as_ptr().addr();
     let self_closing = inner.ends_with('/');
     let inner = inner.trim_end_matches('/').trim_end();
 
@@ -554,7 +590,7 @@ pub(super) fn parse_tag_attrs(tag: &str, braced_values: bool) -> ParsedTag {
 
     ParsedTag {
         name,
-        attrs: parse_attrs(inner, name_end, braced_values),
+        attrs: parse_attrs(inner, inner_offset, name_end, braced_values),
         self_closing,
     }
 }
@@ -566,7 +602,12 @@ fn scan_tag_name_end(inner: &str) -> usize {
         .unwrap_or(inner.len())
 }
 
-fn parse_attrs(inner: &str, start: usize, braced_values: bool) -> Vec<ParsedAttr> {
+fn parse_attrs(
+    inner: &str,
+    inner_offset: usize,
+    start: usize,
+    braced_values: bool,
+) -> Vec<ParsedAttr> {
     let mut attrs = Vec::new();
     let mut index = start;
 
@@ -583,6 +624,7 @@ fn parse_attrs(inner: &str, start: usize, braced_values: bool) -> Vec<ParsedAttr
             attrs.push(ParsedAttr {
                 name: inner[index..end].to_string(),
                 value: None,
+                value_offset: None,
             });
             index = end;
             continue;
@@ -590,7 +632,8 @@ fn parse_attrs(inner: &str, start: usize, braced_values: bool) -> Vec<ParsedAttr
         let (attr_name, next_index) = scan_attr_name(inner, index);
         index = skip_whitespace(inner, next_index);
 
-        let Some((value, next_index)) = parse_attr_value(inner, index, braced_values) else {
+        let Some((value, value_start, next_index)) = parse_attr_value(inner, index, braced_values)
+        else {
             break;
         };
         index = next_index;
@@ -599,6 +642,7 @@ fn parse_attrs(inner: &str, start: usize, braced_values: bool) -> Vec<ParsedAttr
             attrs.push(ParsedAttr {
                 name: attr_name.to_string(),
                 value,
+                value_offset: value_start.map(|off| inner_offset + off),
             });
         }
     }
@@ -625,24 +669,37 @@ fn parse_attr_value(
     inner: &str,
     index: usize,
     braced_values: bool,
-) -> Option<(Option<String>, usize)> {
+) -> Option<(Option<String>, Option<usize>, usize)> {
     if inner.as_bytes().get(index) != Some(&b'=') {
-        return Some((None, index));
+        return Some((None, None, index));
     }
 
     let index = skip_whitespace(inner, index + 1);
     let Some(marker) = inner.as_bytes().get(index).copied() else {
-        return Some((None, index));
+        return Some((None, None, index));
     };
 
     match marker {
-        b'\'' | b'"' => Some(parse_quoted_attr_value(inner, index, marker)),
-        b'{' if braced_values => parse_braced_attr_value(inner, index),
-        _ => Some(parse_unquoted_attr_value(inner, index)),
+        b'\'' | b'"' => {
+            let (value, value_start, next_index) = parse_quoted_attr_value(inner, index, marker);
+            Some((value, Some(value_start), next_index))
+        }
+        b'{' if braced_values => {
+            let (value, next_index) = parse_braced_attr_value(inner, index)?;
+            Some((value, Some(index), next_index))
+        }
+        _ => {
+            let (value, next_index) = parse_unquoted_attr_value(inner, index);
+            Some((value, Some(index), next_index))
+        }
     }
 }
 
-fn parse_quoted_attr_value(inner: &str, quote_index: usize, quote: u8) -> (Option<String>, usize) {
+fn parse_quoted_attr_value(
+    inner: &str,
+    quote_index: usize,
+    quote: u8,
+) -> (Option<String>, usize, usize) {
     let mut index = quote_index + 1;
     let value_start = index;
 
@@ -656,7 +713,7 @@ fn parse_quoted_attr_value(inner: &str, quote_index: usize, quote: u8) -> (Optio
     } else {
         index
     };
-    (value, next_index)
+    (value, value_start, next_index)
 }
 
 fn parse_braced_attr_value(inner: &str, index: usize) -> Option<(Option<String>, usize)> {
