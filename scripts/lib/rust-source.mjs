@@ -10,7 +10,7 @@ const LINE_COMMENT = String.raw`\/\/[^\n]*`;
 const BLOCK_COMMENT_START = String.raw`\/\*`;
 const STRING = String.raw`(?:(?<!\w)[bc])?"[^"\\]*(?:\\[\s\S][^"\\]*)*(?:"|\\?$)`;
 const RAW_STRING = String.raw`(?<!\w)[bc]?r(?<hashes>#*)"(?:[\s\S]*?"\k<hashes>|[\s\S]*)`;
-const CHAR = String.raw`'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|.)|[^\\'\n])'`;
+const CHAR = String.raw`'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|.)|[^\\'\n])'`;
 const TOKEN = new RegExp(
   [LINE_COMMENT, BLOCK_COMMENT_START, STRING, RAW_STRING, CHAR].join("|"),
   "gu",
@@ -62,3 +62,10 @@ export const stripLiterals = (source) => replaceTokens(source, blank);
  */
 export const stripComments = (source) =>
   replaceTokens(source, (text) => (text.startsWith("/") ? blank(text) : text));
+
+/**
+ * Replaces string and char literals with spaces and keeps comments. The
+ * result has the same length and line breaks as the input.
+ */
+export const stripStrings = (source) =>
+  replaceTokens(source, (text) => (text.startsWith("/") ? text : blank(text)));

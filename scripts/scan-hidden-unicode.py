@@ -162,7 +162,7 @@ def read_text(path: Path) -> str | None:
 
 
 def is_committed_path(path: Path) -> bool:
-    return path.suffix in COMMITTED_EXTS or path.name in COMMITTED_FILENAMES
+    return path.suffix.lower() in COMMITTED_EXTS or path.name in COMMITTED_FILENAMES
 
 
 def split_nul(data: bytes) -> list[str]:
@@ -186,7 +186,7 @@ def staged_entries() -> list[tuple[str, Path]]:
     out = subprocess.run(
         [
             "git", "diff", "--cached", "--raw", "--no-abbrev", "--no-renames",
-            "--no-ext-diff", "--diff-filter=ACMR", "-z",
+            "--no-ext-diff", "--diff-filter=ACMRT", "-z",
         ],
         cwd=REPO_ROOT, capture_output=True, check=True,
     ).stdout

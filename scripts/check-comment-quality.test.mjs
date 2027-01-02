@@ -402,3 +402,22 @@ test("diff scan reads quoted paths and paths with a space", () => {
     );
   }
 });
+
+test("a Rust raw string prefix in a multi-line comment or string opens nothing", () => {
+  for (const block of ['/*\n * Example: r#"foo\n */', 'let s = "hello\nr#"; let t = "foo\n";']) {
+    assert.equal(scanSourceText("src/lib.rs", `${block}\n// Here we start.\n`).length, 1, block);
+  }
+});
+
+test("an escaped quote does not end a Python triple-quoted string", () => {
+  const source = 's = """a \\""" b"""\n# Step 2: build\n';
+  assert.deepEqual(
+    scanSourceText("scripts/a.py", source).map(({ line }) => line),
+    [2],
+  );
+});
+
+test("an emoji before a masked string does not hide the comment after it", () => {
+  const source = "const a = '🦀🦀🦀🦀🦀'; const b = `x`; // Here we start.\n";
+  assert.equal(scanSourceText("src/a.ts", source).length, 1);
+});

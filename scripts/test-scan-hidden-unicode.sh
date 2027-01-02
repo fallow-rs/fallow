@@ -127,6 +127,7 @@ committed_blocks alm.md '\xd8\x9c' 'U+061C bidi-override'
 committed_blocks tag.md '\xf3\xa0\x81\x81' 'U+E0041 unicode-tag'
 committed_blocks operator.md '\xe2\x81\xa2' 'U+2062 invisible-operator'
 committed_blocks run.sh '\xe2\x80\x8b' 'U+200B zero-width'
+committed_blocks NOTES.MD '\xe2\x80\x8b' 'U+200B zero-width'
 committed_blocks tool.py '\xe2\x80\x8b' 'U+200B zero-width'
 committed_blocks Dockerfile '\xe2\x80\x8b' 'U+200B zero-width'
 committed_blocks 'two words.md' '\xe2\x80\x8b' 'U+200B zero-width'
@@ -156,6 +157,16 @@ git add c-file.md
 out=$(python3 scripts/scan-hidden-unicode.py --mode committed --staged 2>&1); rc=$?
 check "staged file after a symlink and a submodule blocks" 1 $rc
 expect_output "staged file after a symlink and a submodule" "error: c-file.md:1:2:" "$out"
+
+# Git reports a symlink that becomes a regular file as a type change.
+git reset -q --hard
+ln -s clean.md type.md
+git add type.md && git commit -qm symlink
+git rm -qf -- type.md
+printf 'x\xe2\x80\x8by\n' > type.md
+git add type.md
+python3 scripts/scan-hidden-unicode.py --mode committed --staged >/dev/null 2>&1
+check "staged regular file in place of a symlink blocks" 1 $?
 
 mkdir -p crates/core .agents/skills/demo
 printf 'x\xe2\x80\x8by\n' > crates/core/AGENTS.md

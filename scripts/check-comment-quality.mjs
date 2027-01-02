@@ -5,6 +5,8 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { stripStrings } from "./lib/rust-source.mjs";
+
 const SOURCE_EXTENSIONS = new Set([
   ".astro",
   ".bash",
@@ -135,7 +137,7 @@ const slashConstructEnd = (line, index) => {
 const skippedConstructEnd = (line, index) => {
   const character = line[index];
   if (character === '"' || character === "'") {
-    return closingDelimiterIndex(line, character, index + 1, true);
+    return closingDelimiterIndex(line, character, index + 1);
   }
   return character === "/" ? slashConstructEnd(line, index) : index;
 };
@@ -156,7 +158,7 @@ const templateOpenerIndex = (line, start) => {
 // Returns the index after the string that `quote` opens at `index`, or the line
 // length when the string does not end on this line.
 const quotedEnd = (line, index, quote) => {
-  const close = closingDelimiterIndex(line, quote, index + 1, true);
+  const close = closingDelimiterIndex(line, quote, index + 1);
   return close === -1 ? line.length : close + 1;
 };
 
@@ -169,61 +171,10 @@ const pythonMultilineOpener = (line, start) => {
     const at = index;
     const delimiter = PYTHON_TRIPLE_QUOTES.find((quote) => line.startsWith(quote, at));
     if (delimiter !== undefined) {
-      return { index, length: delimiter.length, delimiter, escaped: false };
+      return { index, length: delimiter.length, delimiter };
     }
     const character = line[index];
     index = character === '"' || character === "'" ? quotedEnd(line, index, character) : index + 1;
-  }
-  return null;
-};
-
-// Rust block comments nest. Returns the line length when the comment does not
-// end on this line.
-const rustBlockCommentEnd = (line, start) => {
-  let depth = 0;
-  for (const match of line.slice(start).matchAll(/\/\*|\*\//gu)) {
-    depth += match[0] === "/*" ? 1 : -1;
-    if (depth === 0) {
-      return start + match.index + 2;
-    }
-  }
-  return line.length;
-};
-
-const RUST_RAW_STRING = /(?<![A-Za-z0-9_])(?:br|cr|r)(#*)"/uy;
-// A lifetime such as `'a` has no closing quote, so it does not match.
-const RUST_CHAR = /'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|.)|[^\\'\n])'/uy;
-
-const matchAt = (pattern, line, index) => {
-  pattern.lastIndex = index;
-  return pattern.exec(line);
-};
-
-// Returns the index after the comment, string or char literal at `index`, or
-// the next index when none of them starts there.
-const rustTokenEnd = (line, index) => {
-  if (line.startsWith("//", index)) {
-    return line.length;
-  }
-  if (line.startsWith("/*", index)) {
-    return rustBlockCommentEnd(line, index);
-  }
-  if (line[index] === '"') {
-    return quotedEnd(line, index, '"');
-  }
-  return index + (matchAt(RUST_CHAR, line, index)?.[0].length ?? 1);
-};
-
-// A raw string prefix inside a comment, a string or a char literal opens
-// nothing.
-const rustMultilineOpener = (line, start) => {
-  let index = start;
-  while (index < line.length) {
-    const raw = matchAt(RUST_RAW_STRING, line, index);
-    if (raw !== null) {
-      return { index, length: raw[0].length, delimiter: `"${raw[1]}`, escaped: false };
-    }
-    index = rustTokenEnd(line, index);
   }
   return null;
 };
@@ -233,22 +184,15 @@ const multilineOpener = (path, line, start) => {
   if (extension === ".py") {
     return pythonMultilineOpener(line, start);
   }
-  if (extension === ".rs") {
-    return rustMultilineOpener(line, start);
-  }
   if (!JAVASCRIPT_EXTENSIONS.has(extension)) {
     return null;
   }
   const index = templateOpenerIndex(line, start);
-  return index === -1 ? null : { index, length: 1, delimiter: "`", escaped: true };
+  return index === -1 ? null : { index, length: 1, delimiter: "`" };
 };
 
-const closingDelimiterIndex = (line, delimiter, start, escaped) => {
+const closingDelimiterIndex = (line, delimiter, start) => {
   let index = line.indexOf(delimiter, start);
-  if (!escaped) {
-    return index;
-  }
-
   while (index !== -1) {
     let backslashes = 0;
     for (let cursor = index - 1; cursor >= 0 && line[cursor] === "\\"; cursor -= 1) {
@@ -257,13 +201,13 @@ const closingDelimiterIndex = (line, delimiter, start, escaped) => {
     if (backslashes % 2 === 0) {
       return index;
     }
-    index = line.indexOf(delimiter, index + delimiter.length);
+    index = line.indexOf(delimiter, index + 1);
   }
   return index;
 };
 
 const maskMultilineStrings = (path, line, initialState) => {
-  const masked = [...line];
+  const masked = line.split("");
   let state = initialState;
   let cursor = 0;
 
@@ -274,18 +218,18 @@ const maskMultilineStrings = (path, line, initialState) => {
         break;
       }
       const contentStart = opener.index + opener.length;
-      const close = closingDelimiterIndex(line, opener.delimiter, contentStart, opener.escaped);
+      const close = closingDelimiterIndex(line, opener.delimiter, contentStart);
       const end = close === -1 ? line.length : close + opener.delimiter.length;
       masked.fill(" ", opener.index, end);
       if (close === -1) {
-        state = { delimiter: opener.delimiter, escaped: opener.escaped };
+        state = { delimiter: opener.delimiter };
         break;
       }
       cursor = end;
       continue;
     }
 
-    const close = closingDelimiterIndex(line, state.delimiter, cursor, state.escaped);
+    const close = closingDelimiterIndex(line, state.delimiter, cursor);
     const end = close === -1 ? line.length : close + state.delimiter.length;
     masked.fill(" ", cursor, end);
     if (close === -1) {
@@ -296,6 +240,21 @@ const maskMultilineStrings = (path, line, initialState) => {
   }
 
   return { line: masked.join(""), state };
+};
+
+// Returns the lines of `source` with the strings that can hold comment-shaped
+// text blanked. The Rust lexer reads the whole source, because Rust comments
+// and strings of each kind can span lines.
+const maskedLines = (path, source) => {
+  if (extname(path).toLowerCase() === ".rs") {
+    return stripStrings(source).split(/\r?\n/u);
+  }
+  let state = null;
+  return source.split(/\r?\n/u).map((line) => {
+    const masked = maskMultilineStrings(path, line, state);
+    state = masked.state;
+    return masked.line;
+  });
 };
 
 const hasClosingQuote = (line, start, quote) => {
@@ -399,11 +358,9 @@ export const scanSourceText = (path, source) => {
   }
 
   const findings = [];
-  let multilineState = null;
+  const masked = maskedLines(path, source);
   for (const [index, line] of source.split(/\r?\n/u).entries()) {
-    const masked = maskMultilineStrings(path, line, multilineState);
-    multilineState = masked.state;
-    const kind = commentKind(masked.line);
+    const kind = commentKind(masked[index]);
     if (kind !== null) {
       findings.push({ path, line: index + 1, text: line.trim(), kind });
     }
@@ -699,10 +656,10 @@ const run = () => {
   if (modes[0] === "--all") {
     findings = scanTrackedFiles();
   } else if (modes[0] === "--staged") {
-    findings = scanDiff(["--cached", "--diff-filter=ACMR"], (path) => git(["show", `:${path}`]));
+    findings = scanDiff(["--cached", "--diff-filter=ACMRT"], (path) => git(["show", `:${path}`]));
   } else {
     findings = [
-      ...scanDiff(["HEAD", "--diff-filter=ACMR"], (path) => readFileSync(path, "utf8")),
+      ...scanDiff(["HEAD", "--diff-filter=ACMRT"], (path) => readFileSync(path, "utf8")),
       ...scanUntrackedFiles(),
     ];
   }
