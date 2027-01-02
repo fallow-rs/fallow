@@ -1213,6 +1213,34 @@ other options were worse:
 The 180 minute limit stays. It covers a runner that is 3 times slower than
 the probe runners.
 
+### ARM64 Linux build memory
+
+The two ARM64 Linux build legs cross-compile on an x64 `ubuntu-26.04` runner
+with about 16 GiB of memory and 3 GiB of swap. The fat-LTO link of
+`fallow-multicall` needs 18 to 19 GiB of memory and swap together on these
+legs, and about 8 GiB on the x64 Linux gnu leg. Without more swap, the result
+depends on the runner. In a probe of the gnu leg, the kernel killed rustc in 2
+of 4 builds. Both failed builds had a runner with about 300 MiB less memory
+than the runners of the builds that passed.
+
+The step `Add swap for the ARM64 Linux links` adds a 16 GiB swap file before
+the first Cargo call. It fails the leg when the swap file is not active. The
+swap file does not change the binaries: builds with and without it had the
+same SHA-256 digests.
+
+The step `Report the memory of the ARM64 Linux links` prints the swap peak
+(`memory.swap.peak`, in bytes) and the number of killed processes (`oom_kill`
+in `memory.events`). It also runs after a failed build.
+
+A memory failure of a build leg shows one of these signs during the
+`fallow-multicall` link:
+
+- `signal: 9, SIGKILL` for rustc, and an `oom_kill` count above 0: the kernel
+  killed the compiler. Increase the swap file. A rerun alone can fail again.
+- Exit code 143 for the step: the runner stopped the build. Read the report
+  step. When `memory.swap.peak` is near the swap size, increase the swap file.
+  Otherwise rerun the failed leg once.
+
 ### Release without PGO
 
 Set the `pgo` input to `false` only when the training job blocks a release and
