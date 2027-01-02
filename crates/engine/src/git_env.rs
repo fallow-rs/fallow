@@ -1,6 +1,6 @@
 //! Git process environment helpers owned by the engine boundary.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -36,14 +36,28 @@ const FETCH_ALLOWED_PROTOCOLS: &str = "file:git:http:https:ssh";
 /// Maximum stdout read from `git config -z --list --show-scope --show-origin --name-only`.
 const MAX_CONFIG_PROBE_BYTES: u64 = 4 * 1024 * 1024;
 
-/// Maximum unique dynamic config overrides passed through `GIT_CONFIG_KEY_N`.
+/// Maximum unique dynamic config overrides passed as command-line arguments.
 const MAX_CONFIG_OVERRIDES: usize = 128;
 
-/// Maximum total byte length of dynamic override keys. Together with
-/// [`MAX_CONFIG_OVERRIDES`], this bounds the added environment data to about
-/// 14 KiB, leaving room inside Windows' 32,767-character `CreateProcessW`
-/// environment block limit.
+/// Maximum total byte length of dynamic override keys, in the quoted form of
+/// [`quoted_key_len`]. Together with [`MAX_CONFIG_OVERRIDES`], this bounds the
+/// added data to about 10 KiB. Windows limits a command line to 32,767
+/// characters. It limits `GIT_CONFIG_PARAMETERS`, in which Git collects these
+/// arguments, to the same length.
 const MAX_CONFIG_OVERRIDE_BYTES: usize = 8 * 1024;
+
+/// Variables that hold the two override values for `--config-env`.
+const CONFIG_VALUE_EMPTY_ENV: &str = "FALLOW_GIT_CONFIG_EMPTY";
+const CONFIG_VALUE_FALSE_ENV: &str = "FALLOW_GIT_CONFIG_FALSE";
+
+/// Variable that is never set, so that [`REFUSE_GIT_ARG`] stops Git.
+const REFUSED_CONFIG_ENV: &str = "FALLOW_GIT_CONFIG_REFUSED";
+
+/// Global option that stops every Git version before the subcommand.
+///
+/// Git 2.31 and later stop because [`REFUSED_CONFIG_ENV`] is not set. An older
+/// Git stops because it does not know `--config-env`.
+const REFUSE_GIT_ARG: &str = "--config-env=fallow.refused=FALLOW_GIT_CONFIG_REFUSED";
 
 /// Maximum cached repository config probes kept in memory for long-lived
 /// processes such as the LSP and MCP servers.
@@ -98,8 +112,11 @@ enum NetworkAccess {
 /// - `core.hooksPath` names a folder that holds no hook,
 ///   `hook.<event>.enabled=false` turns off each standard hook event, and
 ///   probed `filter.*.{clean,process,smudge,required}` and `hook.*.command`
-///   keys are appended through `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_N` /
-///   `GIT_CONFIG_VALUE_N`.
+///   keys are overridden on the command line. These arguments win over the
+///   config files and over the preserved caller settings.
+///
+/// Some protections have no effect on an old Git. The section "Git process
+/// protections" of `docs/architecture.md` lists them.
 pub fn git_command(cwd: &Path) -> Command {
     let mut command = git_command_base(cwd, NetworkAccess::Disabled);
     apply_hook_disable_args(&mut command);
@@ -300,11 +317,10 @@ struct ProbeData {
 /// and local transport-command keys.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum ProbeOutcome {
-    /// Apply these `(key, value)` pairs via `GIT_CONFIG_COUNT` / `KEY_N` /
-    /// `VALUE_N`.
+    /// Apply these `(key, value)` pairs as command-line config.
     Ready(ProbeData),
     /// The probe hit a safety cap, encountered an I/O failure inside a
-    /// repository, or found an unrepresentable key. Fail closed so an
+    /// repository, or found a key that fallow cannot override. Fail closed so an
     /// oversized or hostile config cannot bypass override rules.
     Overflow,
     /// `git config` could not run (for example `cwd` does not exist, `git` is
@@ -313,61 +329,54 @@ enum ProbeOutcome {
     ProbeUnavailable,
 }
 
-enum AmbientConfigCount {
-    Valid(usize),
-    Invalid,
-}
-
-fn parse_ambient_git_config_count() -> AmbientConfigCount {
-    let Some(raw) = std::env::var_os("GIT_CONFIG_COUNT") else {
-        return AmbientConfigCount::Valid(0);
-    };
-    if raw.is_empty() {
-        return AmbientConfigCount::Valid(0);
-    }
-    match raw.to_str().and_then(|text| text.parse::<usize>().ok()) {
-        Some(count) => AmbientConfigCount::Valid(count),
-        None => AmbientConfigCount::Invalid,
-    }
-}
-
 fn apply_config_overrides(command: &mut Command, outcome: ProbeOutcome) {
     match outcome {
-        ProbeOutcome::Ready(data) => match parse_ambient_git_config_count() {
-            AmbientConfigCount::Valid(base) => {
-                if data.overrides.is_empty() {
-                    if base == 0 {
-                        command.env("GIT_CONFIG_COUNT", "0");
-                    }
-                    return;
-                }
-                let Some(total) = base.checked_add(data.overrides.len()) else {
-                    command.env("GIT_CONFIG_COUNT", "overflow");
-                    return;
-                };
-                command.env("GIT_CONFIG_COUNT", total.to_string());
-                for (offset, (key, value)) in data.overrides.into_iter().enumerate() {
-                    let index = base + offset;
-                    command.env(format!("GIT_CONFIG_KEY_{index}"), key);
-                    command.env(format!("GIT_CONFIG_VALUE_{index}"), value);
-                }
+        ProbeOutcome::Ready(data) => {
+            for (key, value) in &data.overrides {
+                override_config_key(command, key, value);
             }
-            AmbientConfigCount::Invalid => {}
-        },
+        }
         ProbeOutcome::Overflow => {
-            // An invalid GIT_CONFIG_COUNT makes Git abort before running any
-            // subcommand, filter, diff driver, or hook.
-            command.env("GIT_CONFIG_COUNT", "overflow");
+            command.env_remove(REFUSED_CONFIG_ENV).arg(REFUSE_GIT_ARG);
         }
-        ProbeOutcome::ProbeUnavailable => {
-            if matches!(
-                parse_ambient_git_config_count(),
-                AmbientConfigCount::Valid(0)
-            ) {
-                command.env("GIT_CONFIG_COUNT", "0");
-            }
-        }
+        ProbeOutcome::ProbeUnavailable => {}
     }
+}
+
+/// Override one config key on the command line.
+///
+/// Git ends the key of `-c` at the first `=`, so `-c` cannot name a driver
+/// that has `=` in its name. `--config-env` ends the key at the last `=`. Git
+/// older than 2.31 does not know `--config-env` and stops before the
+/// subcommand, so the driver does not run there either.
+///
+/// Do not use `GIT_CONFIG_COUNT` here: Git older than 2.31 ignores it without
+/// an error.
+fn override_config_key(command: &mut Command, key: &OsStr, value: &str) {
+    if key.as_encoded_bytes().contains(&b'=') {
+        let variable = if value.is_empty() {
+            CONFIG_VALUE_EMPTY_ENV
+        } else {
+            CONFIG_VALUE_FALSE_ENV
+        };
+        let mut argument = OsString::from("--config-env=");
+        argument.push(key);
+        argument.push("=");
+        argument.push(variable);
+        command.env(variable, value).arg(argument);
+    } else {
+        let mut argument = key.to_os_string();
+        argument.push("=");
+        argument.push(value);
+        command.arg("-c").arg(argument);
+    }
+}
+
+/// Byte length of `key` after Git quotes it for `GIT_CONFIG_PARAMETERS`. Git
+/// writes `'` and `!` as four bytes.
+fn quoted_key_len(key: &[u8]) -> usize {
+    let quoted = key.iter().filter(|byte| matches!(byte, b'\'' | b'!'));
+    key.len() + 3 * quoted.count()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -679,37 +688,134 @@ fn static_watched_paths(repo: &RepoContext, key: &ConfigCacheKey) -> Vec<PathBuf
     paths
 }
 
+/// Exit code of a Git that rejects an option as unknown.
+const GIT_USAGE_EXIT_CODE: i32 = 129;
+
+/// Key that the probe passes with `-c` to see whether Git keeps its case.
+const CASE_PROBE_KEY: &str = "fallow.Case.probe";
+
+/// Form of [`CASE_PROBE_KEY`] in the listing of a Git that does not keep the
+/// case. The probe looks for this form, because the config of a repository can
+/// also hold [`CASE_PROBE_KEY`]. A repository that holds this form only makes
+/// the probe stricter.
+const LOWERED_CASE_PROBE_KEY: &[u8] = b"fallow.case.probe";
+
+/// Arguments of one `git config --list` process.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProbeForm {
+    /// With `--show-scope`.
+    Scoped,
+    /// Without `--show-scope`, and with [`CASE_PROBE_KEY`].
+    Unscoped,
+}
+
+/// Result of one `git config --list` process.
+enum ConfigListing {
+    Listed(Vec<u8>),
+    /// Git does not know an option of the command.
+    UnknownOption,
+    Failed(ProbeOutcome),
+}
+
 fn probe_git_config_overrides(
     cwd: &Path,
     repo_root: Option<&Path>,
     in_repo: bool,
 ) -> (ProbeOutcome, Vec<PathBuf>) {
+    probe_config_with(repo_root.unwrap_or(cwd), |form| {
+        list_config_keys(cwd, in_repo, form)
+    })
+}
+
+/// List the config keys with `list`, and find the keys to override.
+///
+/// Git older than 2.26 does not know `--show-scope`. Only then a second
+/// process lists the keys without a scope. That listing does not tell which
+/// keys the repository sets, so every key counts as repository-local. The
+/// fetch policy is then stricter: it refuses each explicit fetch, because the
+/// listing also holds the `safe.bareRepository` argument of fallow.
+///
+/// Git older than 2.12.2 changes the key of `-c` to lowercase, so `-c` cannot
+/// name a driver with an uppercase letter. Such a config is refused.
+fn probe_config_with(
+    origin_base: &Path,
+    mut list: impl FnMut(ProbeForm) -> ConfigListing,
+) -> (ProbeOutcome, Vec<PathBuf>) {
+    let mut keeps_case = true;
+    let listing = match list(ProbeForm::Scoped) {
+        ConfigListing::UnknownOption => match list(ProbeForm::Unscoped) {
+            ConfigListing::Listed(raw) => {
+                keeps_case = raw
+                    .split(|byte| *byte == 0)
+                    .all(|field| field != LOWERED_CASE_PROBE_KEY);
+                ConfigListing::Listed(with_local_scope(&raw))
+            }
+            other => other,
+        },
+        other => other,
+    };
+    match listing {
+        ConfigListing::Listed(raw) => match parse_config_probe_output(&raw, origin_base) {
+            (ProbeOutcome::Ready(data), origins)
+                if !keeps_case && has_uppercase_key(&data.overrides) =>
+            {
+                (ProbeOutcome::Overflow, origins)
+            }
+            parsed => parsed,
+        },
+        ConfigListing::UnknownOption => (ProbeOutcome::ProbeUnavailable, Vec::new()),
+        ConfigListing::Failed(outcome) => (outcome, Vec::new()),
+    }
+}
+
+fn has_uppercase_key(overrides: &[(OsString, &str)]) -> bool {
+    overrides
+        .iter()
+        .any(|(key, _)| key.as_encoded_bytes().iter().any(u8::is_ascii_uppercase))
+}
+
+/// Put the scope `local` before each `origin` and `key` pair of a listing
+/// without scopes.
+fn with_local_scope(raw: &[u8]) -> Vec<u8> {
+    let mut scoped = Vec::with_capacity(raw.len() * 2);
+    for (index, field) in raw.split_inclusive(|byte| *byte == 0).enumerate() {
+        if index % 2 == 0 {
+            scoped.extend_from_slice(b"local\0");
+        }
+        scoped.extend_from_slice(field);
+    }
+    scoped
+}
+
+fn list_config_keys(cwd: &Path, in_repo: bool, form: ProbeForm) -> ConfigListing {
+    let io_failure = || {
+        ConfigListing::Failed(if in_repo {
+            ProbeOutcome::Overflow
+        } else {
+            ProbeOutcome::ProbeUnavailable
+        })
+    };
     let mut command = git_command_base(cwd, NetworkAccess::Disabled);
     apply_hook_disable_args(&mut command);
+    match form {
+        ProbeForm::Scoped => command.args(["config", "-z", "--list", "--show-scope"]),
+        ProbeForm::Unscoped => command
+            .arg("-c")
+            .arg(format!("{CASE_PROBE_KEY}="))
+            .args(["config", "-z", "--list"]),
+    };
     command
-        .args([
-            "config",
-            "-z",
-            "--list",
-            "--show-scope",
-            "--show-origin",
-            "--name-only",
-        ])
+        .args(["--show-origin", "--name-only"])
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
 
     let Ok(mut child) = command.spawn() else {
-        return (ProbeOutcome::ProbeUnavailable, Vec::new());
+        return ConfigListing::Failed(ProbeOutcome::ProbeUnavailable);
     };
     let Some(stdout) = child.stdout.take() else {
         let _ = child.kill();
         let _ = child.wait();
-        let fallback = if in_repo {
-            ProbeOutcome::Overflow
-        } else {
-            ProbeOutcome::ProbeUnavailable
-        };
-        return (fallback, Vec::new());
+        return io_failure();
     };
 
     let mut buffer = Vec::new();
@@ -718,30 +824,25 @@ fn probe_git_config_overrides(
     if read_result.is_err() {
         let _ = child.kill();
         let _ = child.wait();
-        let fallback = if in_repo {
-            ProbeOutcome::Overflow
-        } else {
-            ProbeOutcome::ProbeUnavailable
-        };
-        return (fallback, Vec::new());
+        return io_failure();
     }
     if buffer.len() as u64 > MAX_CONFIG_PROBE_BYTES {
         let _ = child.kill();
         let _ = child.wait();
-        return (ProbeOutcome::Overflow, Vec::new());
+        return ConfigListing::Failed(ProbeOutcome::Overflow);
     }
     let Ok(status) = child.wait() else {
-        let fallback = if in_repo {
-            ProbeOutcome::Overflow
-        } else {
-            ProbeOutcome::ProbeUnavailable
-        };
-        return (fallback, Vec::new());
+        return io_failure();
     };
-    if !status.success() {
-        return (ProbeOutcome::ProbeUnavailable, Vec::new());
+    config_listing(status.code(), buffer)
+}
+
+fn config_listing(exit_code: Option<i32>, stdout: Vec<u8>) -> ConfigListing {
+    match exit_code {
+        Some(0) => ConfigListing::Listed(stdout),
+        Some(GIT_USAGE_EXIT_CODE) => ConfigListing::UnknownOption,
+        _ => ConfigListing::Failed(ProbeOutcome::ProbeUnavailable),
     }
-    parse_config_probe_output(&buffer, repo_root.unwrap_or(cwd))
 }
 
 fn parse_config_probe_output(raw: &[u8], origin_base: &Path) -> (ProbeOutcome, Vec<PathBuf>) {
@@ -786,7 +887,7 @@ fn parse_config_probe_output(raw: &[u8], origin_base: &Path) -> (ProbeOutcome, V
         if !seen_keys.insert(override_key.clone()) {
             continue;
         }
-        total_key_bytes = total_key_bytes.saturating_add(override_key.len());
+        total_key_bytes = total_key_bytes.saturating_add(quoted_key_len(&override_key));
         if overrides.len() >= MAX_CONFIG_OVERRIDES || total_key_bytes > MAX_CONFIG_OVERRIDE_BYTES {
             return (ProbeOutcome::Overflow, origin_paths);
         }
@@ -1046,6 +1147,39 @@ fn bytes_to_path_buf(bytes: &[u8]) -> Option<PathBuf> {
     std::str::from_utf8(bytes).ok().map(PathBuf::from)
 }
 
+#[cfg(all(test, any(unix, feature = "analysis")))]
+mod version_support {
+    /// Major and minor version of the Git that runs the tests.
+    pub fn git_version() -> (u32, u32) {
+        let version =
+            crate::git_fixture::fixture_git_capture(std::path::Path::new("."), &["--version"]);
+        let mut numbers = version
+            .trim_start_matches("git version ")
+            .split(|c: char| !c.is_ascii_digit())
+            .filter_map(|part| part.parse::<u32>().ok());
+        let major = numbers.next().unwrap_or(0);
+        let minor = numbers.next().unwrap_or(0);
+        (major, minor)
+    }
+
+    /// Check the result of a command in a repository that has a driver or hook
+    /// with `=` in its name. Git 2.31 and later run the command, which exits
+    /// with one of `codes`. An older Git refuses it before the subcommand.
+    pub fn assert_equals_name_result(output: &std::process::Output, codes: &[i32]) {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let code = output.status.code().expect("git exits with a code");
+        if git_version() >= (2, 31) {
+            assert!(codes.contains(&code), "exit code {code}: {stderr}");
+        } else {
+            assert_eq!(code, super::GIT_USAGE_EXIT_CODE, "{stderr}");
+            assert!(
+                stderr.starts_with("unknown option: --config-env="),
+                "{stderr}"
+            );
+        }
+    }
+}
+
 #[cfg(all(test, feature = "analysis"))]
 mod path_tests {
     use std::ffi::OsStr;
@@ -1177,12 +1311,7 @@ mod path_tests {
             .args(["diff", "--quiet"])
             .output()
             .expect("git starts");
-        assert_eq!(
-            output.status.code(),
-            Some(1),
-            "stderr: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        super::version_support::assert_equals_name_result(&output, &[1]);
         assert!(
             !marker.exists(),
             "cross-platform clean filter must not execute"

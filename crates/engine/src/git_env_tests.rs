@@ -61,14 +61,7 @@ fn git_command_runs_no_hook_of_the_repository() {
 /// Git 2.54 added hooks that the config names (`hook.<name>.command`
 /// with `hook.<name>.event`). Older Git has no such hooks.
 fn git_runs_config_hooks() -> bool {
-    let version = crate::git_fixture::fixture_git_capture(Path::new("."), &["--version"]);
-    let mut numbers = version
-        .trim_start_matches("git version ")
-        .split(|c: char| !c.is_ascii_digit())
-        .filter_map(|part| part.parse::<u32>().ok());
-    let major = numbers.next().unwrap_or(0);
-    let minor = numbers.next().unwrap_or(0);
-    (major, minor) >= (2, 54)
+    version_support::git_version() >= (2, 54)
 }
 
 #[cfg(unix)]
@@ -197,11 +190,7 @@ fn git_command_runs_no_clean_or_process_filter_of_the_repository() {
         &["status", "--porcelain"][..],
     ] {
         let output = git_command(&repo).args(args).output().expect("git starts");
-        assert!(
-            matches!(output.status.code(), Some(0 | 1)),
-            "git {args:?} failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        version_support::assert_equals_name_result(&output, &[0, 1]);
         assert!(!marker.exists(), "git {args:?} ran a repository filter");
     }
 }
@@ -322,21 +311,12 @@ fn git_command_disables_process_filter_and_config_hook_with_equals_in_name() {
         .args(["diff", "--quiet"])
         .output()
         .expect("git diff");
-    assert_eq!(
-        diff_out.status.code(),
-        Some(1),
-        "stderr: {}",
-        String::from_utf8_lossy(&diff_out.stderr)
-    );
+    version_support::assert_equals_name_result(&diff_out, &[1]);
     let branch_out = git_command(&repo)
         .args(["branch", "probe-eq"])
         .output()
         .expect("git branch");
-    assert!(
-        branch_out.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&branch_out.stderr)
-    );
+    version_support::assert_equals_name_result(&branch_out, &[0]);
     assert!(
         !marker.exists(),
         "process filter or config hook with '=' in name must not execute"
@@ -421,6 +401,108 @@ fn git_command_fails_closed_when_override_cap_is_exceeded() {
         !marker.exists(),
         "filter beyond override cap must not execute"
     );
+}
+
+/// Git older than 2.31 ignores `GIT_CONFIG_COUNT` without an error, and CI has
+/// no such Git. So this test checks the form of the overrides: `-c`, which
+/// every Git reads, or `--config-env`, which an older Git rejects.
+#[cfg(unix)]
+#[test]
+fn config_overrides_use_a_form_that_an_old_git_reads_or_rejects() {
+    let build = |outcome| {
+        let mut command = Command::new("git");
+        apply_config_overrides(&mut command, outcome);
+        command
+    };
+    let overrides = build(ProbeOutcome::Ready(ProbeData {
+        overrides: vec![
+            ("filter.evil.clean".into(), ""),
+            ("filter.evil.required".into(), "false"),
+            ("filter.a=b.clean".into(), ""),
+            ("hook.a=b.enabled".into(), "false"),
+        ],
+        fetch_policy: FetchPolicy::Allowed,
+        cacheability: Cacheability::Cacheable,
+    }));
+    assert_eq!(
+        overrides.get_args().collect::<Vec<_>>(),
+        [
+            "-c",
+            "filter.evil.clean=",
+            "-c",
+            "filter.evil.required=false",
+            "--config-env=filter.a=b.clean=FALLOW_GIT_CONFIG_EMPTY",
+            "--config-env=hook.a=b.enabled=FALLOW_GIT_CONFIG_FALSE",
+        ]
+    );
+    assert_eq!(
+        overrides.get_envs().collect::<Vec<_>>(),
+        [
+            (OsStr::new("FALLOW_GIT_CONFIG_EMPTY"), Some(OsStr::new(""))),
+            (
+                OsStr::new("FALLOW_GIT_CONFIG_FALSE"),
+                Some(OsStr::new("false"))
+            ),
+        ]
+    );
+
+    let refused = build(ProbeOutcome::Overflow);
+    assert_eq!(
+        refused.get_args().collect::<Vec<_>>(),
+        ["--config-env=fallow.refused=FALLOW_GIT_CONFIG_REFUSED"]
+    );
+    assert_eq!(
+        refused.get_envs().collect::<Vec<_>>(),
+        [(OsStr::new("FALLOW_GIT_CONFIG_REFUSED"), None)]
+    );
+}
+
+/// Git older than 2.26 exits with 129 on `--show-scope`. Without the second
+/// listing, fallow does not know the filter names and overrides none.
+#[cfg(unix)]
+#[test]
+fn config_probe_lists_keys_without_a_scope_only_after_a_usage_error() {
+    let probe = |first_exit_code, unscoped: &[u8]| {
+        let mut forms = Vec::new();
+        let (outcome, _) = probe_config_with(Path::new("/repo"), |form| {
+            forms.push(form);
+            match form {
+                ProbeForm::Scoped => config_listing(first_exit_code, Vec::new()),
+                ProbeForm::Unscoped => config_listing(Some(0), unscoped.to_vec()),
+            }
+        });
+        (outcome, forms)
+    };
+    let refused_fetch = |key: &str| {
+        ProbeOutcome::Ready(ProbeData {
+            overrides: vec![(key.into(), "")],
+            fetch_policy: FetchPolicy::Refused,
+            cacheability: Cacheability::Cacheable,
+        })
+    };
+
+    // A global key that is not on the local allowlist refuses the fetch too.
+    let lower = b"file:/home/u/.gitconfig\0core.sshcommand\0file:.git/config\0filter.evil.clean\0";
+    assert_eq!(
+        probe(Some(129), lower),
+        (
+            refused_fetch("filter.evil.clean"),
+            vec![ProbeForm::Scoped, ProbeForm::Unscoped]
+        )
+    );
+    assert_eq!(
+        probe(Some(128), lower),
+        (ProbeOutcome::ProbeUnavailable, vec![ProbeForm::Scoped])
+    );
+    assert_eq!(probe(Some(0), lower).1, [ProbeForm::Scoped]);
+
+    // Git older than 2.12.2 changes the `-c` key to lowercase, so the override
+    // does not reach a driver with an uppercase letter. The repository cannot
+    // hide that with the same key in its own config.
+    let kept = b"file:.git/config\0filter.Evil.clean\0command line:\0safe.barerepository\0command line:\0fallow.Case.probe\0";
+    let lowered = b"file:.git/config\0fallow.Case.probe\0file:.git/config\0filter.Evil.clean\0command line:\0safe.barerepository\0command line:\0fallow.case.probe\0";
+    assert_eq!(probe(Some(129), kept).0, refused_fetch("filter.Evil.clean"));
+    assert_eq!(probe(Some(129), lowered).0, ProbeOutcome::Overflow);
 }
 
 #[cfg(all(unix, feature = "analysis"))]

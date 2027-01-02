@@ -38,3 +38,27 @@ Output formats, the config schema and exit codes are public contracts.
 ## Trust boundaries
 
 [SECURITY.md](../SECURITY.md) describes the threat model, the build-time trust boundary and the release signing path.
+
+### Git process protections
+
+`git_command` in `crates/engine/src/git_env.rs` builds each Git process of the engine.
+It stops the programs that the config of a repository names.
+The config probe lists the config keys, and the command line overrides each filter driver and config hook.
+Each Git version reads `-c`, so these overrides do not depend on `GIT_CONFIG_COUNT` (Git 2.31).
+
+Git fails before the subcommand in three cases:
+
+- The config exceeds a limit of the probe.
+- A filter driver or config hook has `=` in its name, and Git is older than 2.31. The override then needs `--config-env` (Git 2.31).
+- A filter driver or config hook has an uppercase letter in its name, and Git is older than 2.12.2. That Git changes the key of `-c` to lowercase.
+
+Git ignores a setting that it does not know. This table lists the settings that need a newer Git:
+
+| Setting | First Git version | Effect on an older Git |
+| --- | --- | --- |
+| `safe.bareRepository=explicit` | 2.38 | No protection. Git uses a bare repository that it finds on its own. |
+| `GIT_NO_LAZY_FETCH=1` | 2.45, and 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4 and 2.44.1 | Git starts a lazy fetch. `GIT_ALLOW_PROTOCOL=none` stops that fetch before it runs a transport program. |
+| `core.fsmonitor=false` as a boolean | 2.36 | Git runs the command `false`, not the program of the repository. |
+| `hook.<name>.enabled=false` | 2.54 | Not necessary. An older Git has no config hooks. |
+| `git config --show-scope` in the probe | 2.26 | A second probe runs without the option. Fallow then refuses each explicit fetch. |
+| `git config --show-origin` in the probe | 2.8 | No protection from filter drivers, because the probe fails. |
