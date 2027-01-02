@@ -25581,3 +25581,5 @@ The CLI flags and JSON fields stay the same.
 [0.1.3]: https://github.com/fallow-rs/fallow/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/fallow-rs/fallow/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/fallow-rs/fallow/releases/tag/v0.1.1
+
+<!-- validation trigger probe -->
