@@ -23,9 +23,12 @@ file exceeds its budget by more than 4,096 bytes. The error names the
 budget file and the command that refreshes the budget. Repair the budget
 or the size on that day, because the same growth holds the next release.
 Group growth does not fail a scheduled run. An invalid measurement fails
-every run. Monday includes all validation jobs. The other days run only
-the size job. The schedule takes effect when the workflow reaches the
-default branch.
+every run. The scheduled run includes all validation jobs. The schedule
+takes effect when the workflow reaches the default branch.
+
+The release pull request runs the same check at the release version. See
+"CLI size at the release version" in the
+[release procedure](development/release-procedure.md).
 
 To measure a branch, run
 `gh workflow run release-validation.yml --ref <branch> -f ledger=true`.
