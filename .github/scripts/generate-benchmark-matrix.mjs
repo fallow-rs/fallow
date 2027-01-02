@@ -69,6 +69,7 @@ export const FAST_BENCHMARKS = [
       "crates/coverage-runner/src/coverage/mod.rs",
       "crates/cli/src/fix/",
       "crates/coverage-runner/src/health/coverage.rs",
+      "crates/coverage-runner/src/health/coverage_remap.rs",
       "crates/cli/src/health/mod.rs",
       "crates/cli/src/init.rs",
       "crates/cli/src/inspect.rs",

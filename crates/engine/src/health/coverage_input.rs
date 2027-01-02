@@ -25,12 +25,18 @@ pub(super) const MAX_COVERAGE_FILE_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// True when `path` exists, is below `project_root`, and resolves outside it,
 /// for example a committed link. A path outside the root that the user names
-/// stays allowed.
+/// stays allowed. The base pass of an audit reads the coverage of the checkout
+/// with its snapshot as the root, so the root of the checkout applies too.
 pub(super) fn leaves_the_root(project_root: Option<&Path>, path: &Path) -> bool {
+    let leaves = |root: &Path| {
+        crate::saved_file::lies_below(root, path)
+            && !fallow_io::read_guard::is_inside_root(root, path)
+    };
     project_root.is_some_and(|root| {
         path.symlink_metadata().is_ok()
-            && crate::saved_file::lies_below(root, path)
-            && !fallow_io::read_guard::is_inside_root(root, path)
+            && (leaves(root)
+                || fallow_io::snapshot_checkout::path_in_checkout(root)
+                    .is_some_and(|checkout| leaves(&checkout)))
     })
 }
 
@@ -67,13 +73,18 @@ fn select_coverage_files(
 
 /// The files that the coverage reader reads for `resolved`, in a stable
 /// order. `resolved` is an absolute path, or a path that the caller resolved
-/// against the project root.
+/// against the project root. A file below `project_root` that resolves outside
+/// it is not selected.
 ///
 /// # Errors
 ///
-/// Returns the reader error for a directory that holds no coverage file.
-pub fn selected_coverage_files(resolved: &Path) -> Result<Vec<PathBuf>, String> {
-    Ok(match select_coverage_files(resolved, None)? {
+/// Returns the reader error for a directory that holds no coverage file, and
+/// for a path below `project_root` that resolves outside it.
+pub fn selected_coverage_files(
+    resolved: &Path,
+    project_root: Option<&Path>,
+) -> Result<Vec<PathBuf>, String> {
+    Ok(match select_coverage_files(resolved, project_root)? {
         SelectedCoverageFiles::Single(file) => vec![file],
         SelectedCoverageFiles::V8Dumps(files) => files,
     })
@@ -117,7 +128,7 @@ mod tests {
         write(dir.path(), "coverage-final.json", "{}");
         write(dir.path(), "coverage-1.json", r#"{"result":[]}"#);
 
-        let files = selected_coverage_files(dir.path()).expect("selection");
+        let files = selected_coverage_files(dir.path(), None).expect("selection");
 
         assert_eq!(files, vec![dir.path().join("coverage-final.json")]);
     }
@@ -129,7 +140,7 @@ mod tests {
         write(dir.path(), "a.json", r#"{"result":[]}"#);
         write(dir.path(), "notes.txt", "not coverage");
 
-        let files = selected_coverage_files(dir.path()).expect("selection");
+        let files = selected_coverage_files(dir.path(), None).expect("selection");
 
         assert_eq!(
             files,
@@ -141,7 +152,7 @@ mod tests {
     fn a_directory_without_coverage_files_is_an_error() {
         let dir = tempfile::tempdir().expect("temp dir");
 
-        let error = selected_coverage_files(dir.path()).expect_err("empty directory");
+        let error = selected_coverage_files(dir.path(), None).expect_err("empty directory");
 
         assert!(
             error.contains("no coverage-final.json or V8 coverage files found in"),
@@ -157,11 +168,11 @@ mod tests {
         let missing = dir.path().join("missing.json");
 
         assert_eq!(
-            selected_coverage_files(&file).expect("selection"),
+            selected_coverage_files(&file, None).expect("selection"),
             vec![file]
         );
         assert_eq!(
-            selected_coverage_files(&missing).expect("selection"),
+            selected_coverage_files(&missing, None).expect("selection"),
             vec![missing]
         );
     }
@@ -184,16 +195,63 @@ mod tests {
             .expect("link");
         std::os::unix::fs::symlink(&outside, root.join("linked-dir")).expect("link");
 
-        let Ok(SelectedCoverageFiles::V8Dumps(files)) =
-            select_coverage_files(&coverage, Some(&root))
-        else {
-            panic!("expected V8 dumps");
-        };
-        assert_eq!(files, vec![coverage.join("own.json")]);
-        assert!(select_coverage_files(&root.join("linked-dir"), Some(&root)).is_err());
+        assert_eq!(
+            selected_coverage_files(&coverage, Some(&root)),
+            Ok(vec![coverage.join("own.json")])
+        );
+        assert!(selected_coverage_files(&root.join("linked-dir"), Some(&root)).is_err());
         assert!(
-            select_coverage_files(&outside, Some(&root)).is_ok(),
+            selected_coverage_files(&outside, Some(&root)).is_ok(),
             "a user path outside the root stays allowed"
         );
+    }
+
+    /// The base pass of an audit reads the coverage directory of the checkout
+    /// with the snapshot as its root. It must refuse the links that the head
+    /// pass and the cache key refuse.
+    #[test]
+    #[cfg(unix)]
+    fn a_base_snapshot_refuses_the_links_that_the_checkout_refuses() {
+        use fallow_io::snapshot_checkout::{
+            SnapshotCheckout, SnapshotLink, forget_snapshot_checkout, register_snapshot_checkout,
+        };
+        use std::os::unix::fs::DirBuilderExt as _;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let base = dunce::canonicalize(dir.path()).expect("canonical");
+        let checkout = base.join("project");
+        let coverage = checkout.join("coverage");
+        std::fs::create_dir_all(&coverage).expect("mkdir");
+        write(&base, "other.json", r#"{"result":[]}"#);
+        write(&coverage, "own.json", r#"{"result":[]}"#);
+        std::os::unix::fs::symlink(base.join("other.json"), coverage.join("linked.json"))
+            .expect("link");
+        let snapshots = std::env::temp_dir().join(fallow_io::audit_snapshot::snapshot_dir_name());
+        // An audit refuses this directory when other users have access to it.
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&snapshots)
+            .expect("snapshot directory of the user");
+        let snapshot = tempfile::Builder::new()
+            .prefix("fallow-audit-base-")
+            .tempdir_in(snapshots)
+            .expect("snapshot");
+        let snapshot_root = dunce::canonicalize(snapshot.path()).expect("canonical");
+        register_snapshot_checkout(
+            &snapshot_root,
+            SnapshotCheckout {
+                links: Vec::new(),
+                tree: Some(SnapshotLink {
+                    snapshot: snapshot_root.clone(),
+                    checkout,
+                }),
+            },
+        );
+
+        let files = selected_coverage_files(&coverage, Some(&snapshot_root));
+        forget_snapshot_checkout(&snapshot_root);
+
+        assert_eq!(files, Ok(vec![coverage.join("own.json")]));
     }
 }

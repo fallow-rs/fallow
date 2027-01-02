@@ -4,6 +4,7 @@ mod coverage_caller_tests;
 mod coverage_format;
 mod coverage_inputs;
 mod coverage_license;
+mod coverage_remap;
 mod coverage_rows;
 mod coverage_sidecar;
 pub mod optimization_target;

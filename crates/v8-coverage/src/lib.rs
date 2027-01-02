@@ -144,7 +144,8 @@ pub struct LineOffsetTable {
 
 impl LineOffsetTable {
     /// Build a table from the full source text. The source must be UTF-8 with
-    /// LF, CRLF, or CR line endings (mixed endings are tolerated).
+    /// LF, CRLF, CR, U+2028, or U+2029 line endings (mixed endings are
+    /// tolerated).
     #[must_use]
     pub fn from_source(source: &str) -> Self {
         let mut line_starts = Vec::with_capacity(source.lines().count() + 1);
@@ -153,7 +154,7 @@ impl LineOffsetTable {
         let mut chars = source.chars().peekable();
         while let Some(ch) = chars.next() {
             match ch {
-                '\n' => {
+                '\n' | '\u{2028}' | '\u{2029}' => {
                     offset = offset.saturating_add(1);
                     line_starts.push(offset);
                 }
@@ -195,10 +196,10 @@ impl LineOffsetTable {
     /// remaining column.
     #[must_use]
     pub fn position(&self, source_offset: u32) -> IstanbulPosition {
-        let line_zero_indexed = match self.line_starts.binary_search(&source_offset) {
-            Ok(exact) => exact,
-            Err(insertion_point) => insertion_point.saturating_sub(1),
-        };
+        let line_zero_indexed = self
+            .line_starts
+            .partition_point(|&start| start <= source_offset)
+            .saturating_sub(1);
         let line_start = self.line_starts[line_zero_indexed];
         IstanbulPosition {
             line: (line_zero_indexed as u32) + 1,
@@ -287,6 +288,20 @@ mod tests {
         assert_eq!(table.position(21).column, 0);
     }
 
+    /// Node ends a line of `lineLengths` at a line separator and a paragraph
+    /// separator, so a table from the source text must do the same.
+    #[test]
+    fn line_table_agrees_with_node_on_unicode_line_separators() {
+        let from_source = LineOffsetTable::from_source("ab\u{2028}c\u{2029}def");
+        let from_lengths = LineOffsetTable::from_v8_line_lengths(&[2, 1, 3]).expect("line lengths");
+        for (offset, line, column) in [(2, 1, 2), (3, 2, 0), (5, 3, 0), (7, 3, 2)] {
+            for table in [&from_source, &from_lengths] {
+                let position = table.position(offset);
+                assert_eq!((position.line, position.column), (line, column));
+            }
+        }
+    }
+
     #[test]
     fn line_table_clamps_past_end() {
         let table = LineOffsetTable::from_source("abc");
@@ -357,7 +372,7 @@ mod tests {
 
         proptest! {
             /// `position` is monotonic: a non-decreasing offset never yields an
-            /// earlier `(line, column)`. Guards the `binary_search` Err-branch
+            /// earlier `(line, column)`. Guards the line lookup and its
             /// `saturating_sub(1)` and the saturating column subtraction against
             /// off-by-one regressions, for any source including past-end offsets.
             #[test]
