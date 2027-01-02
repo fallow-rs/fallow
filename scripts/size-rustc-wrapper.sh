@@ -14,10 +14,13 @@ crate='' out='' suffix='' library='' lto=''
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --crate-name) crate=$2; shift ;;
+    --crate-name=*) crate=${1#*=} ;;
     --out-dir) out=$2; shift ;;
+    --out-dir=*) out=${1#*=} ;;
     --crate-type) case "$2" in lib | rlib) library=1 ;; esac; shift ;;
-    extra-filename=*) suffix=${1#*=} ;;
-    linker-plugin-lto) lto=1 ;;
+    --crate-type=lib | --crate-type=rlib) library=1 ;;
+    extra-filename=* | -Cextra-filename=*) suffix=${1#*=} ;;
+    linker-plugin-lto | -Clinker-plugin-lto) lto=1 ;;
   esac
   shift
 done
@@ -28,10 +31,14 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
 "$FALLOW_SIZE_LLVM_BIN/llvm-ar" x "$rlib"
+stripped=''
 for object in *.rcgu.o; do
   # A crate without code has no object.
   [ -e "$object" ] || continue
   "$FALLOW_SIZE_LLVM_BIN/opt" --strip-debug "$object" -o "$object.new"
   mv "$object.new" "$object"
   "$FALLOW_SIZE_LLVM_BIN/llvm-ar" r "$rlib" "$object"
+  stripped=1
 done
+# binary-size-ledger.mjs compares this list with the libraries that Cargo built.
+if [ -n "$stripped" ]; then echo "$crate" >> "$FALLOW_SIZE_STRIPPED"; fi

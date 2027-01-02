@@ -212,21 +212,61 @@ export function llvmTools(libdir = run("rustc", "--print", "target-libdir").trim
   return dir;
 }
 
+// The wrapper finds its libraries in the rustc arguments. Cargo's own messages
+// show which libraries it built, so a changed argument cannot hide from both.
+export function checkStripped(messages, stripped) {
+  const artifacts = messages
+    .split("\n")
+    .filter((line) => line.startsWith("{"))
+    .map((line) => JSON.parse(line))
+    .filter(({ reason }) => reason === "compiler-artifact");
+  if (!artifacts.length) throw new Error("Cargo reported no build artifacts");
+  // Build scripts and procedural macros use libraries outside the target folder.
+  const compiled = artifacts.filter(
+    ({ fresh, filenames }) =>
+      !fresh && filenames.some((file) => file.endsWith(".rlib") && file.includes(`/${target}/`)),
+  ).length;
+  const count = stripped.split("\n").filter(Boolean).length;
+  if (compiled && !count)
+    throw new Error(
+      `size-rustc-wrapper.sh removed debug information from none of ${compiled} compiled libraries`,
+    );
+  return `Removed debug information from ${count} of ${compiled} compiled libraries`;
+}
+
 // Cargo 1.100 reads cargo-bloat 0.12.1's CARGO_PROFILE_RELEASE_DEBUG_STRIP
 // as release.debug. The release-debug profile already keeps symbols.
-function bloat(...args) {
+//
+// cargo-bloat builds two times. The first build prints no messages, so the
+// script asks for them. The second build reads the finished files as JSON.
+// cargo-bloat ignores a failed first build, so the script stops the second one.
+export function bloat(...args) {
   const dir = mkdtempSync(join(tmpdir(), "fallow-bloat-"));
+  const messages = join(dir, "messages");
+  const stripped = join(dir, "stripped");
   try {
+    writeFileSync(messages, "");
+    writeFileSync(stripped, "");
     writeFileSync(
       join(dir, "cargo"),
       `#!/bin/sh
 unset CARGO_PROFILE_RELEASE_DEBUG_STRIP
 PATH=\${PATH#*:}
+case "$*" in
+  build*--message-format=*)
+    if [ -e "$FALLOW_SIZE_MESSAGES.failed" ]; then exit 1; fi
+    ;;
+  build*)
+    cargo "$@" --message-format=json-render-diagnostics > "$FALLOW_SIZE_MESSAGES" ||
+      : > "$FALLOW_SIZE_MESSAGES.failed"
+    exit
+    ;;
+esac
 exec cargo "$@"
 `,
       { mode: 0o700 },
     );
-    return execFileSync("cargo-bloat", ["bloat", ...args], {
+    const output = execFileSync("cargo-bloat", ["bloat", ...args], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "inherit"],
       env: {
@@ -234,8 +274,12 @@ exec cargo "$@"
         PATH: dir + ":" + process.env.PATH,
         RUSTC_WRAPPER: wrapper,
         FALLOW_SIZE_LLVM_BIN: llvmTools(),
+        FALLOW_SIZE_MESSAGES: messages,
+        FALLOW_SIZE_STRIPPED: stripped,
       },
     });
+    console.log(checkStripped(readFileSync(messages, "utf8"), readFileSync(stripped, "utf8")));
+    return output;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
