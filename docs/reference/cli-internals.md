@@ -1694,6 +1694,20 @@ a clone that is still there gives no credit, and a removed clone gives one.
 A run that executed duplication and found no clone gives `Some` with an empty
 list, so it credits each stored clone group that touches the changed files.
 
+An audit record updates the finding frontier only when the run reports every
+finding of its changed files in the checkout. `sees_every_finding` in
+`audit_impact_record.rs` holds that rule. A `--staged` run, a production run, a
+workspace or path scope, a diff filter and a baseline each give
+`attribution: None`. The run still adds its verdict, its gate and its
+containment event.
+
+The store keeps the last branch of each worktree in `last_branch_by_worktree`.
+`ImpactStore::reconcile_branch` runs before each record. After a branch switch,
+it drops the frontier, the clone frontier and the pending gate of that
+worktree, and credits nothing. On a detached `HEAD`, the commit is the branch.
+`current_branch_token` reads the branch on each call, because a checkout can
+change it while the process runs.
+
 Do not read a selection key outside the config crate. The tests in
 `crates/cli/src/selection_key_guard_tests.rs` fail when a production file
 reads `duplication.enabled`, `audit.deadCode`, `audit.health` or `audit.duplication`:

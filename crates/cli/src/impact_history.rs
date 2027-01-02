@@ -1,20 +1,63 @@
 //! Worktree-scoped gate and resolution history in the shared Impact store.
 
 use super::{
-    AuditVerdict, ContainmentEvent, Deserialize, FxHashMap, ID_SEP, ImpactCounts, ImpactStore,
-    MAX_CONTAINMENT, PendingContainment, ResolutionEvent, Serialize,
+    AuditVerdict, ContainmentEvent, Deserialize, FlatFrontier, FxHashMap, FxHashSet, ID_SEP,
+    ImpactCounts, ImpactStore, MAX_CONTAINMENT, PendingContainment, ResolutionEvent, Serialize,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct StoredResolution {
     #[serde(flatten)]
     pub(super) event: ResolutionEvent,
-    /// Shared stores before version 8 did not record the worktree.
+    /// `None` in a shared store before version 8, and after the worktree left
+    /// the branch of the resolution. A later move cannot take back such a credit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) worktree: Option<String>,
 }
 
 impl ImpactStore {
+    /// Record the `branch` of `worktree`. After a switch, drop the state that
+    /// describes the other branch. A finding or a failed gate that is absent on
+    /// this branch is not resolved, and a finding of this branch is not the move
+    /// of an earlier resolution.
+    pub(super) fn reconcile_branch(&mut self, worktree: &str, branch: Option<String>) {
+        let Some(branch) = branch else {
+            return;
+        };
+        let prior = self.last_branch_by_worktree.get(worktree);
+        let switched = prior.is_some_and(|prior| *prior != branch);
+        self.last_branch_by_worktree
+            .insert(worktree.to_owned(), branch);
+        if switched {
+            self.frontier.remove(worktree);
+            self.clone_frontier.remove(worktree);
+            self.pending_by_worktree.remove(worktree);
+            for resolution in &mut self.recent_resolved {
+                if resolution.worktree.as_deref() == Some(worktree) {
+                    resolution.worktree = None;
+                }
+            }
+        }
+        self.forget_branches_without_state(worktree);
+    }
+
+    /// Keep the branch of `active` and of each worktree that a switch can
+    /// still reset. A removed worktree does not stay in the store forever.
+    fn forget_branches_without_state(&mut self, active: &str) {
+        let mut branches = std::mem::take(&mut self.last_branch_by_worktree);
+        branches.retain(|key, _| {
+            key == active
+                || self.frontier.contains_key(key)
+                || self.clone_frontier.contains_key(key)
+                || self.pending_by_worktree.contains_key(key)
+                || self
+                    .recent_resolved
+                    .iter()
+                    .any(|resolution| resolution.worktree.as_deref() == Some(key))
+        });
+        self.last_branch_by_worktree = branches;
+    }
+
     pub(super) fn containment_count(&self) -> usize {
         self.archived_containment_count
             .saturating_add(self.containment.len())
@@ -78,6 +121,19 @@ impl ImpactStore {
             self.pending_by_worktree.remove(&key);
         }
     }
+}
+
+/// The suppression kinds in `rel` that the prior run did not see.
+pub(super) fn new_suppression_kinds(
+    frontier: &FlatFrontier,
+    current_supps: &FxHashMap<String, FxHashSet<String>>,
+    rel: &str,
+) -> FxHashSet<String> {
+    let mut kinds = current_supps.get(rel).cloned().unwrap_or_default();
+    for prior in frontier.get(rel).iter().flat_map(|f| &f.suppressions) {
+        kinds.remove(prior);
+    }
+    kinds
 }
 
 pub(super) fn consume_appearance(counts: &mut FxHashMap<String, usize>, key: &str) -> bool {

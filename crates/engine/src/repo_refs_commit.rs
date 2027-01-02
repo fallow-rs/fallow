@@ -36,3 +36,17 @@ pub fn head_sha(root: &Path) -> std::io::Result<Option<String>> {
     let trimmed = value.trim();
     Ok((!trimmed.is_empty()).then(|| trimmed.to_owned()))
 }
+
+/// The branch that `root` is on: the branch name, or `detached:<commit>`.
+/// `None` when git reports neither.
+///
+/// Use it when the `HEAD` file does not hold the answer, for example in a
+/// repository with the reftable format.
+#[must_use]
+pub fn current_branch_token_from_git(root: &Path) -> Option<String> {
+    if let Some(reference) = run_git(root, &["symbolic-ref", "-q", "HEAD"]) {
+        let branch = reference.strip_prefix("refs/heads/").unwrap_or(&reference);
+        return Some(branch.to_owned());
+    }
+    run_git(root, &["rev-parse", "--verify", "HEAD"]).map(|oid| format!("detached:{oid}"))
+}

@@ -60,6 +60,56 @@ pub(super) fn project_identity(root: &Path) -> ProjectIdentity {
     identity
 }
 
+/// The largest `.git` pointer file or `HEAD` file that the branch probe reads.
+const MAX_GIT_POINTER_BYTES: u64 = 64 * 1024;
+
+/// The branch that the checkout of `root` is on: the branch name, or
+/// `detached:<commit>`. `None` outside a repository.
+///
+/// The value changes during the process, so it has no memo. The common case
+/// reads `HEAD` from the git directory and starts no git process.
+pub(super) fn current_branch_token(root: &Path) -> Option<String> {
+    let root = dunce::canonicalize(root).ok()?;
+    let dot_git = root
+        .ancestors()
+        .map(|dir| dir.join(".git"))
+        .find(|path| path.exists())?;
+    head_file(&dot_git)
+        .and_then(|head| {
+            fallow_io::read_guard::read_to_string_bounded(&head, MAX_GIT_POINTER_BYTES).ok()
+        })
+        .and_then(|head| branch_token_from_head(&head))
+        .or_else(|| fallow_engine::repo_refs::current_branch_token_from_git(&root))
+}
+
+/// The `HEAD` file behind `.git`, which is a folder, or a file that names the
+/// git directory of a linked worktree or a submodule.
+fn head_file(dot_git: &Path) -> Option<PathBuf> {
+    if dot_git.is_dir() {
+        return Some(dot_git.join("HEAD"));
+    }
+    let pointer =
+        fallow_io::read_guard::read_to_string_bounded(dot_git, MAX_GIT_POINTER_BYTES).ok()?;
+    let git_dir = pointer.lines().next()?.strip_prefix("gitdir:")?.trim();
+    Some(dot_git.parent()?.join(git_dir).join("HEAD"))
+}
+
+/// The branch token in the content of a `HEAD` file. `None` for the
+/// `refs/heads/.invalid` placeholder of a reftable repository and for each
+/// other form that only git can resolve.
+pub(super) fn branch_token_from_head(head: &str) -> Option<String> {
+    let line = head.lines().next()?.trim();
+    if let Some(reference) = line.strip_prefix("ref:") {
+        return reference
+            .trim()
+            .strip_prefix("refs/heads/")
+            .filter(|branch| !branch.is_empty() && *branch != ".invalid")
+            .map(ToOwned::to_owned);
+    }
+    let is_commit = matches!(line.len(), 40 | 64) && line.bytes().all(|b| b.is_ascii_hexdigit());
+    is_commit.then(|| format!("detached:{line}"))
+}
+
 /// Populate the project-identity memo from an already-executed
 /// `resolve_git_common_dir_and_toplevel` result so background report probes
 /// share one git subprocess. Inserts under both `root` and `alias` when they
