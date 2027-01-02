@@ -180,11 +180,9 @@ pub fn compute_security_step_signals(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::process::Command;
 
     fn run_git(dir: &Path, args: &[&str]) {
-        let status = Command::new("git")
-            .current_dir(dir)
+        let status = crate::changed_files::git_command_in(dir)
             .args(args)
             .env("GIT_AUTHOR_NAME", "test")
             .env("GIT_AUTHOR_EMAIL", "test@example.com")
@@ -208,7 +206,17 @@ mod tests {
         std::fs::write(&ci, "steps:\n  - run: npm audit\n").expect("write ci");
         run_git(&dir, &["init", "-b", "main"]);
         run_git(&dir, &["add", "-A"]);
-        run_git(&dir, &["commit", "-m", "base"]);
+        run_git(
+            &dir,
+            &[
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "--no-verify",
+                "-m",
+                "base",
+            ],
+        );
 
         std::fs::remove_file(&ci).expect("remove ci");
         std::os::unix::fs::symlink(&secret, &ci).expect("symlink");
