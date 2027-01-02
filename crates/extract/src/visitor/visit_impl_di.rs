@@ -980,6 +980,31 @@ impl ModuleInfoExtractor {
         true
     }
 
+    pub(super) fn walk_object_property_with_angular_metadata(&mut self, prop: &ObjectProperty<'_>) {
+        let in_angular_metadata_reg = !self.angular_metadata_registration_prop_spans.is_empty()
+            && self
+                .angular_metadata_registration_prop_spans
+                .contains(&prop.span);
+        if in_angular_metadata_reg {
+            self.angular_metadata_registration_depth += 1;
+        }
+        oxc_ast_visit::walk::walk_object_property(self, prop);
+        if in_angular_metadata_reg {
+            self.angular_metadata_registration_depth -= 1;
+        }
+    }
+
+    pub(super) fn walk_decorator_with_angular_metadata(&mut self, decorator: &Decorator<'_>) {
+        let is_angular_meta = self.enter_angular_metadata_decorator(decorator);
+        if is_angular_meta {
+            self.angular_decorator_depth += 1;
+        }
+        oxc_ast_visit::walk::walk_decorator(self, decorator);
+        if is_angular_meta {
+            self.angular_decorator_depth -= 1;
+        }
+    }
+
     /// Track runtime value references in Angular modules outside `imports`,
     /// `declarations`, and `exports` metadata so `unrendered-component` can
     /// distinguish dialog/drawer value uses from metadata-only registrations.

@@ -314,7 +314,7 @@ use Raised::{Reported, Works};
 type Commands = &'static [&'static [&'static str]];
 
 /// Repository fixtures with a finding for each rule, by command.
-const FIXTURES: [(&str, Commands, Raised, &[&str]); 35] = [
+const FIXTURES: [(&str, Commands, Raised, &[&str]); 36] = [
     (
         "unused-namespace-members",
         &[&["dead-code"], BARE],
@@ -355,11 +355,13 @@ const FIXTURES: [(&str, Commands, Raised, &[&str]); 35] = [
         "angular-component-io-inherited",
         &[&["dead-code"], BARE],
         Reported,
-        &[
-            "unrendered-component",
-            "unused-component-input",
-            "unused-component-output",
-        ],
+        &["unused-component-input", "unused-component-output"],
+    ),
+    (
+        "angular-unrendered-component",
+        &[&["dead-code"], BARE],
+        Reported,
+        &["unrendered-component"],
     ),
     (
         "astro-unused-prop",

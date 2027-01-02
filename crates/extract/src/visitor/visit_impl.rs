@@ -1217,46 +1217,8 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
     }
 
     fn visit_object_property(&mut self, prop: &ObjectProperty<'a>) {
-        if prop.key.static_name().is_some_and(|key| {
-            matches!(
-                key.as_str(),
-                Some("src" | "href" | "file" | "path" | "from")
-            )
-        }) {
-            self.record_package_path_value(&prop.value);
-        }
-        self.capture_factory_property_observation(&prop.value);
-        self.record_astro_hook_key(&prop.key);
-
-        if let Some((import_expr, sources)) = try_extract_property_callback_import(self, prop) {
-            self.push_dynamic_import_branches(
-                &sources,
-                import_expr.span,
-                &["default".to_string()],
-                None,
-            );
-            self.handled_import_spans.insert(import_expr.span);
-        }
-
-        if let Some(name) = prop.key.static_name() {
-            self.capture_hardcoded_secret_literal_sink(&name.text(), &prop.value, prop.span);
-        }
-
-        self.record_angular_entry_component_refs(prop);
-        self.record_log_transport_target(prop);
-        self.record_property_function_name(prop);
-
-        let in_angular_metadata_reg = !self.angular_metadata_registration_prop_spans.is_empty()
-            && self
-                .angular_metadata_registration_prop_spans
-                .contains(&prop.span);
-        if in_angular_metadata_reg {
-            self.angular_metadata_registration_depth += 1;
-        }
-        walk::walk_object_property(self, prop);
-        if in_angular_metadata_reg {
-            self.angular_metadata_registration_depth -= 1;
-        }
+        self.record_object_property_facts(prop);
+        self.walk_object_property_with_angular_metadata(prop);
     }
 
     fn visit_object_method_property(&mut self, prop: &ObjectMethodProperty<'a>) {
@@ -1661,14 +1623,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
     }
 
     fn visit_decorator(&mut self, decorator: &Decorator<'a>) {
-        let is_angular_meta = self.enter_angular_metadata_decorator(decorator);
-        if is_angular_meta {
-            self.angular_decorator_depth += 1;
-        }
-        walk::walk_decorator(self, decorator);
-        if is_angular_meta {
-            self.angular_decorator_depth -= 1;
-        }
+        self.walk_decorator_with_angular_metadata(decorator);
     }
 
     fn visit_ts_type(&mut self, it: &TSType<'a>) {
