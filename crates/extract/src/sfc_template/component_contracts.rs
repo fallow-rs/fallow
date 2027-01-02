@@ -501,7 +501,7 @@ fn is_dynamic_tag(name: &str, attrs: &[ParsedAttr], framework: ComponentFramewor
         let is_attr = attrs
             .iter()
             .find(|attr| matches!(attr.name.as_str(), "is" | ":is" | "v-bind:is"));
-        if name == "component" || is_attr.is_some() {
+        if name == "component" {
             // A bare `v-bind` spread on `<component>` can supply `is` dynamically.
             if attrs.iter().any(|attr| binds_object(&attr.name)) {
                 return true;
@@ -513,6 +513,19 @@ fn is_dynamic_tag(name: &str, attrs: &[ParsedAttr], framework: ComponentFramewor
                 return true;
             };
             return !vue_is_attr_is_native_only(attr.name.as_str(), value);
+        }
+        if let Some(attr) = is_attr {
+            // On a native HTML/SVG element, Vue 3 only treats `is="vue:..."`
+            // as a component; ordinary `is` / `:is` attributes stay native.
+            if is_native_html_or_svg_tag(name) {
+                return attr.value.as_deref().is_some_and(|value| {
+                    vue_is_attr_targets_vue_component(attr.name.as_str(), value)
+                });
+            }
+            return attr
+                .value
+                .as_deref()
+                .is_none_or(|value| !vue_is_attr_is_native_only(attr.name.as_str(), value));
         }
         return false;
     }
@@ -550,6 +563,28 @@ fn vue_is_attr_is_native_only(attr_name: &str, value: &str) -> bool {
         return is_native_html_or_svg_tag(value.trim());
     }
     parse_ts_expression(value, |expr| Some(expr_is_native_tag_only(expr))).unwrap_or(false)
+}
+
+fn vue_is_attr_targets_vue_component(attr_name: &str, value: &str) -> bool {
+    if attr_name == "is" {
+        return value.trim().starts_with("vue:");
+    }
+    parse_ts_expression(value, |expr| {
+        use oxc_ast::ast::Expression;
+        Some(match expr.without_parentheses() {
+            Expression::StringLiteral(lit) => {
+                lit.value.as_str().is_some_and(|s| s.starts_with("vue:"))
+            }
+            Expression::TemplateLiteral(tpl) if tpl.expressions.is_empty() => tpl
+                .quasis
+                .first()
+                .and_then(|quasi| quasi.value.cooked.as_ref())
+                .and_then(|cooked| cooked.as_str())
+                .is_some_and(|s| s.starts_with("vue:")),
+            _ => false,
+        })
+    })
+    .unwrap_or(false)
 }
 
 fn expr_is_native_tag_only(expr: &oxc_ast::ast::Expression<'_>) -> bool {
