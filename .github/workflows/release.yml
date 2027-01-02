@@ -61,13 +61,9 @@ jobs:
     name: Verify tag-last release context
     if: ${{ !inputs.auth_check }}
     runs-on: ubuntu-26.04
-    # The CI gate below waits up to 150 min for runs on the release commit.
-    # The free plan queue can hold push runs for a long time.
-    timeout-minutes: 170
+    timeout-minutes: 15
     permissions:
       contents: read
-      # Read the workflow runs of the release commit for the CI gate.
-      actions: read
     # Later jobs read the release channel from here and never parse the tag.
     outputs:
       channel: ${{ steps.channel.outputs.channel }}
@@ -97,8 +93,8 @@ jobs:
           node scripts/release-channel.mjs outputs --tag "$TAG_NAME"
           # The push workflows give a commit with this subject a concurrency
           # group of its own, so a later merge cannot cancel the runs that the
-          # CI gate below waits for. Another subject would let them be
-          # cancelled, so fail here before the gate waits.
+          # release-ci job waits for. Another subject would let them be
+          # cancelled, so fail here before that job starts.
           release_subject="$(git log -1 --format=%s)"
           if [ "$release_subject" != "chore: release ${TAG_NAME}" ]; then
             echo "::error::Release commit subject is '${release_subject}', expected 'chore: release ${TAG_NAME}'"
@@ -206,11 +202,33 @@ jobs:
       - name: Verify that each release crate exists on crates.io
         run: node scripts/check-release-crates.mjs
 
-      # Pull requests run only part of CI. The other checks run on push to
-      # main, so a green PR does not prove a green release commit. This gate
-      # waits for every push run on the release SHA and fails when a required
-      # run is missing or when any run failed. It runs last in this job so the
-      # fast checks above fail first. Nothing builds or publishes before it.
+  # Pull requests run only part of CI. The other checks run on push to main,
+  # so a green PR does not prove a green release commit. This gate waits for
+  # every push run on the release SHA and fails when a required run is missing
+  # or when any run failed. The build and validation jobs hold no credential,
+  # so they run while the gate waits. Every job with a signing key or a
+  # registry identity needs this job, directly or through another job.
+  release-ci:
+    name: Verify CI on the release commit
+    if: ${{ !inputs.auth_check }}
+    needs: release-context
+    runs-on: ubuntu-26.04
+    # The gate waits up to 150 min for runs on the release commit. The free
+    # plan queue can hold push runs for a long time.
+    timeout-minutes: 170
+    permissions:
+      contents: read
+      # Read the workflow runs of the release commit.
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+
       - name: Verify CI passed on the release commit
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1189,7 +1207,7 @@ jobs:
   authenticode:
     name: Authenticode (${{ matrix.npm_dir }})
     if: ${{ !inputs.auth_check }}
-    needs: [build, build-napi, release-approval]
+    needs: [build, build-napi, release-ci, release-approval]
     environment: windows-signing
     runs-on: windows-latest
     timeout-minutes: 20
@@ -1465,7 +1483,7 @@ jobs:
   sign:
     name: Sign (${{ matrix.npm_dir }})
     if: ${{ !inputs.auth_check }}
-    needs: [build, authenticode, release-approval]
+    needs: [build, authenticode, release-ci, release-approval]
     environment: release
     runs-on: ubuntu-26.04
     timeout-minutes: 15
@@ -1686,7 +1704,7 @@ jobs:
   type-aware-bundle-sign:
     name: Sign type-aware bundles
     if: ${{ !inputs.auth_check }}
-    needs: [type-aware-bundle, release-approval]
+    needs: [type-aware-bundle, release-ci, release-approval]
     environment: release
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -2055,7 +2073,7 @@ jobs:
   release-verified:
     name: Release verified
     if: ${{ !inputs.auth_check }}
-    needs: [build, build-napi, sign, validate, similar-code-conformance, musl-smoke, type-aware-bundle-sign]
+    needs: [release-ci, build, build-napi, sign, validate, similar-code-conformance, musl-smoke, type-aware-bundle-sign]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions: {}

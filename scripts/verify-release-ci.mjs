@@ -1,12 +1,12 @@
-// Release gate: a release must not start unless every check passed on the
-// release commit. Pull requests run only part of CI; the rest runs on push to
-// main. This script reads the workflow runs for the release SHA and blocks the
-// release until each required workflow has a successful run and no other run
-// on that SHA has failed.
+// Release gate: a release must not sign or publish unless every check passed on
+// the release commit. Pull requests run only part of CI; the rest runs on push
+// to main. This script reads the workflow runs for the release SHA and blocks
+// the release until each required workflow has a successful run and no other
+// run on that SHA has failed.
 //
 // Usage: node scripts/verify-release-ci.mjs --sha <sha> [--timeout-minutes 150]
 //        [--poll-seconds 60] [--missing-grace-minutes 5] [--repo owner/name]
-//        [--dispatch-missing]
+//        [--dispatch-missing [--no-wait]]
 // Token: GITHUB_TOKEN or GH_TOKEN (needs `actions: read`). Outside GitHub
 // Actions, the token defaults to `gh auth token` and the repository to the
 // `origin` remote.
@@ -14,6 +14,13 @@
 // --dispatch-missing: after the grace period, start each required workflow
 // that has no run for the SHA with `gh workflow run <file> --ref main`, once,
 // and wait for it. The script starts runs only when main on GitHub is the SHA.
+//
+// --no-wait: with --dispatch-missing, exit 0 when each required workflow has a
+// run, and do not wait for the results. The script still waits for the grace
+// period while a run is missing, because a push run needs a moment to appear.
+// It exits 1 when a run already failed, when it cannot start a missing run, or
+// when main on GitHub is not the SHA, also when no run is missing.
+// The release-ci job in release.yml does the wait for the results.
 
 import { spawnSync } from "node:child_process";
 import { appendFileSync, realpathSync } from "node:fs";
@@ -252,6 +259,7 @@ export const parseArguments = (argv, { repo = process.env.GITHUB_REPOSITORY } = 
       "poll-seconds": { type: "string", default: String(DEFAULT_POLL_SECONDS) },
       "missing-grace-minutes": { type: "string", default: String(DEFAULT_MISSING_GRACE_MINUTES) },
       "dispatch-missing": { type: "boolean", default: false },
+      "no-wait": { type: "boolean", default: false },
     },
     strict: true,
   });
@@ -259,10 +267,13 @@ export const parseArguments = (argv, { repo = process.env.GITHUB_REPOSITORY } = 
     throw new Error("--sha must be a full 40-character commit SHA");
   if (!/^[\w.-]+\/[\w.-]+$/u.test(values.repo ?? ""))
     throw new Error("--repo or GITHUB_REPOSITORY must be owner/name");
+  if (values["no-wait"] && !values["dispatch-missing"])
+    throw new Error("--no-wait needs --dispatch-missing");
   const options = {
     sha: values.sha,
     repo: values.repo,
     dispatchMissing: values["dispatch-missing"],
+    noWait: values["no-wait"],
   };
   for (const [name, key] of Object.entries(NUMERIC_OPTIONS))
     options[key] = nonNegativeNumber(name, values[name]);
@@ -393,7 +404,7 @@ const reportResult = (options, evaluation, log) => {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, summaryTable(evaluation, options.sha));
   if (evaluation.state === "fail") {
     for (const line of errorLines(evaluation, options.sha)) log(line);
-    log("A release must not start unless every check passed on the release commit.");
+    log("A release must not sign or publish unless every check passed on the release commit.");
     return 1;
   }
   log(
@@ -408,6 +419,20 @@ const shouldDispatch = (options, evaluation, allowMissing) =>
   !allowMissing &&
   evaluation.failed.length === 0 &&
   evaluation.missing.length > 0;
+
+/**
+ * Returns the exit code of a --no-wait run, or null while a missing push run
+ * can still appear. Call it only when no run failed and the gate is not done.
+ */
+const noWaitExit = (options, evaluation, { allowMissing, started }, log) => {
+  if (started === 0 && evaluation.missing.length > 0) {
+    if (allowMissing) return null;
+    for (const line of errorLines(evaluation, options.sha)) log(line);
+    return 1;
+  }
+  log(`Each required workflow has a run on ${options.sha}. The results are not final.`);
+  return 0;
+};
 
 /** Polls until the gate passes, fails or times out. Returns the process exit code. */
 export const verifyReleaseCi = async (
@@ -432,19 +457,27 @@ export const verifyReleaseCi = async (
 
   /** Reads and evaluates the runs once. Returns an exit code when the gate must stop now. */
   const poll = async () => {
+    // This read comes before the evaluation, so a failed read cannot leave a
+    // passing evaluation that ends the loop.
+    if (options.noWait && !(await mainIsRelease(options.sha, readMainSha, log))) return 1;
     const runs = await fetchRuns({ repo: options.repo, sha: options.sha, token });
     apiErrors = 0;
     const allowMissing = now() - graceStart < options.missingGraceMinutes * 60_000;
     evaluation = evaluateRuns(runs, { required, allowMissing });
-    if (!shouldDispatch(options, evaluation, allowMissing)) return null;
-    const context = { sha: options.sha, dispatched, readMainSha, dispatch, log };
-    const result = await dispatchMissingRuns(evaluation, context);
-    if (!result.ok) return 1;
-    if (result.started > 0) {
+    let startedRuns = 0;
+    if (shouldDispatch(options, evaluation, allowMissing)) {
+      const context = { sha: options.sha, dispatched, readMainSha, dispatch, log };
+      const result = await dispatchMissingRuns(evaluation, context);
+      if (!result.ok) return 1;
+      startedRuns = result.started;
+    }
+    if (startedRuns > 0) {
       graceStart = now();
       evaluation = { ...evaluation, state: "wait" };
     }
-    return null;
+    return options.noWait && evaluation.state === "wait"
+      ? noWaitExit(options, evaluation, { allowMissing, started: startedRuns }, log)
+      : null;
   };
 
   for (;;) {

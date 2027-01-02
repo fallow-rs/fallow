@@ -1668,7 +1668,7 @@ test("release publication waits for the aggregate verification gate", () => {
   assert.match(similarCodeConformance, /semantic-clone-candle-conformance\.mjs/);
   assert.match(
     gate,
-    /needs: \[build, build-napi, sign, validate, similar-code-conformance, musl-smoke, type-aware-bundle-sign\]/,
+    /needs: \[release-ci, build, build-napi, sign, validate, similar-code-conformance, musl-smoke, type-aware-bundle-sign\]/,
   );
   assert.match(gate, /permissions: \{\}/);
   assert.match(
@@ -2032,6 +2032,148 @@ test("every credential environment job needs the release-approval job", () => {
   assert.match(procedure, /environments\/release-approval\/deployment-branch-policies/u);
   assert.match(procedure, /release-approval environment has no required reviewer/u);
   assert.match(security, /`release-approval` environment/u);
+});
+
+const RELEASE_CI_JOB = "release-ci";
+
+/**
+ * Credential jobs of release.yml that do not need the release-ci job, with the
+ * condition that keeps each one out of a tag release. `publisher-auth-check`
+ * runs only when `inputs.auth_check` is true. Every other job, release-ci
+ * included, then skips, so the run signs and publishes nothing.
+ */
+const RELEASE_CI_EXEMPT_JOBS = new Map([
+  ["publisher-auth-check", "inputs.auth_check && github.ref == 'refs/heads/main'"],
+]);
+
+/** GitHub adds an implicit success() only to a condition without these functions. */
+const STATUS_FUNCTION = /\b(?:always|cancelled|failure|success)\s*\(/u;
+
+const jobCondition = (job) =>
+  String(job.if ?? "")
+    .trim()
+    .replace(/^\$\{\{([\s\S]*)\}\}$/u, "$1")
+    .trim();
+
+/** The needs of a job that must have succeeded before the job can start. */
+const needsThatMustSucceed = (job) => {
+  const condition = jobCondition(job);
+  if (!STATUS_FUNCTION.test(condition)) return jobNeeds(job);
+  // An alternative can make a result check optional, so none of them counts.
+  if (condition.includes("||")) return [];
+  const terms = new Set(condition.split("&&").map((term) => term.trim()));
+  return jobNeeds(job).filter((need) => terms.has(`needs.${need}.result == 'success'`));
+};
+
+/** Names the credential jobs that can start before the release-ci job passes. */
+const jobsThatBypassReleaseCi = (doc) => {
+  const jobs = parsedWorkflowJobs(doc);
+  const waitsForCi = (name, path = new Set()) => {
+    if (name === RELEASE_CI_JOB) return true;
+    if (path.has(name) || jobs[name] === undefined) return false;
+    const next = new Set(path).add(name);
+    return needsThatMustSucceed(jobs[name]).some((need) => waitsForCi(need, next));
+  };
+  return Object.entries(jobs)
+    .filter(([name, job]) => {
+      const environment = jobEnvironment(job);
+      if (environment === undefined || environment === "release-approval") return false;
+      if (RELEASE_CI_EXEMPT_JOBS.get(name) === jobCondition(job)) return false;
+      return !waitsForCi(name);
+    })
+    .map(([name]) => name);
+};
+
+test("no release credential job can start before the release-ci job passes", () => {
+  const doc = readParsedWorkflow(".github/workflows/release.yml");
+  const jobs = parsedWorkflowJobs(doc);
+
+  assert.deepEqual(jobsThatBypassReleaseCi(doc), []);
+  for (const name of ["release-verified", "sign", "authenticode", "type-aware-bundle-sign"]) {
+    assert.ok(jobNeeds(jobs[name]).includes(RELEASE_CI_JOB), `${name} must need release-ci`);
+  }
+  for (const name of RELEASE_CI_EXEMPT_JOBS.keys()) {
+    assert.ok(jobs[name], `${name} is exempt but does not exist`);
+  }
+
+  const gate = jobs[RELEASE_CI_JOB];
+  assert.deepEqual(jobNeeds(gate), ["release-context"]);
+  assert.deepEqual(gate.permissions, { contents: "read", actions: "read" });
+  assert.equal(jobEnvironment(gate), undefined);
+  assert.match(
+    readFileSync("docs/development/release-security.md", "utf8"),
+    /^\| `release-ci` \|/mu,
+  );
+});
+
+test("the release build and validation jobs do not wait for the release-ci job", () => {
+  const jobs = parsedWorkflowJobs(readParsedWorkflow(".github/workflows/release.yml"));
+  const allNeeds = (name) => jobNeeds(jobs[name]).flatMap((need) => [need, ...allNeeds(need)]);
+
+  for (const name of [
+    "build",
+    "build-napi",
+    "musl-smoke",
+    "pgo-plan",
+    "pgo-profile",
+    "pgo-profile-cross",
+    "sbom",
+    "type-aware-bundle",
+    "validate",
+  ]) {
+    assert.ok(allNeeds(name).includes("release-context"), `${name} must need release-context`);
+    assert.ok(!allNeeds(name).includes(RELEASE_CI_JOB), `${name} must not wait for release-ci`);
+  }
+});
+
+test("the release-ci policy rejects each way around the job", () => {
+  const bypassAfter = (mutate) => jobsThatBypassReleaseCi(mutateWorkflow("release.yml", mutate));
+  const withoutCi = (job) => {
+    job.needs = jobNeeds(job).filter((need) => need !== RELEASE_CI_JOB);
+  };
+  const resultCheck = "!cancelled() && needs.release-ci.result == 'success'";
+
+  assert.deepEqual(
+    bypassAfter((doc) => withoutCi(doc.jobs["type-aware-bundle-sign"])),
+    ["type-aware-bundle-sign"],
+  );
+  assert.deepEqual(
+    bypassAfter((doc) => {
+      doc.jobs.sign.if = "${{ always() && !inputs.auth_check }}";
+    }),
+    ["sign"],
+  );
+  assert.deepEqual(
+    bypassAfter((doc) => {
+      doc.jobs.sign.if = `\${{ ${resultCheck} }}`;
+    }),
+    [],
+  );
+  assert.deepEqual(
+    bypassAfter((doc) => {
+      doc.jobs.sign.if = `\${{ ${resultCheck} || inputs.pgo }}`;
+    }),
+    ["sign"],
+  );
+  // A job between the gate and a publisher can hide a failed gate too.
+  assert.deepEqual(
+    bypassAfter((doc) => {
+      doc.jobs["npm-root-approved"].if = "${{ !cancelled() }}";
+    }),
+    ["mcp-registry-publish"],
+  );
+  assert.deepEqual(
+    bypassAfter((doc) => {
+      doc.jobs["publisher-auth-check"].if = "github.ref == 'refs/heads/main'";
+    }),
+    ["publisher-auth-check"],
+  );
+  assert.deepEqual(
+    bypassAfter((doc) => {
+      doc.jobs["new-publisher"] = { environment: "${{ inputs.target }}", needs: "build" };
+    }),
+    ["new-publisher"],
+  );
 });
 
 test("the workflow job readers accept each YAML form and refuse an unchecked one", () => {
@@ -2581,11 +2723,8 @@ test("the release checks the release commit subject that concurrency exempts", (
 
   assert.match(context, /git log -1 --format=%s/);
   assert.match(context, /"chore: release \$\{TAG_NAME\}"/);
-  assert.ok(
-    context.indexOf("chore: release ${TAG_NAME}") <
-      context.indexOf("scripts/verify-release-ci.mjs"),
-    "the subject check must run before the CI gate waits",
-  );
+  // The subject check must run before the CI gate waits.
+  assert.match(indentedBlock(workflow, "release-ci", 2), /^ {4}needs: release-context$/mu);
 });
 
 test("CI runs the mutation runner tests at the declared runtime floors", () => {
@@ -4818,7 +4957,7 @@ test("release build dependencies never receive the binary signing credential", (
     "dependency execution must run outside the signing environment",
   );
   const signing = indentedBlock(workflow, "sign", 2);
-  assert.match(signing, /needs: \[build, authenticode, release-approval\]/u);
+  assert.match(signing, /needs: \[build, authenticode, release-ci, release-approval\]/u);
   assert.match(signing, /environment: release/u);
   assert.doesNotMatch(
     signing,
@@ -4853,7 +4992,7 @@ test("Windows binaries get an Authenticode signature before packaging", () => {
   const workflow = readWorkflow(".github/workflows/release.yml");
   const build = indentedBlock(workflow, "build", 2);
   const authenticode = indentedBlock(workflow, "authenticode", 2);
-  assert.match(authenticode, /needs: \[build, build-napi, release-approval\]/u);
+  assert.match(authenticode, /needs: \[build, build-napi, release-ci, release-approval\]/u);
   assert.match(authenticode, /^ {4}environment: windows-signing$/mu);
   assert.equal(
     workflow.match(/environment: windows-signing/gu)?.length,

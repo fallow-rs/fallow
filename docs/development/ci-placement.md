@@ -427,10 +427,11 @@ from pull requests to `main`, update `REQUIRED_WORKFLOWS` in
 
 ## Release gate
 
-A release must not start unless every check passed on the release commit.
-The `release-context` job in `release.yml` runs
-`scripts/verify-release-ci.mjs --sha "$GITHUB_SHA"` before anything builds or
-publishes. The script reads the workflow runs for the release SHA and:
+A release must not sign or publish unless every check passed on the release
+commit. The `release-ci` job in `release.yml` runs
+`scripts/verify-release-ci.mjs --sha "$GITHUB_SHA"` in parallel with the build
+jobs. Every signing and publication job needs `release-ci`. The script reads
+the workflow runs for the release SHA and:
 
 - requires a successful run of each workflow in `REQUIRED_WORKFLOWS`;
 - requires every other push run on that SHA to end as success, skipped, or
@@ -441,11 +442,12 @@ publishes. The script reads the workflow runs for the release SHA and:
   150 min (`--timeout-minutes`).
 
 Path filters can skip a required workflow on a release commit. Run the gate
-locally with `--dispatch-missing` before the release dispatch. After the grace
-period, the script starts each missing workflow once with
-`gh workflow run <file> --ref main` and waits for it. It starts runs only while
-`main` on GitHub is the release commit. Outside GitHub Actions, the token
-defaults to `gh auth token` and `--repo` defaults to the `origin` remote.
+locally with `--dispatch-missing --no-wait` before the release dispatch. After
+the grace period, the script starts each missing workflow once with
+`gh workflow run <file> --ref main` and exits. Without `--no-wait`, it waits
+for the results. It starts runs only while `main` on GitHub is the release
+commit. Outside GitHub Actions, the token defaults to `gh auth token` and
+`--repo` defaults to the `origin` remote.
 
 The release procedure tells you how to fix a missing or failed run.
 

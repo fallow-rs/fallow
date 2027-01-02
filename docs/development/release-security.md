@@ -14,6 +14,7 @@ creates, moves, or publishes Git tags or GitHub Releases.
 |---|---|---|
 | `release-approval` | Hold the one maintainer review of the run in the `release-approval` environment. Every job in `release` or `windows-signing` needs it | None |
 | `release-context` | Bind the dispatch to `main`, the release version, and an absent tag. Read the release channel from the tag for all later jobs | Read only |
+| `release-ci` | Wait until every required CI run on the release commit passed. It runs in parallel with the build jobs, and every signing and publication job needs it | Read only, plus `actions: read` |
 | `pgo-plan` | Select the PGO mode: reuse the profiles of the release pull request run, train, or off | Read only, plus `actions: read` |
 | `pgo-profile` | Build an instrumented binary, train the PGO profile on pinned public fixtures, and upload only the profile. In `reuse` mode, copy the profile from the `pgo-staged-profiles` artifact of this run | Read only |
 | `build` | Build unsigned binaries, archives, and NAPI addons | Read only |
@@ -245,6 +246,19 @@ and [federated app credentials](https://learn.microsoft.com/en-us/entra/workload
   is pending. A rejected review fails the approval job, and no credential job
   starts. The npm stage approval with 2FA stays a second, separate gate
   before the `fallow` root is public.
+- Start no job with a signing key or a registry identity before `release-ci`
+  passes. Each job of `release.yml` in `release` or `windows-signing` must
+  need `release-ci`, directly or through another job. `release-verified`,
+  `sign`, `authenticode` and `type-aware-bundle-sign` need it directly. When a
+  job on that path has a condition with `always()` or `!cancelled()`, the
+  condition must also require `needs.<job>.result == 'success'`. A policy test
+  checks these rules. `publisher-auth-check` is the only exception. It runs
+  only with `auth_check=true`, and every signing and publication job then
+  skips.
+- Keep `release-ci` out of the needs of the build, training and validation
+  jobs. They hold no credential, so they run while CI runs on the release
+  commit. A red CI run costs build minutes, but nothing is signed or
+  published.
 - A run that started before the approval job existed has no approval job.
   GitHub reruns such a run for 30 days with its original workflow file, so
   its credential jobs then start without a review. Remove the reviewers of
