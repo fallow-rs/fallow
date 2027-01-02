@@ -722,6 +722,7 @@ mod tests {
             other_locations: Vec::new(),
             fingerprint: "abc".into(),
             audit: None,
+            diff_risk_config_locked: false,
         };
         let kept = filter_findings_from_path(
             vec![finding],
@@ -766,6 +767,7 @@ mod tests {
             other_locations: Vec::new(),
             fingerprint: "override".into(),
             audit: None,
+            diff_risk_config_locked: false,
         };
         let source_level_in_diff = CiFinding {
             rule_id: "fallow/unused-export".into(),
@@ -777,6 +779,7 @@ mod tests {
             other_locations: Vec::new(),
             fingerprint: "in-diff".into(),
             audit: None,
+            diff_risk_config_locked: false,
         };
         let source_level_outside_diff = CiFinding {
             rule_id: "fallow/unused-export".into(),
@@ -788,6 +791,7 @@ mod tests {
             other_locations: Vec::new(),
             fingerprint: "out-diff".into(),
             audit: None,
+            diff_risk_config_locked: false,
         };
         let kept = summary_filter_with_scope(
             vec![
@@ -845,6 +849,7 @@ mod tests {
             other_locations: Vec::new(),
             fingerprint: "dep".into(),
             audit: None,
+            diff_risk_config_locked: false,
         };
         let kept = summary_filter_with_scope(vec![project_level], SummaryScope::Diff, |src| {
             filter_findings_from_path(
@@ -886,6 +891,7 @@ mod tests {
             other_locations: Vec::new(),
             fingerprint: "dep".into(),
             audit: None,
+            diff_risk_config_locked: false,
         };
         let kept = summary_filter_with_scope(vec![project_level], SummaryScope::Diff, |src| {
             filter_findings_from_path(
@@ -912,6 +918,7 @@ mod tests {
             other_locations: Vec::new(),
             fingerprint: "a".into(),
             audit: None,
+            diff_risk_config_locked: false,
         };
         let b = CiFinding {
             rule_id: "fallow/unused-dependency".into(),
@@ -923,6 +930,7 @@ mod tests {
             other_locations: Vec::new(),
             fingerprint: "b".into(),
             audit: None,
+            diff_risk_config_locked: false,
         };
         let kept = summary_filter_with_scope(vec![a, b], SummaryScope::All, |findings| findings);
         assert_eq!(kept[0].fingerprint, "b");
@@ -953,6 +961,7 @@ diff --git a/src/utils.ts b/src/utils.ts
             }],
             fingerprint: "cycle".into(),
             audit: None,
+            diff_risk_config_locked: false,
         };
         let export = CiFinding {
             rule_id: "fallow/unused-export".into(),
@@ -964,6 +973,7 @@ diff --git a/src/utils.ts b/src/utils.ts
             other_locations: Vec::new(),
             fingerprint: "export".into(),
             audit: None,
+            diff_risk_config_locked: false,
         };
         (DiffIndex::from_unified_diff(diff), vec![cycle, export])
     }
@@ -1119,6 +1129,7 @@ diff --git a/src/a.ts b/src/a.ts
             other_locations: Vec::new(),
             fingerprint: "a".into(),
             audit: None,
+            diff_risk_config_locked: false,
         };
         let drop = CiFinding {
             line: 3,
@@ -1174,6 +1185,7 @@ diff --git a/src/a.ts b/src/a.ts
             other_locations: Vec::new(),
             fingerprint: "range".into(),
             audit: None,
+            diff_risk_config_locked: false,
         };
         let outside = CiFinding {
             line: 8,

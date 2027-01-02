@@ -31,6 +31,7 @@ fn audit_finding(
             gate_exemption,
             gate,
         }),
+        diff_risk_config_locked: false,
     }
 }
 
@@ -231,6 +232,7 @@ fn audit_explicit_verdict_is_not_overridden_by_unattributed_advisory_errors() {
         other_locations: Vec::new(),
         fingerprint: "stale:src/a.ts:3".to_owned(),
         audit: None,
+        diff_risk_config_locked: false,
     };
     let body = render_audit(
         std::slice::from_ref(&stale_dupe_marker),

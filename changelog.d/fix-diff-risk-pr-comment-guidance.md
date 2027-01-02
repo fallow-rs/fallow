@@ -1,0 +1,4 @@
+### Fixed
+
+- **Diff-risk review comments, SARIF results, CodeClimate entries, and GitHub annotations no longer repeat evidence that already appears in the message.** Rules whose message already includes `({evidence})` or `` `{evidence}` `` now render that evidence once. JSON `message` and `evidence` fields stay unchanged. (Addresses [#8264](https://github.com/fallow-rs/fallow/issues/8264))
+- **Review guidance for config-locked `weakened-test` findings no longer suggests inline suppressions or `overrides`.** For rule-severity, ignore-entry, and other config-locked Fallow config changes (where `actions` is empty), the review guidance and `fallow explain weakened-test` now explain that inline comments are ignored and the base revision sets the minimum severity, and tell the reviewer to restore the base setting or verify whether the guardrail change is intentional. (Addresses [#8264](https://github.com/fallow-rs/fallow/issues/8264))

@@ -83,6 +83,9 @@ pub struct CiFinding {
     /// Audit facts that the inline review comment shows after the severity.
     /// `None` outside an audit with a base snapshot.
     pub audit: Option<crate::AuditReviewContext>,
+    /// Whether this finding is a config-locked `weakened-test` diff-risk
+    /// finding that inline comments and `overrides` cannot suppress.
+    pub diff_risk_config_locked: bool,
 }
 
 impl CiFinding {
@@ -287,6 +290,7 @@ fn finding_from_codeclimate(value: &Value) -> Option<CiFinding> {
             .unwrap_or("")
             .to_string(),
         audit: None,
+        diff_risk_config_locked: false,
         path,
         line,
         end_line,
@@ -321,6 +325,7 @@ fn finding_from_codeclimate_finding(finding: &CodeClimateFinding) -> CiFinding {
         other_locations,
         fingerprint: finding.fingerprint.clone(),
         audit: finding.audit,
+        diff_risk_config_locked: finding.diff_risk_config_locked,
     }
 }
 

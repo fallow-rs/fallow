@@ -1126,6 +1126,7 @@ mod tests {
                 owner: None,
                 group: None,
                 audit: None,
+                diff_risk_config_locked: false,
             })
             .collect::<Vec<_>>();
         let value = serde_json::to_value(&typed).expect("typed fixture serializes");
@@ -1231,6 +1232,7 @@ mod tests {
             severity: "minor".to_owned(),
             fingerprint: "abc".to_owned(),
             audit: None,
+            diff_risk_config_locked: false,
         }];
         let envelope = PrCommentEnvelope {
             marker_id: "fallow-results".to_owned(),
