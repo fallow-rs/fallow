@@ -30,6 +30,11 @@ case "$VARIANT" in
     # -Ztime-passes prints the time and the memory of each pass of the link.
     step one env RUSTC_BOOTSTRAP=1 cargo rustc "${RELEASE[@]}" -p fallow-multicall -- -Ztime-passes
     ;;
+  outliner-off)
+    # The link generates the machine code of every crate, so the option is
+    # only on the last rustc call.
+    step one cargo rustc "${RELEASE[@]}" -p fallow-multicall -- -Cllvm-args=-enable-machine-outliner=never
+    ;;
   split-b)
     step one "${CARGO[@]}" "${RELEASE[@]}" "${FOUR[@]}" --bin fallow-lsp --bin fallow-mcp
     ;;
@@ -52,7 +57,7 @@ case "$VARIANT" in
     ;;
 esac
 case "$VARIANT" in
-  split-b | cause | opt-*) ;;
+  split-b | cause | outliner-off | opt-*) ;;
   j5)
     wait "$background"
     cp "target/provider/$TARGET/release/fallow-similar-code" "target/$TARGET/release/"
