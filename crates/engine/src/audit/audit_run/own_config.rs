@@ -542,6 +542,7 @@ mod tests {
             fallback_roots: Vec::new(),
             extends_files: Vec::new(),
             load_hook: false,
+            worker_cache_dir: None,
         }
     }
 

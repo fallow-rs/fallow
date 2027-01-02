@@ -23,6 +23,7 @@ use crate::runtime::{RuntimeLookup, build_worker_command, find_supported_runtime
 use crate::worker_install::{WorkerInstallDir, install_worker};
 
 const MAX_STDERR_BYTES: usize = 16 * 1024;
+const MAX_CONFIG_STDERR_BYTES: usize = 64 * 1024;
 const WORKER_ENV: &[&str] = &[
     "PATH",
     "HOME",
@@ -207,17 +208,69 @@ fn read_bounded_stderr<R: Read>(mut reader: R) -> String {
     String::from_utf8_lossy(&out).trim().to_owned()
 }
 
+fn sanitize_log_text(budget: &mut usize, text: &str) -> String {
+    if *budget == 0 {
+        return String::new();
+    }
+    let mut clean = String::new();
+    let mut used_bytes = 0usize;
+    for c in text.chars().filter(|&c| !c.is_control() || c == '\t') {
+        let len = c.len_utf8();
+        if used_bytes + len > *budget {
+            break;
+        }
+        clean.push(c);
+        used_bytes += len;
+    }
+    *budget = budget.saturating_sub(used_bytes);
+    clean
+}
+
+fn emit_sanitized_config_log(budget: &mut usize, prefix: &str, text: &str) {
+    let clean = sanitize_log_text(budget, text);
+    if !clean.is_empty() {
+        fallow_io::errln!("{prefix} {clean}");
+    }
+}
+
+fn sanitize_level(level: &str) -> String {
+    let mut out = String::new();
+    for c in level
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+    {
+        if out.len() >= 16 {
+            break;
+        }
+        out.push(c);
+    }
+    if out.is_empty() {
+        "log".to_owned()
+    } else {
+        out
+    }
+}
+
 fn spawn_stdout_reader(
     stdout: std::process::ChildStdout,
     nonce: String,
+    stopped: Arc<AtomicBool>,
 ) -> (mpsc::Receiver<ReaderEvent>, thread::JoinHandle<()>) {
     // A single frame can contain 16 MiB. Keep at most one in the queue.
     let (tx, rx) = mpsc::sync_channel(1);
     let nonce_prefix = format!(r#"{{"n":"{nonce}","#);
     let handle = thread::spawn(move || {
         let mut reader = BufReader::new(stdout);
+        let mut stderr_budget = MAX_CONFIG_STDERR_BYTES;
         loop {
-            match read_bounded_line(&mut reader, &nonce_prefix, MAX_FRAME_BYTES) {
+            if stopped.load(Ordering::Acquire) {
+                break;
+            }
+            let read = read_bounded_line(&mut reader, &nonce_prefix, MAX_FRAME_BYTES);
+            if stopped.load(Ordering::Acquire) {
+                break;
+            }
+            match read {
                 Ok(StdoutLine::Eof) => {
                     let _ = tx.send(ReaderEvent::Eof);
                     break;
@@ -239,7 +292,7 @@ fn spawn_stdout_reader(
                                 }
                             }
                             Ok(_) => {
-                                fallow_io::errln!("[config] {line}");
+                                emit_sanitized_config_log(&mut stderr_budget, "[config]", &line);
                             }
                             Err(err) => {
                                 let _ = tx.send(ReaderEvent::InvalidFrame(err.to_string()));
@@ -247,7 +300,7 @@ fn spawn_stdout_reader(
                             }
                         }
                     } else {
-                        fallow_io::errln!("[config] {line}");
+                        emit_sanitized_config_log(&mut stderr_budget, "[config]", &line);
                     }
                 }
                 Err(err) => {
@@ -270,102 +323,77 @@ fn send_host_frame(
     stdin.flush().map_err(|err| err.to_string())
 }
 
+fn frame_timeout_error(timeout_label: &str, timeout_duration: Duration) -> WorkerError {
+    WorkerError {
+        kind: WorkerErrorKind::Timeout,
+        message: format!(
+            "code config {timeout_label} timed out after {} s",
+            timeout_duration.as_secs()
+        ),
+        hint: Some(format!(
+            "Config evaluation has a {} s limit. Remove slow network or unbounded loops from the config.",
+            timeout_duration.as_secs()
+        )),
+        location: None,
+        stderr_tail: None,
+        inputs: None,
+    }
+}
+
+fn startup_timeout_error(timeout_duration: Duration) -> WorkerError {
+    let mut err = frame_timeout_error("startup", timeout_duration);
+    err.hint = Some(
+        "The JavaScript runtime did not start in time. A busy machine, a cold disk or an antivirus scan can cause this. Run the command again."
+            .to_owned(),
+    );
+    err
+}
+
 fn recv_frame_with_deadline(
     rx: &mpsc::Receiver<ReaderEvent>,
     deadline: Instant,
     timeout_label: &str,
     timeout_duration: Duration,
+    log_budget: &mut usize,
 ) -> Result<WorkerPayload, WorkerError> {
     loop {
         let now = Instant::now();
         if now >= deadline {
-            return Err(WorkerError {
-                kind: WorkerErrorKind::Timeout,
-                message: format!(
-                    "code config {timeout_label} timed out after {} s",
-                    timeout_duration.as_secs()
-                ),
-                hint: Some(format!(
-                    "Config evaluation has a {} s limit. Remove slow network or unbounded loops from the config.",
-                    timeout_duration.as_secs()
-                )),
-                location: None,
-                stderr_tail: None,
-                inputs: None,
-            });
+            return Err(frame_timeout_error(timeout_label, timeout_duration));
         }
         match rx.recv_timeout(deadline - now) {
             Ok(ReaderEvent::Frame(WorkerPayload::Log { level, message })) => {
-                fallow_io::errln!("[config:{level}] {message}");
+                let prefix = format!("[config:{}]", sanitize_level(&level));
+                emit_sanitized_config_log(log_budget, &prefix, &message);
             }
             Ok(ReaderEvent::Frame(payload)) => return Ok(payload),
             Ok(ReaderEvent::OversizedFrame) => {
-                return Err(WorkerError {
-                    kind: WorkerErrorKind::Protocol,
-                    message: format!(
-                        "code config worker exceeded the {MAX_FRAME_BYTES}-byte frame limit"
-                    ),
-                    hint: None,
-                    location: None,
-                    stderr_tail: None,
-                    inputs: None,
-                });
+                return Err(protocol_error(&format!(
+                    "code config worker exceeded the {MAX_FRAME_BYTES}-byte frame limit"
+                )));
             }
             Ok(ReaderEvent::InvalidFrame(err)) => {
-                return Err(WorkerError {
-                    kind: WorkerErrorKind::Protocol,
-                    message: format!("invalid frame from code-config worker: {err}"),
-                    hint: None,
-                    location: None,
-                    stderr_tail: None,
-                    inputs: None,
-                });
+                return Err(protocol_error(&format!(
+                    "invalid frame from code-config worker: {err}"
+                )));
             }
             Ok(ReaderEvent::Eof) => {
-                return Err(WorkerError {
-                    kind: WorkerErrorKind::Protocol,
-                    message: "code-config worker exited before sending a response".to_owned(),
-                    hint: None,
-                    location: None,
-                    stderr_tail: None,
-                    inputs: None,
-                });
+                return Err(protocol_error(
+                    "code-config worker exited before sending a response",
+                ));
             }
             Ok(ReaderEvent::IoError(err)) => {
-                return Err(WorkerError {
-                    kind: WorkerErrorKind::Protocol,
-                    message: format!("failed to read from code-config worker: {err}"),
-                    hint: None,
-                    location: None,
-                    stderr_tail: None,
-                    inputs: None,
-                });
+                return Err(protocol_error(&format!(
+                    "failed to read from code-config worker: {err}"
+                )));
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                return Err(WorkerError {
-                    kind: WorkerErrorKind::Timeout,
-                    message: format!(
-                        "code config {timeout_label} timed out after {} s",
-                        timeout_duration.as_secs()
-                    ),
-                    hint: Some(format!(
-                        "Config evaluation has a {} s limit. Remove slow network or unbounded loops from the config.",
-                        timeout_duration.as_secs()
-                    )),
-                    location: None,
-                    stderr_tail: None,
-                    inputs: None,
-                });
+                return Err(frame_timeout_error(timeout_label, timeout_duration));
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                return Err(WorkerError {
-                    kind: WorkerErrorKind::Protocol,
-                    message: "code-config worker stdout closed unexpectedly".to_owned(),
-                    hint: None,
-                    location: None,
-                    stderr_tail: None,
-                    inputs: None,
-                });
+                return Err(protocol_error(
+                    "code-config worker stdout closed unexpectedly",
+                ));
             }
         }
     }
@@ -439,6 +467,26 @@ fn host_inputs(mut inputs: WorkerInputs) -> WorkerInputs {
     inputs
 }
 
+fn finish_worker_success(
+    mut stdin: std::process::ChildStdin,
+    nonce: &str,
+    mut child: ScopedChild,
+    terminator: Option<ProcessTreeTerminator>,
+) {
+    let _shutdown_watchdog =
+        spawn_deadline_watchdog(Instant::now() + SHUTDOWN_GRACE, terminator, None);
+    let _ = send_host_frame(
+        &mut stdin,
+        &HostEnvelope {
+            n: nonce,
+            payload: HostPayload::Shutdown,
+        },
+    );
+    drop(stdin);
+    let _ = child.wait_timeout(SHUTDOWN_GRACE);
+    drop(child);
+}
+
 /// Run one exchange and stop the process tree on success or failure.
 fn with_worker_process<T, F>(request: &EvalConfigRequest, exchange: F) -> Result<T, WorkerError>
 where
@@ -491,7 +539,9 @@ where
     };
 
     let nonce = generate_nonce();
-    let (stdout_rx, _stdout_handle) = spawn_stdout_reader(stdout, nonce.clone());
+    let stopped = Arc::new(AtomicBool::new(false));
+    let (stdout_rx, _stdout_handle) =
+        spawn_stdout_reader(stdout, nonce.clone(), Arc::clone(&stopped));
     let (stderr_tx, stderr_rx) = mpsc::channel();
     let _stderr_handle = thread::spawn(move || {
         let tail = read_bounded_stderr(stderr);
@@ -499,21 +549,13 @@ where
     });
 
     let exchange_result = exchange(&mut stdin, &stdout_rx, &nonce, terminator.clone());
+    stopped.store(true, Ordering::Release);
     // Release the reader if it waits for space in the queue.
     drop(stdout_rx);
 
     let result = match exchange_result {
         Ok(res) => {
-            let _ = send_host_frame(
-                &mut stdin,
-                &HostEnvelope {
-                    n: &nonce,
-                    payload: HostPayload::Shutdown,
-                },
-            );
-            drop(stdin);
-            let _ = child.wait_timeout(SHUTDOWN_GRACE);
-            drop(child);
+            finish_worker_success(stdin, &nonce, child, terminator);
             // Do not join reader threads without a bound: a detached grandchild
             // can inherit stdout/stderr and hold the pipe open after the worker
             // exits.
@@ -807,6 +849,7 @@ where
     }
 
     let mut frames_seen = 0usize;
+    let mut log_budget = MAX_CONFIG_STDERR_BYTES;
 
     loop {
         if is_cancelled(request.cancellation.as_ref()) {
@@ -820,6 +863,7 @@ where
             deadline,
             "custom rule execution",
             request.rules_timeout,
+            &mut log_budget,
         ) {
             Ok(WorkerPayload::HostQuery {
                 id,
@@ -887,7 +931,9 @@ fn handshake_worker_ready(
     nonce: &str,
     request: &EvalConfigRequest,
     cancellation: Option<&Arc<AtomicBool>>,
+    log_budget: &mut usize,
 ) -> Result<(WorkerRuntimeInfo, bool), WorkerError> {
+    let ready_deadline = Instant::now() + request.ready_timeout;
     send_host_frame(
         stdin,
         &HostEnvelope {
@@ -901,13 +947,20 @@ fn handshake_worker_ready(
     .map_err(|err| {
         if is_cancelled(cancellation) {
             cancelled_error()
+        } else if Instant::now() >= ready_deadline {
+            startup_timeout_error(request.ready_timeout)
         } else {
             protocol_error(&format!("failed to send hello frame: {err}"))
         }
     })?;
 
-    let ready_deadline = Instant::now() + request.ready_timeout;
-    match recv_frame_with_deadline(stdout_rx, ready_deadline, "startup", request.ready_timeout) {
+    match recv_frame_with_deadline(
+        stdout_rx,
+        ready_deadline,
+        "startup",
+        request.ready_timeout,
+        log_budget,
+    ) {
         Ok(WorkerPayload::Ready {
             protocol,
             runtime,
@@ -931,15 +984,10 @@ fn handshake_worker_ready(
             "expected ready frame from code-config worker, got {other:?}"
         ))),
         Err(_) if is_cancelled(cancellation) => Err(cancelled_error()),
-        Err(mut err) => {
-            if err.kind == WorkerErrorKind::Timeout {
-                err.hint = Some(
-                    "The JavaScript runtime did not start in time. A busy machine, a cold disk or an antivirus scan can cause this. Run the command again."
-                        .to_owned(),
-                );
-            }
-            Err(err)
+        Err(err) if err.kind == WorkerErrorKind::Timeout => {
+            Err(startup_timeout_error(request.ready_timeout))
         }
+        Err(err) => Err(err),
     }
 }
 
@@ -954,16 +1002,23 @@ fn run_eval_exchange(
     if is_cancelled(cancellation) {
         return Err(cancelled_error());
     }
-    let _watchdog = cancellation.map(|flag| {
-        spawn_deadline_watchdog(
-            Instant::now() + request.ready_timeout + request.eval_timeout,
-            terminator,
-            Some(Arc::clone(flag)),
-        )
-    });
+    let eval_total_deadline =
+        Instant::now() + request.ready_timeout.saturating_add(request.eval_timeout);
+    let _watchdog = spawn_deadline_watchdog(
+        eval_total_deadline,
+        terminator,
+        cancellation.map(Arc::clone),
+    );
+    let mut log_budget = MAX_CONFIG_STDERR_BYTES;
 
-    let (worker_runtime, load_hook) =
-        handshake_worker_ready(stdin, stdout_rx, nonce, request, cancellation)?;
+    let (worker_runtime, load_hook) = handshake_worker_ready(
+        stdin,
+        stdout_rx,
+        nonce,
+        request,
+        cancellation,
+        &mut log_budget,
+    )?;
 
     if is_cancelled(cancellation) {
         return Err(cancelled_error());
@@ -977,6 +1032,7 @@ fn run_eval_exchange(
         .map(|p| p.to_string_lossy().into_owned())
         .collect();
 
+    let eval_deadline = Instant::now() + request.eval_timeout;
     send_host_frame(
         stdin,
         &HostEnvelope {
@@ -994,13 +1050,20 @@ fn run_eval_exchange(
     .map_err(|err| {
         if is_cancelled(cancellation) {
             cancelled_error()
+        } else if Instant::now() >= eval_deadline {
+            frame_timeout_error("evaluation", request.eval_timeout)
         } else {
             protocol_error(&format!("failed to send eval_config frame: {err}"))
         }
     })?;
 
-    let eval_deadline = Instant::now() + request.eval_timeout;
-    match recv_frame_with_deadline(stdout_rx, eval_deadline, "evaluation", request.eval_timeout) {
+    match recv_frame_with_deadline(
+        stdout_rx,
+        eval_deadline,
+        "evaluation",
+        request.eval_timeout,
+        &mut log_budget,
+    ) {
         Ok(WorkerPayload::EvalResult {
             id: 1,
             config,
@@ -1407,5 +1470,23 @@ export default await new Promise(() => {{}});
             std::mem::size_of::<WorkerError>() < 128,
             "WorkerError must stay under clippy::result_large_err threshold across platforms"
         );
+    }
+
+    #[test]
+    fn sanitize_log_text_strips_controls_and_bounds_utf8_bytes() {
+        let mut budget = 10;
+        let cleaned = sanitize_log_text(&mut budget, "\x1b[31mhi\t\x07\u{1F600}\u{1F600}");
+        // "[31mhi\t" is 7 bytes; one 4-byte emoji would reach 11 > 10, so it stops at 7.
+        assert_eq!(cleaned, "[31mhi\t");
+        assert_eq!(budget, 3);
+
+        // Next call uses remaining 3-byte budget.
+        let rest = sanitize_log_text(&mut budget, "abcd");
+        assert_eq!(rest, "abc");
+        assert_eq!(budget, 0);
+        assert_eq!(sanitize_log_text(&mut budget, "more"), "");
+
+        assert_eq!(sanitize_level("warn\x1b[0m\n"), "warn0m");
+        assert_eq!(sanitize_level("\x1b\n"), "log");
     }
 }

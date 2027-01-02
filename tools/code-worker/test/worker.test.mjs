@@ -579,3 +579,53 @@ test("ctx.fs.glob rejects inverted character ranges cleanly and avoids catastrop
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("ctx.fs rejects ancestor symlink escapes, dangling leaf symlinks, and oversized readText", async () => {
+  const dir = makeTempProject();
+  const outside = makeTempProject();
+  try {
+    fs.symlinkSync(outside, path.join(dir, "escape-dir"), "dir");
+    fs.symlinkSync(path.join(outside, "nonexistent.txt"), path.join(dir, "dangling-link"));
+    fs.writeFileSync(path.join(dir, "ok.txt"), "hello\n");
+    // 16 MiB + 1 byte sparse/zero file to exceed MAX_CTX_READ_BYTES.
+    const bigPath = path.join(dir, "oversized.txt");
+    const fd = fs.openSync(bigPath, "w");
+    fs.ftruncateSync(fd, 16 * 1024 * 1024 + 1);
+    fs.closeSync(fd);
+
+    const configPath = path.join(dir, "fallow.config.mjs");
+    fs.writeFileSync(
+      configPath,
+      `export default async (ctx) => {
+  const probe = (fn) => fn().then(() => "ok", (err) => err.message);
+  return {
+    entry: [
+      await probe(() => ctx.fs.exists("escape-dir/nonexistent.txt")),
+      await probe(() => ctx.fs.readText("escape-dir/nonexistent.txt")),
+      await probe(() => ctx.fs.exists("dangling-link")),
+      await probe(() => ctx.fs.readText("oversized.txt")),
+      String(await ctx.fs.exists("oversized.txt")),
+      (await ctx.fs.readText("ok.txt")).trim(),
+    ],
+  };
+};
+`,
+    );
+
+    const { code, frames } = await runWorker(configPath, dir);
+    assert.equal(code, 0);
+    const result = frames.find((f) => f.kind === "eval_result");
+    assert.ok(result, `expected eval_result frame: ${JSON.stringify(frames)}`);
+    const [escapeExists, escapeRead, danglingExists, bigRead, bigExists, okRead] =
+      result.config.entry;
+    assert.match(escapeExists, /links outside the project root/);
+    assert.match(escapeRead, /links outside the project root/);
+    assert.match(danglingExists, /links outside the project root/);
+    assert.match(bigRead, /exceeds|too large|maximum|16/i);
+    assert.equal(bigExists, "true");
+    assert.equal(okRead, "hello");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});

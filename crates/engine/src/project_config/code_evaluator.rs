@@ -47,6 +47,13 @@ impl WorkerEvaluator {
             fallback_roots,
         }
     }
+
+    fn worker_cache_dir(&self) -> Option<PathBuf> {
+        match &self.install_dir {
+            WorkerInstallDir::Cache(dir) => Some(dir.clone()),
+            WorkerInstallDir::Ephemeral => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -82,11 +89,12 @@ impl CodeConfigEvaluator for WorkerEvaluator {
         };
 
         // Check sound per-process memo before spawning a worker child.
-        if let Some(cached) = {
+        if let Some(mut cached) = {
             let guard = memo_store().lock().unwrap_or_else(PoisonError::into_inner);
             guard.get(&key).cloned()
         } && !code_inputs_changed(&canonical_root, &cached.evaluation.state.inputs)
         {
+            cached.evaluation.state.worker_cache_dir = self.worker_cache_dir();
             return Ok(cached.evaluation);
         }
 
@@ -154,6 +162,7 @@ impl CodeConfigEvaluator for WorkerEvaluator {
                 fallback_roots: self.fallback_roots.clone(),
                 extends_files: Vec::new(),
                 load_hook: result.load_hook,
+                worker_cache_dir: self.worker_cache_dir(),
             },
         };
 
@@ -183,8 +192,13 @@ fn code_inputs_changed_with_env(
     inputs: &CodeInputs,
     lookup_env: impl Fn(&str) -> Option<String>,
 ) -> bool {
-    for entry in inputs.modules.iter().chain(inputs.files.iter()) {
+    for entry in &inputs.modules {
         if hash_path_like_worker(&entry.path) != entry.sha256 {
+            return true;
+        }
+    }
+    for entry in &inputs.files {
+        if !hash_path_inside_root(root, &entry.path).matches(entry.sha256.as_deref()) {
             return true;
         }
     }
@@ -235,10 +249,64 @@ fn collect_workspace_manifest_hashes(root: &Path) -> Vec<CodeFileInput> {
         .iter()
         .map(|name| {
             let path = root.join(name);
-            let sha256 = hash_path_like_worker(&path);
+            let sha256 = hash_path_inside_root(root, &path).into_recorded();
             CodeFileInput { path, sha256 }
         })
         .collect()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ConfinedFileState {
+    Missing,
+    Hash(String),
+    Invalid,
+}
+
+impl ConfinedFileState {
+    fn matches(&self, recorded: Option<&str>) -> bool {
+        match (self, recorded) {
+            (Self::Missing, None) => true,
+            (Self::Hash(actual), Some(expected)) => actual == expected,
+            _ => false,
+        }
+    }
+
+    fn into_recorded(self) -> Option<String> {
+        match self {
+            Self::Hash(hash) => Some(hash),
+            Self::Missing | Self::Invalid => None,
+        }
+    }
+}
+
+fn hash_path_inside_root(root: &Path, path: &Path) -> ConfinedFileState {
+    if fallow_io::read_guard::leaves_root(root, path) {
+        return ConfinedFileState::Invalid;
+    }
+    if let Err(err) = std::fs::symlink_metadata(path) {
+        return if err.kind() == std::io::ErrorKind::NotFound {
+            ConfinedFileState::Missing
+        } else {
+            ConfinedFileState::Invalid
+        };
+    }
+    if !fallow_io::read_guard::is_inside_root(root, path) {
+        return ConfinedFileState::Invalid;
+    }
+    let Ok(meta) = std::fs::metadata(path) else {
+        return ConfinedFileState::Invalid;
+    };
+    if meta.is_dir() {
+        return ConfinedFileState::Hash("dir".to_owned());
+    }
+    let Ok(bytes) = fallow_io::read_guard::read_bytes_inside(
+        root,
+        path,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+    ) else {
+        return ConfinedFileState::Invalid;
+    };
+    ConfinedFileState::Hash(sha256_hex(&bytes))
 }
 
 fn hash_path_like_worker(path: &Path) -> Option<String> {
@@ -773,5 +841,74 @@ mod tests {
             "glob patterns rejected by globset must return None instead of hashing empty matches"
         );
         assert!(code_inputs_changed_with_env(dir.path(), &tracked, |_| None));
+    }
+
+    #[test]
+    fn inputs_files_rejects_outside_root_while_inputs_modules_allows_shared_helpers() {
+        let project = tempfile::tempdir().expect("project");
+        let outside = tempfile::tempdir().expect("outside");
+        let shared_mod = outside.path().join("shared-helper.ts");
+        let outside_file = outside.path().join("secret.txt");
+        std::fs::write(&shared_mod, "export const x = 1;\n").expect("write mod");
+        std::fs::write(&outside_file, "secret\n").expect("write file");
+
+        let shared_mod_hash = sha256_hex(b"export const x = 1;\n");
+        let outside_file_hash = sha256_hex(b"secret\n");
+
+        // Monorepo shared module outside root stays valid when unchanged.
+        let mod_inputs = CodeInputs {
+            modules: vec![CodeFileInput {
+                path: shared_mod,
+                sha256: Some(shared_mod_hash),
+            }],
+            ..CodeInputs::default()
+        };
+        assert!(!code_inputs_changed_with_env(
+            project.path(),
+            &mod_inputs,
+            |_| None
+        ));
+
+        // ctx.fs file outside root must never hash as unchanged (fail closed),
+        // whether recorded with a digest or as previously missing.
+        let file_inputs = CodeInputs {
+            files: vec![CodeFileInput {
+                path: outside_file.clone(),
+                sha256: Some(outside_file_hash),
+            }],
+            ..CodeInputs::default()
+        };
+        assert!(code_inputs_changed_with_env(
+            project.path(),
+            &file_inputs,
+            |_| None
+        ));
+
+        let missing_to_outside = CodeInputs {
+            files: vec![CodeFileInput {
+                path: outside_file,
+                sha256: None,
+            }],
+            ..CodeInputs::default()
+        };
+        assert!(code_inputs_changed_with_env(
+            project.path(),
+            &missing_to_outside,
+            |_| None
+        ));
+
+        // A genuinely missing file inside root still matches `None`.
+        let missing_inside = CodeInputs {
+            files: vec![CodeFileInput {
+                path: project.path().join("absent.json"),
+                sha256: None,
+            }],
+            ..CodeInputs::default()
+        };
+        assert!(!code_inputs_changed_with_env(
+            project.path(),
+            &missing_inside,
+            |_| None
+        ));
     }
 }

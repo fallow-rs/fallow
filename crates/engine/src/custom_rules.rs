@@ -66,11 +66,7 @@ pub fn run_custom_rules(
         return Ok(Vec::new());
     }
 
-    let install_dir = if config.no_cache() {
-        WorkerInstallDir::Ephemeral
-    } else {
-        WorkerInstallDir::Cache(config.cache_dir.clone())
-    };
+    let install_dir = worker_install_dir(config, code);
     let mut eval_req = EvalConfigRequest::new(
         code.config_path.clone(),
         config.root.clone(),
@@ -185,6 +181,19 @@ fn normalize_contained_finding_path(root: &std::path::Path, raw: &str) -> Option
     Some(stack.join("/"))
 }
 
+fn worker_install_dir(
+    config: &ResolvedConfig,
+    code: &fallow_config::CodeConfigState,
+) -> WorkerInstallDir {
+    if config.no_cache() {
+        WorkerInstallDir::Ephemeral
+    } else {
+        code.worker_cache_dir
+            .clone()
+            .map_or(WorkerInstallDir::Ephemeral, WorkerInstallDir::Cache)
+    }
+}
+
 fn map_rule_worker_error(err: WorkerError) -> EngineError {
     if err.kind == WorkerErrorKind::Cancelled {
         return EngineError::cancelled("custom rules");
@@ -208,4 +217,68 @@ fn map_rule_worker_error(err: WorkerError) -> EngineError {
         );
     }
     EngineError::with_code(kind.error_code(), message)
+}
+
+#[cfg(test)]
+mod tests {
+    use fallow_config::{
+        CodeConfigState, CodeInputs, CodeManifest, CodeRuntimeInfo, FallowConfig, OutputFormat,
+    };
+
+    use super::*;
+
+    fn test_code_state(worker_cache_dir: Option<PathBuf>) -> CodeConfigState {
+        CodeConfigState {
+            manifest: CodeManifest::default(),
+            inputs: CodeInputs::default(),
+            runtime: CodeRuntimeInfo {
+                name: "node".to_owned(),
+                version: "22.15.0".to_owned(),
+            },
+            config_path: PathBuf::from("/repo/fallow.config.ts"),
+            fallback_roots: Vec::new(),
+            extends_files: Vec::new(),
+            load_hook: false,
+            worker_cache_dir,
+        }
+    }
+
+    #[test]
+    fn custom_rules_worker_install_dir_ignores_config_cache_dir() {
+        let mut config = FallowConfig::default().resolve(
+            PathBuf::from("/repo"),
+            OutputFormat::Json,
+            1,
+            false,
+            true,
+            None,
+        );
+        config.cache_dir = PathBuf::from("/untrusted/from-config-cache-dir");
+
+        let pre_config = PathBuf::from("/trusted/pre-config-cache");
+        let with_cache = test_code_state(Some(pre_config.clone()));
+        assert_eq!(
+            worker_install_dir(&config, &with_cache),
+            WorkerInstallDir::Cache(pre_config)
+        );
+
+        let without_cache = test_code_state(None);
+        assert_eq!(
+            worker_install_dir(&config, &without_cache),
+            WorkerInstallDir::Ephemeral
+        );
+
+        let no_cache_config = FallowConfig::default().resolve(
+            PathBuf::from("/repo"),
+            OutputFormat::Json,
+            1,
+            true,
+            true,
+            None,
+        );
+        assert_eq!(
+            worker_install_dir(&no_cache_config, &with_cache),
+            WorkerInstallDir::Ephemeral
+        );
+    }
 }

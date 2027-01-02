@@ -182,6 +182,8 @@ pub struct CodeConfigState {
     pub extends_files: Vec<CodeExtendsSnapshot>,
     /// Whether the worker had `module.registerHooks` active during evaluation.
     pub load_hook: bool,
+    /// Pre-config worker cache directory resolved from CLI or environment.
+    pub worker_cache_dir: Option<PathBuf>,
 }
 
 impl CodeConfigState {
