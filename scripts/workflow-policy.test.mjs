@@ -1090,7 +1090,7 @@ test("regular CI keeps affected checks on Ubuntu", () => {
     /^[ \t]+run: cargo test -p fallow-cli -p fallow-mcp -p fallow-lsp --test drift -- --include-ignored$/m,
   );
   assert.doesNotMatch(windowsRustJob, /--test drift|cargo build -p fallow-mcp/);
-  // Check path separators on Windows before the weekly release validation.
+  // Check path separators on Windows before the nightly release validation.
   assert.ok(windowsRustPaths.includes("crates/config/**"));
   assert.ok(windowsRustPaths.includes("crates/types/**"));
   assert.ok(windowsRustPaths.includes("crates/io/**"));
@@ -1222,11 +1222,6 @@ test("release runs the Windows tests, NAPI and lint checks without credentials",
     assert.match(windowsJob, /permissions:\n\s+contents: read/);
     assert.doesNotMatch(windowsJob, /id-token: write|contents: write|secrets\./);
     assert.doesNotMatch(windowsJob, /continue-on-error|^ {4}needs:/mu);
-    assert.ok(
-      windowsJob.includes(
-        "    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}\n",
-      ),
-    );
     assert.match(windowsJob, /run: git diff --exit-code/);
   }
   assert.match(lintJob, /npm --prefix npm\/fallow test/);
@@ -1299,10 +1294,6 @@ test("release runs the test suite natively on arm64 Linux and Apple Silicon", ()
     assert.ok(arm64Job, "release validation has both arm64 jobs");
     assert.equal(arm64Job["runs-on"], "${{ matrix.os }}");
     assert.equal(arm64Job.strategy["fail-fast"], false);
-    assert.equal(
-      arm64Job.if,
-      "${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}",
-    );
     assert.deepEqual(arm64Job.permissions, { contents: "read" });
     assert.doesNotMatch(JSON.stringify(arm64Job), /secrets\.|continue-on-error/u);
   }
@@ -1610,7 +1601,7 @@ test("workflows without a push trigger never save a Rust cache", () => {
   // weekly run saves is gone before its next run, and it evicts the caches
   // that pull request jobs restore. A release keeps its caches, because a
   // re-run of a failed release job reuses them within minutes.
-  // release-validation.yml also runs every week; that run saves nothing.
+  // release-validation.yml also runs every night; that run saves nothing.
   const KEEPS_CACHE = new Set(["release.yml"]);
   const SAVE_IF = new Map([
     [
@@ -2172,7 +2163,7 @@ test("release publication waits for the aggregate verification gate", () => {
   // the workflow unparseable and every dispatch fails with HTTP 422.
   assert.doesNotMatch(workflow, /^\s+administration:/mu);
   assert.match(build, /needs: \[release-context, pgo-profile, pgo-profile-cross\]/);
-  assert.match(validate, /needs: release-context/);
+  assert.match(validate, /needs: \[release-context, validation-plan\]/);
   assert.match(similarCodeConformance, /needs: \[build, sign\]/);
   assert.match(similarCodeConformance, /permissions:\n\s+contents: read/);
   assert.doesNotMatch(similarCodeConformance, /id-token: write|contents: write/);
@@ -2219,7 +2210,7 @@ test("release publication waits for the aggregate verification gate", () => {
   assert.match(similarCodeConformance, /semantic-clone-candle-conformance\.mjs/);
   assert.match(
     gate,
-    /needs: \[release-ci, build, build-napi, sign, validate, similar-code-conformance, musl-smoke, type-aware-bundle-sign\]/,
+    /needs: \[release-ci, build, build-napi, sign, validation-plan, validate, similar-code-conformance, musl-smoke, type-aware-bundle-sign\]/,
   );
   assert.match(gate, /permissions: \{\}/);
   assert.match(
@@ -2671,6 +2662,7 @@ test("the release build and validation jobs do not wait for the release-ci job",
     "sbom",
     "type-aware-bundle",
     "validate",
+    "validation-plan",
   ]) {
     assert.ok(allNeeds(name).includes("release-context"), `${name} must need release-context`);
     assert.ok(!allNeeds(name).includes(RELEASE_CI_JOB), `${name} must not wait for release-ci`);
@@ -6172,6 +6164,7 @@ const PULL_REQUEST_WORKFLOWS = [
   "pgo-release-profile.yml",
   "pgo-validate.yml",
   "protocol-parity.yml",
+  "release-validation.yml",
   "signing-migration.yml",
   "test-action.yml",
 ];

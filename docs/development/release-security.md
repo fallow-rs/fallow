@@ -23,9 +23,10 @@ creates, moves, or publishes Git tags or GitHub Releases.
 | `sign` | Sign downloaded raw binaries and stage npm binary payloads on fresh runners | Artifact signing only |
 | `type-aware-bundle` | Build one type-aware bundle per Node platform from the lockfile-pinned TypeScript tarballs, check their integrity, and start the linux-x64 bundle once | Read only |
 | `type-aware-bundle-sign` | Sign the downloaded type-aware bundles on a fresh runner | Artifact signing only |
-| `validate` | Reusable release validation, including the similar-code sidecar dependency audit | Read only |
+| `validation-plan` | Look for a complete successful validation run on the Git tree of the release commit. Without that proof, the mode is `run` | Read only, plus `actions: read` |
+| `validate` | Reusable release validation. It always runs the similar-code sidecar dependency audit and the public skills contract check, and every other job when `validation-plan` gives no proof | Read only |
 | `musl-smoke` | Run the exact unsigned musl binaries in a digest-pinned Alpine container on x64 and arm64 | Read only |
-| `release-verified` | Join build, signing, validation, `similar-code-conformance`, `musl-smoke`, and `type-aware-bundle-sign` | None |
+| `release-verified` | Accept the validation result. Join build, signing, validation, `similar-code-conformance`, `musl-smoke`, and `type-aware-bundle-sign` | None |
 | `release-assets` | Flatten and store the complete GitHub asset bundle, including all VSIX targets | Read only |
 | `release-ready` | Require the exact result of each publication job for the release channel, and prove the tag is still absent | Read only |
 | `publish-crates` | Publish prevalidated crates in dependency order. Skipped for a release candidate | crates.io OIDC |
@@ -572,10 +573,37 @@ and [federated app credentials](https://learn.microsoft.com/en-us/entra/workload
   Windows addon before that signature. The job executes dependency code and holds no credential.
 - Keep the similar-code sidecar dependency audit in `release-validation.yml`.
   Its `cargo audit` call ignores exactly the advisory IDs in
-  `tools/similar-code-sidecar/audit-allowlist.json`. The pre-flight
-  validation dispatch runs it before a version bump, and `validate` runs it
-  again before `release-verified`, so a new upstream advisory stops the
-  release before any publication job.
+  `tools/similar-code-sidecar/audit-allowlist.json`. The nightly run and the
+  release pull request run it, and `validate` runs it in each release before
+  `release-verified`, so a new upstream advisory stops the release before any
+  publication job.
+- Publish only a tree that passed every validation job. `validation-plan` gives
+  `reuse` only for a run of `release-validation.yml` that meets all of these
+  rules:
+  - The repository and the head repository of the run are this repository, so a
+    fork cannot give proof.
+  - The head commit of the run has the Git tree of the release commit. A change
+    of the workflow file changes the tree, so a run of a changed workflow proves
+    only the tree that holds the change.
+  - The job names of the last attempt equal the job names of the workflow file
+    of the release commit, and each job ended with `success`. A skipped,
+    missing or unknown job fails the proof.
+  - No newer run on that tree failed, was cancelled or still runs.
+
+  Every error gives `run`. The plan reads only run and job results. It reads no
+  artifact of another run, so nothing of that run can enter the release.
+- Run `similar-code-audit` and `skills-contract` in each release. They read the
+  advisories and the companion repository of that day, so an earlier run is no
+  proof for them.
+- Keep `validate` free of a condition on the plan mode. GitHub skips every job
+  after a skipped job in the `needs` chain, so a skipped `validate` would skip
+  each publication job. The input `day_checks_only` limits the jobs instead.
+- Accept a validation result only in `release-verified`: mode `reuse` with a
+  run ID, or mode `run`, each with a successful `validate`. Every other state
+  fails.
+- Give the jobs of `release-validation.yml` only `contents: read`, and no
+  secret. On a pull request they run only for a `chore/release-v*` branch of
+  this repository, and they check out the head commit.
 - Require repository release immutability before publication. Verify it in the
   maintainer pre-flight, not in the workflow: reading
   `repos/{owner}/{repo}/immutable-releases` needs the Administration read

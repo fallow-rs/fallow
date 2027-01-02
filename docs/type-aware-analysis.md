@@ -1305,7 +1305,7 @@ npm run type-aware:corpus -- verify-publication \
 
 `release-check` keeps the tracked evidence current between regenerations. It
 runs in `release-validation.yml`, so it gates each release and runs every
-week. It runs `prepare`, `discover`, `evidence` and `adjudicate` with the
+night. It runs `prepare`, `discover`, `evidence` and `adjudicate` with the
 release candidate on macOS arm64. It fails when the confirmed and
 contract-preserved records no longer match the checked-in reviews, when a
 project loses all its candidates, or when the candidate count drops by more
