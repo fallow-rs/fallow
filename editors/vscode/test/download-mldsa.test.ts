@@ -52,8 +52,8 @@ const writeSignatures = (ed25519: Buffer | null, mldsa65: Buffer | null): void =
 };
 
 describe("mldsaRequired", () => {
-  it("requires an ML-DSA-65 signature whenever the version is known", () => {
-    expect(mldsaRequired(null)).toBe(false);
+  it("requires an ML-DSA-65 signature unconditionally, including when the version is unknown", () => {
+    expect(mldsaRequired(null)).toBe(true);
     for (const version of [
       "3.53.0",
       "v3.53.0",
@@ -125,10 +125,10 @@ describe("verifyBinarySignatureWithKeys", () => {
     }
   });
 
-  it("accepts Ed25519 alone when the version is unknown", () => {
+  it("refuses Ed25519 alone when the version is unknown", () => {
     const signer = testKeys(1);
     writeSignatures(signer.signEd25519(BINARY), null);
-    expect(verifyBinarySignatureWithKeys(binaryPath, null, signer.keys)).toBe(true);
+    expect(verifyBinarySignatureWithKeys(binaryPath, null, signer.keys)).toBe(false);
   });
 });
 

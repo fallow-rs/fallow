@@ -41,6 +41,7 @@ interface ExtensionPackage {
   readonly capabilities?: {
     readonly untrustedWorkspaces?: {
       readonly supported?: string;
+      readonly restrictedConfigurations?: readonly string[];
     };
   };
   readonly contributes: {
@@ -147,6 +148,16 @@ describe("package.json view title menus", () => {
 });
 
 describe("package.json remote config trust setting", () => {
+  it("keeps lspPath machine-controlled and restricted in untrusted workspaces", () => {
+    const setting = pkg.contributes.configuration.properties["fallow.lspPath"];
+
+    expect(setting?.default).toBe("");
+    expect(setting?.scope).toBe("machine");
+    expect(pkg.capabilities?.untrustedWorkspaces?.restrictedConfigurations).toEqual(
+      expect.arrayContaining(["fallow.lspPath", "fallow.codeConfig", "fallow.allowRemoteExtends"]),
+    );
+  });
+
   it("keeps remote config trust machine-controlled", () => {
     const setting = pkg.contributes.configuration.properties["fallow.allowRemoteExtends"];
 

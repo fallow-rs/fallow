@@ -32,15 +32,21 @@ const getConfiguredValue = <T>(key: string): T | undefined => {
   );
 };
 
-export const getLspPath = (): string => getConfig().get<string>("lspPath", "");
+export const getLspPath = (): string => {
+  const inspected = getConfig().inspect<string>("lspPath");
+  return typeof inspected?.globalValue === "string" ? inspected.globalValue : "";
+};
+
+export const getAllowRemoteExtendsSetting = (): boolean =>
+  getConfig().inspect<boolean>("allowRemoteExtends")?.globalValue === true;
 
 export const getAllowRemoteExtends = (): boolean =>
-  getConfig().get<boolean>("allowRemoteExtends", false);
+  vscode.workspace.isTrusted === true && getAllowRemoteExtendsSetting();
 
 export type CodeConfigTrust = "allow" | "deny";
 
 export const getCodeConfigSetting = (): CodeConfigTrust =>
-  getConfig().get<string>("codeConfig", "deny") === "allow" ? "allow" : "deny";
+  getConfig().inspect<string>("codeConfig")?.globalValue === "allow" ? "allow" : "deny";
 
 export const getCodeConfigTrust = (): CodeConfigTrust =>
   vscode.workspace.isTrusted === true && getCodeConfigSetting() === "allow" ? "allow" : "deny";

@@ -10,6 +10,7 @@ let mockArch = "x64";
 // and `mockDirs` marks which of those are directories (for lspPath dir support).
 let mockExistsSync: (p: string) => boolean = () => false;
 let mockDirs: ReadonlySet<string> = new Set();
+let mockRealpaths: Readonly<Record<string, string>> = {};
 
 vi.mock("node:os", () => ({
   platform: () => mockPlatform,
@@ -18,14 +19,19 @@ vi.mock("node:os", () => ({
 
 vi.mock("node:fs", () => ({
   existsSync: (p: string) => mockExistsSync(p),
-  statSync: (p: string) => ({ isDirectory: () => mockDirs.has(p) }),
+  statSync: (p: string) => ({
+    isDirectory: () => mockDirs.has(p),
+    isFile: () => mockExistsSync(p) && !mockDirs.has(p),
+  }),
+  realpathSync: Object.assign((p: string) => mockRealpaths[p] ?? p, {
+    native: (p: string) => mockRealpaths[p] ?? p,
+  }),
 }));
 
 // `node:path` resolves separators per the HOST os, but the resolver under test
 // runs on the user's real platform. To exercise Windows backslash handling from
 // a POSIX CI host, delegate to `path.win32` / `path.posix` based on
-// `mockPlatform`. `path` is used here only via the named members the source
-// imports (`join`, `dirname`, `basename`, `extname`, `delimiter`).
+// `mockPlatform`.
 vi.mock("node:path", async () => {
   const actual = await vi.importActual<typeof import("node:path")>("node:path");
   const select = (): typeof import("node:path") =>
@@ -39,15 +45,26 @@ vi.mock("node:path", async () => {
     dirname: (p: string) => select().dirname(p),
     basename: (p: string, ext?: string) => select().basename(p, ext),
     extname: (p: string) => select().extname(p),
+    isAbsolute: (p: string) => select().isAbsolute(p),
+    resolve: (...segments: string[]) => select().resolve(...segments),
+    relative: (from: string, to: string) => select().relative(from, to),
+    get sep() {
+      return select().sep;
+    },
     get delimiter() {
       return select().delimiter;
     },
   };
 });
 
+let mockWorkspaceTrusted = true;
+
 vi.mock("vscode", () => ({
   workspace: {
     workspaceFolders: undefined as Array<{ uri: { fsPath: string } }> | undefined,
+    get isTrusted() {
+      return mockWorkspaceTrusted;
+    },
   },
 }));
 
@@ -78,6 +95,8 @@ beforeEach(() => {
   mockArch = "x64";
   mockExistsSync = () => false;
   mockDirs = new Set();
+  mockRealpaths = {};
+  mockWorkspaceTrusted = true;
   setWorkspace(null);
 });
 
@@ -297,6 +316,33 @@ describe("findBinaryInPath - win32", () => {
       process.env["PATH"] = original;
     }
   });
+
+  it("strips surrounding double quotes from Windows PATH entries", () => {
+    const exe = path().join("C:\\Program Files\\fallow", "fallow-lsp.exe");
+    mockExistsSync = (p) => p === exe;
+    const original = process.env["PATH"];
+    process.env["PATH"] = `"C:\\Program Files\\fallow"${path().delimiter}C:\\other`;
+    try {
+      expect(findBinaryInPath("fallow-lsp")).toBe(exe);
+    } finally {
+      process.env["PATH"] = original;
+    }
+  });
+
+  it("skips differently-cased Windows workspace PATH directories in Restricted Mode", () => {
+    setWorkspace("C:\\Workspace\\Proj");
+    mockWorkspaceTrusted = false;
+    const workspaceExe = path().join("c:\\workspace\\proj\\bin", "fallow.exe");
+    const globalExe = path().join("C:\\tools", "fallow.exe");
+    mockExistsSync = (p) => p === workspaceExe || p === globalExe;
+    const original = process.env["PATH"];
+    process.env["PATH"] = `c:\\workspace\\proj\\bin${path().delimiter}C:\\tools`;
+    try {
+      expect(findBinaryInPath("fallow")).toBe(globalExe);
+    } finally {
+      process.env["PATH"] = original;
+    }
+  });
 });
 
 describe("findBinaryInPath - unix", () => {
@@ -316,6 +362,75 @@ describe("findBinaryInPath - unix", () => {
     }
   });
 
+  it("skips relative PATH entries such as . and ./node_modules/.bin", () => {
+    const relativeCandidate = path().join(".", "fallow");
+    const relativeBinCandidate = path().join("./node_modules/.bin", "fallow");
+    const trustedCandidate = path().join("/usr/local/bin", "fallow");
+    mockExistsSync = (p) =>
+      p === relativeCandidate || p === relativeBinCandidate || p === trustedCandidate;
+    const original = process.env["PATH"];
+    process.env["PATH"] = `.${path().delimiter}./node_modules/.bin${path().delimiter}/usr/local/bin`;
+    try {
+      expect(findBinaryInPath("fallow")).toBe(trustedCandidate);
+    } finally {
+      process.env["PATH"] = original;
+    }
+  });
+
+  it("skips a directory named fallow on PATH", () => {
+    const dirNamedFallow = path().join("/usr/bin", "fallow");
+    const realBinary = path().join("/usr/local/bin", "fallow");
+    mockDirs = new Set([dirNamedFallow]);
+    mockExistsSync = (p) => p === dirNamedFallow || p === realBinary;
+    const original = process.env["PATH"];
+    process.env["PATH"] = `/usr/bin${path().delimiter}/usr/local/bin`;
+    try {
+      expect(findBinaryInPath("fallow")).toBe(realBinary);
+    } finally {
+      process.env["PATH"] = original;
+    }
+  });
+
+  it("skips PATH directories inside a workspace folder in Restricted Mode", () => {
+    setWorkspace("/workspace/untrusted");
+    mockWorkspaceTrusted = false;
+    const workspaceBin = path().join("/workspace/untrusted/bin", "fallow");
+    const globalBin = path().join("/usr/local/bin", "fallow");
+    mockExistsSync = (p) => p === workspaceBin || p === globalBin;
+    const original = process.env["PATH"];
+    process.env["PATH"] = `/workspace/untrusted/bin${path().delimiter}/usr/local/bin`;
+    try {
+      expect(findBinaryInPath("fallow")).toBe(globalBin);
+      mockWorkspaceTrusted = true;
+      expect(findBinaryInPath("fallow")).toBe(workspaceBin);
+    } finally {
+      process.env["PATH"] = original;
+    }
+  });
+
+  it("skips workspace directory symlinks and file symlinks pointing into the workspace in Restricted Mode", () => {
+    setWorkspace("/workspace/untrusted");
+    mockWorkspaceTrusted = false;
+    const dirSymlinkEntry = "/workspace/untrusted/link";
+    const dirSymlinkBinary = path().join(dirSymlinkEntry, "fallow");
+    const fileSymlinkBinary = path().join("/usr/bin", "fallow");
+    const globalBin = path().join("/usr/local/bin", "fallow");
+    mockRealpaths = {
+      [dirSymlinkEntry]: "/outside/bin",
+      [dirSymlinkBinary]: "/outside/bin/fallow",
+      [fileSymlinkBinary]: "/workspace/untrusted/evil-fallow",
+    };
+    mockExistsSync = (p) =>
+      p === dirSymlinkBinary || p === fileSymlinkBinary || p === globalBin;
+    const original = process.env["PATH"];
+    process.env["PATH"] =
+      `${dirSymlinkEntry}${path().delimiter}/usr/bin${path().delimiter}/usr/local/bin`;
+    try {
+      expect(findBinaryInPath("fallow")).toBe(globalBin);
+    } finally {
+      process.env["PATH"] = original;
+    }
+  });
 });
 
 describe("resolveConfiguredBinaryPath (fallow.lspPath honoring)", () => {

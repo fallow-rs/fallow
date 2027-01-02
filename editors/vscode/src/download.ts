@@ -635,15 +635,15 @@ export const getBinaryVersion = async (binaryPath: string): Promise<string | nul
 };
 
 /**
- * True when a binary of `version` must carry an ML-DSA-65 signature. An
- * unknown version does not require one; every known version requires one.
+ * True when a binary must carry an ML-DSA-65 signature. Every managed binary
+ * requires both Ed25519 and ML-DSA-65 signatures; an absent or unauthenticated
+ * version marker cannot relax verification.
  */
-export const mldsaRequired = (version: string | null): boolean => version !== null;
+export const mldsaRequired = (_version: string | null = null): boolean => true;
 
 /**
- * Check the detached signatures of a binary. The Ed25519 `.sig` must match.
- * A `.mldsa65.sig` must match when it exists. When it does not exist, the
- * binary passes only when `mldsaRequired(version)` is false.
+ * Check the detached signatures of a binary. Both the Ed25519 `.sig` and the
+ * ML-DSA-65 `.mldsa65.sig` must exist and verify.
  */
 export const verifyBinarySignatureWithKeys = (
   binaryPath: string,
@@ -714,9 +714,7 @@ const ensureManagedBinaryTrusted = (
   label: string,
   outputChannel?: vscode.OutputChannel,
 ): boolean => {
-  // The version marker names the release that the last download installed.
-  // It selects only whether a missing ML-DSA-65 signature is acceptable.
-  if (verifyBinarySignature(binaryPath, readVersionMarker(path.dirname(binaryPath)))) {
+  if (verifyBinarySignature(binaryPath)) {
     return true;
   }
 

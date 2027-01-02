@@ -115,7 +115,12 @@ if (command === "fix" && args.includes("--dry-run")) {
   );
 };
 
-const createWorkspace = (): string => {
+interface TestWorkspace {
+  readonly workspaceDir: string;
+  readonly lspPath: string;
+}
+
+const createWorkspace = (): TestWorkspace => {
   const workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), "fallow vscode 漢字-"));
   const vscodeDir = path.join(workspaceDir, ".vscode");
   const binDir = path.join(workspaceDir, "bin");
@@ -138,7 +143,6 @@ const createWorkspace = (): string => {
     JSON.stringify(
       {
         "fallow.autoDownload": false,
-        "fallow.lspPath": lspPath,
       },
       null,
       2,
@@ -146,7 +150,7 @@ const createWorkspace = (): string => {
     "utf8",
   );
 
-  return workspaceDir;
+  return { workspaceDir, lspPath };
 };
 
 /**
@@ -154,7 +158,7 @@ const createWorkspace = (): string => {
  * manifest, so a root-only activation event does not match it, and the
  * extension must wait until a source file opens.
  */
-const createActivationWorkspace = (): string => {
+const createActivationWorkspace = (): TestWorkspace => {
   const workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), "fallow-act-"));
   const vscodeDir = path.join(workspaceDir, ".vscode");
   const binDir = path.join(workspaceDir, "bin");
@@ -174,19 +178,26 @@ const createActivationWorkspace = (): string => {
   createFakeCli(binDir, "3.59.0");
   fs.writeFileSync(
     path.join(vscodeDir, "settings.json"),
-    JSON.stringify({ "fallow.autoDownload": false, "fallow.lspPath": lspPath }, null, 2),
+    JSON.stringify({ "fallow.autoDownload": false }, null, 2),
     "utf8",
   );
 
-  return workspaceDir;
+  return { workspaceDir, lspPath };
 };
 
 const runSuite = async (
-  workspaceDir: string,
+  { workspaceDir, lspPath }: TestWorkspace,
   testsPath: string,
 ): Promise<void> => {
   const extensionsDir = path.join(workspaceDir, ".vscode-test", "extensions");
   const userDataDir = path.join(workspaceDir, ".vscode-test", "user-data");
+  const userSettingsDir = path.join(userDataDir, "User");
+  fs.mkdirSync(userSettingsDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(userSettingsDir, "settings.json"),
+    JSON.stringify({ "fallow.lspPath": lspPath }, null, 2),
+    "utf8",
+  );
 
   try {
     await runTests({

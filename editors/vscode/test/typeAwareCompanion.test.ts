@@ -185,6 +185,17 @@ describe("typeAwareEnvironment", () => {
     ).toEqual({});
   });
 
+  it("keeps a user-set FALLOW_TYPE_AWARE_BIN case-insensitively", () => {
+    const project = createProject(base, "3.38.1", "3.38.1");
+
+    expect(
+      typeAwareEnvironment(project.nativeBinary, project.root, {
+        ...unix,
+        env: { Fallow_Type_Aware_Bin: "/custom/fallow-type-aware" },
+      }),
+    ).toEqual({});
+  });
+
   it("sets nothing when no companion is available", () => {
     const project = createProject(base, "3.38.1", null);
 
@@ -249,6 +260,29 @@ describe("fallowChildEnvironment", () => {
     );
     expect(trustedMixed.Fallow_Type_Aware_Run_External_Code).toBe("1");
     expect(hasRunExternalCodeEnv(trustedMixed)).toBe(true);
+  });
+  it("replaces differently-cased type-aware script variables so stale Windows keys cannot shadow them", () => {
+    const dir = mkdtempSync(join(tmpdir(), "fallow-child-case-"));
+    try {
+      const ext = join(dir, "ext");
+      mkdirSync(join(ext, "dist", "type-aware"), { recursive: true });
+      const bundled = join(ext, "dist", "type-aware", "fallow-type-aware.mjs");
+      writeFileSync(bundled, "");
+      configureBundledTypeAwareCompanion(ext);
+
+      const env = fallowChildEnvironment(
+        "/storage/fallow-lsp",
+        null,
+        { Fallow_Type_Aware_Script: "/stale/script.mjs" },
+        false,
+      );
+      expect(env.Fallow_Type_Aware_Script).toBeUndefined();
+      expect(env.FALLOW_TYPE_AWARE_SCRIPT).toBe("");
+      expect(env.FALLOW_TYPE_AWARE_BIN).toBe(bundled);
+    } finally {
+      configureBundledTypeAwareCompanion(join(dir, "missing"));
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

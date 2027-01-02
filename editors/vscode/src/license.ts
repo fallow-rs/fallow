@@ -6,6 +6,7 @@ import * as path from "node:path";
 // fallow-ignore-next-line unlisted-dependency
 import * as vscode from "vscode";
 import { getActiveCli } from "./binarySession.js";
+import { buildFallowSubprocessEnv } from "./commands.js";
 import { getLicenseShowStatusBar } from "./config.js";
 import {
   hasLicenseMaterial,
@@ -48,6 +49,10 @@ const execLicense = (
   new Promise((resolve, reject) => {
     const child = child_process.spawn(binary, [...args], {
       cwd,
+      env: buildFallowSubprocessEnv(binary, null, {
+        codeConfig: "deny",
+        workspaceTrusted: false,
+      }),
       stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],
     });
     registerChild(child);
@@ -89,8 +94,8 @@ const execLicense = (
     }
   });
 
-/** Workspace root when one is open, else the home directory (license is global). */
-const licenseCwd = (): string => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? os.homedir();
+/** License commands are global user-account operations and never run in a workspace folder. */
+const licenseCwd = (): string => os.homedir();
 
 /**
  * Run a `fallow license <sub> --format json` invocation and normalize the

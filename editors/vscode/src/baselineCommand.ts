@@ -15,6 +15,7 @@ export interface GitCommandResult {
 export type GitRunner = (args: ReadonlyArray<string>, cwd: string) => Promise<GitCommandResult>;
 
 export interface BaselineCommandHost {
+  readonly isWorkspaceTrusted: () => boolean;
   readonly workspaceRoots: () => ReadonlyArray<string>;
   readonly changedSince: () => string;
   /** Whether the latest analysis applied `workspaces.changedSince` package baselines. */
@@ -33,6 +34,7 @@ type BaselineCommandOutcome =
   | "configured"
   | "already-configured"
   | "cancelled"
+  | "untrusted-workspace"
   | "no-workspace"
   | "multi-root"
   | "not-repository"
@@ -41,6 +43,27 @@ type BaselineCommandOutcome =
   | "git-error"
   | "settings-error"
   | "refresh-error";
+
+const HARDENED_GIT_FLAGS = [
+  "--no-pager",
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "safe.bareRepository=explicit",
+] as const;
+
+export const buildScrubbedGitEnv = (env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv => {
+  const scrubbed: NodeJS.ProcessEnv = { ...env };
+  for (const key of Object.keys(scrubbed)) {
+    if (key.toUpperCase().startsWith("GIT_")) {
+      delete scrubbed[key];
+    }
+  }
+  scrubbed.GIT_TERMINAL_PROMPT = "0";
+  scrubbed.GIT_NO_LAZY_FETCH = "1";
+  scrubbed.GIT_ALLOW_PROTOCOL = "none";
+  return scrubbed;
+};
 
 type BaselineGitState =
   | { readonly kind: "missing"; readonly head: string }
@@ -57,9 +80,10 @@ export const runGitCommand: GitRunner = (args, cwd) =>
   new Promise((resolve, reject) => {
     const child = execFile(
       "git",
-      [...args],
+      [...HARDENED_GIT_FLAGS, ...args],
       {
         cwd,
+        env: buildScrubbedGitEnv(),
         encoding: "utf8",
         maxBuffer: MAX_GIT_OUTPUT_BYTES,
       },
@@ -309,6 +333,10 @@ export const runBaselineCommand = async (
   host: BaselineCommandHost,
   runGit: GitRunner = runGitCommand,
 ): Promise<BaselineCommandOutcome> => {
+  if (!host.isWorkspaceTrusted()) {
+    await host.showWarning("Fallow: Set Baseline at HEAD requires a trusted workspace.");
+    return "untrusted-workspace";
+  }
   const root = await resolveWorkspaceRoot(host);
   if (root === "no-workspace" || root === "multi-root") {
     return root;

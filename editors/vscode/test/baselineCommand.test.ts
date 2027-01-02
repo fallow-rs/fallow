@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   BASELINE_TAG,
+  buildScrubbedGitEnv,
   runBaselineCommand,
   runGitCommand,
   type BaselineCommandHost,
@@ -12,6 +13,7 @@ import {
 } from "../src/baselineCommand.js";
 
 interface MutableHost {
+  trusted: boolean;
   roots: string[];
   currentChangedSince: string;
   packageBaselines: boolean;
@@ -22,6 +24,7 @@ interface MutableHost {
 }
 
 const hostState: MutableHost = {
+  trusted: true,
   roots: ["/repo"],
   currentChangedSince: "",
   packageBaselines: false,
@@ -50,6 +53,7 @@ const refreshAnalysis = vi.fn(async () => {
 const appendOutput = vi.fn();
 
 const host: BaselineCommandHost = {
+  isWorkspaceTrusted: () => hostState.trusted,
   workspaceRoots: () => hostState.roots,
   changedSince: () => hostState.currentChangedSince,
   hasPackageBaselines: () => hostState.packageBaselines,
@@ -89,6 +93,7 @@ const tagAtHead = (): GitRunner =>
 
 describe("runBaselineCommand", () => {
   beforeEach(() => {
+    hostState.trusted = true;
     hostState.roots = ["/repo"];
     hostState.currentChangedSince = "";
     hostState.packageBaselines = false;
@@ -97,6 +102,20 @@ describe("runBaselineCommand", () => {
     hostState.updateError = null;
     hostState.refreshError = null;
     vi.clearAllMocks();
+  });
+
+  it("refuses to run in an untrusted workspace without spawning git", async () => {
+    hostState.trusted = false;
+    const runGit = gitRunner([]);
+
+    await expect(runBaselineCommand(host, runGit)).resolves.toBe("untrusted-workspace");
+
+    expect(runGit).not.toHaveBeenCalled();
+    expect(showWarning).toHaveBeenCalledWith(
+      "Fallow: Set Baseline at HEAD requires a trusted workspace.",
+    );
+    expect(confirm).not.toHaveBeenCalled();
+    expect(updateChangedSince).not.toHaveBeenCalled();
   });
 
   it("refuses to run without a workspace", async () => {
@@ -257,6 +276,28 @@ describe("runBaselineCommand", () => {
   });
 });
 
+describe("buildScrubbedGitEnv", () => {
+  it("removes all GIT_* variables case-insensitively and sets safe defaults", () => {
+    const scrubbed = buildScrubbedGitEnv({
+      PATH: "/usr/bin",
+      Git_Dir: "/evil/.git",
+      GIT_CONFIG: "/evil/gitconfig",
+      GIT_EXTERNAL_DIFF: "/evil/diff.sh",
+      GIT_WORK_TREE: "/evil/tree",
+      GIT_ALLOW_PROTOCOL: "ext:ssh",
+    });
+
+    expect(scrubbed.PATH).toBe("/usr/bin");
+    expect(scrubbed.Git_Dir).toBeUndefined();
+    expect(scrubbed.GIT_CONFIG).toBeUndefined();
+    expect(scrubbed.GIT_EXTERNAL_DIFF).toBeUndefined();
+    expect(scrubbed.GIT_WORK_TREE).toBeUndefined();
+    expect(scrubbed.GIT_TERMINAL_PROMPT).toBe("0");
+    expect(scrubbed.GIT_NO_LAZY_FETCH).toBe("1");
+    expect(scrubbed.GIT_ALLOW_PROTOCOL).toBe("none");
+  });
+});
+
 describe("runGitCommand", () => {
   let root = "";
 
@@ -294,5 +335,33 @@ describe("runGitCommand", () => {
 
     expect(tag.code).toBe(0);
     expect(tag.stdout.trim()).toBe(head.stdout.trim());
+  });
+
+  it("ignores a hostile ambient GIT_DIR when running git commands", async () => {
+    const previousGitDir = process.env.GIT_DIR;
+    process.env.GIT_DIR = join(root, "does-not-exist-git-dir");
+    try {
+      const realHost: BaselineCommandHost = {
+        ...host,
+        workspaceRoots: () => [root],
+        changedSince: () => "",
+        confirm: async () => true,
+        updateChangedSince: async () => undefined,
+        refreshAnalysis: async () => undefined,
+      };
+
+      await expect(runBaselineCommand(realHost, runGitCommand)).resolves.toBe("configured");
+
+      const tag = await runGitCommand(["rev-parse", `refs/tags/${BASELINE_TAG}`], root);
+      const head = await runGitCommand(["rev-parse", "HEAD"], root);
+      expect(tag.code).toBe(0);
+      expect(tag.stdout.trim()).toBe(head.stdout.trim());
+    } finally {
+      if (previousGitDir === undefined) {
+        delete process.env.GIT_DIR;
+      } else {
+        process.env.GIT_DIR = previousGitDir;
+      }
+    }
   });
 });
