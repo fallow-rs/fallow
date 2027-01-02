@@ -5,13 +5,12 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use fallow_engine::saved_file::lies_below;
 use fallow_engine::source_map_cache::{
     SourceMapCacheEntry, file_url_to_path, parse_source_map_cache, resolve_original_source,
     source_map_base_dir,
 };
 use fallow_io::path_guard::lexically_normalized;
-use fallow_io::read_guard::is_inside_root;
+use fallow_io::read_guard::leaves_root;
 use fallow_v8_coverage::V8CoverageDump;
 use oxc_coverage_instrument::{FileCoverage, FnEntry, Location, Position};
 use rustc_hash::FxHashMap;
@@ -146,14 +145,15 @@ pub(super) fn preprocess_v8_coverage_file(
     if remapped_files.is_empty() && dropped + dropped_mapped == 0 {
         return Ok(None);
     }
-    // The functions of Node internals are not project functions. Without this
-    // filter, each mapped capture has a second file, and the companion refuses
-    // a single capture without a license.
-    residual_scripts.extend(
-        raw_scripts
-            .into_iter()
-            .filter(|script| remapped_files.is_empty() || !script.url.starts_with("node:")),
-    );
+    // Node internals, evaluated code and dependencies are not project code.
+    // Without this filter, each mapped capture has a second file, and the
+    // companion refuses a single capture without a license.
+    let keep_all = remapped_files.is_empty();
+    residual_scripts.extend(raw_scripts.into_iter().filter(|script| {
+        keep_all
+            || file_url_to_path(&script.url)
+                .is_some_and(|path| !inner_iterations.is_dependency(&path))
+    }));
 
     let temp_root = ensure_temp_dir(temp_dir)?;
     let remapped_path = (!remapped_files.is_empty())
@@ -189,8 +189,9 @@ struct RemappedDump {
     /// did not map. Their offsets describe the executed text, which can differ
     /// from the file that the script URL names.
     residual_scripts: Vec<fallow_v8_coverage::ScriptCoverage>,
-    /// The count of the scripts with a function that maps to a file outside
-    /// the project root.
+    /// The count of the scripts that the companion must not get: a function
+    /// maps to a file outside the project root, or no text agrees with the
+    /// offsets.
     dropped: usize,
 }
 
@@ -209,7 +210,19 @@ fn remap_dump_scripts(
             dump.raw_scripts.push(script);
             continue;
         };
-        let outcome = remap_script_with_source_map(root, &script, entry);
+        let fallback_source = if entry.line_lengths.is_empty() {
+            let Some(source) = validated_fallback_source(root, &script) else {
+                // No text agrees with the offsets, so the companion must not
+                // join them with the file on disk.
+                dump.dropped += 1;
+                continue;
+            };
+            Some(source)
+        } else {
+            None
+        };
+        let outcome =
+            remap_script_with_source_map(root, &script, entry, fallback_source.as_deref());
         if outcome.rejected_outside_root {
             dump.dropped += 1;
         }
@@ -240,28 +253,26 @@ fn remap_dump_scripts(
     if dump.dropped > 0 {
         tracing::debug!(
             dropped = dump.dropped,
-            "dropped V8 coverage that maps to files outside the project root"
+            "dropped V8 coverage that maps outside the project root or has no matching text"
         );
     }
     dump
 }
 
-/// The end offset of the module function, the one that starts at offset 0.
-/// It is the UTF-16 length of the executed text.
+/// The end offset of the module function. It is the UTF-16 length of the
+/// executed text.
 fn module_range_end(functions: &[fallow_v8_coverage::FunctionCoverage]) -> Option<u32> {
-    functions
+    let module = functions
         .iter()
-        .flat_map(|function| &function.ranges)
-        .filter(|range| range.start_offset == 0)
-        .map(|range| range.end_offset)
-        .max()
+        .find(|function| is_module_function(function))?;
+    Some(module.ranges.first()?.end_offset)
 }
 
 /// The text of the generated script on disk, when it can be the executed text.
 /// The file can be stale or not transpiled, so its length must agree with the
 /// module function. Node removes a byte order mark before it compiles a module,
 /// so the text without the mark can also agree. A script without a range at
-/// offset 0 has no length to compare.
+/// module function has no length to compare.
 fn validated_fallback_source(
     root: &Path,
     script: &fallow_v8_coverage::ScriptCoverage,
@@ -281,23 +292,14 @@ fn validated_fallback_source(
         .map(str::to_owned)
 }
 
-/// The path of a mapped source, when it is inside `root`. An existing file must
-/// resolve inside the root. A missing file must lie below the root by its path,
-/// and its closest existing folder must resolve inside the root. A `..` applies
-/// by text, as in a URL.
+/// The path of a mapped source, when it is inside `root`. A missing file must
+/// lie below the root, and no link on its path may leave the root. A `..`
+/// applies by text, as in a URL. The check makes no system call for a path on
+/// another Windows volume or network share.
 fn mapped_source_inside_root(root: &Path, path: &Path) -> Option<PathBuf> {
     let path = lexically_normalized(path);
-    if path.symlink_metadata().is_ok() {
-        return is_inside_root(root, &path).then(|| dunce::canonicalize(&path).unwrap_or(path));
-    }
-    if !lies_below(root, &path) {
-        return None;
-    }
-    let existing = path
-        .ancestors()
-        .skip(1)
-        .find(|folder| folder.symlink_metadata().is_ok())?;
-    is_inside_root(root, existing).then_some(path)
+    (path.is_absolute() && !leaves_root(root, &path))
+        .then(|| dunce::canonicalize(&path).unwrap_or(path))
 }
 
 /// Whether `function` is the module function of V8, which has no static
@@ -318,19 +320,15 @@ fn maps_to_itself(url: &str, remapped: &[RemappedFunction]) -> bool {
         .is_some_and(|path| remapped.iter().any(|function| function.path == path))
 }
 
+/// Map the functions of one script. The line lengths of `entry` describe the
+/// executed text. `fallback_source` is the text for an entry without them.
 fn remap_script_with_source_map(
     root: &Path,
     script: &fallow_v8_coverage::ScriptCoverage,
     entry: &SourceMapCacheEntry,
+    fallback_source: Option<&str>,
 ) -> RemapOutcome {
-    // The line lengths describe the executed text. The file on disk can differ
-    // from it, so that file is only the fallback.
-    let fallback_source = if entry.line_lengths.is_empty() {
-        validated_fallback_source(root, script)
-    } else {
-        None
-    };
-    let positions = match fallback_source.as_deref() {
+    let positions = match fallback_source {
         Some(source) => Some(GeneratedPositionLookup::SourceText {
             offsets: Utf16OffsetIndex::new(source),
             lookup: GeneratedOffsetLookup::new(source),
@@ -341,7 +339,7 @@ fn remap_script_with_source_map(
     let Some(positions) = positions else {
         return RemapOutcome::default();
     };
-    let Some(sourcemap) = entry.parse_map(fallback_source.as_deref()) else {
+    let Some(sourcemap) = entry.parse_map(fallback_source) else {
         return RemapOutcome::default();
     };
     let mut rejected_outside_root = false;
@@ -838,7 +836,7 @@ mod tests {
         .unwrap_or_else(|err| panic!("failed to build source map entry: {err}"));
 
         UTF16_CHARS_WALKED.with(|walked| walked.set(0));
-        let remapped = remap_script_with_source_map(root, &script, &entry)
+        let remapped = remap_script_with_source_map(root, &script, &entry, Some(&generated))
             .remapped
             .expect("remap both sources");
         for (index, function) in remapped.functions.iter().enumerate() {
@@ -912,7 +910,7 @@ mod tests {
     #[test]
     fn line_lengths_win_over_a_file_that_differs_from_the_executed_script() {
         let (_dir, root) = project();
-        let app = root.join("src/app.ts");
+        let app = root.join("src").join("app.ts");
         std::fs::write(&app, "interface A {\n  x: string;\n}\nfunction beta() {}\n")
             .expect("write");
 
@@ -945,7 +943,7 @@ mod tests {
     #[test]
     fn a_mapped_capture_without_other_project_functions_gives_one_source() {
         let (_dir, root) = project();
-        let app = root.join("src/app.ts");
+        let app = root.join("src").join("app.ts");
         std::fs::write(&app, "function beta() {}\n").expect("write");
         let range = |name: &str, start: u32, end: u32| {
             serde_json::json!({
@@ -954,11 +952,14 @@ mod tests {
                 "isBlockCoverage": false
             })
         };
+        let dependency = file_url(&root.join("node_modules").join("pkg").join("index.js"));
         let kinds = |script: &Path, unmapped: serde_json::Value| {
             let url = file_url(script);
             let dump = serde_json::json!({
                 "result": [
                     { "scriptId": "1", "url": "node:fs", "functions": [range("open", 5, 9)] },
+                    { "scriptId": "3", "url": "", "functions": [range("evaluated", 5, 9)] },
+                    { "scriptId": "4", "url": dependency, "functions": [range("dep", 5, 9)] },
                     { "scriptId": "2", "url": url, "functions": [unmapped, range("beta", 13, 31)] }
                 ],
                 "source-map-cache": { url: {
@@ -1018,7 +1019,10 @@ mod tests {
             is_remapped(&map("\u{FEFF}function beta() {}")),
             "Node removes the byte order mark before it compiles the module"
         );
-        assert!(!is_remapped(&map("/* new */ function beta() {}")));
+        assert!(
+            map("/* new */ function beta() {}").is_empty(),
+            "the companion joins the offsets of a residual script with the stale file"
+        );
     }
 
     /// A source map of the project cannot name a file outside the root, and
@@ -1044,7 +1048,7 @@ mod tests {
             )
         };
         let secret = base.join("elsewhere/secret.ts");
-        let mut outside = vec![
+        let outside = vec![
             "../../elsewhere/secret.ts".to_owned(),
             "../../elsewhere/missing.ts".to_owned(),
             "../../../../../../../../../../../../etc/passwd".to_owned(),
@@ -1052,11 +1056,15 @@ mod tests {
             file_url(&secret),
         ];
         #[cfg(unix)]
-        {
+        let outside = {
             std::os::unix::fs::symlink(base.join("elsewhere"), root.join("linked")).expect("link");
-            outside.push("../linked/secret.ts".to_owned());
-            outside.push("../linked/missing.ts".to_owned());
-        }
+            let unix_only = [
+                "../linked/secret.ts",
+                "../linked/missing.ts",
+                "C:/elsewhere/secret.ts",
+            ];
+            [outside, unix_only.map(str::to_owned).to_vec()].concat()
+        };
         for source in outside {
             let sources = map(&source);
             assert!(sources.is_empty(), "{source}: {sources:?}");
@@ -1066,7 +1074,7 @@ mod tests {
         let [(CoverageSource::Istanbul { .. }, json)] = sources.as_slice() else {
             panic!("a missing file inside the root stays mapped: {sources:?}");
         };
-        let missing = root.join("src/missing.ts");
+        let missing = root.join("src").join("missing.ts");
         assert_eq!(json[missing.to_string_lossy().as_ref()]["f"]["0"], 3);
     }
 
@@ -1075,7 +1083,7 @@ mod tests {
     #[test]
     fn an_unmappable_script_gives_no_raw_block_totals() {
         let (_dir, root) = project();
-        let app = root.join("src/app.ts");
+        let app = root.join("src").join("app.ts");
         std::fs::write(&app, "function alpha() {}\n").expect("write");
         let url = file_url(&app);
         let totals = |cache: serde_json::Value| {

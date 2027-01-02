@@ -190,15 +190,7 @@ impl InnerIterationIndex {
                 canonical
             }
         };
-        let in_project = self
-            .canonical_root
-            .as_deref()
-            .and_then(|root| canonical.strip_prefix(root).ok())
-            .unwrap_or(&canonical);
-        if in_project
-            .components()
-            .any(|component| component == Component::Normal("node_modules".as_ref()))
-        {
+        if self.is_dependency(&canonical) {
             return;
         }
         let by_offset = self.raw_scripts.entry(canonical).or_default();
@@ -211,6 +203,17 @@ impl InnerIterationIndex {
                     inner,
                 });
         }
+    }
+
+    /// Whether the resolved path `script` is in a `node_modules` folder inside
+    /// the project root.
+    pub(super) fn is_dependency(&self, script: &Path) -> bool {
+        self.canonical_root
+            .as_deref()
+            .and_then(|root| script.strip_prefix(root).ok())
+            .unwrap_or(script)
+            .components()
+            .any(|component| component == Component::Normal("node_modules".as_ref()))
     }
 
     /// Number of kept raw-script function entries, over all scripts.

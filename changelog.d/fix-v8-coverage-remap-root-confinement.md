@@ -1,8 +1,8 @@
 ### Fixed
 
-- **`fallow health --runtime-coverage` reads V8 positions from the executed script.** The line lengths in the source-map cache of the dump now come first. The file on disk is used only when the dump has no line lengths and the file has the length of the executed module. So coverage from `tsx`, `ts-node`, the Node type transform and a stale bundle maps to the correct lines.
+- **`fallow health --runtime-coverage` reads V8 positions from the executed script.** The line lengths in the source-map cache of the dump now come first. The file on disk is used only when the dump has no line lengths and the file has the length of the executed module. When no text agrees with the offsets, Fallow drops the script. So coverage from `tsx`, `ts-node`, the Node type transform and a stale bundle maps to the correct lines.
 - **Runtime coverage block counts ignore scripts that have an unusable source map.** The offsets of such a script describe the executed text, so they no longer join with lines of the file on disk.
-- **A single capture of a source-mapped script runs without a license.** Node internals and the module function of the script made a second coverage file, and the coverage sidecar refused the run as a multi-capture run.
+- **A single capture of a source-mapped script runs without a license.** Node internals, dependencies and the module function of the script made a second coverage file, and the coverage sidecar refused the run as a multi-capture run.
 - **Runtime coverage keeps the block counts of a project below a `node_modules` folder.** Only a `node_modules` folder inside the project marks a dependency script.
 
 ### Security

@@ -372,7 +372,7 @@ mod tests {
 
         proptest! {
             /// `position` is monotonic: a non-decreasing offset never yields an
-            /// earlier `(line, column)`. Guards the `binary_search` Err-branch
+            /// earlier `(line, column)`. Guards the line lookup and its
             /// `saturating_sub(1)` and the saturating column subtraction against
             /// off-by-one regressions, for any source including past-end offsets.
             #[test]
