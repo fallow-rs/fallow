@@ -356,12 +356,14 @@ git_quote_path() {
 
 # Rewrite a repository-relative unified diff (the `gh pr diff` output) to paths
 # relative to the root <prefix>, and drop each file section whose new path is
-# outside the root. A file that a rename moves into the root stays, and keeps
-# its old path from outside the root. The `git diff --relative` diffs already
-# have this form, so every consumer reads one path base. Only the header lines
-# of a section are rewritten: a hunk line that looks like `+++ b/...` is
-# content. Git puts a path with a special character in quotes, so each path can
-# be plain or C-quoted.
+# outside the root. The `git diff --relative` diffs already have this form, so
+# every consumer reads one path base. A changed file that a rename moves into
+# the root stays without its rename lines. A consumer would read that old path
+# relative to the root and could compare with an unrelated file. A move into the
+# root without a content change has no changed line, so it is dropped. Only the
+# header lines of a section are rewritten: a hunk line that looks like
+# `+++ b/...` is content. Git puts a path with a special character in quotes, so
+# each path can be plain or C-quoted.
 rebase_diff_to_root() {
   # ENVIRON keeps a backslash, and `awk -v` reads it as an escape.
   FALLOW_DIFF_PREFIX="$1" FALLOW_DIFF_QUOTED_PREFIX="$(git_quote_path "$1")" awk '
@@ -400,16 +402,19 @@ rebase_diff_to_root() {
       old_token = substr(rest, 1, half)
       new_token = substr(rest, half + 2)
     }
-    function flush_header(    i, j, line, out, new_path) {
+    function flush_header(has_content,    i, j, line, out, new_path, from_outside) {
       if (count == 0) return
       read_names()
       new_path = strip_root(new_token, "b/")
-      keep = (new_path != "")
+      out = strip_root(old_token, "a/")
+      from_outside = (out == "")
+      for (i = 2; i <= count; i++) if (header[i] ~ /^(--- |Binary files )/) has_content = 1
+      keep = (new_path != "" && (has_content || !from_outside))
       if (keep) {
-        out = strip_root(old_token, "a/")
         print "diff --git " (out != "" ? out : old_token) " " new_path
         for (i = 2; i <= count; i++) {
           line = header[i]
+          if (from_outside && line ~ /^(similarity index|dissimilarity index|rename from|rename to|copy from|copy to) /) continue
           for (j = 1; j <= n; j++) {
             if (index(line, leads[j]) != 1) continue
             out = strip_root(substr(line, length(leads[j]) + 1), sides[j])
@@ -422,19 +427,19 @@ rebase_diff_to_root() {
       count = 0
     }
     /^diff --git / {
-      flush_header()
+      flush_header(0)
       in_header = 1
       count = 1
       header[1] = $0
       next
     }
     in_header && (/^@@/ || /^GIT binary patch/) {
-      flush_header()
+      flush_header(1)
       in_header = 0
     }
     in_header { header[++count] = $0; next }
     keep { print }
-    END { flush_header() }
+    END { flush_header(0) }
   '
 }
 
@@ -722,8 +727,8 @@ fallow_scope_main() {
     # keeps its framing for the no-API-credentials case.
     if [ -z "$_CHANGED_JSON" ] \
         && [ -n "${GH_TOKEN:-}" ] && [ -n "${PR_NUMBER:-}" ] && [ -n "${GH_REPO:-}" ]; then
-      _API_TMP=$(mktemp)
-      _API_ERR=$(mktemp)
+      _API_TMP=$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/fallow-api.XXXXXX")
+      _API_ERR=$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/fallow-api.XXXXXX")
       if gh api --paginate "repos/${GH_REPO}/pulls/${PR_NUMBER}/files" --jq '.[] | [.filename, .previous_filename // empty] | @json' \
            > "$_API_TMP" 2> "$_API_ERR"; then
         # Each line has the name and, for a renamed file, the old name.

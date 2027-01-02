@@ -2261,13 +2261,20 @@ assert_contains "$(cat "$BROKER_ENV")" "FALLOW_TOKEN_FALLBACK_REASON=broker unav
 # private config file, which the step removes.
 BROKER_TMP="$BROKER_WORK/tmp"
 mkdir -p "$BROKER_TMP"
-run_broker TMPDIR="$BROKER_TMP" BROKER_ARGV_CAPTURE="$BROKER_WORK/argv"
+cat > "$BROKER_WORK/bin/jq" <<JQ
+#!/usr/bin/env bash
+[ -z "\${BROKER_ARGV_CAPTURE:-}" ] || printf '%s\n' "\$*" >> "\$BROKER_ARGV_CAPTURE"
+exec "$(command -v jq)" "\$@"
+JQ
+chmod +x "$BROKER_WORK/bin/jq"
+run_broker RUNNER_TEMP="$BROKER_TMP" BROKER_ARGV_CAPTURE="$BROKER_WORK/argv"
 assert_contains "$(cat "$BROKER_OUTPUT")" "branded=true" "broker: the curl config file still mints a token"
-assert_not_contains "$(cat "$BROKER_WORK/argv")" "request-token" "broker: curl has no request token in its arguments"
-assert_not_contains "$(cat "$BROKER_WORK/argv")" "oidc-token" "broker: curl has no OIDC token in its arguments"
+assert_not_contains "$(cat "$BROKER_WORK/argv")" "request-token" "broker: curl and jq have no request token in their arguments"
+assert_not_contains "$(cat "$BROKER_WORK/argv")" "oidc-token" "broker: curl and jq have no OIDC token in their arguments"
 assert_contains "$(cat "$BROKER_WORK/argv.config")" 'header = "Authorization: Bearer request-token"' \
   "broker: the curl config file has the request token"
 assert_contains "$(cat "$BROKER_WORK/argv.mode")" "-rw-------" "broker: only the owner can read the curl config file"
+assert_contains "$(cat "$BROKER_WORK/argv")" "-K $BROKER_TMP/fallow-oidc." "broker: the curl config file is in the temporary folder of the job"
 if [ -z "$(ls -A "$BROKER_TMP")" ]; then
   pass "broker: the step removes the curl config file"
 else
@@ -2276,7 +2283,7 @@ fi
 
 while IFS='|' read -r setting reason; do
   rm -f "$BROKER_WORK/argv"
-  run_broker TMPDIR="$BROKER_TMP" BROKER_ARGV_CAPTURE="$BROKER_WORK/argv" "$(printf '%b' "$setting")"
+  run_broker RUNNER_TEMP="$BROKER_TMP" BROKER_ARGV_CAPTURE="$BROKER_WORK/argv" "$(printf '%b' "$setting")"
   assert_contains "$(cat "$BROKER_ENV")" "FALLOW_TOKEN_FALLBACK_REASON=$reason" "broker: $setting falls back"
   if [ "$BROKER_EXIT" = 0 ] && [ ! -e "$BROKER_WORK/argv" ]; then
     pass "broker: $setting sends no request"

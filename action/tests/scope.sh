@@ -390,13 +390,15 @@ mkdir -p "$SC_W/$SC_ROOT_NAME/src" "$SC_W/other"
   cd "$SC_W" || exit 1
   sc_git init -q
   git config core.quotePath true
-  for name in "other/in.ts" "$SC_ROOT_NAME/src/out.ts" "$SC_ROOT_NAME/src/with space.ts" \
+  for name in "other/in.ts" "other/pure.ts" "$SC_ROOT_NAME/src/out.ts" "$SC_ROOT_NAME/src/with space.ts" \
       "$SC_ROOT_NAME/src/a b/x.ts" "$SC_ROOT_NAME/src/same.ts"; do
     mkdir -p "$(dirname -- "$name")"
     printf 'export const a = "%s";\nexport const b = 1;\nexport const c = 1;\n' "$name" > "$name"
   done
   sc_git add -A && sc_git commit -qm base
   sc_git mv other/in.ts "$SC_ROOT_NAME/src/in.ts"
+  printf 'export const added = 1;\n' >> "$SC_ROOT_NAME/src/in.ts"
+  sc_git mv other/pure.ts "$SC_ROOT_NAME/src/pure.ts"
   sc_git mv "$SC_ROOT_NAME/src/out.ts" other/out.ts
   sc_git mv "$SC_ROOT_NAME/src/same.ts" "$SC_ROOT_NAME/src/same b.ts"
   printf '++ b/packages/content\n' >> "$SC_ROOT_NAME/src/with space.ts"
@@ -407,11 +409,15 @@ mkdir -p "$SC_W/$SC_ROOT_NAME/src" "$SC_W/other"
 )
 SC_DIFF_TEXT=$(cat "$SC_TMP/diff-names.rebased")
 assert_contains "$SC_DIFF_TEXT" 'diff --git a/other/in.ts "b/src/in.ts"' \
-  "scope: the PR diff keeps a rename into the root"
-assert_contains "$SC_DIFF_TEXT" 'rename from other/in.ts' \
-  "scope: a rename into the root keeps its old path"
-assert_contains "$SC_DIFF_TEXT" 'rename to "src/in.ts"' \
-  "scope: a rename into the root gets a new path relative to the root"
+  "scope: the PR diff keeps a changed file that moves into the root"
+assert_contains "$SC_DIFF_TEXT" '+++ "b/src/in.ts"' \
+  "scope: a file that moves into the root gets a path relative to the root"
+assert_contains "$SC_DIFF_TEXT" '+export const added = 1;' \
+  "scope: a file that moves into the root keeps its changed lines"
+assert_not_contains "$SC_DIFF_TEXT" 'rename from other/' \
+  "scope: a file that moves into the root names no base file outside the root"
+assert_not_contains "$SC_DIFF_TEXT" 'pure.ts' \
+  "scope: the PR diff drops an unchanged file that moves into the root"
 assert_not_contains "$SC_DIFF_TEXT" "out.ts" "scope: the PR diff drops a rename out of the root"
 assert_contains "$SC_DIFF_TEXT" 'diff --git "a/src/with space.ts" "b/src/with space.ts"' \
   "scope: the PR diff strips a quoted root from the header"
@@ -811,7 +817,7 @@ mkdir -p "$SC_W"
 sc_api_stub "$SC_TMP/old-cli-api-bin/gh" \
   '[{"filename":"src/a.ts"},{"filename":"packages/x/.fallowrc.json","previous_filename":"fallow.toml"}]'
 OUT=$(sc_run_scope "$SC_W" PATH="$SC_OLD_BIN:$SC_TMP/old-cli-api-bin:$SC_TMP/fakegit:$PATH" \
-  FAKE_GIT_FAIL_DIFF=1 TMPDIR="$SC_W.runner" INPUT_COMMAND=dead-code INPUT_BASELINE=base.json \
+  FAKE_GIT_FAIL_DIFF=1 INPUT_COMMAND=dead-code INPUT_BASELINE=base.json \
   INPUT_AUTO_CHANGED_SINCE=true EVENT_NAME=pull_request PR_BASE_SHA=base1234 \
   PR_NUMBER=7 GH_REPO=owner/repo GH_TOKEN=test)
 assert_contains "$OUT" "because 'packages/x/.fallowrc.json' changed" \

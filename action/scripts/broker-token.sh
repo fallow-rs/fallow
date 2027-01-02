@@ -84,7 +84,7 @@ esac
 # processes on the runner can read the process argv.
 _OIDC_CURL_CFG=""
 trap 'if [ -n "${_OIDC_CURL_CFG:-}" ]; then rm -f -- "$_OIDC_CURL_CFG"; fi' EXIT
-_OIDC_CURL_CFG=$(umask 077 && mktemp) || emit_fallback "unable to allocate curl config"
+_OIDC_CURL_CFG=$(umask 077 && mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/fallow-oidc.XXXXXX") || emit_fallback "unable to allocate curl config"
 printf 'header = "Authorization: Bearer %s"\n' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" > "$_OIDC_CURL_CFG" \
   || emit_fallback "unable to write curl config"
 oidc_json=$(curl -sf --max-time 10 --proto '=https' --tlsv1.2 --globoff \
@@ -99,9 +99,9 @@ case "$oidc" in
 esac
 echo "::add-mask::${oidc}"
 
-# POST body via stdin so the OIDC token never lands in the process argv.
-resp=$(jq -nc --arg t "$oidc" --argjson sticky "$sticky_comment" \
-  '{token: $t, stickyComment: $sticky}' |
+# jq and curl read the OIDC token from stdin, so it is in no process argv.
+resp=$(printf '%s' "$oidc" | jq -Rsc --argjson sticky "$sticky_comment" \
+  '{token: ., stickyComment: $sticky}' |
   curl -sf --max-time 10 --proto '=https' --tlsv1.2 --globoff \
     -X POST -H 'content-type: application/json' --data @- \
     -- "${broker%/}/v1/ci/github-token") || emit_fallback "broker unavailable or declined"
