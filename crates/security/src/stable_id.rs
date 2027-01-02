@@ -29,9 +29,10 @@
 //! template markup and a sink whose span does not parse.
 //!
 //! The id has the form `sec1:<16 hex digits>`. When several candidates in one
-//! file have the same hash input, they are sorted by line and column. The
-//! first one keeps the base id. The candidate at sorted position `k` gets the
-//! suffix `~k`. This is the same tiebreak as the dead-code finding ids.
+//! file have the same hash input, they are sorted by line, column and sink
+//! span. The first one keeps the base id. The candidate at sorted position `k`
+//! gets the suffix `~k`. This is the same tiebreak as the dead-code finding
+//! ids.
 //! Candidates that an inline comment suppresses keep their position in this
 //! order, so a suppression does not move an id onto another candidate.
 
@@ -193,8 +194,32 @@ pub fn stable_security_base_id(rule_id: &str, relative_path: &str, name: &str) -
 struct GroupMember {
     line: u32,
     col: u32,
+    span_start: u32,
+    span_end: u32,
     /// The index in `findings`, or `None` for a suppressed candidate.
     index: Option<usize>,
+}
+
+impl GroupMember {
+    fn new(finding: &SecurityFinding, index: Option<usize>) -> Self {
+        let (span_start, span_end) = match finding.stable_id_input {
+            Some(SecurityStableIdInput::SinkSpan { start, end }) => (start, end),
+            _ => (0, 0),
+        };
+        Self {
+            line: finding.line,
+            col: finding.col,
+            span_start,
+            span_end,
+            index,
+        }
+    }
+
+    /// The source position. It does not use `index`, because the rank of a
+    /// finding decides its index.
+    const fn source_order(&self) -> (u32, u32, u32, u32) {
+        (self.line, self.col, self.span_start, self.span_end)
+    }
 }
 
 /// Set the `stable_finding_id` and the `stable_group_id` of each finding in
@@ -227,25 +252,23 @@ pub fn stamp_stable_security_finding_ids(
         finding.stable_finding_id = None;
         finding.stable_group_id = stable_security_group_id(finding, root);
         if let Some(base) = base_id(finding) {
-            groups.entry(base).or_default().push(GroupMember {
-                line: finding.line,
-                col: finding.col,
-                index: Some(index),
-            });
+            groups
+                .entry(base)
+                .or_default()
+                .push(GroupMember::new(finding, Some(index)));
         }
     }
     for finding in suppressed {
         if let Some(base) = base_id(finding) {
-            groups.entry(base).or_default().push(GroupMember {
-                line: finding.line,
-                col: finding.col,
-                index: None,
-            });
+            groups
+                .entry(base)
+                .or_default()
+                .push(GroupMember::new(finding, None));
         }
     }
 
     for (base, mut members) in groups {
-        members.sort_by_key(|member| (member.line, member.col, member.index));
+        members.sort_by_key(GroupMember::source_order);
         for (ordinal, member) in members.into_iter().enumerate() {
             let Some(index) = member.index else {
                 continue;
@@ -347,6 +370,19 @@ mod tests {
         assert!(first.starts_with("sec1:"));
         assert_eq!(first.len(), "sec1:".len() + 16);
         assert_eq!(id(&findings[0]), format!("{first}~1"));
+    }
+
+    #[test]
+    fn ordinals_do_not_depend_on_the_input_order() {
+        let short = finding(1, span(0, 9), "command-injection");
+        let long = finding(1, span(0, 19), "command-injection");
+        let mut ranked = vec![short.clone(), long.clone()];
+        let mut reversed = vec![long, short];
+        stamp(&mut ranked, Some("exec ( cmd )"));
+        stamp(&mut reversed, Some("exec ( cmd )"));
+        assert_eq!(id(&ranked[1]), format!("{}~1", id(&ranked[0])));
+        assert_eq!(id(&reversed[0]), id(&ranked[1]));
+        assert_eq!(id(&reversed[1]), id(&ranked[0]));
     }
 
     #[test]
