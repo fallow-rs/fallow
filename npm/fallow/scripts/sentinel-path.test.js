@@ -293,6 +293,14 @@ test("resolveSentinelPath rejects relative FALLOW_VERIFY_CACHE_DIR and XDG_CACHE
       result.path,
       path.join(homeDir, ".cache", "fallow", "sentinels", "fallow-cli__darwin-arm64.json"),
     );
+
+    const winRelative = resolveSentinelPath({
+      packageName: "@fallow-cli/win32-x64-msvc",
+      env: { FALLOW_VERIFY_CACHE_DIR: "relative\\cache", LOCALAPPDATA: ".\\local" },
+      homedir: undefined,
+      platform: "win32",
+    });
+    assert.equal(winRelative.location, "none");
   } finally {
     cleanup(homeDir);
   }

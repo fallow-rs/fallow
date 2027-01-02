@@ -32,12 +32,20 @@ function stripTrailingSeparators(dir) {
   return dir.slice(0, end);
 }
 
+function isWindowsAbsolute(value) {
+  return /^(?:[A-Za-z]:[\\/]|\\\\)/.test(value);
+}
+
 function isAbsoluteDir(value, platformId) {
   if (typeof value !== "string" || value.length === 0) return false;
+  if (process.platform === "win32") {
+    if (isWindowsAbsolute(value)) return true;
+    // Allow synthetic POSIX paths when Windows tests simulate linux/darwin.
+    return platformId !== "win32" && path.posix.isAbsolute(value);
+  }
   if (platformId === "win32") {
-    if (/^(?:[A-Za-z]:[\\/]|\\\\)/.test(value)) return true;
-    // Allow POSIX tmpdirs when tests simulate win32 on a POSIX host.
-    return process.platform !== "win32" && path.posix.isAbsolute(value);
+    // Allow POSIX tmpdirs when POSIX tests simulate win32.
+    return isWindowsAbsolute(value) || path.posix.isAbsolute(value);
   }
   return path.posix.isAbsolute(value);
 }
