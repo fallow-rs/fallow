@@ -849,8 +849,14 @@ test("the read scope forgets a refused file that is gone, and each one on a full
     assert.equal(scope.readable(linked), false);
     scope.reset();
     assert.deepEqual(files(), [linked], "a plain reset keeps the file");
+    const large = path.join(root, "src", "large.d.ts");
+    writeFileSync(large, "");
+    truncateSync(large, MAX_CHECKER_READ_BYTES + 1);
+    assert.equal(scope.readable(large), false);
+    assert.equal(scope.oversizedFiles().length, 1);
     scope.resetAll();
     assert.deepEqual(files(), []);
+    assert.deepEqual(scope.oversizedFiles(), []);
   });
 });
 

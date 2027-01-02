@@ -1,28 +1,47 @@
 import path from "node:path";
 
 import { canonicalFileIdentity } from "./file-identity.mjs";
-import { MODULE_SOURCE_EXTENSIONS } from "./semantic-input.mjs";
 import { isRegularFile, RESOLUTION_EXTENSIONS } from "./unresolved-requests.mjs";
 
 const withExtensions = (stem) => RESOLUTION_EXTENSIONS.map((extension) => `${stem}${extension}`);
 
+// The extensions that the extension of a specifier can name, in the order of
+// TypeScript: `./user.js` names `user.ts` before the emitted `user.js`.
+const TYPESCRIPT_FIRST = [".ts", ".tsx", ".d.ts", ".js", ".jsx"];
+const JSX_FIRST = [".tsx", ".ts", ".d.ts", ".jsx", ".js"];
+const ESM = [".mts", ".d.mts", ".mjs"];
+const COMMON_JS = [".cts", ".d.cts", ".cjs"];
+const NAMED_EXTENSIONS = new Map([
+  [".js", TYPESCRIPT_FIRST],
+  [".ts", TYPESCRIPT_FIRST],
+  [".jsx", JSX_FIRST],
+  [".tsx", JSX_FIRST],
+  [".mjs", ESM],
+  [".mts", ESM],
+  [".cjs", COMMON_JS],
+  [".cts", COMMON_JS],
+]);
+
+// `.`, `..`, `./dir/` and `./dir/..` name a directory, never a file.
+const DIRECTORY_SPECIFIER = /(?:^|\/)\.{0,2}$/u;
+
 /**
  * The files that a relative specifier can name, for its path `resolved`. A
  * file name can have a dot that starts no module extension: `./user.service`
- * names `user.service.ts`, not `user.ts`. So each extension goes after the full
- * name first. Only a module extension is replaced, because `./user.js` can name
- * `user.ts`.
+ * names `user.service.ts`, not `user.ts`. So only a module extension is
+ * replaced, and each other name gets an extension after the full name.
  */
-const moduleCandidates = (resolved) => {
+const moduleCandidates = (resolved, isDirectory) => {
+  const index = withExtensions(path.join(resolved, "index"));
+  if (isDirectory) return index;
   const extension = path.extname(resolved);
-  const replaced = MODULE_SOURCE_EXTENSIONS.includes(extension.toLowerCase())
-    ? withExtensions(resolved.slice(0, -extension.length))
-    : [];
+  const stem = resolved.slice(0, resolved.length - extension.length);
+  const named = NAMED_EXTENSIONS.get(extension.toLowerCase()) ?? [];
   return [
-    resolved,
+    ...named.map((replacement) => `${stem}${replacement}`),
     ...withExtensions(resolved),
-    ...replaced,
-    ...withExtensions(path.join(resolved, "index")),
+    resolved,
+    ...index,
   ];
 };
 
@@ -52,11 +71,16 @@ export const createLexicalModules = (readScope) => {
   return (project, sourceFile, specifierText) => {
     if (!specifierText?.startsWith(".")) return undefined;
     const resolved = path.resolve(path.dirname(sourceFile.fileName), specifierText);
+    const isDirectory = DIRECTORY_SPECIFIER.test(specifierText);
+    const key = isDirectory ? `${resolved}${path.sep}` : resolved;
     const { files, identities } = programOf(project);
-    if (!identities.has(resolved)) {
-      const found = moduleCandidates(resolved).find((file) => files.has(file) || isOnDisk(file));
-      identities.set(resolved, found && canonicalFileIdentity(found));
+    if (!identities.has(key)) {
+      const candidates = moduleCandidates(resolved, isDirectory);
+      // The checker loads the module that an import names, so a program file
+      // is a better match than a file that is only on disk.
+      const found = candidates.find((file) => files.has(file)) ?? candidates.find(isOnDisk);
+      identities.set(key, found && canonicalFileIdentity(found));
     }
-    return identities.get(resolved);
+    return identities.get(key);
   };
 };

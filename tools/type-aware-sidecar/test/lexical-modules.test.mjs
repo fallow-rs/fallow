@@ -63,6 +63,43 @@ test("a dot in a file name is not an extension of a relative specifier", () => {
   });
 });
 
+test("a relative specifier names the file that TypeScript resolves", () => {
+  const files = [
+    "src/foo.ts",
+    "src/foo.mts",
+    "src/foo.cts",
+    "src/foo.js",
+    "src/foo/index.ts",
+    "src/index.ts",
+    "src.ts",
+    "src/view.ts",
+    "src/view.tsx",
+    "src/data.json",
+  ];
+  withFiles(Object.fromEntries(files.map((file) => [file, "export {};\n"])), (root) => {
+    const resolve = resolver(root);
+    for (const [specifier, expected] of [
+      ["./foo", "src/foo.ts"],
+      ["./foo.js", "src/foo.ts"],
+      ["./foo.mjs", "src/foo.mts"],
+      ["./foo.mts", "src/foo.mts"],
+      ["./foo.cjs", "src/foo.cts"],
+      ["./foo/", "src/foo/index.ts"],
+      [".", "src/index.ts"],
+      ["./", "src/index.ts"],
+      ["./foo/..", "src/index.ts"],
+      ["../src", "src.ts"],
+      ["./view.jsx", "src/view.tsx"],
+      ["./data.json", "src/data.json"],
+    ]) {
+      assert.equal(resolve(specifier), expected, specifier);
+    }
+    const fileName = path.join(root, "src", "foo.js").replaceAll(path.sep, "/");
+    const project = { program: { getSourceFileNames: () => [fileName] } };
+    assert.equal(resolver(root, { project })("./foo"), "src/foo.js", "a program file is first");
+  });
+});
+
 test("a relative specifier outside the read scope resolves only to a program file", () => {
   withFiles({ "outside.ts": "export {};\n", "src/main.ts": "" }, (root) => {
     const readScope = { inScope: (file) => file.startsWith(path.join(root, "src")) };
@@ -82,7 +119,7 @@ const USES = [
   'export const user: import("./user.service").User = { service: 1 };\n',
 ];
 
-const userQuery = (id, file) => ({
+const userQuery = (id, file, col = 17) => ({
   id,
   operation: "symbol-use",
   symbol: {
@@ -92,9 +129,64 @@ const userQuery = (id, file) => ({
     exported_name: "User",
     local_name: "User",
     line: 1,
-    col: 17,
+    col,
   },
   framework_contracts: [],
+});
+
+const assertionsOf = (root, queries) =>
+  analyzeSemanticQueries(
+    parseRequest({
+      protocol_version: WIRE_PROTOCOL_VERSION,
+      operation: ANALYSIS_OPERATION,
+      root,
+      projects: ["tsconfig.json"],
+      queries,
+    }),
+  ).results.map(({ assertion }) => assertion);
+
+const BARREL_IMPL = "export interface User { id: number }\n";
+
+test("a use through a barrel counts when a sibling file has a similar name", () => {
+  const user = "export const user: User = { id: 1 };\n";
+  for (const { query, files } of [
+    {
+      query: "src/foo.mts",
+      files: {
+        "src/impl.mts": BARREL_IMPL,
+        "src/foo.mts": 'export { type User } from "./impl.mjs";\n',
+        "src/foo.ts": "export const other = 1;\n",
+        "src/main.mts": `import type { User } from "./foo.mjs";\n${user}`,
+      },
+    },
+    {
+      query: "src/foo.ts",
+      files: {
+        "src/impl.ts": BARREL_IMPL,
+        "src/foo.ts": 'export { type User } from "./impl.js";\n',
+        "src/foo.js": "export {};\n",
+        "src/main.ts": `import type { User } from "./foo.js";\n${user}`,
+      },
+    },
+    {
+      query: "src/foo/index.ts",
+      files: {
+        "src/impl.ts": BARREL_IMPL,
+        "src/foo.ts": "export const other = 1;\n",
+        "src/foo/index.ts": 'export { type User } from "../impl";\n',
+        "src/foo/bar.ts": `import type { User } from ".";\n${user}`,
+      },
+    },
+  ]) {
+    const config = {
+      compilerOptions: { strict: true, module: "esnext", moduleResolution: "bundler" },
+      include: ["src/**/*.ts", "src/**/*.mts"],
+    };
+    withFiles({ "tsconfig.json": JSON.stringify(config), ...files }, (root) => {
+      const barrelQuery = userQuery(0, query, "export { type ".length);
+      assert.deepEqual(assertionsOf(root, [barrelQuery]), ["confirmed-used"], query);
+    });
+  }
 });
 
 test("a use through a dotted specifier counts for the module with the full name", () => {
@@ -109,17 +201,8 @@ test("a use through a dotted specifier counts for the module with the full name"
       "src/main.ts": main,
     };
     withFiles(files, (root) => {
-      const { results } = analyzeSemanticQueries(
-        parseRequest({
-          protocol_version: WIRE_PROTOCOL_VERSION,
-          operation: ANALYSIS_OPERATION,
-          root,
-          projects: ["tsconfig.json"],
-          queries: [userQuery(0, "src/user.ts"), userQuery(1, "src/user.service.ts")],
-        }),
-      );
       assert.deepEqual(
-        results.map(({ assertion }) => assertion),
+        assertionsOf(root, [userQuery(0, "src/user.ts"), userQuery(1, "src/user.service.ts")]),
         ["confirmed-no-static-references", "confirmed-used"],
         main,
       );

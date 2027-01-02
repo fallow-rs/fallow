@@ -6,7 +6,8 @@ installWindowsChildProcessPolicy();
 
 // A reader that closes the pipe early does not need the rest of the output.
 process.stdout.on("error", (error) => {
-  if (error?.code === "EPIPE") process.exit(0);
+  // Windows can report the closed pipe as `EOF`.
+  if (error?.code === "EPIPE" || error?.code === "EOF") process.exit(0);
   throw error;
 });
 

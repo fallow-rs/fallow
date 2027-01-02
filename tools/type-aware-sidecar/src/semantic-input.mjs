@@ -3,16 +3,7 @@ import path from "node:path";
 import { discoverConventionalProjects, expandExplicitProjects } from "./workspace-projects.mjs";
 
 /** Source extensions accepted by the semantic backend, including declaration-file suffixes. */
-export const MODULE_SOURCE_EXTENSIONS = [
-  ".ts",
-  ".tsx",
-  ".mts",
-  ".cts",
-  ".js",
-  ".jsx",
-  ".mjs",
-  ".cjs",
-];
+const MODULE_SOURCE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
 
 /** Whether the backend can parse the query's source without a component transform. */
 export const isSupportedSemanticQuery = (query) =>

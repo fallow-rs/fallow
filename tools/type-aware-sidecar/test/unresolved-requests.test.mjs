@@ -1221,3 +1221,39 @@ test("an ESM or CommonJS declaration file without exports is not a module", () =
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("the cause of a request does not tell whether a file outside the root exists", () => {
+  const base = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "fallow-probe-scope-")));
+  let api;
+  let snapshot;
+  try {
+    const root = path.join(base, "root");
+    for (const [file, text] of Object.entries({
+      "outside/present.txt": "",
+      "root/tsconfig.json": JSON.stringify({ include: ["src"] }),
+      "root/node_modules/present/package.json": '{"main":"../../../outside/present.txt"}',
+      "root/node_modules/absent/package.json": '{"main":"../../../outside/absent.txt"}',
+      "root/src/main.ts": [
+        'export { a } from "../../outside/present.txt";',
+        'export { b } from "../../outside/absent.txt";',
+        'export { c } from "present";',
+        'export { d } from "absent";',
+      ].join("\n"),
+    })) {
+      mkdirSync(path.dirname(path.join(base, file)), { recursive: true });
+      writeFileSync(path.join(base, file), text);
+    }
+    const config = path.join(root, "tsconfig.json");
+    api = createApi({ cwd: root });
+    snapshot = api.updateSnapshot({ openProjects: [config] });
+    const state = projectState(root, snapshot.getProject(config), "auto", {
+      refusedFiles: [],
+      oversizedFiles: [],
+    });
+    assert.deepEqual(state.unresolved_requests.causes, { "not-built": 2, "not-found": 2 });
+  } finally {
+    snapshot?.dispose();
+    api?.close();
+    rmSync(base, { recursive: true, force: true });
+  }
+});

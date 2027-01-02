@@ -4,6 +4,7 @@ import path from "node:path";
 import { ast, BACKEND, projectCompilerOptions, projectConfigFileName } from "./backend.mjs";
 import { classifyInstalledPackage, resolvePackageSubpathTargets } from "./package-targets.mjs";
 import {
+  createScopeConfinementCheck,
   isWithin,
   mapToActiveBaseSnapshot,
   realOrResolved,
@@ -354,17 +355,18 @@ const matchingEntries = (files, pkgName, specifier, sourceFileDir, pathTargets =
   return [];
 };
 
-const classifyExistingRelativeTarget = (sourceDir, specifier) => {
+const classifyExistingRelativeTarget = (sourceDir, specifier, isReadable) => {
+  const isFile = (file) => isReadable(file) && isRegularFile(file);
   const exact = path.resolve(sourceDir, specifier);
-  if (isRegularFile(exact)) {
+  if (isFile(exact)) {
     return SCRIPT_EXTENSION.test(exact) ? "not-a-module" : "no-declarations";
   }
   const stem = exact.replace(/\.[cm]?js$/u, "");
   for (const ext of RESOLUTION_EXTENSIONS) {
-    if (isRegularFile(`${exact}${ext}`) || (stem !== exact && isRegularFile(`${stem}${ext}`))) {
+    if (isFile(`${exact}${ext}`) || (stem !== exact && isFile(`${stem}${ext}`))) {
       return "not-a-module";
     }
-    if (isRegularFile(path.join(exact, `index${ext}`))) {
+    if (isFile(path.join(exact, `index${ext}`))) {
       return "not-a-module";
     }
   }
@@ -378,7 +380,7 @@ const classifyUnresolvedSpecifier = (
   compilerOptions,
   configDir,
   options,
-  readManifest,
+  { readManifest, isReadable },
 ) => {
   const sourceDir = path.dirname(sourceFileName);
   const pkgName = packageNameFromSpecifier(specifier);
@@ -403,7 +405,7 @@ const classifyUnresolvedSpecifier = (
   }
   if (specifier.startsWith(".") || specifier.startsWith("/")) {
     return {
-      cause: classifyExistingRelativeTarget(sourceDir, specifier),
+      cause: classifyExistingRelativeTarget(sourceDir, specifier, isReadable),
       oversizedMatches: [],
     };
   }
@@ -425,7 +427,7 @@ const classifyUnresolvedSpecifier = (
     installedDir,
     readManifest(path.join(installedDir, "package.json")),
     `.${specifier.slice(pkgName.length)}`,
-    compilerOptions?.customConditions,
+    { customConditions: compilerOptions?.customConditions, isReadable },
   );
   return { cause, oversizedMatches: [] };
 };
@@ -521,7 +523,7 @@ export const collectProjectUnresolvedRequests = (root, project, options = {}) =>
   const manifestCache = new Map();
   // An installed package can be a link into a global package store, which only
   // the read scope of the checker can verify.
-  const isReadable = options.readScope?.inScope ?? (() => true);
+  const isReadable = options.readScope?.inScope ?? createScopeConfinementCheck(root);
   const readManifest = (manifestPath) => {
     if (!manifestCache.has(manifestPath)) {
       manifestCache.set(
@@ -546,7 +548,7 @@ export const collectProjectUnresolvedRequests = (root, project, options = {}) =>
       compilerOptions,
       configDir,
       options,
-      readManifest,
+      { readManifest, isReadable },
     );
     for (const entry of oversizedMatches) {
       matchedOversizedByFile.set(entry.file, entry);

@@ -159,7 +159,9 @@ counts from final reconciled decisions. Wire protocol 23 adds the
 `unresolved-types` edit blocker. Wire protocol 24 adds the
 `build-output-types` edit blocker. Wire protocol 25 adds the optional
 `input_gaps` field on query results. Wire protocol 26 adds the gap reason
-`unresolved-types`. `fallow setup type-aware cleanup` removes every install except
+`unresolved-types`. Wire protocol 27 changes no field. The companion refuses a
+request path that a link leads outside the root, and it reads each request line
+with a byte limit. `fallow setup type-aware cleanup` removes every install except
 the one that Fallow uses now, and the `.partial-` and `.previous-`
 directories that an interrupted setup leaves. It keeps those directories
 while a setup holds the lock. It also asks for approval, or needs `--yes`.

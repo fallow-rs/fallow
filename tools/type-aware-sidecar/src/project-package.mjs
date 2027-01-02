@@ -2,16 +2,20 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 
 import { projectCompilerOptions, projectConfigFileName } from "./backend.mjs";
-import { readRegularFile } from "./regular-file.mjs";
+import { createScopeConfinementCheck } from "./read-scope.mjs";
+import { MAX_CONFIG_DOCUMENT_BYTES, readRegularFile } from "./regular-file.mjs";
 
 const pathWithin = (root, candidate) =>
   candidate === root || candidate.startsWith(`${root}${path.sep}`);
 
-const packageAt = (directory) => {
+const packageAt = (directory, isAllowed) => {
   const packageFile = path.join(directory, "package.json");
+  // A manifest that links outside the read scope counts as one without content.
+  if (!isAllowed(packageFile)) return { root: directory, json: {} };
   if (!existsSync(packageFile)) return undefined;
   try {
-    return { root: directory, json: JSON.parse(readRegularFile(packageFile, "utf8")) };
+    const text = readRegularFile(packageFile, "utf8", MAX_CONFIG_DOCUMENT_BYTES);
+    return { root: directory, json: JSON.parse(text) };
   } catch {
     return { root: directory, json: {} };
   }
@@ -20,11 +24,12 @@ const packageAt = (directory) => {
 /** The nearest package.json at or above the project config, inside `root`. */
 export const projectPackage = (root, project) => {
   const normalizedRoot = path.resolve(root);
+  const isAllowed = createScopeConfinementCheck(normalizedRoot);
   // The compiler gives the config path with `/` on Windows, while
   // `normalizedRoot` has the separators of the platform.
   let current = path.dirname(path.normalize(projectConfigFileName(project)));
   while (pathWithin(normalizedRoot, current)) {
-    const found = packageAt(current);
+    const found = packageAt(current, isAllowed);
     if (found) return found;
     if (current === normalizedRoot) break;
     current = path.dirname(current);

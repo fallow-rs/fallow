@@ -524,6 +524,7 @@ export const createReadScope = (
     resetAll: () => {
       reset();
       refused.clear();
+      oversized.clear();
       storeLinks.clear();
     },
     realpath,
