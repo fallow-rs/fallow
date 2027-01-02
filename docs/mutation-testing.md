@@ -2645,10 +2645,12 @@ for the rest of the run, also when a later phase adds tests to it.
   with the mutant. When that run does not detect the mutant, the companion
   runs the whole request again with each file in its own worker, and that
   result counts.
-- State left by an earlier file can hide a failure in a later file. When
-  the scheduler requests an isolated retry of a survivor, each file gets
-  its own worker, even if a new check allows sharing. Runs without a retry
-  can still miss failures hidden by another file in the same run.
+- State left by an earlier file can hide a failure in a later file. So a
+  pass of more than one file in a shared worker is provisional when the
+  scheduler plans a retry. The retry gives each file its own worker, also
+  when a new check allows sharing, and it decides the result. The run of a
+  static mutant has no such retry, so it can still miss a hidden failure.
+- A run without bail (`--kill-matrix`) gives each file its own worker.
 - A test that depends on a fresh worker for each file, for example a
   global that another test file sets, fails in the check. When the check
   held more than one set, each set then gets a check of its own, so only

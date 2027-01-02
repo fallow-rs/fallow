@@ -337,6 +337,51 @@ test("always checks zero", () => {
       assert.equal(retry.status, "killed");
     });
 
+    test("a pass of more test files in a shared worker is provisional", async (t) => {
+      const fixture = createFixtureProject({ packageName });
+      const companion = startCompanion();
+      t.after(() => {
+        companion.stop();
+        fixture.cleanup();
+      });
+      writeFileSync(
+        join(fixture.root, "a.hide.test.ts"),
+        `import { test } from "vitest";
+import { add } from "./src/math";
+test("hides a wrong sum", () => {
+  if (add(2, 3) !== 5) globalThis.hidden = true;
+});
+`,
+      );
+      writeFileSync(
+        join(fixture.root, "b.hide.test.ts"),
+        `import { expect, test } from "vitest";
+import { add } from "./src/math";
+test("adds", () => {
+  if (!globalThis.hidden) expect(add(2, 3)).toBe(5);
+});
+`,
+      );
+      writeFileSync(
+        join(fixture.root, "vitest.hide.config.mjs"),
+        'export default { test: { include: ["*.hide.test.ts"] } };\n',
+      );
+      const project = await startFixture(fixture, companion, "vitest.hide.config.mjs");
+      const ids = ["a.hide.test.ts::hides a wrong sum", "b.hide.test.ts::adds"];
+      const mode = { worker_mode: "shared" };
+      const first = await project.run("m1", ids, { ...mode, share_process: true });
+      assert.equal(first.status, "survived");
+      assert.equal(first.shared_process, true, "the isolated retry decides this pass");
+      const retry = await project.run("m1", ids, { ...mode, isolate_passing_batches: true });
+      assert.equal(retry.status, "killed");
+      const single = await project.run("m9", ids.slice(1), { ...mode, share_process: true });
+      assert.equal(single.status, "survived");
+      assert.equal(single.shared_process, undefined, "one file in a new worker is isolated");
+      const matrix = await project.run("m1", ids, { ...mode, bail: false });
+      assert.equal(matrix.worker_mode, "isolated");
+      assert.equal(matrix.killed_by, ids[1]);
+    });
+
     test("a repeated subset in a reused process confirms kills and recycles stale state", async () => {
       const fixture = createFixtureProject({ packageName });
       writeFileSync(join(fixture.root, "subset-state.cjs"), "module.exports = { runs: 0 };\n");

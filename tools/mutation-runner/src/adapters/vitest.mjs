@@ -1693,6 +1693,15 @@ export const createAdapter = async (init, loadVitest = loadProjectVitest) => {
     }
   };
 
+  /** True when the requested tests are in one test file of one project. */
+  const isOneModule = (requested) => {
+    const first = testIndex.get(requested[0]);
+    return requested.every((testId) => {
+      const entry = testIndex.get(testId);
+      return entry?.project === first?.project && entry?.moduleId === first?.moduleId;
+    });
+  };
+
   /**
    * Decides the worker mode of later runs of the requested tests. The API
    * sends only tests that passed in the dry run. The first round runs them
@@ -1705,14 +1714,7 @@ export const createAdapter = async (init, loadVitest = loadProjectVitest) => {
     if (!freshModulesPerRun) return "isolated";
     // A single file needs a fresh worker to decide every verdict anyway.
     // A speculative run cannot narrow the confirmation to fewer files.
-    const first = testIndex.get(requested[0]);
-    if (
-      requested.every((id) => {
-        const entry = testIndex.get(id);
-        return entry.project === first.project && entry.moduleId === first.moduleId;
-      })
-    )
-      return "isolated";
+    if (isOneModule(requested)) return "isolated";
     if (!reuse.available) {
       return (await passesShared(requested, timeoutMs, false)) ? "shared" : "isolated";
     }
@@ -1745,8 +1747,11 @@ export const createAdapter = async (init, loadVitest = loadProjectVitest) => {
     // A worker check runs without a mutant. Even the same test can take a
     // different branch under mutation and leave state in a dependency.
     // Only reuse a process when the scheduler will retry a pass in isolation.
+    // A run without bail reports each killing test, and a file that runs
+    // earlier in a shared worker can hide one.
     const shared =
       freshModulesPerRun &&
+      request.bail &&
       SHARED_MODES.has(request.worker_mode) &&
       !request.isolate_passing_batches;
     const reusable =
@@ -1778,7 +1783,13 @@ export const createAdapter = async (init, loadVitest = loadProjectVitest) => {
     }
     const reused = outcome.body.worker_mode === "reused";
     if (outcome.body.status === "host_failure") return finish(outcome);
-    if (reused && outcome.body.status === "survived") {
+    // State of an earlier mutant or of an earlier file of the worker can hide
+    // a failure. The isolated retry decides such a pass, so a kill there is no
+    // disagreement with this run.
+    if (
+      outcome.body.status === "survived" &&
+      (reused || (shared && request.share_process === true && !isOneModule(requested)))
+    ) {
       return { ...outcome.body, shared_process: true };
     }
     // A reused process may also report an error outside any test, for
