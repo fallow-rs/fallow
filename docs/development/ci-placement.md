@@ -124,8 +124,8 @@ release.
 changed runner image shows the next morning and not on the day of a release. A
 scheduled run fails when the CLI is above the budget in
 `benchmarks/ledger/binary-size.json`, with the same limits as a release. See
-[CLI binary size](../benchmarking.md#cli-binary-size). One run takes about 510
-runner-minutes (115 on macOS), so the nightly runs take about 15,300
+[CLI binary size](../benchmarking.md#cli-binary-size). One run takes about 520
+runner-minutes (140 on macOS), so the nightly runs take about 15,600
 runner-minutes each month. All of them use free standard runners.
 
 `Release Validation` also runs on the release pull request, and the release

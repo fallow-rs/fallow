@@ -395,8 +395,10 @@ When `CLI size (Linux x86_64 musl)` fails above the budget:
    measurement with `--write --update-budgets`:
 
    ```bash
+   budgets="$(mktemp -d)"
    gh run download "$VALIDATION_RUN" -R fallow-rs/fallow \
-     --name binary-size --dir benchmarks/ledger
+     --name binary-size --dir "$budgets"
+   cp "$budgets/binary-size.json" benchmarks/ledger/binary-size.json
    git diff benchmarks/ledger/binary-size.json
    ```
 
