@@ -577,7 +577,7 @@ export const tryAcquireInstallLock = (
  * Release the install lock only if the file still carries `token`, so a slow
  * window whose stale lock was stolen cannot unlink the new holder's lock.
  */
-export const releaseInstallLock = (
+const releaseInstallLock = (
   lockPath: string,
   token: string,
 ): "removed" | "missing" | "mismatch" | "failed" => {

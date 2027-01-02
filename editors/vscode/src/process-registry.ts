@@ -6,7 +6,7 @@ const taskkillExecutable = (): string => {
   return systemRoot ? path.join(systemRoot, "System32", "taskkill.exe") : "taskkill.exe";
 };
 
-export interface RegisterChildOptions {
+interface RegisterChildOptions {
   readonly detached?: boolean;
 }
 
