@@ -92,7 +92,9 @@ approved to `fallow fix --plan -`.
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `fallow.lspPath` | `""` | Path to the `fallow-lsp` binary. Leave empty for auto-detection. |
+| `fallow.lspPath` | `""` | Path to the `fallow-lsp` binary. Leave empty for auto-detection. Machine/user setting only; workspace `.vscode/settings.json` overrides are ignored. |
+| `fallow.allowRemoteExtends` | `false` | Allow `https://` config inheritance. Machine/user setting only; requires a trusted workspace. |
+| `fallow.codeConfig` | `"deny"` | Execution policy (`"deny"` or `"allow"`) for JavaScript and TypeScript code configs. Machine/user setting only; requires a trusted workspace. |
 | `fallow.configPath` | `""` | Path to a Fallow config file. Relative paths are resolved from the workspace root (the first folder, in multi-root workspaces). Mirrors the CLI's `--config`; empty uses config auto-discovery. |
 | `fallow.autoDownload` | `true` | Automatically download managed `fallow-lsp` and `fallow` CLI binaries if not found. |
 | `fallow.rules` | all shown | Show or hide the findings of each rule in the editor only. `false` hides a rule. `true` does not turn on an opt-in rule: set its severity in the `rules` section of the project config. |
@@ -117,7 +119,7 @@ approved to `fallow fix --plan -`.
 | `fallow.license.refreshOnStartup` | `false` | Probe license status once when the extension activates. When off, the indicator updates only when you run a Fallow license command. |
 | `fallow.production` | `"auto"` | Use the project config with `auto`. Select `on` or `off` to override production mode for the sidebar and editor diagnostics. |
 | `fallow.packageBaselines` | `true` | Apply the per-package refs of `workspaces.changedSince` from the Fallow config. Turn off to analyze every workspace package in full scope, mirroring the CLI's `--no-package-baselines`. `fallow.changedSince` takes precedence when set. |
-| `fallow.changedSince` | `""` | Git ref (tag, branch, or SHA) to scope the Problems panel and sidebar to files changed since that ref, mirroring the CLI's `--changed-since`. Run **Fallow: Set Baseline at HEAD** in a single-folder workspace to create and configure `fallow-baseline` safely. |
+| `fallow.changedSince` | `""` | Git ref (tag, branch, or SHA) to scope the Problems panel and sidebar to files changed since that ref, mirroring the CLI's `--changed-since`. Run **Fallow: Set Baseline at HEAD** in a trusted single-folder workspace to create and configure `fallow-baseline` safely. |
 | `fallow.audit.gate` | `"new-only"` | Which findings affect the audit verdict. `new-only` fails only on findings introduced by the current change set (runs an extra base-snapshot pass); `all` fails on every finding in changed files. Mirrors `fallow audit --gate`. |
 | `fallow.audit.worsened` | `"auto"` | How an inherited complexity finding that got worse affects the audit verdict. `auto` uses `audit.worsened` from the project config. `warn` makes the verdict at least warn, `error` counts the finding like an introduced finding, and `off` reports only growth of an exceeded metric as worsened. Mirrors `fallow audit --worsened`. |
 | `fallow.audit.statusBar.enabled` | `true` | Show the audit verdict (pass/warn/fail) for the current change set on the Fallow status bar item. Toggling takes effect immediately, no window reload needed. |

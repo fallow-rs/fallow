@@ -42,6 +42,59 @@ export const platformPackageNames = (
   return [];
 };
 
+const isRegularFile = (candidate: string): boolean => {
+  try {
+    return fs.statSync(candidate).isFile();
+  } catch {
+    return false;
+  }
+};
+
+const normalizePathEntry = (rawDir: string, win32: boolean): string => {
+  const trimmed = rawDir.trim();
+  if (!win32) {
+    return trimmed;
+  }
+  const quoted = /^"(.*)"$/.exec(trimmed);
+  return quoted ? quoted[1].trim() : trimmed;
+};
+
+const canonicalPath = (target: string): string => {
+  try {
+    const realpath = fs.realpathSync.native ?? fs.realpathSync;
+    return realpath(target);
+  } catch {
+    return path.resolve(target);
+  }
+};
+
+const isPathWithin = (root: string, target: string, caseInsensitive: boolean): boolean => {
+  const normalizedRoot = caseInsensitive ? root.toLowerCase() : root;
+  const normalizedTarget = caseInsensitive ? target.toLowerCase() : target;
+  const rel = path.relative(normalizedRoot, normalizedTarget);
+  return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+};
+
+const isInsideAnyWorkspaceFolder = (target: string, win32: boolean): boolean => {
+  const folders = vscode.workspace?.workspaceFolders;
+  if (!folders || folders.length === 0) {
+    return false;
+  }
+  const lexicalTarget = path.resolve(target);
+  const resolvedTarget = canonicalPath(target);
+  for (const folder of folders) {
+    const lexicalRoot = path.resolve(folder.uri.fsPath);
+    const resolvedRoot = canonicalPath(folder.uri.fsPath);
+    if (
+      isPathWithin(lexicalRoot, lexicalTarget, win32) ||
+      isPathWithin(resolvedRoot, resolvedTarget, win32)
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
 /**
  * Resolve the real, directly-spawnable native executable for `name` from a npm
  * platform package under `nodeModulesDir`, e.g.
@@ -60,7 +113,7 @@ const findNativeInNodeModules = (nodeModulesDir: string, name: string): string |
     // `pkg` is a scoped name (`@scope/target`); join its segments onto the
     // node_modules dir so the lookup is correct on Windows path separators too.
     const candidate = path.join(nodeModulesDir, ...pkg.split("/"), executableName);
-    if (fs.existsSync(candidate)) {
+    if (isRegularFile(candidate)) {
       return candidate;
     }
   }
@@ -78,7 +131,7 @@ const findBinShim = (binDir: string, name: string): string | null => {
     return null;
   }
   const candidate = path.join(binDir, name);
-  return fs.existsSync(candidate) ? candidate : null;
+  return isRegularFile(candidate) ? candidate : null;
 };
 
 /**
@@ -248,14 +301,19 @@ export const findBinaryInPath = (name: string): string | null => {
   const pathDirs = (process.env["PATH"] ?? "").split(path.delimiter);
   const candidateNames = pathCandidateNames(name);
   const win32 = os.platform() === "win32";
+  const workspaceTrusted = vscode.workspace?.isTrusted === true;
 
-  for (const dir of pathDirs) {
-    if (!dir) {
+  for (const rawDir of pathDirs) {
+    const dir = normalizePathEntry(rawDir, win32);
+    if (!dir || !path.isAbsolute(dir)) {
+      continue;
+    }
+    if (!workspaceTrusted && isInsideAnyWorkspaceFolder(dir, win32)) {
       continue;
     }
     for (const candidateName of candidateNames) {
       const candidate = path.join(dir, candidateName);
-      if (!fs.existsSync(candidate)) {
+      if (!isRegularFile(candidate)) {
         continue;
       }
       // A bare `.exe` (or any Unix entry) is the real, directly-spawnable
@@ -264,9 +322,12 @@ export const findBinaryInPath = (name: string): string | null => {
       // cannot be found, skip it rather than returning an unspawnable shim.
       if (win32 && (candidateName.endsWith(".cmd") || candidateName.endsWith(".ps1"))) {
         const native = resolveWindowsShimToNative(dir, name);
-        if (native) {
+        if (native && (workspaceTrusted || !isInsideAnyWorkspaceFolder(native, win32))) {
           return native;
         }
+        continue;
+      }
+      if (!workspaceTrusted && isInsideAnyWorkspaceFolder(candidate, win32)) {
         continue;
       }
       return candidate;

@@ -46,7 +46,12 @@ const writeExecutable = (filePath: string, contents: string): void => {
   fs.chmodSync(filePath, 0o755);
 };
 
-const createWorkspace = (binary: string): string => {
+interface RealTestWorkspace {
+  readonly workspaceDir: string;
+  readonly lspPath: string;
+}
+
+const createWorkspace = (binary: string): RealTestWorkspace => {
   const workspaceDir = fs.mkdtempSync(
     path.join(fs.realpathSync(os.tmpdir()), "fallow-vscode-real-"),
   );
@@ -79,7 +84,6 @@ const createWorkspace = (binary: string): string => {
     `${JSON.stringify(
       {
         "fallow.autoDownload": false,
-        "fallow.lspPath": lspPath,
         "fallow.typeAware.enabled": true,
         "fallow.typeAware.require": "complete",
       },
@@ -89,7 +93,7 @@ const createWorkspace = (binary: string): string => {
     "utf8",
   );
 
-  return workspaceDir;
+  return { workspaceDir, lspPath };
 };
 
 const main = async (): Promise<void> => {
@@ -104,9 +108,16 @@ const main = async (): Promise<void> => {
   if (!schema.rules?.some((rule: { id: string }) => rule.id === "unused-file")) {
     throw new Error("The contract smoke requires a v4 source build");
   }
-  const workspaceDir = createWorkspace(binary);
+  const { workspaceDir, lspPath } = createWorkspace(binary);
   const extensionsDir = path.join(workspaceDir, ".vscode-test", "extensions");
   const userDataDir = path.join(workspaceDir, ".vscode-test", "user-data");
+  const userSettingsDir = path.join(userDataDir, "User");
+  fs.mkdirSync(userSettingsDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(userSettingsDir, "settings.json"),
+    `${JSON.stringify({ "fallow.lspPath": lspPath }, null, 2)}\n`,
+    "utf8",
+  );
 
   try {
     await runTests({

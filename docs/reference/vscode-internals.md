@@ -56,13 +56,11 @@ Do not duplicate the full setting list in durable prose.
   Stream completion is not enough: Unix refuses to execute a file that any
   process still holds open for writing, and the extension chmods, renames,
   and spawns what it just downloaded.
-- A managed binary needs a valid Ed25519 signature (`<binary>.sig`). When a
-  `<binary>.mldsa65.sig` file exists, its ML-DSA-65 signature must also
-  verify. The extension bundles `@noble/post-quantum` for that check, because
-  the Node.js of VS Code may lack ML-DSA. Any release with a known version
-  without an ML-DSA-65 signature asset is refused. An installed binary also
-  needs a `.mldsa65.sig` file when its version marker exists. Without a version
-  marker, the Ed25519 signature alone is enough.
+- A managed binary needs both a valid Ed25519 signature (`<binary>.sig`) and a
+  valid ML-DSA-65 signature (`<binary>.mldsa65.sig`). The extension bundles
+  `@noble/post-quantum` for that check, because the Node.js of VS Code may lack
+  ML-DSA. Any release or installed binary without both signatures is refused,
+  even when `.fallow-version` is absent.
 - A version mismatch is not a trust failure. A managed binary that passed
   signature verification but reports another version stays on disk
   until a download of the matching version replaces it atomically; only a

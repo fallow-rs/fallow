@@ -111,11 +111,40 @@ export const typeAwareTimeoutEnv = (typeAwareTimeoutSeconds: number): ChildEnvOv
     ? { FALLOW_TYPE_AWARE_TIMEOUT_SECS: String(typeAwareTimeoutSeconds) }
     : {};
 
+export const getEnvCaseInsensitive = (
+  env: NodeJS.ProcessEnv,
+  canonicalUpper: string,
+): string | undefined => {
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toUpperCase() === canonicalUpper && value !== undefined) {
+      return value;
+    }
+  }
+  return undefined;
+};
+
+export const deleteEnvCaseInsensitive = (env: NodeJS.ProcessEnv, canonicalUpper: string): void => {
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase() === canonicalUpper) {
+      delete env[key];
+    }
+  }
+};
+
+export const setEnvCaseInsensitive = (
+  env: NodeJS.ProcessEnv,
+  canonicalName: string,
+  value: string,
+): void => {
+  deleteEnvCaseInsensitive(env, canonicalName.toUpperCase());
+  env[canonicalName] = value;
+};
+
 export const buildAnalysisProcessEnv = (
   env: NodeJS.ProcessEnv = process.env,
   typeAwareTimeoutSeconds = 0,
 ): ChildEnvOverrides => {
-  const configured = env.FALLOW_MAX_FILE_SIZE?.trim();
+  const configured = getEnvCaseInsensitive(env, "FALLOW_MAX_FILE_SIZE")?.trim();
   const overrides: Record<string, string | undefined> = {
     FALLOW_MAX_FILE_SIZE:
       configured && configured.length > 0 ? configured : ANALYSIS_DEFAULT_MAX_FILE_SIZE_MB,

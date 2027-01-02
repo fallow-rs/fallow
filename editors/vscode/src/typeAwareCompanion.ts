@@ -1,6 +1,11 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, relative } from "node:path";
+import {
+  deleteEnvCaseInsensitive,
+  getEnvCaseInsensitive,
+  setEnvCaseInsensitive,
+} from "./analysisBackoff.js";
 
 const TYPE_AWARE_ENV = "FALLOW_TYPE_AWARE_BIN";
 const TYPE_AWARE_SCRIPT_ENV = "FALLOW_TYPE_AWARE_SCRIPT";
@@ -137,16 +142,13 @@ export const fallowChildEnvironment = (
   env: NodeJS.ProcessEnv = process.env,
   workspaceTrusted = false,
 ): NodeJS.ProcessEnv => {
-  const childEnv: NodeJS.ProcessEnv = {
-    ...env,
-    ...typeAwareEnvironment(fallowBinary, workspaceRoot, { env }),
-  };
+  const childEnv: NodeJS.ProcessEnv = { ...env };
+  const companionEntries = typeAwareEnvironment(fallowBinary, workspaceRoot, { env });
+  for (const [key, value] of Object.entries(companionEntries)) {
+    setEnvCaseInsensitive(childEnv, key, value);
+  }
   if (!workspaceTrusted) {
-    for (const key of Object.keys(childEnv)) {
-      if (key.toUpperCase() === RUN_EXTERNAL_CODE_ENV) {
-        delete childEnv[key];
-      }
-    }
+    deleteEnvCaseInsensitive(childEnv, RUN_EXTERNAL_CODE_ENV);
   }
   return childEnv;
 };
@@ -166,7 +168,7 @@ export const typeAwareEnvironment = (
     execPath = process.execPath,
   }: TypeAwareEnvironmentOptions = {},
 ): Readonly<Record<string, string>> => {
-  if (env[TYPE_AWARE_ENV]?.trim()) {
+  if (getEnvCaseInsensitive(env, TYPE_AWARE_ENV)?.trim()) {
     return {};
   }
   const project = projectTypeAwareCompanion(fallowBinary, workspaceRoot);

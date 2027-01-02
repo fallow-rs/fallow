@@ -82,7 +82,7 @@
         "fallow.codeConfig",
         "fallow.allowRemoteExtends"
       ],
-      "description": "Fallow analyzes static configuration in untrusted workspaces using only trusted PATH or managed binaries, and disables JavaScript and TypeScript code config execution."
+      "description": "Fallow analyzes static configuration in untrusted workspaces using only trusted PATH or managed binaries, and disables JavaScript and TypeScript code config execution, remote `https://` config inheritance, and baseline Git tagging."
     }
   },
   "contributes": {
@@ -261,6 +261,7 @@
         "fallow.lspPath": {
           "type": "string",
           "default": "",
+          "scope": "machine",
           "description": "Path to the fallow-lsp binary. Leave empty for auto-detection."
         },
         "fallow.configPath": {
@@ -272,7 +273,7 @@
           "type": "boolean",
           "default": false,
           "scope": "machine",
-          "markdownDescription": "Allow the language server to load trusted `https://` config inheritance. Disabled by default."
+          "markdownDescription": "Allow the language server and CLI commands to load trusted `https://` config inheritance. Requires a trusted workspace and is disabled by default."
         },
         "fallow.codeConfig": {
           "type": "string",

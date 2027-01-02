@@ -129,6 +129,7 @@ vi.mock("../src/binarySession.js", () => ({
 
 import { window as mockWindow, workspace as mockWorkspace } from "vscode";
 import {
+  buildFallowSubprocessEnv,
   execFallow,
   FallowExecError,
   buildInspectArgs,
@@ -284,6 +285,66 @@ describe("execFallow", () => {
       expect(caught).toBeInstanceOf(Error);
       expect((caught as Error).message).toContain("output exceeded 50 MB");
       expect((caught as Error).message).toContain("ignorePatterns");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+  it("scrubs ignored CLI env vars and enforces FALLOW_CODE_CONFIG case-insensitively", async () => {
+    const env = buildFallowSubprocessEnv("/storage/fallow", null, {
+      baseEnv: {
+        PATH: "/usr/bin",
+        Fallow_Production: "1",
+        FALLOW_TYPE_AWARE: "1",
+        Fallow_Code_Config: "allow",
+        FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE: "1",
+      },
+      overrides: {
+        Fallow_Code_Config: "allow",
+        FALLOW_CUSTOM_TEST: "kept",
+      },
+      codeConfig: "deny",
+      typeAwareTimeoutSeconds: 450,
+      workspaceTrusted: false,
+    });
+
+    expect(env.PATH).toBe("/usr/bin");
+    expect(env.Fallow_Production).toBeUndefined();
+    expect(env.FALLOW_PRODUCTION).toBeUndefined();
+    expect(env.FALLOW_TYPE_AWARE).toBeUndefined();
+    expect(env.Fallow_Code_Config).toBeUndefined();
+    expect(env.FALLOW_CODE_CONFIG).toBe("deny");
+    expect(env.FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE).toBeUndefined();
+    expect(env.FALLOW_TYPE_AWARE_TIMEOUT_SECS).toBe("450");
+    expect(env.FALLOW_CUSTOM_TEST).toBe("kept");
+
+    const dir = await mkdtemp(join(tmpdir(), "fallow-vscode-exec-env-"));
+    try {
+      const script = join(dir, "print-env.mjs");
+      await writeFile(
+        script,
+        'process.stdout.write(JSON.stringify({ keys: Object.keys(process.env).filter((k) => k.toUpperCase() === "FALLOW_CODE_CONFIG"), val: process.env.FALLOW_CODE_CONFIG }));',
+        "utf8",
+      );
+      const stdout = await execFallow(process.execPath, [script], dir, {
+        environment: {
+          PATH: process.env.PATH,
+          Fallow_Code_Config: "allow",
+        },
+      });
+      const parsed = JSON.parse(stdout) as { keys: string[]; val: string };
+      expect(parsed.keys).toEqual(["FALLOW_CODE_CONFIG"]);
+      expect(parsed.val).toBe("deny");
+
+      const capturedStdout = await execFallow(process.execPath, [script], dir, {
+        environment: {
+          PATH: process.env.PATH,
+          Fallow_Code_Config: "deny",
+        },
+        codeConfig: "allow",
+      });
+      const captured = JSON.parse(capturedStdout) as { keys: string[]; val: string };
+      expect(captured.keys).toEqual(["FALLOW_CODE_CONFIG"]);
+      expect(captured.val).toBe("allow");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

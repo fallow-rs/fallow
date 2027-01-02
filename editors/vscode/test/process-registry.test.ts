@@ -42,6 +42,7 @@ vi.mock("../src/config.js", () => ({
   getRules: () => ({}),
   getChangedSince: () => "",
   getResolvedConfigPath: () => "",
+  getTypeAwareTimeoutSeconds: () => 0,
   getWorkspaceScope: () => "",
   getCodeConfigTrust: () => "deny",
 }));

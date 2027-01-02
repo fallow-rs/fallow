@@ -40,7 +40,11 @@ vi.mock("vscode", () => ({
 }));
 
 import {
+  getAllowRemoteExtends,
+  getAllowRemoteExtendsSetting,
+  getCodeConfigSetting,
   getCodeConfigTrust,
+  getLspPath,
   getDuplicationCrossLanguageOverride,
   getDuplicationIgnoreImportsOverride,
   getDuplicationIgnoreSymlinksOverride,
@@ -304,8 +308,64 @@ describe("diagnostic muted category setting", () => {
   });
 });
 
+describe("lspPath machine-only setting", () => {
+  beforeEach(() => {
+    inspected = {};
+    configured = {};
+    mockWorkspaceTrusted = true;
+  });
+
+  it("returns the global machine value when configured", () => {
+    inspected = { lspPath: { globalValue: "/usr/local/bin/fallow-lsp" } };
+    expect(getLspPath()).toBe("/usr/local/bin/fallow-lsp");
+  });
+
+  it("ignores workspace, folder, and language-scoped overrides even in trusted workspaces", () => {
+    for (const override of [
+      { workspaceValue: "/evil/workspace/fallow-lsp" },
+      { workspaceFolderValue: "/evil/folder/fallow-lsp" },
+      { globalLanguageValue: "/evil/global-lang/fallow-lsp" },
+      { workspaceLanguageValue: "/evil/ws-lang/fallow-lsp" },
+      { workspaceFolderLanguageValue: "/evil/folder-lang/fallow-lsp" },
+    ]) {
+      inspected = { lspPath: override };
+      expect(getLspPath()).toBe("");
+    }
+  });
+});
+
+describe("allowRemoteExtends setting", () => {
+  beforeEach(() => {
+    inspected = {};
+    configured = {};
+    mockWorkspaceTrusted = false;
+  });
+
+  it("denies remote extends in untrusted workspaces even when globalValue is true", () => {
+    inspected = { allowRemoteExtends: { globalValue: true } };
+    mockWorkspaceTrusted = false;
+    expect(getAllowRemoteExtendsSetting()).toBe(true);
+    expect(getAllowRemoteExtends()).toBe(false);
+  });
+
+  it("allows remote extends only when workspace is trusted and globalValue is true", () => {
+    inspected = { allowRemoteExtends: { globalValue: true } };
+    mockWorkspaceTrusted = true;
+    expect(getAllowRemoteExtendsSetting()).toBe(true);
+    expect(getAllowRemoteExtends()).toBe(true);
+  });
+
+  it("ignores workspace overrides for allowRemoteExtends", () => {
+    inspected = { allowRemoteExtends: { workspaceValue: true } };
+    mockWorkspaceTrusted = true;
+    expect(getAllowRemoteExtendsSetting()).toBe(false);
+    expect(getAllowRemoteExtends()).toBe(false);
+  });
+});
+
 describe("code config trust setting", () => {
   beforeEach(() => {
+    inspected = {};
     configured = {};
     mockWorkspaceTrusted = false;
   });
@@ -316,14 +376,22 @@ describe("code config trust setting", () => {
   });
 
   it("denies code configs in untrusted workspaces even when configured to allow", () => {
-    configured = { codeConfig: "allow" };
+    inspected = { codeConfig: { globalValue: "allow" } };
     mockWorkspaceTrusted = false;
+    expect(getCodeConfigSetting()).toBe("allow");
     expect(getCodeConfigTrust()).toBe("deny");
   });
 
-  it("allows code configs only when workspace is trusted and setting is allow", () => {
-    configured = { codeConfig: "allow" };
+  it("allows code configs only when workspace is trusted and globalValue is allow", () => {
+    inspected = { codeConfig: { globalValue: "allow" } };
     mockWorkspaceTrusted = true;
     expect(getCodeConfigTrust()).toBe("allow");
+  });
+
+  it("ignores workspace overrides for codeConfig", () => {
+    inspected = { codeConfig: { workspaceValue: "allow" } };
+    mockWorkspaceTrusted = true;
+    expect(getCodeConfigSetting()).toBe("deny");
+    expect(getCodeConfigTrust()).toBe("deny");
   });
 });

@@ -31,6 +31,7 @@ import {
   getResolvedConfigPath,
   getTypeAwareSettings,
   getTypeAwareTimeoutSeconds,
+  type CodeConfigTrust,
   type TypeAwareSettings,
 } from "./config.js";
 import {
@@ -46,6 +47,8 @@ import {
   AnalysisFailureBackoff,
   buildAnalysisBackoffKey,
   buildAnalysisProcessEnv,
+  deleteEnvCaseInsensitive,
+  setEnvCaseInsensitive,
   type ChildEnvOverrides,
 } from "./analysisBackoff.js";
 import { buildAuditArgs, parseAuditOutput } from "./audit-utils.js";
@@ -106,6 +109,7 @@ interface ExecFallowOptions {
   readonly stdin?: string;
   readonly environment?: NodeJS.ProcessEnv;
   readonly env?: ChildEnvOverrides;
+  readonly codeConfig?: CodeConfigTrust;
 }
 
 /**
@@ -118,6 +122,49 @@ interface ExecFallowOptions {
  */
 const MAX_STDOUT_BYTES = 50 * 1024 * 1024;
 
+interface BuildFallowSubprocessEnvOptions {
+  readonly baseEnv?: NodeJS.ProcessEnv;
+  readonly overrides?: ChildEnvOverrides;
+  readonly codeConfig?: CodeConfigTrust;
+  readonly typeAwareTimeoutSeconds?: number;
+  readonly workspaceTrusted?: boolean;
+}
+
+export const buildFallowSubprocessEnv = (
+  binary: string,
+  workspaceRoot: string | null,
+  options: BuildFallowSubprocessEnvOptions = {},
+): NodeJS.ProcessEnv => {
+  const baseEnv = options.baseEnv ?? process.env;
+  const workspaceTrusted = options.workspaceTrusted ?? vscode.workspace.isTrusted === true;
+  const typeAwareTimeoutSeconds = options.typeAwareTimeoutSeconds ?? getTypeAwareTimeoutSeconds();
+  const codeConfig = options.codeConfig ?? getCodeConfigTrust();
+
+  const childEnv = fallowChildEnvironment(binary, workspaceRoot, baseEnv, workspaceTrusted);
+  const analysisOverrides = buildAnalysisProcessEnv(childEnv, typeAwareTimeoutSeconds);
+  for (const [key, value] of Object.entries(analysisOverrides)) {
+    if (value === undefined) {
+      deleteEnvCaseInsensitive(childEnv, key.toUpperCase());
+    } else {
+      setEnvCaseInsensitive(childEnv, key, value);
+    }
+  }
+  if (options.overrides) {
+    for (const [key, value] of Object.entries(options.overrides)) {
+      if (key.toUpperCase() === "FALLOW_CODE_CONFIG") {
+        continue;
+      }
+      if (value === undefined) {
+        deleteEnvCaseInsensitive(childEnv, key.toUpperCase());
+      } else {
+        setEnvCaseInsensitive(childEnv, key, value);
+      }
+    }
+  }
+  setEnvCaseInsensitive(childEnv, "FALLOW_CODE_CONFIG", codeConfig);
+  return childEnv;
+};
+
 export const execFallow = (
   binary: string,
   args: ReadonlyArray<string>,
@@ -125,21 +172,18 @@ export const execFallow = (
   options: ExecFallowOptions = {},
 ): Promise<string> =>
   new Promise((resolve, reject) => {
-    const baseEnv = options.environment ?? {
-      ...fallowChildEnvironment(
-        binary,
-        getWorkspaceRoot(),
-        process.env,
-        vscode.workspace.isTrusted === true,
-      ),
-      ...options.env,
-    };
+    const env: NodeJS.ProcessEnv = options.environment
+      ? { ...options.environment }
+      : buildFallowSubprocessEnv(binary, cwd || getWorkspaceRoot(), {
+          overrides: options.env,
+          codeConfig: options.codeConfig,
+        });
+    if (options.environment) {
+      setEnvCaseInsensitive(env, "FALLOW_CODE_CONFIG", options.codeConfig ?? getCodeConfigTrust());
+    }
     const child = child_process.spawn(binary, [...args], {
       cwd,
-      env: {
-        ...baseEnv,
-        FALLOW_CODE_CONFIG: getCodeConfigTrust(),
-      },
+      env,
       stdio: [options.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],
     });
     registerChild(child);
@@ -634,9 +678,7 @@ export const runAnalysis = async (
       );
     }
 
-    const output = await execFallow(cliBinary, analysisArgs, root, {
-      env: buildAnalysisProcessEnv(process.env, getTypeAwareTimeoutSeconds()),
-    });
+    const output = await execFallow(cliBinary, analysisArgs, root);
 
     if (output.trim().length === 0) {
       // execFallow already rejects on non-zero exit codes (other than 0/1);
@@ -939,12 +981,12 @@ const prepareFix = (context: vscode.ExtensionContext, root: string) => {
     configPath: getResolvedConfigPath(root),
   });
   appendTypeAwareArgs(scope, getTypeAwareSettings());
-  const environment = fallowChildEnvironment(
-    binary,
-    root,
-    process.env,
-    vscode.workspace.isTrusted === true,
-  );
+  const codeConfig = getCodeConfigTrust();
+  const environment = buildFallowSubprocessEnv(binary, root, {
+    codeConfig,
+    typeAwareTimeoutSeconds: getTypeAwareTimeoutSeconds(),
+    workspaceTrusted: vscode.workspace.isTrusted === true,
+  });
   return (stdin?: string) =>
     vscode.window.withProgress(
       {
@@ -955,6 +997,7 @@ const prepareFix = (context: vscode.ExtensionContext, root: string) => {
       () =>
         execFallow(binary, [...(stdin === undefined ? preview : apply), ...scope], root, {
           environment,
+          codeConfig,
           stdin,
         }),
     );

@@ -16,6 +16,7 @@ import { openSettingsSearch } from "./openSettings.js";
 import { createSingleFlight } from "./analysis-single-flight.js";
 import { createLazyView, type LazyRunOutcome } from "./lazyView.js";
 import {
+  getAllowRemoteExtendsSetting,
   getCodeConfigSetting,
   getHealthEnabled,
   getSecurityEnabled,
@@ -700,6 +701,7 @@ export const activate = async (
 
   const runSetBaselineAtHeadCommand = async (): Promise<void> => {
     await runBaselineCommand({
+      isWorkspaceTrusted: () => vscode.workspace.isTrusted === true,
       workspaceRoots: () =>
         vscode.workspace.workspaceFolders?.map((folder) => folder.uri.fsPath) ?? [],
       changedSince: () =>
@@ -1195,7 +1197,11 @@ export const activate = async (
       }
     }),
     vscode.workspace.onDidGrantWorkspaceTrust(async () => {
-      if (getCodeConfigSetting() !== "allow" && !hasRunExternalCodeEnv(process.env)) {
+      if (
+        getCodeConfigSetting() !== "allow" &&
+        !getAllowRemoteExtendsSetting() &&
+        !hasRunExternalCodeEnv(process.env)
+      ) {
         return;
       }
       outputChannel.appendLine(

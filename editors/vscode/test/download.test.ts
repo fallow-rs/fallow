@@ -282,6 +282,7 @@ describe("getInstalledBinaryPath", () => {
   it("falls back to --version when no marker exists", async () => {
     mockFiles[lspPath] = binaryBytes;
     mockFiles[lspSigPath] = signatureBytes;
+    mockFiles[lspMldsaSigPath] = signatureBytes;
     mockExecOutput = "fallow-lsp 2.26.0\n";
 
     expect(await getInstalledBinaryPath(fakeContext)).toBe(lspPath);
@@ -290,10 +291,21 @@ describe("getInstalledBinaryPath", () => {
   it("treats mismatched --version as stale when no marker", async () => {
     mockFiles[lspPath] = binaryBytes;
     mockFiles[lspSigPath] = signatureBytes;
+    mockFiles[lspMldsaSigPath] = signatureBytes;
     mockExecOutput = "fallow-lsp 2.24.0\n";
 
     expect(await getInstalledBinaryPath(fakeContext)).toBeNull();
     expect(mockFiles[lspPath]).toBe(binaryBytes);
+  });
+
+  it("refuses and purges a binary missing both version marker and ML-DSA-65 signature", async () => {
+    mockFiles[lspPath] = binaryBytes;
+    mockFiles[lspSigPath] = signatureBytes;
+    mockExecOutput = "fallow-lsp 2.26.0\n";
+
+    expect(await getInstalledBinaryPath(fakeContext)).toBeNull();
+    expect(mockFiles[lspPath]).toBeUndefined();
+    expect(mockFiles[lspSigPath]).toBeUndefined();
   });
 
   it("treats missing signature as stale without executing the binary", async () => {
