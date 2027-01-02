@@ -1347,17 +1347,10 @@ export const createAdapter = async (init, loadVitest = loadProjectVitest) => {
   // process, only when its request names that mode. The API sends the mode
   // that a `check_workers` request proved for the same tests.
   const reuse = createReuseControl(vitest.projects, workers);
-  // The test modules of the last runs of the reused process, or null for a
-  // new process.
-  let processSet = null;
-  const recycle = async () => {
-    processSet = null;
-    await reuse.recycle();
-  };
   const reload = async () => {
     if (freshModulesPerRun) return { method: "noop" };
     if (!reloadInvalidates) return { method: "restart_required" };
-    await recycle();
+    await reuse.recycle();
     return { method: "invalidate" };
   };
   const runSpecifications = async (
@@ -1711,19 +1704,28 @@ export const createAdapter = async (init, loadVitest = loadProjectVitest) => {
    */
   const workerModeFor = async (requested, timeoutMs) => {
     if (!freshModulesPerRun) return "isolated";
+    // A single file needs a fresh worker to decide every verdict anyway.
+    // A speculative run cannot narrow the confirmation to fewer files.
+    const first = testIndex.get(requested[0]);
+    if (
+      requested.every((id) => {
+        const entry = testIndex.get(id);
+        return entry.project === first.project && entry.moduleId === first.moduleId;
+      })
+    )
+      return "isolated";
     if (!reuse.available) {
       return (await passesShared(requested, timeoutMs, false)) ? "shared" : "isolated";
     }
-    await recycle();
+    await reuse.recycle();
     if (await passesShared(requested, timeoutMs, true)) {
       if (await passesShared(requested, timeoutMs, true)) {
-        processSet = moduleSetOf(requested);
         return "reused";
       }
-      await recycle();
+      await reuse.recycle();
       return "shared";
     }
-    await recycle();
+    await reuse.recycle();
     return (await passesShared(requested, timeoutMs, false)) ? "shared" : "isolated";
   };
 
@@ -1738,35 +1740,22 @@ export const createAdapter = async (init, loadVitest = loadProjectVitest) => {
     return { worker_mode: workerMode, duration_ms: Math.round(performance.now() - started) };
   };
 
-  /** A key of the test modules of the requested tests. */
-  const moduleSetOf = (requested) =>
-    [
-      ...new Set(
-        requested.map((testId) => {
-          const entry = testIndex.get(testId);
-          return entry === undefined ? testId : moduleKey(entry.project, entry.moduleId);
-        }),
-      ),
-    ]
-      .toSorted(byCodeUnit)
-      .join("\n");
-
   const run = async (request) => {
     validateRun(request);
     const requested = [...new Set(request.test_ids)];
-    const shared = freshModulesPerRun && SHARED_MODES.has(request.worker_mode);
-    const reusable = shared && request.worker_mode === "reused" && reuse.available;
+    // A worker check runs without a mutant. Even the same test can take a
+    // different branch under mutation and leave state in a dependency.
+    // Only reuse a process when the scheduler will retry a pass in isolation.
+    const shared =
+      freshModulesPerRun &&
+      SHARED_MODES.has(request.worker_mode) &&
+      !request.isolate_passing_batches;
+    const reusable =
+      shared &&
+      request.worker_mode === "reused" &&
+      reuse.available &&
+      request.share_process === true;
     const isolated = { shared: false, reusable: false };
-    const set = moduleSetOf(requested);
-    // A check proves the files of one set in a new process. The reused
-    // process can hold state of the runs of another set that no guard sees,
-    // for example a module that Node loaded itself. When the check proved a
-    // superset of this run, repeating the subset alone in the same reused
-    // process is also unproven.
-    const crossed =
-      reusable &&
-      processSet !== null &&
-      (processSet !== set || request.confirm_reused_kills === true);
     const runs = [];
     const execute = async (testIds, mode) => {
       const result = await runRequested(request, testIds, mode);
@@ -1786,29 +1775,34 @@ export const createAdapter = async (init, loadVitest = loadProjectVitest) => {
     // A timeout can leave a pending promise that the worker state check
     // cannot see. Close the worker before confirmation or the next mutant.
     if (polluted || (outcome.body.worker_mode === "reused" && hasTimeout(outcome))) {
-      await recycle();
-    } else if (reusable) processSet = set;
-    if (!shared || !DETECTED.has(outcome.body.status)) return finish(outcome);
-    // A kill with no failing test (an error outside each test) can come from
-    // a timer or a promise of an earlier run of a reused process.
-    if (reusable && outcome.firstFailure === undefined) {
+      await reuse.recycle();
+    }
+    const reused = outcome.body.worker_mode === "reused";
+    if (outcome.body.status === "host_failure") return finish(outcome);
+    if (reused && outcome.body.status === "survived") {
+      return { ...outcome.body, shared_process: true };
+    }
+    // A reused process may also report an error outside any test, for
+    // example from a pending promise. Without a deciding test, retry all.
+    if (reused && (!DETECTED.has(outcome.body.status) || outcome.firstFailure === undefined)) {
       return finish(await execute(requested, isolated));
     }
+    if (!shared || !DETECTED.has(outcome.body.status)) return finish(outcome);
     // A mutant can leave state in a module that a later test file of the
     // shared worker reads, which an isolated run never shows. A kill in a
-    // later file, in a worker with changed globals, or in a process that ran
-    // another set or an unproven subset before, must also kill in a fresh
-    // worker, or the run is repeated with each file in its own worker.
+    // later file, a polluted worker or any reused process must also kill
+    // in a fresh worker. Use that worker's evidence for a reused run: the
+    // earlier state can change which test failed and why.
     const later = laterDecidingTests(
       requested,
       outcome.result,
       outcome.firstFailure,
-      polluted || crossed,
+      polluted || reused,
     );
-    if (later === null) return finish(outcome);
+    if (later === null) return finish(reused ? await execute(requested, isolated) : outcome);
     const alone = await execute(later, isolated);
-    if (DETECTED.has(alone.body.status)) return finish(outcome);
-    if (reusable) await recycle();
+    if (DETECTED.has(alone.body.status)) return finish(reused ? alone : outcome);
+    if (reusable) await reuse.recycle();
     if (later.length === requested.length) return finish(alone);
     return finish(await execute(requested, isolated));
   };

@@ -414,7 +414,7 @@ pub(super) struct RunMode {
 }
 
 impl RunMode {
-    const ISOLATED: Self = Self {
+    pub(super) const ISOLATED: Self = Self {
         mode: None,
         confirm_reused_kills: false,
     };

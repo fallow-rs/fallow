@@ -2637,17 +2637,18 @@ for the rest of the run, also when a later phase adds tests to it.
 - Vitest then gives the test files of the run that have the same project,
   environment and `sequence.groupOrder` to one worker. Each run still
   starts a new worker, and Vitest loads the source modules again for each
-  test file, so state on the global object is the only state that crosses
-  files.
+  test file. Files can still share globals and state in dependencies loaded
+  directly by Node.
 - A mutant can change state on the global object that a later file of the
   worker reads. When a shared run detects a mutant in a test file that did
   not run first in the worker, the companion runs that file again alone,
   with the mutant. When that run does not detect the mutant, the companion
   runs the whole request again with each file in its own worker, and that
   result counts.
-- A mutant can also stay `survived` when global state of an earlier file
-  of the worker hides it. This error lowers the score and never raises it.
-  The retry of a survivor shares a worker in the same way.
+- State left by an earlier file can hide a failure in a later file. When
+  the scheduler requests an isolated retry of a survivor, each file gets
+  its own worker, even if a new check allows sharing. Runs without a retry
+  can still miss failures hidden by another file in the same run.
 - A test that depends on a fresh worker for each file, for example a
   global that another test file sets, fails in the check. When the check
   held more than one set, each set then gets a check of its own, so only
@@ -2659,10 +2660,7 @@ for the rest of the run, also when a later phase adds tests to it.
   new worker for each file. A part of a split wide mutant uses the mode of
   the set of its whole mutant, because its test files and tests are subsets
   of the checked set, and the parts of one mutant count as one job for that
-  set. Because the check ran the whole set together rather than each split
-  subset on its own, a kill in a reused worker process that already ran an
-  earlier request is confirmed in a fresh worker (and a false kill recycles
-  the process). While one worker checks a set, the other workers
+  set. While one worker checks a set, the other workers
   run that set with a new worker for each file. A check that gives no answer
   restarts the companion, and the set keeps isolated runs for the rest of
   the run. No check starts after the time budget ends.
@@ -2707,7 +2705,10 @@ custom pool of the adapter (`adapters/vitest-reuse.mjs`) wraps the `forks`
 or `threads` worker of Vitest and answers its `start` and `stop` messages
 itself, so the next mutant run gets the same process.
 
-- The check runs the tests of the set two times in one reused process,
+- When the check covers only one test file, the companion chooses isolation
+  immediately. A worker cannot narrow the confirmation to fewer files.
+  A check of several sets can still send a single file to a reused process.
+- Otherwise the check runs the tests of the set two times in one reused process,
   with no active mutant. The first round shares one worker for all files of
   the set in a new process, so it also decides the shared workers above.
   When a test fails there, the plain shared check of the section above
@@ -2715,14 +2716,19 @@ itself, so the next mutant run gets the same process.
   module a second time in the same process. When a test then fails, for
   example because a module fails when it loads a second time, the runs of
   the set share a worker but get a new process for each run.
-- A reused process holds the runs of more than one set. The guards below
-  keep the state of one run out of the next run. State that no guard sees,
-  for example a module that Node loaded itself, can still reach the next
-  run. So a kill counts only when the test file also detects the mutant in
-  a new worker, when it is the first run of a set after a run of another
-  set in the same process.
-- Only mutant runs with bail use the reused process. Dry runs, control runs
-  and runs without bail (`--kill-matrix`) start a new worker.
+- A mutant can take a branch that the check never ran. For example, it can
+  change the locale in a dependency that Node keeps in memory. Even the same
+  test file can then fail or pass for the wrong reason on the next mutant.
+- Only mutant runs with bail and a scheduled retry for survivors can reuse a
+  process. A pass is provisional. The retry runs each file in a fresh worker
+  and decides the result. Dry runs, controls and full kill matrices start a
+  new worker.
+- A fresh worker reruns the file that detected the mutant. Its result supplies
+  the killing test and error. If it passes, the companion discards the reused
+  process and runs any remaining confirmation with each file in its own
+  worker. Without a deciding test, it repeats the whole request in isolation.
+- The scheduler allows up to three execution windows for a reused run.
+  If they do not fit before the deadline, it starts with isolated workers.
 - Vitest sends the active mutant with each run. At the start of each test
   file of a reused run, the setup file calls `vi.resetModules()` and removes
   the overlay files from the CommonJS cache, so the source modules load
@@ -2733,9 +2739,7 @@ itself, so the next mutant run gets the same process.
   each setup file of the project ran: the global object, the main built-in
   prototypes, `process.env`, the `process` listeners, the working directory,
   the exit code and the active timers. When a test changes this state, the
-  companion ends the reused process after the run. A kill in that run, and a
-  kill with no failing test, count only when the test file also detects the
-  mutant in a new worker.
+  companion ends the reused process after the run.
 - When a mutant run times out, the companion closes the reused worker.
   A pending promise can escape the state check and affect the next mutant
   in the same process.
