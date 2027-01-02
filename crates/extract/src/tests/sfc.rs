@@ -2495,6 +2495,47 @@ fn a_vue_generic_attribute_with_braces_and_gt_keeps_the_script_body() {
     );
 }
 
+/// Issue #8233: `<slot name="...">` and legacy `slot="..."` decode HTML
+/// character references so `#r&d` matches `<slot name="r&amp;d">`.
+#[test]
+fn vue_slot_outlet_decodes_html_character_references() {
+    let child = parse_sfc(
+        r#"<template><span>
+            <slot name="r&amp;d">fallback</slot>
+            <slot name="row&#45;label" />
+            <slot name="hex&#x2d;id" />
+            <slot name="&#100;efault" />
+        </span></template>"#,
+        "Notice.vue",
+    );
+    let outlet_names: Vec<&str> = child
+        .component_contracts
+        .as_deref()
+        .expect("child contracts")
+        .slots
+        .as_ref()
+        .expect("slot facts")
+        .outlets
+        .iter()
+        .map(|outlet| outlet.name.as_str())
+        .collect();
+    assert_eq!(outlet_names, vec!["r&d", "row-label", "hex-id"]);
+
+    let caller = parse_sfc(
+        r#"<script setup lang="ts">import Notice from './Notice.vue';</script>
+        <template><Notice><span slot="r&amp;d">legacy</span></Notice></template>"#,
+        "App.vue",
+    );
+    let contracts = caller
+        .component_contracts
+        .as_deref()
+        .expect("caller contracts");
+    assert_eq!(
+        contracts.invocations[0].filled_slots.as_deref(),
+        Some(&["r&d".to_string()][..])
+    );
+}
+
 /// Issue #5064: the semantic shadow check also runs for an SFC script block,
 /// whose spans the extractor remaps after the check.
 #[test]

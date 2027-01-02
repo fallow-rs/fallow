@@ -3,6 +3,8 @@
 
 use super::component_contracts::{is_native_html_or_svg_tag, is_vue_builtin_component};
 use super::shared::{ParsedAttr, ParsedTag};
+use std::borrow::Cow;
+
 use fallow_types::extract::{
     ComponentContractFacts, ComponentInvocation, ComponentReference, ComponentSlotFacts,
     ComponentSlotOutlet,
@@ -69,7 +71,7 @@ impl TagRole {
 
 /// The slot that an attribute fills.
 enum SlotTarget<'a> {
-    Named(&'a str),
+    Named(Cow<'a, str>),
     /// A name that only the runtime knows.
     Dynamic,
 }
@@ -142,7 +144,7 @@ impl SlotScan {
             };
             let Some(owner) = owner else { continue };
             match target {
-                SlotTarget::Named(name) => fill(&mut facts.invocations[owner], name),
+                SlotTarget::Named(name) => fill(&mut facts.invocations[owner], &name),
                 SlotTarget::Dynamic => facts.invocations[owner].filled_slots = None,
             }
         }
@@ -208,7 +210,7 @@ impl SlotScan {
         {
             return None;
         }
-        let name = tag
+        let raw_name = tag
             .attrs
             .iter()
             .find(|attr| attr.name == "name")?
@@ -218,11 +220,15 @@ impl SlotScan {
             .attrs
             .iter()
             .any(|attr| binds(&attr.name, "name") || attr.name.contains('['));
-        if dynamic || name.is_empty() || name == "default" || name.contains("{{") {
+        if dynamic || raw_name.is_empty() || raw_name.contains("{{") {
+            return None;
+        }
+        let name = decode_html_char_refs(raw_name);
+        if name.is_empty() || name == "default" {
             return None;
         }
         self.outlets.push(ComponentSlotOutlet {
-            name: name.to_string(),
+            name: name.into_owned(),
             span_start: start as u32,
             has_fallback: false,
         });
@@ -328,7 +334,7 @@ fn directive_target(attr: &ParsedAttr) -> Option<SlotTarget<'_>> {
     Some(if name.contains('[') {
         SlotTarget::Dynamic
     } else {
-        SlotTarget::Named(name)
+        SlotTarget::Named(Cow::Borrowed(name))
     })
 }
 
@@ -336,10 +342,89 @@ fn directive_target(attr: &ParsedAttr) -> Option<SlotTarget<'_>> {
 fn legacy_attribute_target(attr: &ParsedAttr) -> Option<SlotTarget<'_>> {
     if attr.name == "slot" {
         return Some(SlotTarget::Named(
-            attr.value.as_deref().unwrap_or("default"),
+            attr.value
+                .as_deref()
+                .map_or(Cow::Borrowed("default"), decode_html_char_refs),
         ));
     }
     binds(&attr.name, "slot").then_some(SlotTarget::Dynamic)
+}
+
+/// Decode HTML character references (`&amp;`, `&#45;`, `&#x2d;`) in an
+/// attribute value so `<slot name="r&amp;d">` matches `#r&d`.
+fn decode_html_char_refs(input: &str) -> Cow<'_, str> {
+    if !input.contains('&') {
+        return Cow::Borrowed(input);
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        let after_amp = &rest[amp + 1..];
+        if let Some(semi) = after_amp.find(';')
+            && let Some(decoded) = decode_entity(&after_amp[..semi])
+        {
+            out.push(decoded);
+            rest = &after_amp[semi + 1..];
+            continue;
+        }
+        out.push('&');
+        rest = after_amp;
+    }
+    out.push_str(rest);
+    Cow::Owned(out)
+}
+
+fn decode_entity(entity: &str) -> Option<char> {
+    if let Some(num) = entity.strip_prefix('#') {
+        let code = if let Some(hex) = num.strip_prefix('x').or_else(|| num.strip_prefix('X')) {
+            if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return None;
+            }
+            u32::from_str_radix(hex, 16).ok()?
+        } else {
+            if num.is_empty() || !num.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            u32::from_str_radix(num, 10).ok()?
+        };
+        return (code != 0).then(|| char::from_u32(code)).flatten();
+    }
+    Some(match entity {
+        "amp" => '&',
+        "lt" => '<',
+        "gt" => '>',
+        "quot" => '"',
+        "apos" => '\'',
+        "nbsp" => '\u{00a0}',
+        "colon" => ':',
+        "hyphen" | "dash" => '-',
+        "lowbar" => '_',
+        "period" => '.',
+        "sol" => '/',
+        "num" => '#',
+        "plus" => '+',
+        "equals" => '=',
+        "commat" => '@',
+        "dollar" => '$',
+        "percnt" => '%',
+        "ast" => '*',
+        "lpar" => '(',
+        "rpar" => ')',
+        "lsqb" => '[',
+        "rsqb" => ']',
+        "lcub" => '{',
+        "rcub" => '}',
+        "verbar" => '|',
+        "tilde" => '~',
+        "grave" => '`',
+        "circ" => '^',
+        "excl" => '!',
+        "quest" => '?',
+        "comma" => ',',
+        "semi" => ';',
+        _ => return None,
+    })
 }
 
 /// Whether the attribute binds `target` to an expression.
