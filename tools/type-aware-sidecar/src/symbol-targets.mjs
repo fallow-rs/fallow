@@ -46,6 +46,8 @@ export const symbolUseBatchState = (resolvedQueries, evidenceLimit, scopeFileIde
     targetsByKey: new Map(),
     targetNames: new Set(),
     aliasEntriesByProject: new Map(),
+    surfaceRelatedByProject: new Map(),
+    referencedModuleByProject: new Map(),
     exportEntriesByModule: new Map(),
     exportEntriesByProject: new Map(),
     exportedNames: new Set(),
@@ -151,6 +153,10 @@ export const mergeOutOfScopeEditBlockers = (
   }
   return [...blockers].toSorted(compareText);
 };
+
+export const hasDecidingContract = (entry) =>
+  entry.resolved.frameworkContractRelations.length > 0 ||
+  entry.resolved.contractRelations.some((relation) => relation.relation !== "optional-contract");
 
 export const isSuperAccess = (node) => qualifierExpression(node)?.kind === SyntaxKind.SuperKeyword;
 

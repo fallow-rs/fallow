@@ -40,11 +40,22 @@ fn mark_incomplete(result: &mut SemanticQueryResponse) {
         result.status = SemanticCompleteness::Partial;
         result.reason_code = Some(SemanticGapReason::UnresolvedTypes);
     }
-    result.omissions.push(SemanticOmission {
-        reason_code: SemanticGapReason::UnresolvedTypes,
-        count: result.input_gaps.iter().map(|gap| gap.count).sum(),
-    });
-    result.actions.push(ACTION.to_owned());
+    let gap_count = result.input_gaps.iter().map(|gap| gap.count).sum();
+    if let Some(existing) = result
+        .omissions
+        .iter_mut()
+        .find(|omission| omission.reason_code == SemanticGapReason::UnresolvedTypes)
+    {
+        existing.count += gap_count;
+    } else {
+        result.omissions.push(SemanticOmission {
+            reason_code: SemanticGapReason::UnresolvedTypes,
+            count: gap_count,
+        });
+    }
+    if !result.actions.iter().any(|action| action == ACTION) {
+        result.actions.push(ACTION.to_owned());
+    }
     match result.operation {
         // The companion gives these gaps only to a declaration without a use.
         SemanticOperation::SymbolUse => {
@@ -148,5 +159,29 @@ mod tests {
         mark_incomplete(&mut result);
         assert_eq!(result.reason_code, Some(SemanticGapReason::NoApiEntryPoint));
         assert_eq!(result.omissions.len(), 1);
+    }
+
+    #[test]
+    fn an_existing_unresolved_types_omission_merges_input_gap_counts() {
+        let mut result = result(
+            SemanticOperation::SymbolUse,
+            "no-confirmed-use",
+            json!({ "closed_world_eligible": false }),
+        );
+        result.status = SemanticCompleteness::Partial;
+        result.reason_code = Some(SemanticGapReason::UnresolvedTypes);
+        result.omissions = vec![SemanticOmission {
+            reason_code: SemanticGapReason::UnresolvedTypes,
+            count: 1,
+        }];
+        mark_incomplete(&mut result);
+        assert_eq!(result.reason_code, Some(SemanticGapReason::UnresolvedTypes));
+        assert_eq!(
+            result.omissions,
+            [SemanticOmission {
+                reason_code: SemanticGapReason::UnresolvedTypes,
+                count: 5
+            }]
+        );
     }
 }

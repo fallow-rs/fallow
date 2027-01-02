@@ -220,3 +220,55 @@ test("a wrapped or nested namespace read costs as much as a plain member read", 
     assert.ok(count <= plain[name], `${name}: ${count} > ${plain[name]}`);
   }
 });
+
+test("multi-project export scan caches surface declaration lookups per project", () => {
+  const scanShared = (referenceCount) => {
+    const root = mkdtempSync(path.join(tmpdir(), "fallow-type-aware-multi-scan-cost-"));
+    try {
+      const config = JSON.stringify({
+        compilerOptions: { strict: true },
+        include: ["src/**/*.ts"],
+      });
+      write(root, "tsconfig.a.json", config);
+      write(root, "tsconfig.b.json", config);
+      write(root, "src/values.ts", "export const target = 1;\nexport const dead = 2;\n");
+      write(
+        root,
+        "src/consumer.ts",
+        [
+          'import { target } from "./values";',
+          ...Array.from(
+            { length: referenceCount },
+            (_, index) => `export const v${index} = target;`,
+          ),
+          "",
+        ].join("\n"),
+      );
+      const request = parseRequest({
+        protocol_version: WIRE_PROTOCOL_VERSION,
+        operation: ANALYSIS_OPERATION,
+        root,
+        projects: ["tsconfig.a.json", "tsconfig.b.json"],
+        evidence_limit: 40,
+        queries: [exportQuery(0, "target", 1), exportQuery(1, "dead", 2)],
+      });
+      return countCalls(() => analyzeSemanticQueries(request));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+  const few = scanShared(4);
+  const many = scanShared(64);
+  assert.deepEqual(
+    many.result.results.map(({ queryId, assertion }) => [queryId, assertion]),
+    [
+      [0, "confirmed-used"],
+      [1, "confirmed-no-static-references"],
+    ],
+  );
+  // Batched file scans issue one getSymbolAtLocation per file per project, so
+  // adding references to an already-queried export must not trigger per-site
+  // getSymbolAtLocation round trips.
+  assert.equal(many.counts.getSymbolAtLocation, few.counts.getSymbolAtLocation);
+  assert.equal(many.counts.getAliasedSymbol, few.counts.getAliasedSymbol);
+});

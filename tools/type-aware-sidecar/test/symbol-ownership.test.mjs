@@ -820,6 +820,55 @@ test("error-typed member read abstains with unresolved-types without affecting s
   });
 });
 
+test("error-typed member read forms (callback, destructuring, element access) abstain while explicit any stays removable", () => {
+  const cases = [
+    ["callback parameter", "exports.Room.withRoom((r) => r.join());"],
+    ["destructured callback parameter", "exports.Room.withRoom(({ join }) => join());"],
+    ["element access", 'exports.Room.getByName("a")["join"]();'],
+    ["destructuring", 'const { join } = exports.Room.getByName("a"); void join;'],
+  ];
+  for (const [label, callLine] of cases) {
+    withRoot(
+      {
+        ...CONFLICTING_AMBIENT_FILES,
+        "rooms/src/index.ts": [
+          'import { exports } from "cloudflare:workers";',
+          'export { Room } from "./room.ts";',
+          "declare const runAny: (cb: (s: any) => void) => void;",
+          "runAny((s) => s.dead());",
+          "export function run() {",
+          `  ${callLine}`,
+          "}",
+          "",
+        ].join("\n"),
+      },
+      (root) => {
+        const response = runSidecar(
+          symbolRequest(
+            root,
+            ["api/tsconfig.json"],
+            [
+              classMethodQuery(1, "rooms/src/room.ts", "Room", "join", 3, 2),
+              classMethodQuery(2, "rooms/src/room.ts", "Room", "dead", 6, 2),
+            ],
+          ),
+        );
+        const join = response.results.find((result) => result.query_id === 1);
+        const dead = response.results.find((result) => result.query_id === 2);
+
+        assert.equal(join.status, "partial", label);
+        assert.equal(join.assertion, "no-confirmed-use", label);
+        assert.equal(join.reason_code, "unresolved-types", label);
+        assert.equal(join.data.closed_world_eligible, false, label);
+
+        assert.equal(dead.status, "complete", label);
+        assert.equal(dead.assertion, "confirmed-no-static-references", label);
+        assert.equal(dead.data.closed_world_eligible, true, label);
+      },
+    );
+  }
+});
+
 test("shared files scanned by two projects do not double-count references", () => {
   withRoot(
     {

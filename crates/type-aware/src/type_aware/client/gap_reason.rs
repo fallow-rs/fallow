@@ -53,7 +53,7 @@ const fn edit_blocker_phrase(blocker: SemanticEditBlocker) -> &'static str {
         SemanticEditBlocker::OutOfScopeVirtualDispatch => {
             "interface or virtual dispatch outside the active scope"
         }
-        SemanticEditBlocker::UnresolvedTypes => "an unresolved import that can hide a use",
+        SemanticEditBlocker::UnresolvedTypes => "unresolved types that can hide a use",
         SemanticEditBlocker::BuildOutputTypes => {
             "each project that imports the build output of this package"
         }
@@ -354,7 +354,7 @@ mod tests {
             (
                 "unresolved-types",
                 SemanticEditBlocker::UnresolvedTypes,
-                "an unresolved import that can hide a use",
+                "unresolved types that can hide a use",
             ),
             (
                 "build-output-types",

@@ -848,7 +848,7 @@ emit a `complete` negative assertion for a matching class member. If no other
 project confirms a use or contract, the query abstains with `unresolved-types`
 and withholds automatic removal. When that error-typed read occurs only outside
 the active `--production` scope, Fallow records the `unresolved-types` edit
-blocker instead. It also avoids
+blocker instead. The pass also avoids
 TypeScript's project-wide global diagnostic pass, which eagerly checks the
 whole program without adding confidence to an exact declaration match. Fallow
 scopes a literal dynamic import to its resolved module. A non-literal
@@ -904,8 +904,10 @@ each program that the question needs. It does not mean that no gap exists:
   change the answer.
 - `complete` with `input_gaps`: the answer is negative, and an unresolved type
   can hide a use or a part of a public signature.
-- `partial` or `unavailable`: Fallow could not do the full check, or the strict
-  setting below does not accept a gap. `reason_code` gives the cause.
+- `partial` or `unavailable`: Fallow could not do the full check, a project
+  with resolved imports failed to typecheck a matching member access, or the
+  strict setting below does not accept an input gap. `reason_code` gives the
+  cause.
 
 A program with unresolved requests can thus have queries without a gap. These
 cases do not give a gap:
@@ -920,13 +922,19 @@ cases do not give a gap:
 
 ### Set the strict gate
 
-`typeAware.unresolvedTypes` sets the effect of a gap:
+`typeAware.unresolvedTypes` sets the effect of an `input_gaps` entry from
+unresolved module requests:
 
 - `warn` (default): Fallow only records the gap.
 - `incomplete`: each query with a gap gets the status `partial` and the reason
   `unresolved-types`. A `symbol-use` result becomes `no-confirmed-use`, and
   Fallow keeps each private type leak that the checker did not confirm. A
   query that was already `partial` keeps its first reason.
+
+In a project with resolved imports, an error-typed member access (including a
+callback parameter passed to an error-typed callee) already gives `partial`
+with reason `unresolved-types` under both `warn` and `incomplete`, so
+`--type-aware-require complete` fails instead of accepting a negative claim.
 
 The `type-aware-require` gate reads the status of the queries, not the status
 of the programs. To fail a run when an unresolved type can change an answer,

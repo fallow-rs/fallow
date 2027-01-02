@@ -32,7 +32,7 @@ import {
   unwrapReceiverTypes,
   visitAst,
 } from "./structural-type-facts.mjs";
-import { isFileInScope, recordSymbolUncertainty } from "./symbol-targets.mjs";
+import { hasDecidingContract, isFileInScope, recordSymbolUncertainty } from "./symbol-targets.mjs";
 import { recordBoundedUse } from "./symbol-use-evidence.mjs";
 
 const { SignatureKind, TypeFlags } = sync;
@@ -126,10 +126,6 @@ export const collectStructuralAccessSite = (
   if (candidates.length === 0) return;
   state.structuralAccessSites.push({ project, node, access, candidates });
 };
-
-const hasDecidingContract = (entry) =>
-  entry.resolved.frameworkContractRelations.length > 0 ||
-  entry.resolved.contractRelations.some((relation) => relation.relation !== "optional-contract");
 
 const unwrapExpression = (expr) => {
   let current = expr;
