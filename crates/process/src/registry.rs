@@ -201,13 +201,21 @@ fn target_is_alive(target: &KillTarget) -> bool {
     }
 }
 
+/// The positive process ID for `pid`. `kill` gives `0` and each negative value
+/// the meaning of a process group or of all processes.
 #[cfg(unix)]
+fn signal_pid(pid: u32) -> Option<libc::pid_t> {
+    libc::pid_t::try_from(pid).ok().filter(|pid| *pid > 0)
+}
+
+#[cfg(unix)]
+#[expect(unsafe_code, reason = "sending a signal requires libc::kill")]
 pub fn kill_pid(pid: u32) {
-    let _ = std::process::Command::new("kill")
-        .args(["-9", &pid.to_string()])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    let Some(pid) = signal_pid(pid) else {
+        return;
+    };
+    // SAFETY: `kill` takes plain values, and `pid` names one process.
+    let _ = unsafe { libc::kill(pid, libc::SIGKILL) };
 }
 
 #[cfg(windows)]
@@ -232,19 +240,33 @@ pub fn kill_pid(pid: u32) {
 #[cfg(not(any(unix, windows)))]
 pub fn kill_pid(_pid: u32) {}
 
-/// Whether `pid` is still running. On Linux a zombie counts as exited.
+/// Whether `pid` is still running. A zombie counts as exited on Linux and
+/// macOS. On another Unix system only a zombie child of this process does.
 #[cfg(unix)]
+#[expect(unsafe_code, reason = "a process liveness check requires libc::kill")]
 pub fn pid_is_alive(pid: u32) -> bool {
+    let Some(raw_pid) = signal_pid(pid) else {
+        return false;
+    };
     #[cfg(target_os = "linux")]
-    if let Some(running) = crate::proc_state::process_is_running(pid) {
+    let running = crate::proc_state::process_is_running(pid);
+    #[cfg(target_vendor = "apple")]
+    let running = crate::proc_state_apple::process_is_running(raw_pid);
+    #[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
+    let running = None;
+    if let Some(running) = running {
         return running;
     }
-    std::process::Command::new("kill")
-        .args(["-0", &pid.to_string()])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+    if matches!(
+        crate::process_tree::child_exited_without_reaping(raw_pid),
+        Ok(true)
+    ) {
+        return false;
+    }
+    // SAFETY: Signal 0 checks existence without delivering a signal.
+    let signaled = unsafe { libc::kill(raw_pid, 0) } == 0;
+    // `EPERM` means that the process exists and belongs to another user.
+    signaled || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 #[cfg(windows)]
@@ -408,7 +430,7 @@ mod tests {
     }
 
     /// Poll `alive` for a bounded time and return its last answer.
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     fn still_alive_after_grace(alive: impl Fn() -> bool) -> bool {
         let deadline = Instant::now() + Duration::from_secs(2);
         while alive() && Instant::now() < deadline {
@@ -419,7 +441,7 @@ mod tests {
 
     // The drain loop must not wait for a killed child that nobody has reaped
     // yet: a zombie has already exited.
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     #[test]
     fn killed_unreaped_process_target_is_not_alive() {
         let mut child = std::process::Command::new("sleep")
@@ -436,7 +458,7 @@ mod tests {
         assert!(!alive, "killed and unreaped child still counts as alive");
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     #[test]
     fn killed_unreaped_process_tree_target_is_not_alive() {
         let mut command = std::process::Command::new("sh");
@@ -456,6 +478,84 @@ mod tests {
             !alive,
             "killed and unreaped process tree still counts as alive"
         );
+    }
+
+    /// The parent of this zombie is another process that never reaps it, so
+    /// only the process table shows the state.
+    #[cfg(any(target_os = "linux", target_vendor = "apple"))]
+    #[test]
+    fn a_zombie_of_another_parent_is_not_alive() {
+        use std::io::Read as _;
+
+        let mut parent = std::process::Command::new("sh")
+            .args([
+                "-c",
+                "sleep 30 >/dev/null & echo $!; exec sleep 30 >/dev/null",
+            ])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn parent");
+        let mut pid_text = String::new();
+        parent
+            .stdout
+            .take()
+            .expect("parent stdout")
+            .read_to_string(&mut pid_text)
+            .expect("read the child PID");
+        let pid = pid_text.trim().parse::<u32>().expect("numeric child PID");
+        assert!(pid_is_alive(pid), "running process counts as exited");
+
+        kill_pid(pid);
+        let alive = still_alive_after_grace(|| pid_is_alive(pid));
+        let _ = parent.kill();
+        let _ = parent.wait();
+
+        assert!(!alive, "zombie of another parent still counts as alive");
+    }
+
+    /// A search for a `kill` program in `PATH` finds nothing, or finds a
+    /// program of the analyzed project.
+    #[cfg(unix)]
+    #[test]
+    fn kill_and_liveness_need_no_program_in_path() {
+        const HELPER_ENV: &str = "FALLOW_REGISTRY_EMPTY_PATH_HELPER";
+        const TEST_NAME: &str = "registry::tests::kill_and_liveness_need_no_program_in_path";
+
+        if std::env::var_os(HELPER_ENV).is_some() {
+            let mut child = std::process::Command::new("/bin/sleep")
+                .arg("30")
+                .spawn()
+                .expect("spawn sleep");
+            let pid = child.id();
+            assert!(pid_is_alive(pid), "running child counts as exited");
+            kill_pid(pid);
+            let alive = still_alive_after_grace(|| pid_is_alive(pid));
+            let _ = child.kill();
+            let _ = child.wait();
+            assert!(!alive, "child survived kill_pid");
+            return;
+        }
+
+        let output =
+            std::process::Command::new(std::env::current_exe().expect("current test executable"))
+                .args(["--exact", TEST_NAME, "--nocapture"])
+                .env(HELPER_ENV, "1")
+                .env("PATH", "")
+                .output()
+                .expect("run the helper");
+        assert!(
+            output.status.success(),
+            "helper failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    /// `kill(0)` and `kill(-1)` signal a group and all processes.
+    #[cfg(unix)]
+    #[test]
+    fn a_pid_that_names_no_single_process_is_not_alive() {
+        assert!(!pid_is_alive(0));
+        assert!(!pid_is_alive(u32::MAX));
     }
 
     /// A mutation companion can start while the signal thread kills the

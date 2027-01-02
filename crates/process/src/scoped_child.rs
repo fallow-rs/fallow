@@ -25,13 +25,16 @@
 //! SIGKILL during shutdown, and recovery requires a more invasive
 //! design (an `Arc<Mutex<Option<Child>>>` shared with the registry).
 
-use std::io::{self, Read};
+use std::io;
 use std::process::{
     Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio,
 };
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use super::pipe_collector::{
+    DEFAULT_MAX_CAPTURE_BYTES, POST_EXIT_DRAIN_GRACE, POST_KILL_DRAIN_GRACE, spawn_pipe_collector,
+};
 use super::registry;
 use super::spawn_retry::spawn_retrying_busy_executable;
 
@@ -250,11 +253,12 @@ impl ScopedChild {
     }
 
     /// Wait for the child to exit before `deadline` while keeping process-tree
-    /// ownership and signal-registry registration active.
-    pub(crate) fn wait_tree_timeout(
-        &mut self,
-        deadline: Option<Instant>,
-    ) -> io::Result<TreeWaitOutcome> {
+    /// ownership and signal-registry registration active. `None` waits without
+    /// a limit.
+    ///
+    /// End the wait with [`ScopedChild::finish_tree`] or
+    /// [`ScopedChild::terminate_tree`].
+    pub fn wait_tree_timeout(&mut self, deadline: Option<Instant>) -> io::Result<TreeWaitOutcome> {
         let mut sleep = Duration::from_millis(1);
         loop {
             #[cfg(unix)]
@@ -297,18 +301,21 @@ impl ScopedChild {
     }
 
     /// Terminate the owned process tree (or direct child when inheriting an
-    /// outer tree) without reaping `self.inner`.
-    pub(crate) fn terminate_registered_tree(&self) {
+    /// outer tree) without reaping `self.inner`. A direct child that is already
+    /// reaped gets no signal, because another process can have its PID.
+    pub fn terminate_registered_tree(&self) {
         if let Some(process_tree) = self.process_tree.as_ref() {
             let _ = process_tree.terminate();
-        } else if let Some(pid) = self.inherited_tree_pid {
+        } else if let Some(pid) = self.inherited_tree_pid
+            && self.inner.is_some()
+        {
             registry::kill_pid(pid);
         }
     }
 
     /// Unconditionally terminate the owned process tree, reap the leader, and
     /// deregister from the signal registry.
-    pub(crate) fn terminate_tree(&mut self) {
+    pub fn terminate_tree(&mut self) {
         if let Some(mut child) = self.inner.take() {
             let _ =
                 crate::process_tree::cleanup_std_child(self.process_tree.as_deref(), &mut child);
@@ -322,7 +329,7 @@ impl ScopedChild {
 
     /// Reap an already-exited child (when not yet reaped) and deregister it
     /// from the signal registry.
-    pub(crate) fn finish_tree(&mut self, reaped: Option<ExitStatus>) -> io::Result<ExitStatus> {
+    pub fn finish_tree(&mut self, reaped: Option<ExitStatus>) -> io::Result<ExitStatus> {
         let result = match (reaped, self.inner.take()) {
             (Some(status), _) => Ok(status),
             (None, Some(mut child)) => child.wait(),
@@ -368,73 +375,101 @@ pub enum BoundedOutput {
 /// the child does not exit within `timeout`, terminates its process tree and
 /// returns the output captured up to that point. When the child exits normally
 /// but a descendant still holds stdout or stderr open, terminates the process
-/// tree after a short drain grace so pipe readers cannot block forever.
+/// tree after a short drain grace.
 ///
 /// Inside an already-managed outer process tree, termination applies to the
-/// direct child only; the outer tree owns descendant cleanup.
+/// direct child only; the outer tree owns descendant cleanup. A descendant
+/// that survives and holds a pipe open does not block the call: the call
+/// returns the output captured up to that point.
+///
+/// Keeps the first [`DEFAULT_MAX_CAPTURE_BYTES`] bytes of each stream and
+/// discards the rest.
 pub fn output_with_timeout(command: &mut Command, timeout: Duration) -> io::Result<BoundedOutput> {
-    const POST_EXIT_DRAIN_GRACE: Duration = Duration::from_millis(200);
+    let deadline = Instant::now().checked_add(timeout);
+    let captured = capture_tree(
+        command,
+        deadline,
+        DEFAULT_MAX_CAPTURE_BYTES,
+        Lingering::EndPipeHolders,
+    )?;
+    let CapturedTree {
+        status,
+        stdout,
+        stderr,
+    } = captured;
+    Ok(match status {
+        Some(status) => BoundedOutput::Exited(Output {
+            status,
+            stdout,
+            stderr,
+        }),
+        None => BoundedOutput::TimedOut(TimedOutOutput { stdout, stderr }),
+    })
+}
 
+/// Which descendants [`capture_tree`] ends when the child exits by itself.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Lingering {
+    /// End the process tree only when a descendant holds stdout or stderr
+    /// open. Another descendant can continue on Unix. On Windows the Job
+    /// Object ends it.
+    EndPipeHolders,
+    /// Always end the process tree.
+    EndAll,
+}
+
+/// The output of a process tree that [`capture_tree`] ran.
+pub struct CapturedTree {
+    /// `None` when the deadline expired.
+    pub status: Option<ExitStatus>,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+/// Runs `command` in a process tree until `deadline` and keeps the first
+/// `max_bytes` bytes of stdout and of stderr. Stdin is null.
+pub fn capture_tree(
+    command: &mut Command,
+    deadline: Option<Instant>,
+    max_bytes: usize,
+    lingering: Lingering,
+) -> io::Result<CapturedTree> {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut scoped = ScopedChild::spawn_process_tree(command)?;
-    let terminator = scoped.process_tree_terminator();
-    let mut stdout_pipe = scoped.take_stdout();
-    let mut stderr_pipe = scoped.take_stderr();
+    let stdout = spawn_pipe_collector(scoped.take_stdout(), max_bytes);
+    let stderr = spawn_pipe_collector(scoped.take_stderr(), max_bytes);
 
-    std::thread::scope(|scope| {
-        let (stdout_tx, stdout_rx) = std::sync::mpsc::channel();
-        let (stderr_tx, stderr_rx) = std::sync::mpsc::channel();
-        let stdout_reader = scope.spawn(move || {
-            let mut buf = Vec::new();
-            if let Some(mut pipe) = stdout_pipe.take() {
-                let _ = pipe.read_to_end(&mut buf);
-            }
-            let _ = stdout_tx.send(());
-            buf
-        });
-        let stderr_reader = scope.spawn(move || {
-            let mut buf = Vec::new();
-            if let Some(mut pipe) = stderr_pipe.take() {
-                let _ = pipe.read_to_end(&mut buf);
-            }
-            let _ = stderr_tx.send(());
-            buf
-        });
-
-        let status = scoped.wait_timeout(timeout)?;
-        if status.is_none() {
-            // Drop terminates the process tree and reaps the child so the
-            // reader threads observe EOF on both pipes.
-            drop(scoped);
-        } else {
-            let drain_deadline = Instant::now() + POST_EXIT_DRAIN_GRACE;
-            let stdout_done = stdout_rx
-                .recv_timeout(drain_deadline.saturating_duration_since(Instant::now()))
-                .is_ok();
-            let stderr_done = stderr_rx
-                .recv_timeout(drain_deadline.saturating_duration_since(Instant::now()))
-                .is_ok();
-            if (!stdout_done || !stderr_done)
-                && let Some(terminator) = terminator
-            {
-                let _ = terminator.terminate();
-            }
+    // An error drops `scoped`, which terminates the tree. The readers then
+    // see the end of the pipes.
+    let status = match scoped.wait_tree_timeout(deadline)? {
+        TreeWaitOutcome::TimedOut => {
+            scoped.terminate_tree();
+            None
         }
+        TreeWaitOutcome::Exited(reaped) => {
+            let drain_deadline = Instant::now() + POST_EXIT_DRAIN_GRACE;
+            let drained = [&stdout, &stderr].into_iter().all(|collector| {
+                collector.wait_done(drain_deadline.saturating_duration_since(Instant::now()))
+            });
+            if !drained || lingering == Lingering::EndAll {
+                // On Unix the leader is still unreaped here, so its PGID
+                // cannot belong to another process group.
+                scoped.terminate_registered_tree();
+            }
+            Some(scoped.finish_tree(reaped)?)
+        }
+    };
 
-        let stdout = stdout_reader.join().unwrap_or_default();
-        let stderr = stderr_reader.join().unwrap_or_default();
-
-        Ok(match status {
-            Some(status) => BoundedOutput::Exited(Output {
-                status,
-                stdout,
-                stderr,
-            }),
-            None => BoundedOutput::TimedOut(TimedOutOutput { stdout, stderr }),
-        })
+    let drain_deadline = Instant::now() + POST_KILL_DRAIN_GRACE;
+    let stdout = stdout.finish(drain_deadline.saturating_duration_since(Instant::now()));
+    let stderr = stderr.finish(drain_deadline.saturating_duration_since(Instant::now()));
+    Ok(CapturedTree {
+        status,
+        stdout,
+        stderr,
     })
 }
 
@@ -850,5 +885,79 @@ mod tests {
             elapsed < Duration::from_secs(3),
             "grandchild held pipe open for {elapsed:?}"
         );
+    }
+
+    /// A nested run does not own the process tree, so it cannot end the
+    /// descendant that holds the pipe.
+    #[test]
+    #[cfg(unix)]
+    fn output_with_timeout_returns_in_a_managed_tree_with_a_pipe_holder() {
+        const HELPER_ENV: &str = "FALLOW_NESTED_OUTPUT_HELPER";
+        const TEST_NAME: &str =
+            "scoped_child::tests::output_with_timeout_returns_in_a_managed_tree_with_a_pipe_holder";
+
+        if std::env::var_os(HELPER_ENV).is_some() {
+            let started = Instant::now();
+            let mut command = Command::new("sh");
+            command.args(["-c", "printf hi; sleep 30 &"]);
+            let result = output_with_timeout(&mut command, Duration::from_secs(10))
+                .expect("run nested command");
+            let BoundedOutput::Exited(output) = result else {
+                panic!("parent exited normally and should not time out");
+            };
+            assert_eq!(output.stdout, b"hi");
+
+            let mut command = Command::new("sh");
+            command.args(["-c", "printf partial; sleep 30 & wait"]);
+            let result = output_with_timeout(&mut command, Duration::from_millis(500))
+                .expect("run nested timed-out command");
+            let BoundedOutput::TimedOut(captured) = result else {
+                panic!("hanging command did not time out");
+            };
+            assert_eq!(captured.stdout, b"partial");
+            let elapsed = started.elapsed();
+            assert!(
+                elapsed < Duration::from_secs(10),
+                "the pipe holder blocked the capture for {elapsed:?}"
+            );
+            return;
+        }
+
+        let mut command = Command::new(std::env::current_exe().expect("current test executable"));
+        command
+            .args(["--exact", TEST_NAME, "--nocapture"])
+            .env(HELPER_ENV, "1")
+            .stdin(Stdio::null());
+        // The outer tree ends the remaining `sleep` processes.
+        let mut helper = ScopedChild::spawn_process_tree(&mut command).expect("spawn helper");
+        let outcome = helper
+            .wait_tree_timeout(Instant::now().checked_add(Duration::from_secs(20)))
+            .expect("wait for the helper");
+        helper.terminate_registered_tree();
+        let TreeWaitOutcome::Exited(reaped) = outcome else {
+            panic!("the nested capture hung");
+        };
+        let status = helper.finish_tree(reaped).expect("reap the helper");
+        assert!(status.success(), "helper failed with {status}");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_capture_limits_the_output_of_a_noisy_child() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "head -c 1048576 /dev/zero; printf end >&2"]);
+        let captured = capture_tree(
+            &mut command,
+            Instant::now().checked_add(Duration::from_secs(10)),
+            1000,
+            Lingering::EndPipeHolders,
+        )
+        .expect("run noisy command");
+        assert!(
+            captured.status.is_some_and(|status| status.success()),
+            "the limit broke the child"
+        );
+        assert_eq!(captured.stdout, vec![0; 1000]);
+        assert_eq!(captured.stderr, b"end");
     }
 }

@@ -1,18 +1,13 @@
 //! Cross-platform execution of one user-supplied shell command with a timeout
 //! and process-tree termination.
 
-use std::io::{self, Read};
+use std::io;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use crate::scoped_child::{ScopedChild, TreeWaitOutcome};
-
-const POST_EXIT_DRAIN_GRACE: Duration = Duration::from_millis(200);
-const POST_KILL_DRAIN_GRACE: Duration = Duration::from_millis(500);
-const CAPTURE_BUFFER_BYTES: usize = 8192;
+use crate::pipe_collector::DEFAULT_MAX_CAPTURE_BYTES;
+use crate::scoped_child::{Lingering, ScopedChild, TreeWaitOutcome, capture_tree};
 
 /// How [`run_shell_command`] routes child stdout and stderr streams.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -23,7 +18,8 @@ pub enum ShellCommandOutput {
     #[default]
     ForwardToStderr,
     /// Capture child stdout and stderr in memory and return them in
-    /// [`ShellCommandOutcome`].
+    /// [`ShellCommandOutcome`]. Keeps the first
+    /// [`DEFAULT_MAX_CAPTURE_BYTES`] bytes of each stream.
     Capture,
     /// Discard child stdout and stderr.
     Discard,
@@ -93,10 +89,10 @@ impl ShellCommandOutcome {
 /// Stdin is always set to null so the command cannot block on interactive
 /// input. When the timeout expires, the entire child process tree is
 /// terminated (process group on Unix, Job Object on Windows) and
-/// [`ShellCommandOutcome::timed_out`] is `true`. When the shell exits normally
-/// in [`ShellCommandOutput::Capture`] mode while a descendant still holds
-/// stdout or stderr open, the process tree is terminated after a short drain
-/// grace so pipe readers stay bounded.
+/// [`ShellCommandOutcome::timed_out`] is `true`. When the shell exits normally,
+/// the processes that it left in the tree are terminated too. In
+/// [`ShellCommandOutput::Capture`] mode, a descendant that holds stdout or
+/// stderr open first gets a short grace to write its output.
 ///
 /// Inside an already-managed outer Fallow process tree, termination applies to
 /// the direct shell child; the outer tree owns descendant cleanup.
@@ -130,6 +126,9 @@ fn run_without_pipes(
     let mut scoped = ScopedChild::spawn_process_tree(cmd)?;
     match scoped.wait_tree_timeout(deadline)? {
         TreeWaitOutcome::Exited(reaped) => {
+            // On Unix the leader is still unreaped here, so its PGID cannot
+            // belong to another process group.
+            scoped.terminate_registered_tree();
             let status = scoped.finish_tree(reaped)?;
             Ok(build_outcome(Some(status), started, Vec::new(), Vec::new()))
         }
@@ -145,124 +144,13 @@ fn run_with_capture(
     started: Instant,
     deadline: Option<Instant>,
 ) -> io::Result<ShellCommandOutcome> {
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut scoped = ScopedChild::spawn_process_tree(cmd)?;
-    let stdout_reader = spawn_pipe_collector(scoped.take_stdout());
-    let stderr_reader = spawn_pipe_collector(scoped.take_stderr());
-
-    let wait_outcome = match scoped.wait_tree_timeout(deadline) {
-        Ok(outcome) => outcome,
-        Err(error) => {
-            scoped.terminate_tree();
-            let _ = stdout_reader.finish(POST_KILL_DRAIN_GRACE);
-            let _ = stderr_reader.finish(POST_KILL_DRAIN_GRACE);
-            return Err(error);
-        }
-    };
-
-    match wait_outcome {
-        TreeWaitOutcome::TimedOut => {
-            scoped.terminate_tree();
-            let drain_deadline = Instant::now() + POST_KILL_DRAIN_GRACE;
-            let stdout =
-                stdout_reader.finish(drain_deadline.saturating_duration_since(Instant::now()));
-            let stderr =
-                stderr_reader.finish(drain_deadline.saturating_duration_since(Instant::now()));
-            Ok(build_outcome(None, started, stdout, stderr))
-        }
-        TreeWaitOutcome::Exited(reaped) => {
-            let drain_deadline = Instant::now() + POST_EXIT_DRAIN_GRACE;
-            let stdout_done =
-                stdout_reader.wait_done(drain_deadline.saturating_duration_since(Instant::now()));
-            let stderr_done =
-                stderr_reader.wait_done(drain_deadline.saturating_duration_since(Instant::now()));
-            if !stdout_done || !stderr_done {
-                // Keep the leader unreaped (Unix) and registered until the
-                // process tree is terminated so the PGID/Job Object stays valid.
-                scoped.terminate_registered_tree();
-            }
-            let status = scoped.finish_tree(reaped)?;
-            let post_kill = Instant::now() + POST_KILL_DRAIN_GRACE;
-            let stdout = if stdout_done {
-                stdout_reader.take_bytes()
-            } else {
-                stdout_reader.finish(post_kill.saturating_duration_since(Instant::now()))
-            };
-            let stderr = if stderr_done {
-                stderr_reader.take_bytes()
-            } else {
-                stderr_reader.finish(post_kill.saturating_duration_since(Instant::now()))
-            };
-            Ok(build_outcome(Some(status), started, stdout, stderr))
-        }
-    }
-}
-
-struct PipeCollector {
-    bytes: Arc<Mutex<Vec<u8>>>,
-    stop: Arc<AtomicBool>,
-    done_rx: Option<mpsc::Receiver<()>>,
-}
-
-impl PipeCollector {
-    fn wait_done(&self, timeout: Duration) -> bool {
-        let Some(done_rx) = self.done_rx.as_ref() else {
-            return true;
-        };
-        done_rx.recv_timeout(timeout).is_ok()
-    }
-
-    fn take_bytes(&self) -> Vec<u8> {
-        let mut guard = self.bytes.lock().unwrap_or_else(|e| e.into_inner());
-        std::mem::take(&mut *guard)
-    }
-
-    fn finish(self, timeout: Duration) -> Vec<u8> {
-        if !self.wait_done(timeout) {
-            self.stop.store(true, Ordering::Relaxed);
-        }
-        self.take_bytes()
-    }
-}
-
-fn spawn_pipe_collector<R: Read + Send + 'static>(pipe: Option<R>) -> PipeCollector {
-    let bytes = Arc::new(Mutex::new(Vec::new()));
-    let stop = Arc::new(AtomicBool::new(false));
-    let Some(mut pipe) = pipe else {
-        return PipeCollector {
-            bytes,
-            stop,
-            done_rx: None,
-        };
-    };
-
-    let (done_tx, done_rx) = mpsc::channel();
-    let shared_bytes = Arc::clone(&bytes);
-    let shared_stop = Arc::clone(&stop);
-    std::thread::spawn(move || {
-        let mut buffer = [0_u8; CAPTURE_BUFFER_BYTES];
-        loop {
-            if shared_stop.load(Ordering::Relaxed) {
-                break;
-            }
-            match pipe.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(read) => {
-                    let mut guard = shared_bytes.lock().unwrap_or_else(|e| e.into_inner());
-                    guard.extend_from_slice(&buffer[..read]);
-                }
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                Err(_) => break,
-            }
-        }
-        let _ = done_tx.send(());
-    });
-
-    PipeCollector {
-        bytes,
-        stop,
-        done_rx: Some(done_rx),
-    }
+    let captured = capture_tree(cmd, deadline, DEFAULT_MAX_CAPTURE_BYTES, Lingering::EndAll)?;
+    Ok(build_outcome(
+        captured.status,
+        started,
+        captured.stdout,
+        captured.stderr,
+    ))
 }
 
 fn duplicate_stderr_stdio() -> Stdio {
@@ -679,6 +567,34 @@ mod tests {
             elapsed < Duration::from_secs(3),
             "grandchild held pipe open for {elapsed:?}"
         );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_background_process_ends_when_the_shell_exits() {
+        // The background process holds no pipe of the capture.
+        let script = "sleep 30 >/dev/null 2>&1 & echo $! > background.pid";
+        for output in [ShellCommandOutput::Discard, ShellCommandOutput::Capture] {
+            let dir = tempfile::tempdir().expect("temporary directory");
+            let options =
+                ShellCommandOptions::new(dir.path(), Duration::from_secs(10)).output(output);
+            let outcome = run_shell_command(script, &options).expect("run shell command");
+            assert!(outcome.success());
+
+            let pid: u32 = std::fs::read_to_string(dir.path().join("background.pid"))
+                .expect("read background PID")
+                .trim()
+                .parse()
+                .expect("parse background PID");
+            let exit_deadline = Instant::now() + Duration::from_secs(5);
+            while registry::pid_is_alive(pid) && Instant::now() < exit_deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(
+                !registry::pid_is_alive(pid),
+                "background process {pid} survived the shell in {output:?} mode"
+            );
+        }
     }
 
     #[test]

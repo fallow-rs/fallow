@@ -16,8 +16,11 @@ pub mod extension;
 mod host_paths;
 mod inherited_fds;
 pub mod js_runtime;
+mod pipe_collector;
 #[cfg(target_os = "linux")]
 mod proc_state;
+#[cfg(target_vendor = "apple")]
+mod proc_state_apple;
 mod process_tree;
 mod registry;
 mod scoped_child;
@@ -26,15 +29,22 @@ mod spawn_retry;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub use cleanup_paths::{create_cleanup_paths, deregister_cleanup_paths, is_cleanup_registered};
+pub use cleanup_paths::{
+    create_cleanup_paths, create_cleanup_paths_dynamic, create_cleanup_paths_with_release,
+    deregister_cleanup_paths, is_cleanup_registered,
+};
 pub use host_paths::{HostPaths, without_bun_node_dirs};
 pub use inherited_fds::close_inherited_descriptors;
+pub use pipe_collector::{
+    DEFAULT_MAX_CAPTURE_BYTES, POST_EXIT_DRAIN_GRACE, POST_KILL_DRAIN_GRACE, PipeCollector,
+    spawn_pipe_collector,
+};
 pub use process_tree::{ChildCleanup, ProcessTree, cleanup_std_child, configure_std_command};
 #[cfg(feature = "tokio")]
 pub use process_tree::{cleanup_tokio_child, configure_tokio_command};
 pub use scoped_child::{
-    BoundedOutput, ProcessTreeTerminator, ScopedChild, TimedOutOutput, output, output_with_timeout,
-    status,
+    BoundedOutput, ProcessTreeTerminator, ScopedChild, TimedOutOutput, TreeWaitOutcome, output,
+    output_with_timeout, status,
 };
 pub use shell_command::{
     ShellCommandOptions, ShellCommandOutcome, ShellCommandOutput, run_shell_command,
