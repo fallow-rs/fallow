@@ -145,7 +145,7 @@ doctest = false
 [dependencies]
 fallow_wall_time = { version = "0.3.0", path = "crates/wall-time" }
 oxc_coverage_instrument = { workspace = true }
-napi = { version = "=3.17.0", features = ["serde-json"] }
+napi = { version = "=3.18.0", features = ["serde-json"] }
 napi-derive = "=3.9.0"
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { workspace = true }

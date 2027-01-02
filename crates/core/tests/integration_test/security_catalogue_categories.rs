@@ -1799,6 +1799,79 @@ fn catalogue_gap_sinks_fire_once() {
 }
 
 #[test]
+fn one_call_gives_one_candidate_per_category() {
+    let tmp = tempfile::tempdir().expect("create tempdir");
+    let root = tmp.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"moves","main":"index.ts","dependencies":{"express":"4.0.0"}}"#,
+    )
+    .expect("write package.json");
+    std::fs::write(
+        root.join("index.ts"),
+        r#"import fs from "node:fs";
+import express from "express";
+
+const app = express();
+app.post("/suppressed", (req, res) => {
+  // fallow-ignore-next-line path-traversal
+  fs.rename(req.query.from, req.query.to, () => res.end());
+});
+app.post("/both", (req, res) => {
+  fs.rename(req.query.from, req.query.to, () => res.end());
+});
+app.post("/second", (req, res) => {
+  const temp = String(Date.now());
+  fs.rename(temp, req.query.to, () => res.end());
+});
+app.post("/two-calls", (req, res) => {
+  fs.rename(req.query.a, "/srv/a", () => {}); fs.rename(req.query.b, "/srv/b", () => {});
+});
+"#,
+    )
+    .expect("write index.ts");
+    let config = create_config_with_rules(root.to_path_buf(), |rules| {
+        super::common::enable_security_group(rules, "security-sinks");
+    });
+    let results = crate::run(&config).expect("analysis should succeed");
+    let mut moves: Vec<_> = results
+        .security_findings
+        .iter()
+        .filter(|finding| finding.category.as_deref() == Some("path-traversal"))
+        .map(|finding| {
+            let names_destination = finding.evidence.contains("confirm the destination");
+            (
+                finding.line,
+                finding.col,
+                finding.source_backed,
+                names_destination,
+            )
+        })
+        .collect();
+    moves.sort_unstable();
+    assert_eq!(
+        moves,
+        [
+            (10, 2, true, false),
+            (14, 2, true, true),
+            (17, 2, true, false),
+            (17, 46, true, false),
+        ]
+    );
+    // The suppressed call has the same text and takes one ordinal, not one for
+    // each argument.
+    let after_suppressed = results
+        .security_findings
+        .iter()
+        .find(|finding| finding.line == 10)
+        .and_then(|finding| finding.stable_finding_id.as_deref());
+    assert!(
+        after_suppressed.is_some_and(|id| id.ends_with("~1")),
+        "got: {after_suppressed:?}"
+    );
+}
+
+#[test]
 fn catalogue_gap_lookalikes_do_not_fire() {
     let results = analyze_with_security_sink("security-sink-catalogue-gaps");
     for (suffix, reason) in [
