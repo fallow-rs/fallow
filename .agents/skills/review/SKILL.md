@@ -22,7 +22,9 @@ change" in `AGENTS.md`), but it still runs the gates.
    that reviewer the diff and the primary source files, not your conclusion.
    `team-assembly` lists the lenses and when each one applies.
 4. Review public contracts, all affected output formats, filters, integrations,
-   generated surfaces, security boundaries, and companion parity.
+   generated surfaces, security boundaries, and companion parity. Check the
+   [defect-class checklist](#defect-class-checklist) below for every trigger
+   that the diff touches.
 5. Check each open item of the PR body against the two groups in
    `CONTRIBUTING.md`. A defect or an unfinished part of the task under
    "Known limits" is a `BLOCK`.
@@ -52,3 +54,20 @@ change" in `AGENTS.md`), but it still runs the gates.
 10. Fix every block and show the fix with a command or a test. Start a
     reviewer again only when the fix changed the design. Update the
     verification notes.
+
+## Defect-class checklist
+
+Apply each item whose diff trigger matches the branch. Keep `.github/workflows/ci.yml`
+fast and route slow checks to `.github/workflows/release-validation.yml`. When a
+CI job is not yet automated, require local proof in the pull request test plan.
+See `docs/development/quality-gates.md` ("Defect-class checklist") for details.
+
+1. **Sibling isolation** (bailouts or `Unknown` fallbacks in `crates/extract`, `crates/graph`, `crates/core`, `crates/type-aware`): require a sibling-file isolation test (`ci.yml`).
+2. **Gate exit codes and Action wrapper** (CLI exit codes, `--fail-on-*`, `--gate`, `--only-analyses`, `crates/security`, `action/`): require exit `1`, `2`, `8`, `--gate new`, and `bash action/tests/run.sh` nonzero-exit-after-JSON proof (`ci.yml` and `Test GitHub Action`).
+3. **Rule-registry matrix** (rule codes, `overrides`, `--fail-on-issues`, baseline save or `prune`): require matrix proof across `overrides`, error exit `1`, and baseline `prune` (manual until automated in `ci.yml`).
+4. **Package-manager layouts** (resolution or companions in `crates/core`, `crates/graph`, `crates/type-aware`, `crates/mutation-runner`, `tools/`): require `pnpm` global store, Bun isolated + `globalStore`, and Yarn 4 proof (manual; target: `release-validation.yml`).
+5. **Smoke corpus and `audit --base` invariance** (`crates/core/src/plugins`, CSS or SFC extraction, `audit` base snapshots, aliases): require `conformance:public-smoke -- --clone --cache-dir` and pnpm monorepo `audit --base` no-op proof (slow checks manual; target: `release-validation.yml`).
+6. **Scale and thread counts** (workspace loops, plugin matching, tsconfig resolution, cache sizing, parallelism): require `--threads 1` and `--threads 2` audit timeout proof (`ci.yml` target) and 500-package scaling proof (manual; target: `release-validation.yml`).
+7. **Major migration parity** (`crates/cli/src/migrate` or breaking major-version changes): require prior-major vs `fallow migrate v<N>` exit-code parity before each `-rc` (manual; target: `release-validation.yml`).
+8. **Mutation-runner cluster rerun** (any fix in `crates/mutation-runner` or `tools/mutation-runner`): rerun with `FALLOW_MUTATION_E2E_REQUIRED=1` and `FALLOW_REQUIRE_BUN=1` (`ci.yml` and `oracle-seeds.yml`; heavy framework matrix manual; target: `release-validation.yml`).
+9. **Windows Git Bash gate and multi-step Action cache** (`crates/cli/src/setup_hooks/fallow-gate.sh`, `crates/cli/src/setup_hooks.rs`, `action/` cache): require Windows Git Bash shell tests and multi-step Action shared `.fallow` tests (manual; target: `release-validation.yml`).
