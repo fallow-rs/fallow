@@ -86,7 +86,7 @@ fn write_files(root: &std::path::Path, files: &[(&str, &str)]) {
 const DIALOG_VALUE_USE_FIXTURE: &[(&str, &str)] = &[
     (
         "package.json",
-        r#"{"name":"angular-dialog-value-use","private":true,"dependencies":{"@angular/core":"^19.0.0","@angular/platform-browser":"^19.0.0"}}"#,
+        r#"{"name":"angular-dialog-value-use","private":true,"dependencies":{"@angular/core":"^19.0.0","@angular/platform-browser":"^19.0.0"},"devDependencies":{"vitest":"^3.0.0"}}"#,
     ),
     (
         "src/add-issue-modal.component.ts",
@@ -138,6 +138,59 @@ export class OrphanBarrelComponent {}
 "#,
     ),
     (
+        "src/orphan-const-list.component.ts",
+        r#"import { Component } from "@angular/core";
+@Component({ selector: "app-orphan-const-list", template: "" })
+export class OrphanConstListComponent {}
+"#,
+    ),
+    (
+        "src/orphan-implements.component.ts",
+        r#"import { Component } from "@angular/core";
+@Component({ selector: "app-orphan-implements", template: "" })
+export class OrphanImplementsComponent {}
+"#,
+    ),
+    (
+        "src/orphan-spec-only.component.ts",
+        r#"import { Component } from "@angular/core";
+@Component({ selector: "app-orphan-spec-only", template: "" })
+export class OrphanSpecOnlyComponent {}
+"#,
+    ),
+    (
+        "src/toast.component.ts",
+        r#"import { Component } from "@angular/core";
+@Component({ selector: "app-toast", template: "" })
+export class ToastComponent {}
+"#,
+    ),
+    (
+        "src/sibling/orphan-confirm.component.ts",
+        r#"import { Component } from "@angular/core";
+@Component({ selector: "app-orphan-confirm", template: "" })
+export class ConfirmComponent {}
+"#,
+    ),
+    (
+        "src/orphan-spec-only.component.spec.ts",
+        r#"import { TestBed } from "@angular/core/testing";
+import { it } from "vitest";
+import { OrphanSpecOnlyComponent } from "./orphan-spec-only.component";
+it("configures", () => {
+  TestBed.configureTestingModule({ imports: [OrphanSpecOnlyComponent] });
+});
+"#,
+    ),
+    (
+        "src/confirm.component.ts",
+        r#"import { Component } from "@angular/core";
+@Component({ selector: "app-confirm", template: "" })
+export class ConfirmComponent {}
+export const confirm = (dialog: any) => dialog.open(ConfirmComponent);
+"#,
+    ),
+    (
         "src/barrel.ts",
         r#"export { OrphanBarrelComponent } from "./orphan-barrel.component";"#,
     ),
@@ -149,11 +202,19 @@ import { SearchDrawerComponent } from "./search-drawer.component";
 import { DialogComponent } from "./dialog.component";
 import { OrphanNgModuleComponent } from "./orphan-ngmodule.component";
 import { OrphanBarrelComponent } from "./barrel";
+import { OrphanConstListComponent } from "./orphan-const-list.component";
+import { OrphanImplementsComponent } from "./orphan-implements.component";
+import { OrphanSpecOnlyComponent } from "./orphan-spec-only.component";
+import { ConfirmComponent } from "./sibling/orphan-confirm.component";
+import { ToastComponent } from "./toast.component";
+import { ToastModule } from "toast-library";
+const COMPONENTS = [OrphanConstListComponent, OrphanSpecOnlyComponent];
 @NgModule({
-  declarations: [AddIssueModalComponent, SearchDrawerComponent, DialogComponent, OrphanNgModuleComponent, OrphanBarrelComponent],
+  imports: [ToastModule.forRoot({ toast: ToastComponent })],
+  declarations: [...COMPONENTS, AddIssueModalComponent, SearchDrawerComponent, DialogComponent, OrphanNgModuleComponent, OrphanBarrelComponent, OrphanImplementsComponent, ConfirmComponent, ToastComponent],
   exports: [OrphanNgModuleComponent],
 })
-export class ProjectModule {}
+export class ProjectModule implements OrphanImplementsComponent {}
 "#,
     ),
     (
@@ -164,6 +225,7 @@ import { SearchDrawerComponent as Drawer } from "./search-drawer.component";
 import { DialogComponent } from "./dialog.component";
 import { SameFileHostModalComponent } from "./same-file-host-modal.component";
 import { OrphanTypedComponent } from "./orphan-typed.component";
+import { confirm } from "./confirm.component";
 @Component({ selector: "app-local-modal", template: "<div>local</div>" })
 class LocalModalComponent {}
 @Component({
@@ -182,6 +244,7 @@ export class NavbarLeftComponent {
     this._dialog.open(DialogComponent);
     this._modalService.create({ nzContent: SameFileHostModalComponent });
     this._dialog.open(LocalModalComponent);
+    confirm(this._dialog);
   }
 }
 "#,
@@ -216,17 +279,22 @@ fn abstains_on_angular_components_used_as_values_outside_metadata() {
         .unrendered_components
         .iter()
         .filter(|u| u.component.framework == "angular")
-        .map(|u| u.component.component_name.clone())
+        .filter_map(|u| u.component.path.file_name())
+        .map(|name| name.to_string_lossy().into_owned())
         .collect();
     flagged.sort();
 
     assert_eq!(
         flagged,
-        vec![
-            "OrphanBarrelComponent".to_string(),
-            "OrphanNgModuleComponent".to_string(),
-            "OrphanTypedComponent".to_string(),
+        [
+            "orphan-barrel.component.ts",
+            "orphan-confirm.component.ts",
+            "orphan-const-list.component.ts",
+            "orphan-implements.component.ts",
+            "orphan-ngmodule.component.ts",
+            "orphan-spec-only.component.ts",
+            "orphan-typed.component.ts",
         ],
-        "components used as values outside Angular metadata must abstain; metadata-only orphans must still be flagged: {flagged:?}"
+        "only components without a run-time use outside Angular metadata are reported"
     );
 }

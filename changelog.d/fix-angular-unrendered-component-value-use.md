@@ -1,3 +1,3 @@
 ### Fixed
 
-- **Angular `unrendered-component` false positives on dialog and drawer components.** Abstain when an Angular component class is used as a runtime value outside `imports`, `declarations`, and `exports` of Angular decorator metadata (for example, passed to a modal, dialog, or drawer service), while continuing to flag components that appear only in metadata or type positions. Bumps `CACHE_VERSION` to `4114`. (Closes [#8210](https://github.com/fallow-rs/fallow/issues/8210))
+- **`unrendered-component` no longer reports an Angular component that code opens as a class value.** An example is `dialog.open(MyDialog)` or `modal.create({ nzContent: MyModal })`. A class that the project only lists in `imports`, `declarations` or `exports` of Angular metadata, or only uses in a type or a test, is still reported. The parse cache version is now `4114`, so the first run after the upgrade is a cold run. (Closes [#8210](https://github.com/fallow-rs/fallow/issues/8210))

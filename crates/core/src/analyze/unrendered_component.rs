@@ -48,7 +48,7 @@ use fallow_types::extract::{
 use crate::discover::FileId;
 use crate::graph::{
     AmbiguityParticipants, EffectiveExportBinding, EffectiveExportResolution, ExportNamespace,
-    ModuleGraph, ModuleNode, ReferenceKind,
+    ModuleGraph, ModuleNode, ReferenceKind, SymbolReference,
 };
 use crate::resolve::{ResolvedImport, ResolvedModule};
 use crate::results::UnrenderedComponent;
@@ -1129,19 +1129,9 @@ fn emit_angular_component_findings(
     // outside Angular metadata (`imports`/`declarations`/`exports`) does.
     let default_export_referenced = angular_default_export_referenced(node);
     for component in module.angular_component_selectors() {
-        let has_value_use = angular_component_has_value_use(
-            component,
-            node,
-            module,
-            scan.graph,
-            scan.modules_by_id,
-        );
-        if angular_component_render_abstains(
-            component,
-            scan.signals,
-            default_export_referenced,
-            has_value_use,
-        ) {
+        if angular_component_render_abstains(component, scan.signals, default_export_referenced)
+            || angular_component_has_value_use(component, node, module, scan)
+        {
             continue;
         }
         let (line, col) = byte_offset_to_line_col(
@@ -1158,69 +1148,59 @@ fn emit_angular_component_findings(
     }
 }
 
-/// Whether `component`'s exported class has at least one reachable value-space
-/// consumer outside Angular decorator metadata (`imports`, `declarations`,
-/// `exports`). Covers dialog/drawer services (`modal.create({ nzContent: C })`,
-/// `dialog.open(C)`), portals, and other dynamic runtime hosts.
+/// Whether code uses the component class as a run-time value, for example
+/// `dialog.open(MyDialog)`. A registration in `imports`, `declarations` or
+/// `exports` of Angular metadata does not count. A use in test code counts only
+/// for a component that no runtime entry point reaches, such as a test host.
 fn angular_component_has_value_use(
     component: &AngularComponentSelector,
     node: &ModuleNode,
     module: &ModuleInfo,
-    graph: &ModuleGraph,
+    scan: &AngularUnrenderedScan<'_>,
+) -> bool {
+    if component.used_as_value {
+        return true;
+    }
+    let class_name = component.class_name.as_str();
+    node.exports
+        .iter()
+        .filter(|symbol| {
+            module.exports.iter().any(|export| {
+                export.name == symbol.name
+                    && export_local_name(export).is_some_and(|local| local == class_name)
+            })
+        })
+        .flat_map(|symbol| &symbol.references)
+        .any(|reference| {
+            reference.namespace == ExportNamespace::Value
+                && reference.kind != ReferenceKind::ReExport
+                && scan.graph.module(reference.from_file).is_some_and(|from| {
+                    if node.is_runtime_reachable() {
+                        from.is_runtime_reachable()
+                    } else {
+                        from.is_reachable()
+                    }
+                })
+                && !only_registers_import(reference, scan.modules_by_id)
+        })
+}
+
+/// Whether the import behind `reference` only registers the class in Angular
+/// metadata of the importing module.
+fn only_registers_import(
+    reference: &SymbolReference,
     modules_by_id: &FxHashMap<FileId, &ModuleInfo>,
 ) -> bool {
-    let class_name = component.class_name.as_str();
-    let exported_names: FxHashSet<&ExportName> = module
-        .exports
-        .iter()
-        .filter(|export| !export.is_type_only() && export_local_name(export) == Some(class_name))
-        .map(|export| &export.name)
-        .collect();
-
-    for export in &node.exports {
-        if export.is_type_only {
-            continue;
-        }
-        let matches_component = matches!(&export.name, ExportName::Named(name) if name == class_name)
-            || exported_names.contains(&export.name);
-        if !matches_component {
-            continue;
-        }
-        for reference in &export.references {
-            if reference.namespace != ExportNamespace::Value
-                || reference.kind == ReferenceKind::ReExport
-            {
-                continue;
-            }
-            let Some(from_node) = graph.modules().get(reference.from_file.0 as usize) else {
-                continue;
-            };
-            if !from_node.is_reachable() {
-                continue;
-            }
-            let is_metadata_only =
-                modules_by_id
-                    .get(&reference.from_file)
-                    .is_some_and(|ref_module| {
-                        let metadata_only = ref_module.angular_metadata_only_refs();
-                        if metadata_only.is_empty() {
-                            return false;
-                        }
-                        ref_module
-                            .imports
-                            .iter()
-                            .find(|imp| imp.span == reference.import_span)
-                            .is_some_and(|imp| {
-                                let local = imp.local_name();
-                                !local.is_empty() && metadata_only.iter().any(|name| name == local)
-                            })
-                    });
-            if !is_metadata_only {
-                return true;
-            }
-        }
-    }
-    false
+    let Some(importer) = modules_by_id.get(&reference.from_file) else {
+        return false;
+    };
+    let metadata_only = importer.angular_metadata_only_refs();
+    !metadata_only.is_empty()
+        && importer
+            .imports
+            .iter()
+            .find(|import| import.span == reference.import_span)
+            .is_some_and(|import| metadata_only.iter().any(|name| name == import.local_name()))
 }
 
 fn angular_default_export_referenced(node: &ModuleNode) -> bool {
@@ -1234,7 +1214,6 @@ fn angular_component_render_abstains(
     component: &AngularComponentSelector,
     signals: &AngularRenderSignals<'_>,
     default_export_referenced: bool,
-    has_value_use: bool,
 ) -> bool {
     // First-cut scope: every selector must be an element selector.
     if !component.selectors.iter().all(|s| is_element_selector(s)) {
@@ -1248,15 +1227,11 @@ fn angular_component_render_abstains(
     {
         return true;
     }
-    // Referenced as a route / bootstrap entry point or same-file value.
+    // Referenced as a route / bootstrap entry point.
     if signals
         .entry_classes
         .contains(component.class_name.as_str())
     {
-        return true;
-    }
-    // Used as a runtime value outside Angular metadata (e.g. dialog/drawer service).
-    if has_value_use {
         return true;
     }
     // Lazily routed via the bare `loadComponent` / `loadChildren` form.

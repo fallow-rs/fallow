@@ -84,8 +84,8 @@ use crate::MemberKind;
 /// and mark non-relative `require.context` calls as opaque module loads.
 /// 4113: record the events that each Vue caller listens to, the component that
 /// receives a tag as a slot child, and the events of `$on` calls.
-/// 4114: record Angular metadata-only import refs and same-file component value
-/// uses so dialog/drawer service calls abstain from `unrendered-component`.
+/// 4114: record the imports that an Angular module only registers in metadata,
+/// and the components that their own module uses as a run-time value.
 pub const CACHE_VERSION: u32 = 4114;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,

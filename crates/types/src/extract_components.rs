@@ -205,6 +205,10 @@ pub struct AngularComponentSelector {
     /// The component class name (used to credit routed / bootstrapped / dynamic
     /// class-name references project-wide).
     pub class_name: String,
+    /// Whether the declaring module uses the class as a run-time value, for
+    /// example `dialog.open(MyDialog)`. An export, a registration in Angular
+    /// metadata and a type position do not count.
+    pub used_as_value: bool,
 }
 
 /// A Lit / web-component custom element registered in a module via

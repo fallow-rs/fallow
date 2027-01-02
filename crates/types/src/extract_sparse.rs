@@ -154,11 +154,10 @@ pub struct AngularFacts {
     /// `NgModule.bootstrap` targets. The extractor excludes plain `declarations` and
     /// `imports` entries.
     pub angular_entry_component_refs: Vec<String>,
-    /// Local names of non-type-only imports in an Angular module that have no
-    /// runtime value reference outside Angular metadata (`imports`, `declarations`,
-    /// `exports` of `@Component`, `@NgModule`, `@Directive`, or `@Pipe`). Used by
-    /// the Angular `unrendered-component` detector to distinguish metadata-only
-    /// registrations from runtime value uses (e.g. dialog or drawer services).
+    /// Local names of the value imports that the module only registers in
+    /// `imports`, `declarations` or `exports` of Angular metadata, or reads in a
+    /// type position. `unrendered-component` uses this list to tell a
+    /// registration from a run-time use, for example `dialog.open(MyDialog)`.
     pub angular_metadata_only_refs: Vec<String>,
     /// Pairs of token export names and interface names from `new
     /// InjectionToken<I>(...)` with `InjectionToken` from `@angular/core`. A template

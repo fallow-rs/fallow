@@ -1217,8 +1217,36 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
     }
 
     fn visit_object_property(&mut self, prop: &ObjectProperty<'a>) {
-        self.record_object_property_facts(prop);
-        self.walk_object_property_with_angular_metadata(prop);
+        if prop.key.static_name().is_some_and(|key| {
+            matches!(
+                key.as_str(),
+                Some("src" | "href" | "file" | "path" | "from")
+            )
+        }) {
+            self.record_package_path_value(&prop.value);
+        }
+        self.capture_factory_property_observation(&prop.value);
+        self.record_astro_hook_key(&prop.key);
+
+        if let Some((import_expr, sources)) = try_extract_property_callback_import(self, prop) {
+            self.push_dynamic_import_branches(
+                &sources,
+                import_expr.span,
+                &["default".to_string()],
+                None,
+            );
+            self.handled_import_spans.insert(import_expr.span);
+        }
+
+        if let Some(name) = prop.key.static_name() {
+            self.capture_hardcoded_secret_literal_sink(&name.text(), &prop.value, prop.span);
+        }
+
+        self.record_angular_entry_component_refs(prop);
+        self.record_log_transport_target(prop);
+        self.record_property_function_name(prop);
+
+        walk::walk_object_property(self, prop);
     }
 
     fn visit_object_method_property(&mut self, prop: &ObjectMethodProperty<'a>) {
@@ -1622,23 +1650,11 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             .or_default() += 1;
     }
 
-    fn visit_decorator(&mut self, decorator: &Decorator<'a>) {
-        self.walk_decorator_with_angular_metadata(decorator);
-    }
-
-    fn visit_ts_type(&mut self, it: &TSType<'a>) {
-        self.ts_type_depth += 1;
-        walk::walk_ts_type(self, it);
-        self.ts_type_depth -= 1;
-    }
-
     fn visit_ts_interface_heritage(&mut self, it: &TSInterfaceHeritage<'a>) {
-        self.ts_type_depth += 1;
         self.visit_heritage_type_name(&it.type_name);
         if let Some(type_arguments) = &it.type_arguments {
             self.visit_ts_type_parameter_instantiation(type_arguments);
         }
-        self.ts_type_depth -= 1;
     }
 
     fn visit_ts_qualified_name(&mut self, it: &TSQualifiedName<'a>) {
@@ -1973,7 +1989,6 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.record_bare_namespace_reference(ident);
         self.count_local_import_loader_reference(ident.name.as_str());
         self.record_template_emit_value(ident);
-        self.record_angular_value_reference(ident);
         walk::walk_identifier_reference(self, ident);
     }
 }

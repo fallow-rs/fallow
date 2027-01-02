@@ -245,37 +245,6 @@ impl<'a> ModuleInfoExtractor {
         }
     }
 
-    pub(super) fn record_object_property_facts(&mut self, prop: &ObjectProperty<'a>) {
-        if prop.key.static_name().is_some_and(|key| {
-            matches!(
-                key.as_str(),
-                Some("src" | "href" | "file" | "path" | "from")
-            )
-        }) {
-            self.record_package_path_value(&prop.value);
-        }
-        self.capture_factory_property_observation(&prop.value);
-        self.record_astro_hook_key(&prop.key);
-
-        if let Some((import_expr, sources)) = try_extract_property_callback_import(self, prop) {
-            self.push_dynamic_import_branches(
-                &sources,
-                import_expr.span,
-                &["default".to_string()],
-                None,
-            );
-            self.handled_import_spans.insert(import_expr.span);
-        }
-
-        if let Some(name) = prop.key.static_name() {
-            self.capture_hardcoded_secret_literal_sink(&name.text(), &prop.value, prop.span);
-        }
-
-        self.record_angular_entry_component_refs(prop);
-        self.record_log_transport_target(prop);
-        self.record_property_function_name(prop);
-    }
-
     pub(super) fn record_string_coercion_to_string(&mut self, expr: &Expression<'_>) {
         if let Some(class_name) = new_expression_class_name(unwrap_static_expr(expr)) {
             self.member_accesses.push(MemberAccess {
