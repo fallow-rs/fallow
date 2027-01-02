@@ -153,7 +153,13 @@ test("publish refuses a root package that is private, has a script or has a loos
 });
 
 test("publish refuses a tarball name that npm can read as a flag or a folder", () => {
-  for (const [index, file] of ["--registry=x.tgz", "..", "../a.tgz", "package"].entries()) {
+  for (const [index, file] of [
+    "--registry=x.tgz",
+    "..",
+    "../a.tgz",
+    "package",
+    "a&b.tgz",
+  ].entries()) {
     const copy = join(dir, `name-${index}`);
     cpSync(out, copy, { recursive: true });
     const list = [{ ...tarballs[0], file }, ...tarballs.slice(1)];

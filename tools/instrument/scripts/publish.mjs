@@ -10,7 +10,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { basename, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -19,16 +19,14 @@ import {
   PLATFORM_PACKAGES,
   ROOT_PACKAGE,
   TARBALL_MANIFEST,
+  npmCommand,
   readJson,
 } from "./packages.mjs";
 
-const runNpm = (args, options) =>
-  spawnSync("npm", args, {
-    encoding: "utf8",
-    // npm is a batch file on Windows, which only a shell starts.
-    shell: process.platform === "win32",
-    ...options,
-  });
+const runNpm = (args, options) => {
+  const [npm, npmArgs] = npmCommand();
+  return spawnSync(npm, [...npmArgs, ...args], { encoding: "utf8", ...options });
+};
 
 /** A field of a package or a version on npm, or null when npm does not have it. */
 export const npmField = (spec, field, npm = runNpm) => {
@@ -56,8 +54,7 @@ export const compareVersions = (left, right) => {
 const packedManifest = (path) =>
   JSON.parse(execFileSync("tar", ["-xOf", path, "package/package.json"], { encoding: "utf8" }));
 
-const isTarballName = (file) =>
-  file === basename(file) && !file.startsWith("-") && file.endsWith(".tgz");
+const TARBALL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*\.tgz$/u;
 
 /** Refuses a root package with a script, or without an exact pin of each platform package. */
 const assertRootManifest = (file, manifest, version) => {
@@ -79,7 +76,7 @@ export const readTarballs = (dir, version) => {
   }
   for (const { file, name, version: packed, integrity } of tarballs) {
     if (packed !== version) throw new Error(`${name} has version ${packed}, expected ${version}`);
-    if (!isTarballName(file)) throw new Error(`${file} is not a tarball file name`);
+    if (!TARBALL_NAME.test(file)) throw new Error(`${file} is not a tarball file name`);
     const tarballPath = resolve(dir, file);
     const digest = createHash("sha512").update(readFileSync(tarballPath)).digest("base64");
     if (integrity !== `sha512-${digest}`) throw new Error(`${file} does not match its integrity`);

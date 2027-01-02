@@ -28,6 +28,7 @@ import {
   PLATFORM_PACKAGES,
   ROOT_PACKAGE,
   TARBALL_MANIFEST,
+  npmCommand,
   readJson,
 } from "./packages.mjs";
 
@@ -65,16 +66,11 @@ export const loaderWithVersion = (loader, from, to) => {
 };
 
 const packDirectory = (dir, out, expectedFiles) => {
+  const [npm, npmArgs] = npmCommand();
   const output = execFileSync(
-    "npm",
-    ["pack", "--json", "--ignore-scripts", "--pack-destination", out],
-    {
-      cwd: dir,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "inherit"],
-      // npm is a batch file on Windows, which only a shell starts.
-      shell: process.platform === "win32",
-    },
+    npm,
+    [...npmArgs, "pack", "--json", "--ignore-scripts", "--pack-destination", out],
+    { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] },
   );
   const parsed = JSON.parse(output);
   const [{ name, version, filename, integrity, files }] = Array.isArray(parsed)
