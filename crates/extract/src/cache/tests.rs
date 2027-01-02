@@ -1022,6 +1022,7 @@ fn module_to_cached_roundtrip_dynamic_import_patterns() {
                 mechanism: crate::ModuleLoadMechanism::EsModule,
                 excludes: vec!["./components/skip.vue".to_string()],
                 imported_name: crate::ImportedName::Named("setup".to_string()),
+                any_name: false,
             },
             crate::DynamicImportPattern {
                 prefix: "./pages/**/".to_string(),
@@ -1030,6 +1031,7 @@ fn module_to_cached_roundtrip_dynamic_import_patterns() {
                 mechanism: crate::ModuleLoadMechanism::CommonJsRequire,
                 excludes: Vec::new(),
                 imported_name: crate::ImportedName::Namespace,
+                any_name: false,
             },
         ],
         ..ModuleInfo::empty(FileId(0))
