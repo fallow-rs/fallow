@@ -27,7 +27,8 @@ use flate2::read::GzDecoder;
 use super::cloud_client::CloudError;
 use crate::http::{
     ErrorCandidate, SendCompactJson, parse_error_envelope, retry_delay_for_status,
-    sanitize_network_error, try_api_agent_with_timeout,
+    sanitize_network_error, try_api_agent_with_timeout_for_url, validate_api_origin,
+    without_redirects,
 };
 use crate::server_text::{redact_known_secret, redact_server_text};
 
@@ -213,9 +214,13 @@ fn send_with_timing(
     operation: &str,
     timing: CloudTiming,
 ) -> Result<CloudOutcome, CloudError> {
-    let agent =
-        try_api_agent_with_timeout(CLOUD_CONNECT_TIMEOUT_SECS, timing.total_timeout_secs)
-            .map_err(|err| CloudError::Network(unreachable_message(operation, &err.to_string())))?;
+    validate_api_origin(url).map_err(CloudError::Validation)?;
+    let agent = try_api_agent_with_timeout_for_url(
+        url,
+        CLOUD_CONNECT_TIMEOUT_SECS,
+        timing.total_timeout_secs,
+    )
+    .map_err(|err| CloudError::Network(unreachable_message(operation, &err.to_string())))?;
     let outcome = run_attempts(operation, timing, || {
         send_once(&agent, auth, url, body, operation)
     })?;
@@ -319,8 +324,7 @@ fn send_once(
     let bearer = format!("Bearer {}", auth.api_key);
     let result = match body {
         CloudBody::None => {
-            let mut request = agent
-                .get(url)
+            let mut request = without_redirects(agent.get(url))
                 .header("Authorization", &bearer)
                 .header("Accept", "application/json")
                 .header("Accept-Encoding", "gzip")
@@ -331,8 +335,7 @@ fn send_once(
             request.call()
         }
         CloudBody::Json(value) => {
-            let mut request = agent
-                .post(url)
+            let mut request = without_redirects(agent.post(url))
                 .header("Authorization", &bearer)
                 .header("Accept", "application/json")
                 .header("Accept-Encoding", "gzip")
@@ -742,12 +745,37 @@ mod tests {
 
     #[test]
     fn the_cloud_agent_applies_both_timeouts() {
-        let agent = try_api_agent_with_timeout(CLOUD_CONNECT_TIMEOUT_SECS, 7).expect("agent");
+        let agent = try_api_agent_with_timeout_for_url(
+            "https://api.fallow.cloud",
+            CLOUD_CONNECT_TIMEOUT_SECS,
+            7,
+        )
+        .expect("agent");
         let timeouts = agent.config().timeouts();
         assert_eq!(timeouts.global, Some(Duration::from_secs(7)));
         assert_eq!(
             timeouts.connect,
             Some(Duration::from_secs(CLOUD_CONNECT_TIMEOUT_SECS))
+        );
+    }
+
+    #[test]
+    fn send_classifies_non_loopback_http_url_as_validation_error() {
+        let auth = CloudAuth {
+            api_key: "fallow_read_test".to_owned(),
+            agent_source: None,
+        };
+        let Err(err) = send(
+            &auth,
+            "http://api.fallow.cloud/v1/test",
+            &CloudBody::None,
+            "runtime-context",
+        ) else {
+            panic!("plain http non-loopback must fail");
+        };
+        assert!(
+            matches!(err, CloudError::Validation(ref msg) if msg.contains("https://")),
+            "expected CloudError::Validation, got: {err:?}"
         );
     }
 

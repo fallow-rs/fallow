@@ -5,7 +5,7 @@ use crate::api_retry::{
 };
 use crate::http::{
     ResponseBodyReader, SendCompactJson, parse_error_envelope, response_message_suffix,
-    sanitize_network_error, try_api_agent_with_timeout,
+    sanitize_network_error, try_api_agent_with_timeout, validate_api_origin,
 };
 use crate::server_text::{redact_known_secret, redact_server_text};
 use serde::{Deserialize, Serialize};
@@ -82,10 +82,18 @@ fn send_source_map(
     payload: &SourceMapRequest<'_>,
     timeout: Duration,
 ) -> Result<SourceMapUploadEnvelope, AttemptFailure<SourceMapFailure>> {
+    let origin = validate_api_origin(url).map_err(|message| {
+        AttemptFailure::Permanent(SourceMapFailure {
+            kind: FailureKind::Validation,
+            message,
+        })
+    })?;
     let mut request = agent
         .post(url)
         .config()
         .timeout_global(Some(timeout))
+        .max_redirects(0)
+        .https_only(origin.scheme == "https")
         .build()
         .header("Authorization", &format!("Bearer {}", auth.api_key));
     if let Some(id) = auth.deployment_id {
@@ -222,5 +230,26 @@ mod tests {
         let message = classify_http_error(500, "<html>bad gateway</html>");
         assert!(message.contains("<html>bad gateway</html>"));
         assert!(message.contains("malformed error envelope"));
+    }
+
+    #[test]
+    fn send_source_map_rejects_non_loopback_http_url() {
+        let client = SourceMapClient::new().expect("client");
+        let map = serde_json::json!({ "version": 3, "sources": [], "mappings": "" });
+        let req = SourceMapRequest {
+            git_sha: "abcdef1",
+            file_name: "app.js.map",
+            map_path: None,
+            source_map: &map,
+        };
+        let auth = UploadAuth {
+            api_key: "fallow_live_test",
+            deployment_id: None,
+        };
+        let err = client
+            .upload("http://api.fallow.cloud/v1/source-maps", auth, &req)
+            .expect_err("plain http non-loopback must fail");
+        assert_eq!(err.kind, FailureKind::Validation);
+        assert!(err.message.contains("https://"), "{}", err.message);
     }
 }

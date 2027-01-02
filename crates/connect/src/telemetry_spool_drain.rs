@@ -9,7 +9,9 @@ use super::{
 };
 
 use super::{INSTALL_HEADER, PARENT_RUN_HEADER};
-use crate::http::{SendCompactJson, api_url, try_api_agent_with_timeout, without_redirects};
+use crate::http::{
+    SendCompactJson, api_url, try_api_agent_with_timeout_for_url, without_redirects,
+};
 
 const CONNECT_TIMEOUT_SECS: u64 = 1;
 const TOTAL_TIMEOUT_SECS: u64 = 1;
@@ -21,9 +23,9 @@ pub(super) fn post_telemetry_payload(
     parent_run: Option<&str>,
     install_id: Option<&str>,
 ) -> Result<(), String> {
-    let agent = try_api_agent_with_timeout(CONNECT_TIMEOUT_SECS, TOTAL_TIMEOUT_SECS)
-        .map_err(|err| err.to_string())?;
     let url = api_url(TELEMETRY_PATH);
+    let agent = try_api_agent_with_timeout_for_url(&url, CONNECT_TIMEOUT_SECS, TOTAL_TIMEOUT_SECS)
+        .map_err(|err| err.to_string())?;
     let request = without_redirects(agent.post(&url));
     let request = if let Some(parent_run) = parent_run {
         request.header(PARENT_RUN_HEADER, parent_run)

@@ -10,7 +10,10 @@ use crate::exit_codes::{
     COVERAGE_UPLOAD_SERVER_ERROR_EXIT_CODE as EXIT_SERVER_ERROR,
     COVERAGE_UPLOAD_VALIDATION_EXIT_CODE as EXIT_VALIDATION,
 };
-use crate::http::{JSON_CONTENT_TYPE, SendCompactJson, try_api_agent_with_timeout};
+use crate::http::{
+    JSON_CONTENT_TYPE, SendCompactJson, try_api_agent_with_timeout_for_url, validate_api_origin,
+    without_redirects,
+};
 use crate::http::{
     NETWORK_EXIT_CODE, ParsedErrorEnvelope, ResponseBodyReader as _, actionable_error_hint,
     parse_error_envelope, response_message_suffix, sanitize_network_error,
@@ -91,8 +94,9 @@ pub fn upload<T: serde::de::DeserializeOwned>(
         UploadKind::Inventory => BodyEncoding::Gzip(InventoryBody::compress(payload)?),
         UploadKind::StaticFindings | UploadKind::TestIntelligence => BodyEncoding::Identity,
     };
-    let agent =
-        try_api_agent_with_timeout(5, 30).map_err(|err| UploadError::Network(err.to_string()))?;
+    validate_api_origin(url).map_err(UploadError::Validation)?;
+    let agent = try_api_agent_with_timeout_for_url(url, 5, 30)
+        .map_err(|err| UploadError::Network(err.to_string()))?;
     let log_prefix = format!("fallow coverage {command}");
     let retry = UploadRetry {
         policy: RetryPolicy::from_env(),
@@ -102,12 +106,14 @@ pub fn upload<T: serde::de::DeserializeOwned>(
         subject: None,
     };
     let post = |timeout: Duration| {
-        let request = agent
-            .post(url)
-            .config()
-            .timeout_global(Some(timeout))
-            .build()
-            .header("Authorization", &format!("Bearer {api_key}"));
+        let request = without_redirects(
+            agent
+                .post(url)
+                .config()
+                .timeout_global(Some(timeout))
+                .build(),
+        )
+        .header("Authorization", &format!("Bearer {api_key}"));
         match deployment_id {
             Some(id) => request.header(super::vercel_upload::DEPLOYMENT_ID_HEADER, id),
             None => request,
@@ -282,6 +288,24 @@ mod tests {
         assert_eq!(
             exit(UploadError::PayloadTooLarge("p".to_owned()), true),
             ExitCode::from(EXIT_PAYLOAD_TOO_LARGE)
+        );
+    }
+
+    #[test]
+    fn upload_classifies_non_loopback_http_url_as_validation_error() {
+        let payload = serde_json::json!({ "ok": true });
+        let err = upload::<serde_json::Value>(
+            UploadKind::StaticFindings,
+            "http://api.fallow.cloud/v1/upload",
+            "fallow_live_test",
+            &payload,
+            None,
+            |_, _, _| Ok(()),
+        )
+        .expect_err("plain http non-loopback must fail");
+        assert!(
+            matches!(err, UploadError::Validation(ref msg) if msg.contains("https://")),
+            "expected UploadError::Validation, got: {err:?}"
         );
     }
 }

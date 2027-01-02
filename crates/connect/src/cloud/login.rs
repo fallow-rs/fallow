@@ -22,9 +22,10 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::cloud::credentials::{self, Deletion, KeySource};
-use crate::error::{emit_input_error, emit_input_error_with_style};
+use crate::error::emit_input_error_with_style;
 use crate::http::{
-    SendCompactJson, parse_error_envelope, sanitize_network_error, try_api_agent_with_timeout,
+    SendCompactJson, is_loopback, parse_error_envelope, sanitize_network_error,
+    try_api_agent_with_timeout_for_url, validate_api_origin, without_redirects,
 };
 use crate::json_style::JsonStyle;
 use crate::server_text::redact_server_text;
@@ -33,6 +34,14 @@ use crate::server_text::redact_server_text;
 const CONNECT_TIMEOUT_SECS: u64 = 5;
 /// Total timeout of one device flow request.
 const REQUEST_TIMEOUT_SECS: u64 = 20;
+/// Minimum accepted device-code lifetime (seconds).
+const MIN_DEVICE_EXPIRES_SECS: u64 = 1;
+/// Maximum accepted device-code lifetime (seconds).
+const MAX_DEVICE_EXPIRES_SECS: u64 = 3600;
+/// Minimum accepted poll interval (seconds).
+const MIN_POLL_INTERVAL_SECS: u64 = 1;
+/// Maximum accepted poll interval (seconds).
+const MAX_POLL_INTERVAL_SECS: u64 = 60;
 /// Extra wait after the cloud answers `slow_down`.
 const SLOW_DOWN_STEP_SECS: u64 = 5;
 /// Longest machine name the cloud accepts.
@@ -325,72 +334,10 @@ fn lowercase_first(text: &str) -> String {
 const SETTINGS_PATH: &str = "/settings#api-keys";
 const DASHBOARD_SETTINGS_PAGE: &str = "in the Fallow Cloud dashboard under Settings, API keys";
 
-/// The `http(s)` origin of a URL: its scheme, its host without the port, and
-/// its full authority.
-struct Origin<'a> {
-    scheme: &'static str,
-    host: &'a str,
-    authority: &'a str,
-}
-
-/// Parses the origin of `url`. Returns `None` for a scheme other than `https`,
-/// for `http` outside loopback, and for an authority with userinfo, a
-/// backslash or whitespace: such a printed link can open another host than
-/// the one it shows.
-fn parse_origin(url: &str) -> Option<Origin<'_>> {
-    let (scheme, rest) = url.split_once("://")?;
-    let scheme = if scheme.eq_ignore_ascii_case("https") {
-        "https"
-    } else if scheme.eq_ignore_ascii_case("http") {
-        "http"
-    } else {
-        return None;
-    };
-    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
-    if authority.is_empty()
-        || authority.contains(['@', '\\'])
-        || authority
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control())
-    {
-        return None;
-    }
-    let host_end = if authority.starts_with('[') {
-        authority.find(']')? + 1
-    } else {
-        authority.find(':').unwrap_or(authority.len())
-    };
-    let (host, port) = authority.split_at(host_end);
-    let valid_port = port.is_empty()
-        || port.strip_prefix(':').is_some_and(|digits| {
-            !digits.is_empty()
-                && digits.bytes().all(|b| b.is_ascii_digit())
-                && digits.parse::<u16>().is_ok()
-        });
-    if host.is_empty() || !valid_port {
-        return None;
-    }
-    if scheme == "http" && !is_loopback(host) {
-        return None;
-    }
-    Some(Origin {
-        scheme,
-        host,
-        authority,
-    })
-}
-
-/// `text` without control characters, so a cloud answer cannot send
-/// terminal escape sequences.
+/// `text` without control characters, zero-width marks, or bidi overrides, so
+/// a cloud answer cannot send terminal escape sequences or reorder output.
 fn printable(text: &str) -> String {
-    text.chars().filter(|c| !c.is_control()).collect()
-}
-
-fn is_loopback(host: &str) -> bool {
-    host.eq_ignore_ascii_case("localhost")
-        || host.to_ascii_lowercase().ends_with(".localhost")
-        || host == "127.0.0.1"
-        || host == "[::1]"
+    text.chars().filter(|ch| !is_refused_in_name(*ch)).collect()
 }
 
 fn without_api_prefix(host: &str) -> &str {
@@ -405,11 +352,11 @@ fn without_api_prefix(host: &str) -> &str {
 /// origin from the login page counts only on the host of the API (without
 /// `api.`), so a cloud cannot point the link at another site.
 fn settings_location(base_url: &str, dashboard_url: Option<&str>) -> String {
-    let Some(api) = parse_origin(base_url) else {
+    let Ok(api) = validate_api_origin(base_url) else {
         return DASHBOARD_SETTINGS_PAGE.to_owned();
     };
     let api_host = without_api_prefix(api.host);
-    if let Some(dashboard) = dashboard_url.and_then(parse_origin)
+    if let Some(dashboard) = dashboard_url.and_then(|url| validate_api_origin(url).ok())
         && dashboard.host.eq_ignore_ascii_case(api_host)
     {
         return format!(
@@ -440,19 +387,10 @@ fn validate_verification_uri<'a>(
     base_url: &str,
     verification_uri: &'a str,
 ) -> Result<&'a str, String> {
-    if verification_uri
-        .chars()
-        .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
-    {
-        return Err(
-            "Fallow Cloud returned an invalid verification URL containing whitespace, control characters, or backslashes"
-                .to_owned(),
-        );
-    }
-    let Some(verification) = parse_origin(verification_uri) else {
+    let Ok(verification) = validate_api_origin(verification_uri) else {
         return Err("Fallow Cloud returned an invalid verification URL".to_owned());
     };
-    let Some(api) = parse_origin(base_url) else {
+    let Ok(api) = validate_api_origin(base_url) else {
         return Err("cannot validate verification URL against an invalid API URL".to_owned());
     };
     let dashboard_host = without_api_prefix(api.host);
@@ -497,6 +435,14 @@ fn login_prompt_lines(
 /// without a terminal then gets no output until the code expires.
 const JSON_LOGIN_NEEDS_TERMINAL: &str = "`fallow cloud login` with JSON output needs a terminal, because a person must approve the login code. Run `fallow cloud login` in a terminal, or set FALLOW_API_KEY.";
 
+fn prepare_login(args: &LoginArgs) -> Result<(String, String, KeyRequest<'_>), String> {
+    let base_url = credentials::api_base_url(args.api_url.as_deref());
+    validate_api_origin(&base_url)?;
+    let machine_name = machine_name(args.machine_name.as_deref())?;
+    let request = key_request(args)?;
+    Ok((base_url, machine_name, request))
+}
+
 fn run_login(
     args: &LoginArgs,
     output: OutputFormat,
@@ -507,22 +453,21 @@ fn run_login(
     if matches!(output, OutputFormat::Json) && !has_terminal {
         return emit_input_error_with_style(JSON_LOGIN_NEEDS_TERMINAL, output, json_style);
     }
-    let base_url = credentials::api_base_url(args.api_url.as_deref());
-    let machine_name = match machine_name(args.machine_name.as_deref()) {
-        Ok(name) => name,
-        Err(message) => return emit_input_error(&message, output),
+    let (base_url, machine_name, mut request) = match prepare_login(args) {
+        Ok(prepared) => prepared,
+        Err(message) => return emit_input_error_with_style(&message, output, json_style),
     };
-    let mut request = match key_request(args) {
-        Ok(request) => request,
-        Err(message) => return emit_input_error(&message, output),
-    };
-    let agent = match try_api_agent_with_timeout(CONNECT_TIMEOUT_SECS, REQUEST_TIMEOUT_SECS) {
+    let agent = match try_api_agent_with_timeout_for_url(
+        &base_url,
+        CONNECT_TIMEOUT_SECS,
+        REQUEST_TIMEOUT_SECS,
+    ) {
         Ok(agent) => agent,
-        Err(err) => return emit_input_error(&err.to_string(), output),
+        Err(err) => return emit_input_error_with_style(&err.to_string(), output, json_style),
     };
     let start = match start_device_flow(&agent, &base_url, &machine_name, &request) {
         Ok(start) => start,
-        Err(message) => return emit_input_error(&message, output),
+        Err(message) => return emit_input_error_with_style(&message, output, json_style),
     };
     let verification_uri = match validate_verification_uri(&base_url, &start.verification_uri) {
         Ok(uri) => uri,
@@ -542,20 +487,21 @@ fn run_login(
     let hint = orphan_key_hint(&request.cloud_key_name(&machine_name), &settings_location);
     let token = match poll_for_key(&agent, &base_url, &start, &hint) {
         Ok(token) => token,
-        Err(message) => return emit_input_error(&message, output),
+        Err(message) => return emit_input_error_with_style(&message, output, json_style),
     };
     let Some(issued) = token.api_key else {
-        return emit_input_error(
+        return emit_input_error_with_style(
             &no_key_message(
                 token.api_key_error.as_ref(),
                 request.kind,
                 &settings_location,
             ),
             output,
+            json_style,
         );
     };
     if let Err(message) = check_issued_type(&issued, request.kind) {
-        return emit_input_error(&format!("{message}. {hint}"), output);
+        return emit_input_error_with_style(&format!("{message}. {hint}"), output, json_style);
     }
     let saved = match request.out.as_mut() {
         Some(file) => file.write(&issued.key).map(|()| SavedTo::KeyOut(file.path)),
@@ -563,9 +509,10 @@ fn run_login(
     };
     match saved {
         Ok(saved) => report_login(&issued, request.kind, saved, &base_url, output, json_style),
-        Err(message) => emit_input_error(
+        Err(message) => emit_input_error_with_style(
             &format!("failed to save the API key: {message}. {hint}"),
             output,
+            json_style,
         ),
     }
 }
@@ -645,7 +592,7 @@ fn run_logout(api_url: Option<&str>, output: OutputFormat, json_style: JsonStyle
     let base_url = credentials::api_base_url(api_url);
     let removed = match credentials::remove_api_key(&base_url) {
         Ok(removed) => removed,
-        Err(message) => return emit_input_error(&message, output),
+        Err(message) => return emit_input_error_with_style(&message, output, json_style),
     };
     if removed.keychain == Deletion::Failed {
         return emit_input_error_with_style(
@@ -706,8 +653,7 @@ fn start_device_flow(
     request: &KeyRequest<'_>,
 ) -> Result<DeviceStart, String> {
     let url = format!("{base_url}/v1/auth/device");
-    let mut response = agent
-        .post(&url)
+    let mut response = without_redirects(agent.post(&url))
         .send_compact_json(&device_request_body(machine_name, request))
         .map_err(|err| sanitize_network_error(&format!("failed to start the login: {err}")))?;
     let status = response.status().as_u16();
@@ -744,9 +690,10 @@ fn no_key_message(
     let reason = error
         .message
         .as_deref()
-        .map(|message| message.trim().trim_end_matches('.'))
+        .map(printable)
+        .map(|message| message.trim().trim_end_matches('.').to_owned())
         .filter(|message| !message.is_empty())
-        .unwrap_or("the cloud gave no reason");
+        .unwrap_or_else(|| "the cloud gave no reason".to_owned());
     format!(
         "You signed in, but Fallow Cloud did not create an API key: {reason}. No key was stored."
     )
@@ -760,14 +707,30 @@ fn poll_for_key(
     start: &DeviceStart,
     orphan_hint: &str,
 ) -> Result<DeviceToken, String> {
-    let deadline = Instant::now() + Duration::from_secs(start.expires_in);
-    let mut interval = Duration::from_secs(start.interval);
+    let expires = Duration::from_secs(
+        start
+            .expires_in
+            .clamp(MIN_DEVICE_EXPIRES_SECS, MAX_DEVICE_EXPIRES_SECS),
+    );
+    let deadline = Instant::now()
+        .checked_add(expires)
+        .ok_or_else(|| "device login expiry is out of range".to_owned())?;
+    let mut interval = Duration::from_secs(
+        start
+            .interval
+            .clamp(MIN_POLL_INTERVAL_SECS, MAX_POLL_INTERVAL_SECS),
+    );
+    let max_interval = Duration::from_secs(MAX_POLL_INTERVAL_SECS);
     let mut lost = 0;
     loop {
         match poll_once(agent, base_url, &start.device_code) {
             PollOutcome::Issued(token) => return Ok(token),
             PollOutcome::Pending => lost = 0,
-            PollOutcome::SlowDown => interval += Duration::from_secs(SLOW_DOWN_STEP_SECS),
+            PollOutcome::SlowDown => {
+                interval = interval
+                    .saturating_add(Duration::from_secs(SLOW_DOWN_STEP_SECS))
+                    .min(max_interval);
+            }
             PollOutcome::Transient(message) => {
                 lost += 1;
                 if lost >= MAX_TRANSIENT_POLLS {
@@ -784,7 +747,7 @@ fn poll_for_key(
             }
             PollOutcome::Failed(message) => return Err(message),
         }
-        if Instant::now() + interval >= deadline {
+        if deadline.saturating_duration_since(Instant::now()) <= interval {
             return Err(
                 "the login code expired before it was approved. Run `fallow cloud login` again."
                     .to_owned(),
@@ -796,8 +759,7 @@ fn poll_for_key(
 
 fn poll_once(agent: &ureq::Agent, base_url: &str, device_code: &str) -> PollOutcome {
     let url = format!("{base_url}/v1/auth/device/token");
-    let mut response = match agent
-        .post(&url)
+    let mut response = match without_redirects(agent.post(&url))
         .send_compact_json(&json!({ "deviceCode": device_code }))
     {
         Ok(response) => response,
@@ -845,7 +807,12 @@ fn poll_once(agent: &ureq::Agent, base_url: &str, device_code: &str) -> PollOutc
 
 fn failure_message(operation: &str, status: u16, body: &str) -> String {
     let envelope = parse_error_envelope(body);
-    match envelope.message() {
+    let clean = envelope
+        .message()
+        .map(printable)
+        .map(|message| message.trim().trim_end_matches('.').to_owned())
+        .filter(|message| !message.is_empty());
+    match clean {
         Some(message) => format!("failed to {operation} (HTTP {status}): {message}"),
         None => format!("failed to {operation} (HTTP {status})"),
     }
@@ -1014,6 +981,7 @@ mod tests {
             printable("https://fallow.cloud/device\u{1b}[2J"),
             "https://fallow.cloud/device[2J"
         );
+        assert_eq!(printable("safe\u{202E}spoof\u{200B}"), "safespoof");
         assert_eq!(printable("ABCD-EFGH"), "ABCD-EFGH");
     }
 
@@ -1094,6 +1062,85 @@ mod tests {
             message,
             "failed to start the login (HTTP 429): Too many requests"
         );
+    }
+
+    #[test]
+    fn server_error_messages_strip_control_characters_and_fallback_when_empty() {
+        let no_key = no_key_message(
+            Some(&ApiKeyError {
+                code: Some("other".to_owned()),
+                message: Some("\u{1b}\n\t...".to_owned()),
+            }),
+            KeyType::Read,
+            DASHBOARD_SETTINGS_PAGE,
+        );
+        assert!(!no_key.chars().any(char::is_control), "{no_key}");
+        assert!(no_key.contains("the cloud gave no reason"), "{no_key}");
+
+        let failed = failure_message(
+            "start the login",
+            500,
+            r#"{"error":true,"message":"\u001b[2Jbad\r\n"}"#,
+        );
+        assert!(!failed.chars().any(char::is_control), "{failed}");
+        assert_eq!(failed, "failed to start the login (HTTP 500): [2Jbad");
+
+        let only_ctrl = failure_message(
+            "start the login",
+            500,
+            r#"{"error":true,"message":"\u001b\t..."}"#,
+        );
+        assert_eq!(only_ctrl, "failed to start the login (HTTP 500)");
+    }
+
+    #[test]
+    fn poll_for_key_handles_overflowing_expiry_and_zero_interval_without_panicking() {
+        use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            // Drain request headers and body before replying so Linux/Windows do not reset the socket.
+            let mut reader = BufReader::new(stream.try_clone().expect("clone stream"));
+            let mut head = String::new();
+            let mut line = String::new();
+            while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
+                head.push_str(&line);
+                line.clear();
+            }
+            let body_len = head
+                .lines()
+                .find_map(|header| {
+                    let (name, value) = header.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().ok())
+                        .flatten()
+                })
+                .unwrap_or(0);
+            let mut body = vec![0; body_len];
+            let _ = reader.read_exact(&mut body);
+            let payload = r#"{"code":"expired_token"}"#;
+            let reply = format!(
+                "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                payload.len()
+            );
+            let _ = stream.write_all(reply.as_bytes());
+            let _ = stream.flush();
+        });
+        let base_url = format!("http://127.0.0.1:{port}");
+        let agent = try_api_agent_with_timeout_for_url(&base_url, 5, 5).expect("agent");
+        let start = DeviceStart {
+            device_code: "dev_code".to_owned(),
+            user_code: "ABCD-EFGH".to_owned(),
+            verification_uri: format!("{base_url}/device"),
+            expires_in: u64::MAX,
+            interval: 0,
+        };
+        let Err(err) = poll_for_key(&agent, &base_url, &start, "hint") else {
+            panic!("expired token should return error");
+        };
+        assert!(err.contains("expired"), "{err}");
+        let _ = handle.join();
     }
 
     fn request(key_type: KeyType, key_name: Option<&str>) -> KeyRequest<'static> {
@@ -1345,5 +1392,28 @@ mod tests {
         assert_eq!(quiet.len(), 1);
         assert!(quiet[0].contains("https://fallow.cloud/device"));
         assert!(quiet[0].contains("ABCD-EFGH"));
+    }
+
+    #[test]
+    fn prepare_login_rejects_invalid_api_url_before_touching_key_out() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let existing = dir.path().join("keep.key");
+        std::fs::write(&existing, "existing-secret\n").expect("seed key");
+        let args = LoginArgs {
+            api_url: Some("http://api.fallow.cloud".to_owned()),
+            key_out: Some(existing.clone()),
+            ..LoginArgs::default()
+        };
+        let Err(message) = prepare_login(&args) else {
+            panic!("invalid API URL must fail before key_request");
+        };
+        assert!(
+            message.contains("plain http:// is allowed only for loopback"),
+            "expected origin error before --key-out check, got: {message}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&existing).expect("existing key untouched"),
+            "existing-secret\n"
+        );
     }
 }
