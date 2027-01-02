@@ -23,11 +23,10 @@
 // An API error, a missing field or an unknown value gives mode=run.
 
 import { appendFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
+import { isDirectInvocation } from "./lib/cli-entry.mjs";
 import { parseWorkflow } from "./lib/workflow-policy.mjs";
 
 export const WORKFLOW_FILE = "release-validation.yml";
@@ -318,8 +317,7 @@ const main = async () => {
   }
 };
 
-const started = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (started) {
+if (isDirectInvocation(import.meta.url)) {
   main().catch((error) => {
     console.error(`::error::${error.message}`);
     process.exitCode = 1;
