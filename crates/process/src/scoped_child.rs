@@ -283,27 +283,29 @@ impl ScopedChild {
 
     /// [`TreeWaitOutcome::Exited`] when the child exited.
     fn poll_tree_exit(&mut self) -> io::Result<Option<TreeWaitOutcome>> {
-        // A reap of the leader frees its PGID, so an owned tree on Unix only
-        // observes the exit.
-        #[cfg(unix)]
-        if let Some(process_tree) = self.process_tree.as_ref() {
-            let exited = process_tree.has_exited_without_reaping()?;
-            return Ok(exited.then_some(TreeWaitOutcome::Exited(None)));
-        }
-
         let Some(child) = self.inner.as_mut() else {
             return Ok(None);
         };
-        let Some(status) = child.try_wait()? else {
-            return Ok(None);
-        };
-        self.inner.take();
-        // Another process can get the PID of a reaped child, so the signal
-        // cleanup must not kill it. A Job Object stays valid.
-        if self.process_tree.is_none() {
-            self.deregister();
+        // The wait only observes the exit, because a reap frees the PID and
+        // the PGID of the child. A terminator of another thread then cannot
+        // hit a new process with the same ID.
+        #[cfg(unix)]
+        {
+            let exited = match self.process_tree.as_ref() {
+                Some(process_tree) => process_tree.has_exited_without_reaping()?,
+                None => crate::process_tree::child_exited_without_reaping(
+                    libc::pid_t::try_from(child.id())
+                        .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?,
+                )?,
+            };
+            Ok(exited.then_some(TreeWaitOutcome::Exited(None)))
         }
-        Ok(Some(TreeWaitOutcome::Exited(Some(status))))
+        #[cfg(not(unix))]
+        {
+            // `child` stays in place: its open handle reserves the PID.
+            let status = child.try_wait()?;
+            Ok(status.map(|status| TreeWaitOutcome::Exited(Some(status))))
+        }
     }
 
     fn deregister(&mut self) {
@@ -355,9 +357,8 @@ impl ScopedChild {
 
 /// Result of [`ScopedChild::wait_tree_timeout`].
 pub enum TreeWaitOutcome {
-    /// The direct child exited before the deadline. On Unix with an owned
-    /// process tree, the leader remains unreaped (`None`) so its PGID stays
-    /// reserved until [`ScopedChild::finish_tree`] or
+    /// The direct child exited before the deadline. On Unix the child remains
+    /// unreaped (`None`) so its PID and PGID stay reserved until [`ScopedChild::finish_tree`] or
     /// [`ScopedChild::terminate_tree`].
     Exited(Option<ExitStatus>),
     /// The deadline expired before the child exited.

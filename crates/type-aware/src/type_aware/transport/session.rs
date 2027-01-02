@@ -20,6 +20,15 @@ pub struct TypeAwareFileChanges {
     pub invalidate_all: bool,
 }
 
+impl TypeAwareFileChanges {
+    fn everything() -> Self {
+        Self {
+            invalidate_all: true,
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct SessionRequest<'a, Request: ?Sized> {
     r#type: &'static str,
@@ -54,96 +63,15 @@ struct SessionResponse<Response> {
     response: Response,
 }
 
-pub(super) struct TypeAwareSessionProcess {
-    /// The read scope base that the process got at its start.
-    scope_root: PathBuf,
-    _child: fallow_process::ScopedChild,
-    stdin: std::process::ChildStdin,
-    stdout: BufReader<std::process::ChildStdout>,
-    terminator: fallow_process::ProcessTreeTerminator,
-    _active: ActiveSidecarGuard,
-    stderr_reader: Option<std::thread::JoinHandle<Result<Vec<u8>, String>>>,
-}
-
-impl TypeAwareSessionProcess {
-    pub(super) fn spawn(
-        sidecar: &Path,
-        root: &Path,
-        run_external_code: bool,
-    ) -> Result<Self, TypeAwareError> {
-        let termination_epoch = SIDECAR_TERMINATION_EPOCH.load(Ordering::SeqCst);
-        // Read before the command reads it. A checkout that appears between
-        // the two reads then costs one more restart, not a stale process.
-        let scope_root = fallow_config::project_scope_base(root);
-        let mut command =
-            sidecar_command(sidecar, root, run_external_code).map_err(TypeAwareError::from)?;
-        command.arg("--session");
-        let mut child =
-            fallow_process::ScopedChild::spawn_process_tree(&mut command).map_err(|error| {
-                TypeAwareError::from(format!(
-                    "failed to spawn persistent {}: {error}",
-                    sidecar.display()
-                ))
-            })?;
-        let terminator = child.process_tree_terminator().ok_or_else(|| {
-            TypeAwareError::from(
-                "persistent type-aware sidecar process tree was not available".to_string(),
-            )
-        })?;
-        let active = ActiveSidecarGuard::register(terminator.clone());
-        if SIDECAR_TERMINATION_EPOCH.load(Ordering::SeqCst) != termination_epoch {
-            let _ = terminator.terminate();
-            return Err(TypeAwareError::from(
-                "persistent type-aware sidecar start was cancelled".to_string(),
-            ));
-        }
-        let stdin = child.take_stdin().ok_or_else(|| {
-            TypeAwareError::from("persistent type-aware stdin was unavailable".to_string())
-        })?;
-        let stdout = child.take_stdout().ok_or_else(|| {
-            TypeAwareError::from("persistent type-aware stdout was unavailable".to_string())
-        })?;
-        let stderr = child.take_stderr().ok_or_else(|| {
-            TypeAwareError::from("persistent type-aware stderr was unavailable".to_string())
-        })?;
-        let stderr_terminator = terminator.clone();
-        let stderr_reader = std::thread::spawn(move || {
-            read_bounded_stream(stderr, MAX_STDERR_BYTES, "stderr", Some(stderr_terminator))
-        });
-        Ok(Self {
-            scope_root,
-            _child: child,
-            stdin,
-            stdout: BufReader::new(stdout),
-            terminator,
-            _active: active,
-            stderr_reader: Some(stderr_reader),
-        })
-    }
-
-    fn terminate(&mut self) {
-        let _ = self.terminate_and_read_stderr();
-    }
-
-    /// End the process and return the stderr that it wrote, bounded.
-    fn terminate_and_read_stderr(&mut self) -> String {
-        let _ = self.terminator.terminate();
-        self.stderr_reader
-            .take()
-            .and_then(|reader| join_sidecar_worker("stderr reader", reader).ok())
-            .map_or_default(|bytes| {
-                super::process::bounded_text(&bytes, MAX_STDERR_CHARS)
-                    .trim()
-                    .to_owned()
-            })
-    }
-}
-
 /// Explicitly owned semantic sidecar session for one canonical project root.
 pub struct TypeAwareSession {
     pub(super) root: PathBuf,
-    pub(super) sidecar: PathBuf,
-    pub(super) run_external_code: bool,
+    sidecar: PathBuf,
+    /// True when `FALLOW_TYPE_AWARE_BIN` names the sidecar.
+    from_override: bool,
+    run_external_code: bool,
+    /// The time limit of one request.
+    pub(super) timeout: Duration,
     pub(super) process: Option<TypeAwareSessionProcess>,
     pub(super) request_id: u64,
     pub(super) revision: u64,
@@ -157,13 +85,13 @@ impl TypeAwareSession {
         Self::new_inner(root, None, run_external_code, None)
     }
 
-    /// Start a root-bound persistent session using an already-resolved sidecar path.
+    /// Start a root-bound persistent session with an already-resolved sidecar.
     pub(super) fn new_with_sidecar(
         root: &Path,
-        sidecar: &Path,
+        sidecar: SidecarTarget<'_>,
         run_external_code: bool,
     ) -> Result<Self, TypeAwareError> {
-        Self::new_inner(root, Some(sidecar.to_path_buf()), run_external_code, None)
+        Self::new_inner(root, Some(sidecar), run_external_code, None)
     }
 
     /// Start a root-bound session that cannot restart after its owner cancels.
@@ -177,7 +105,7 @@ impl TypeAwareSession {
 
     fn new_inner(
         root: &Path,
-        explicit_sidecar: Option<PathBuf>,
+        explicit_sidecar: Option<SidecarTarget<'_>>,
         run_external_code: bool,
         cancellation: Option<Arc<AtomicBool>>,
     ) -> Result<Self, TypeAwareError> {
@@ -190,11 +118,14 @@ impl TypeAwareSession {
             ));
         }
         let root = canonicalize_root(root)?;
-        let sidecar = match explicit_sidecar {
-            Some(path) => path,
-            None => discover_type_aware_sidecar(&root)?,
+        let found;
+        let sidecar = if let Some(sidecar) = explicit_sidecar {
+            sidecar
+        } else {
+            found = discover_type_aware_sidecar(&root)?;
+            found.target()
         };
-        let process = TypeAwareSessionProcess::spawn(&sidecar, &root, run_external_code)?;
+        let process = TypeAwareSessionProcess::spawn(sidecar, &root, run_external_code)?;
         if cancellation
             .as_ref()
             .is_some_and(|cancelled| cancelled.load(Ordering::SeqCst))
@@ -206,8 +137,10 @@ impl TypeAwareSession {
         }
         Ok(Self {
             root,
-            sidecar,
+            sidecar: sidecar.path.to_path_buf(),
+            from_override: sidecar.from_override,
             run_external_code,
+            timeout: sidecar_timeout(),
             process: Some(process),
             request_id: 0,
             revision: 0,
@@ -234,30 +167,40 @@ impl TypeAwareSession {
                 root.display()
             )));
         }
-        let invalidate_all = TypeAwareFileChanges {
-            invalidate_all: true,
-            ..TypeAwareFileChanges::default()
-        };
-        // The process reads its scope root from the environment at its start,
-        // so a checkout that appears or goes away needs a new process
-        // (fallow-rs/fallow#6990).
-        let changes = if self.scope_root_changed() {
+        let response = self.request_with_retry(request, changes);
+        drop(self.process.take_if(|process| !process.healthy));
+        response
+    }
+
+    fn request_with_retry<Request, Response>(
+        &mut self,
+        request: &Request,
+        changes: Option<&TypeAwareFileChanges>,
+    ) -> Result<Response, TypeAwareError>
+    where
+        Request: Serialize + ?Sized,
+        Response: DeserializeOwned,
+    {
+        let everything = TypeAwareFileChanges::everything();
+        let changes = if self.process.is_none() || self.scope_root_changed() {
             self.restart()?;
-            Some(&invalidate_all)
+            Some(&everything)
         } else {
             changes
         };
-        match self.request_once(request, changes) {
-            Ok(response) => Ok(response),
-            Err(first_error) => {
-                self.restart()?;
-                self.request_once(request, Some(&invalidate_all)).map_err(|error| {
-                    TypeAwareError::from(format!(
-                        "persistent type-aware request failed after one restart: {first_error}; {error}"
-                    ))
-                })
-            }
-        }
+        let first_error = match self.request_once(request, changes) {
+            Ok(response) => return Ok(response),
+            Err(SessionExchangeError::NonRetryable(error)) => return Err(error),
+            Err(SessionExchangeError::Retryable(error)) => error,
+        };
+        self.restart()?;
+        self.request_once(request, Some(&everything))
+            .map_err(|error| {
+                TypeAwareError::from(format!(
+                    "persistent type-aware request failed after one restart: {first_error}; {}",
+                    error.into_error()
+                ))
+            })
     }
 
     pub(in crate::type_aware) fn serialized_request_byte_len<Request>(
@@ -267,26 +210,11 @@ impl TypeAwareSession {
     where
         Request: Serialize + ?Sized,
     {
-        let serialize_len = |file_changes| {
-            let envelope = SessionRequest {
-                r#type: SESSION_ENVELOPE_TYPES[0],
-                request_id: u64::MAX,
-                revision: u64::MAX,
-                request,
-                file_changes,
-            };
-            envelope.to_line().map(|line| line.len()).map_err(|error| {
-                TypeAwareError::from(format!(
-                    "failed to serialize persistent type-aware request: {error}"
-                ))
-            })
+        let line_len = |changes| {
+            session_request_line(request, changes, u64::MAX, u64::MAX).map(|line| line.len())
         };
-        let primary_len = serialize_len(changes)?;
-        let invalidate_all = TypeAwareFileChanges {
-            invalidate_all: true,
-            ..TypeAwareFileChanges::default()
-        };
-        let retry_len = serialize_len(Some(&invalidate_all))?;
+        let primary_len = line_len(changes)?;
+        let retry_len = line_len(Some(&TypeAwareFileChanges::everything()))?;
         Ok(primary_len.max(retry_len))
     }
 
@@ -294,96 +222,36 @@ impl TypeAwareSession {
         &mut self,
         request: &Request,
         changes: Option<&TypeAwareFileChanges>,
-    ) -> Result<Response, TypeAwareError>
+    ) -> Result<Response, SessionExchangeError>
     where
         Request: Serialize + ?Sized,
         Response: DeserializeOwned,
     {
-        self.request_id += 1;
-        self.revision += 1;
-        let envelope = SessionRequest {
-            r#type: SESSION_ENVELOPE_TYPES[0],
-            request_id: self.request_id,
-            revision: self.revision,
-            request,
-            file_changes: changes,
-        };
-        let mut line = envelope.to_line().map_err(|error| {
-            TypeAwareError::from(format!(
-                "failed to serialize persistent type-aware request: {error}"
-            ))
-        })?;
-        if line.len() > MAX_REQUEST_BYTES {
-            return Err(TypeAwareError::from(format!(
-                "persistent type-aware request exceeded the {MAX_REQUEST_BYTES} byte limit"
-            )));
-        }
-        line.push('\n');
-        let process = self.process.as_mut().ok_or_else(|| {
-            TypeAwareError::from("persistent type-aware process is closed".to_string())
-        })?;
-        if let Err(error) = process
-            .stdin
-            .write_all(line.as_bytes())
-            .and_then(|()| process.stdin.flush())
-        {
-            // A sidecar that exits at startup breaks the pipe. Its stderr
-            // names the cause (fallow-rs/fallow#6343).
-            let stderr = process.terminate_and_read_stderr();
-            let suffix = if stderr.is_empty() {
-                String::new()
-            } else {
-                format!(": {stderr}")
-            };
-            return Err(TypeAwareError::from(format!(
-                "failed to write persistent type-aware request: {error}{suffix}"
-            )));
-        }
-        let timeout = SidecarTimeout::start(process.terminator.clone(), sidecar_timeout());
-        let mut response_bytes = Vec::new();
-        process
-            .stdout
-            .by_ref()
-            .take((MAX_SEMANTIC_RESPONSE_BYTES + 1) as u64)
-            .read_until(b'\n', &mut response_bytes)
-            .map_err(|error| {
-                TypeAwareError::from(format!(
-                    "failed to read persistent type-aware response: {error}"
-                ))
-            })?;
-        timeout.finish().map_err(TypeAwareError::from)?;
-        if response_bytes.is_empty() {
-            let stderr = process.terminate_and_read_stderr();
-            let suffix = if stderr.is_empty() {
-                String::new()
-            } else {
-                format!(": {stderr}")
-            };
-            return Err(TypeAwareError::from(format!(
-                "persistent type-aware sidecar closed without a response{suffix}"
-            )));
-        }
-        if response_bytes.len() > MAX_SEMANTIC_RESPONSE_BYTES {
-            return Err(TypeAwareError::from(format!(
-                "persistent type-aware response exceeded the {MAX_SEMANTIC_RESPONSE_BYTES} byte limit"
-            )));
-        }
-        let response: SessionResponse<Response> =
-            serde_json::from_slice(&response_bytes).map_err(|error| {
-                TypeAwareError::from(format!(
-                    "failed to parse persistent type-aware response: {error}"
-                ))
-            })?;
-        if response.request_id != self.request_id || response.revision != self.revision {
-            return Err(TypeAwareError::from(
-                "persistent type-aware response identity mismatch".to_string(),
+        let Some(process) = self.process.as_mut() else {
+            return Err(SessionExchangeError::Retryable(
+                "persistent type-aware process is closed".to_string().into(),
             ));
-        }
-        Ok(response.response)
+        };
+        let (request_id, revision) = (self.request_id + 1, self.revision + 1);
+        let mut line = sized_request_line(request, changes, request_id, revision)
+            // The process did not get these changes, so its state is stale.
+            .inspect_err(|_| process.healthy &= changes.is_none())?
+            .into_bytes();
+        line.push(b'\n');
+        self.request_id = request_id;
+        self.revision = revision;
+        let response = process.exchange_line(line, self.timeout)?;
+        decode_response(&response, request_id, revision).map_err(|error| {
+            process.healthy = false;
+            SessionExchangeError::Retryable(error)
+        })
     }
 
     /// Whether the read scope base of the root differs from the one that the
     /// running process got.
+    ///
+    /// The process reads it from the environment at its start, so a checkout
+    /// that appears or goes away needs a new process (fallow-rs/fallow#6990).
     fn scope_root_changed(&self) -> bool {
         self.process.as_ref().is_some_and(|process| {
             process.scope_root != fallow_config::project_scope_base(&self.root)
@@ -392,11 +260,12 @@ impl TypeAwareSession {
 
     fn restart(&mut self) -> Result<(), TypeAwareError> {
         self.ensure_owner_open()?;
-        if let Some(mut process) = self.process.take() {
-            process.terminate();
-        }
+        drop(self.process.take());
         self.process = Some(TypeAwareSessionProcess::spawn(
-            &self.sidecar,
+            SidecarTarget {
+                path: &self.sidecar,
+                from_override: self.from_override,
+            },
             &self.root,
             self.run_external_code,
         )?);
@@ -420,12 +289,82 @@ impl TypeAwareSession {
 
 impl Drop for TypeAwareSession {
     fn drop(&mut self) {
-        if let Some(process) = self.process.as_mut() {
-            let _ = process.stdin.write_all(b"{\"type\":\"shutdown\"}\n");
-            let _ = process.stdin.flush();
-            process.terminate();
+        if let Some(process) = self.process.take() {
+            process.shut_down();
         }
     }
+}
+
+fn session_request_line<Request: Serialize + ?Sized>(
+    request: &Request,
+    file_changes: Option<&TypeAwareFileChanges>,
+    request_id: u64,
+    revision: u64,
+) -> Result<String, TypeAwareError> {
+    SessionRequest {
+        r#type: SESSION_ENVELOPE_TYPES[0],
+        request_id,
+        revision,
+        request,
+        file_changes,
+    }
+    .to_line()
+    .map_err(|error| {
+        TypeAwareError::from(format!(
+            "failed to serialize persistent type-aware request: {error}"
+        ))
+    })
+}
+
+/// [`session_request_line`] within [`MAX_REQUEST_BYTES`].
+///
+/// An oversized line is retryable only when a long list of changes makes it
+/// too long. The retry sends `invalidate_all` instead of that list.
+fn sized_request_line<Request: Serialize + ?Sized>(
+    request: &Request,
+    changes: Option<&TypeAwareFileChanges>,
+    request_id: u64,
+    revision: u64,
+) -> Result<String, SessionExchangeError> {
+    let line = session_request_line(request, changes, request_id, revision)
+        .map_err(SessionExchangeError::NonRetryable)?;
+    if line.len() <= MAX_REQUEST_BYTES {
+        return Ok(line);
+    }
+    let error = TypeAwareError::from(format!(
+        "persistent type-aware request exceeded the {MAX_REQUEST_BYTES} byte limit"
+    ));
+    let fits_without_list = changes.is_some_and(|changes| !changes.invalidate_all)
+        && session_request_line(
+            request,
+            Some(&TypeAwareFileChanges::everything()),
+            u64::MAX,
+            u64::MAX,
+        )
+        .is_ok_and(|line| line.len() <= MAX_REQUEST_BYTES);
+    Err(if fits_without_list {
+        SessionExchangeError::Retryable(error)
+    } else {
+        SessionExchangeError::NonRetryable(error)
+    })
+}
+
+fn decode_response<Response: DeserializeOwned>(
+    bytes: &[u8],
+    request_id: u64,
+    revision: u64,
+) -> Result<Response, TypeAwareError> {
+    let response: SessionResponse<Response> = serde_json::from_slice(bytes).map_err(|error| {
+        TypeAwareError::from(format!(
+            "failed to parse persistent type-aware response: {error}"
+        ))
+    })?;
+    if response.request_id != request_id || response.revision != revision {
+        return Err(TypeAwareError::from(
+            "persistent type-aware response identity mismatch".to_string(),
+        ));
+    }
+    Ok(response.response)
 }
 
 #[cfg(test)]

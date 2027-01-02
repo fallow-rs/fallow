@@ -1,9 +1,12 @@
 //! Backend-neutral protocol for the opt-in type-aware analysis pass.
 
 mod discovery;
+#[cfg(all(test, unix))]
+mod lifecycle_tests;
 mod process;
 mod session;
 mod session_pool;
+mod session_process;
 #[cfg(test)]
 mod setup_store_tests;
 
@@ -14,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fallow_types::envelope::TypeAwareMeta;
 use serde::de::DeserializeOwned;
@@ -33,21 +36,15 @@ use discovery::discover_type_aware_sidecar_from;
 #[cfg(all(test, unix))]
 use discovery::find_installed_sidecar;
 pub use discovery::protocol_mismatch_hint;
-use discovery::{
-    canonicalize_root, discover_type_aware_sidecar, discover_type_aware_sidecar_with_source,
-    non_empty_env,
-};
+use discovery::{canonicalize_root, discover_type_aware_sidecar, non_empty_env};
 #[cfg(all(test, windows))]
 use process::sidecar_command_with_script;
-use process::{
-    SidecarTimeout, join_sidecar_worker, read_bounded_stream, run_sidecar_json, sidecar_command,
-};
+use process::{SidecarTarget, bounded_text_tail, run_sidecar_json, sidecar_command, timeout_error};
 #[cfg(test)]
-use process::{bounded_text, sanitize_search_path};
-#[cfg(all(test, unix))]
-use session::TypeAwareSessionProcess;
+use process::{bounded_text, read_bounded_stream, sanitize_search_path};
 pub use session::{TypeAwareFileChanges, TypeAwareSession};
 pub use session_pool::{WarmTypeAwarePool, WarmTypeAwarePoolLimits, install_session_pool};
+use session_process::{SessionExchangeError, TypeAwareSessionProcess};
 
 const SIDECAR_SCRIPT_ENV: &str = "FALLOW_TYPE_AWARE_SCRIPT";
 const SIDECAR_TIMEOUT_ENV: &str = "FALLOW_TYPE_AWARE_TIMEOUT_SECS";
@@ -113,17 +110,29 @@ fn sidecar_timeout_from(raw: Option<&str>) -> Duration {
 /// stops promptly without affecting unrelated subprocesses.
 pub fn terminate_active_type_aware_sidecars() {
     SIDECAR_TERMINATION_EPOCH.fetch_add(1, Ordering::SeqCst);
-    let terminators = active_sidecars()
+    let sidecars = active_sidecars()
         .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .values()
-        .cloned()
-        .collect::<Vec<_>>();
-    for terminator in terminators {
+        .unwrap_or_else(|error| error.into_inner());
+    for terminator in sidecars.values() {
         let _ = terminator.terminate();
     }
 }
 
+/// Terminate the sidecar `id` unless its [`ActiveSidecarGuard`] is gone.
+fn terminate_active_sidecar(id: u64) {
+    let sidecars = active_sidecars()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some(terminator) = sidecars.get(&id) {
+        let _ = terminator.terminate();
+    }
+}
+
+/// Permits other threads to terminate a sidecar.
+///
+/// They send the signal under the registry lock. So after the drop of the
+/// guard no signal is in progress and none can start, and the owner can reap
+/// the process, which frees its process group ID for another program.
 struct ActiveSidecarGuard {
     id: u64,
 }
@@ -268,15 +277,15 @@ fn unavailable_status(
 pub fn status(root: &Path) -> TypeAwareStatus {
     let override_set = non_empty_env("FALLOW_TYPE_AWARE_BIN").is_some();
     let source_marker = non_empty_env(SIDECAR_SOURCE_ENV);
-    let (sidecar, discovery_source) = match discover_type_aware_sidecar_with_source(root) {
-        Ok(found) => (
-            found.path,
-            discovery_source_label(
+    let (found, discovery_source) = match discover_type_aware_sidecar(root) {
+        Ok(found) => {
+            let label = discovery_source_label(
                 override_set,
                 source_marker.as_deref(),
                 found.from_setup_directory,
-            ),
-        ),
+            );
+            (found, label)
+        }
         Err(error) => {
             let discovery_source =
                 discovery_source_label(override_set, source_marker.as_deref(), false);
@@ -302,23 +311,25 @@ pub fn status(root: &Path) -> TypeAwareStatus {
     };
     let backend = match selected_backend() {
         Ok(backend) => backend,
-        Err(error) => return unavailable_status(discovery_source, sidecar, error),
+        Err(error) => return unavailable_status(discovery_source, found.path, error),
     };
     if let Err(error) = effective_run_external_code() {
-        return unavailable_status(discovery_source, sidecar, error);
+        return unavailable_status(discovery_source, found.path, error);
     }
     let request = StatusRequest {
         protocol_version: TYPE_AWARE_PROTOCOL_VERSION,
         operation: STATUS_OPERATION,
     };
-    match run_sidecar_json::<_, StatusResponse>(
-        &sidecar,
+    let response = run_sidecar_json::<_, StatusResponse>(
+        found.target(),
         root,
         &request,
         sidecar_timeout(),
         MAX_RESPONSE_BYTES,
         false,
-    ) {
+    );
+    let sidecar = found.path;
+    match response {
         Ok(response) if status_response_is_usable(&response, backend) => TypeAwareStatus {
             available: true,
             discovery_source: Some(discovery_source),
@@ -417,10 +428,10 @@ impl From<discovery::DiscoveryError> for TypeAwareError {
 /// compiler there, also when it is installed outside the project. The list
 /// is empty when no companion or no compiler package is found.
 pub(in crate::type_aware) fn companion_compiler_dirs(root: &Path) -> Vec<PathBuf> {
-    let (Ok(backend), Ok(sidecar)) = (selected_backend(), discover_type_aware_sidecar(root)) else {
+    let (Ok(backend), Ok(found)) = (selected_backend(), discover_type_aware_sidecar(root)) else {
         return Vec::new();
     };
-    let module = process::sidecar_script().unwrap_or(sidecar);
+    let module = found.target().script().unwrap_or(found.path);
     discovery::companion_compiler_dirs(&module, backend.package)
 }
 
@@ -442,11 +453,11 @@ where
     let run_external_code = effective_run_external_code()?;
     let root = canonicalize_root(root)?;
     let sidecar = discover_type_aware_sidecar(&root)?;
-    run_semantic_request_with_sidecar(&sidecar, &root, run_external_code, request)
+    run_semantic_request_with_sidecar(sidecar.target(), &root, run_external_code, request)
 }
 
 fn run_semantic_request_with_sidecar<Request, Response>(
-    sidecar: &Path,
+    sidecar: SidecarTarget<'_>,
     root: &Path,
     run_external_code: bool,
     request: &Request,
@@ -482,11 +493,11 @@ where
     let run_external_code = effective_run_external_code()?;
     let root = canonicalize_root(root)?;
     let sidecar = discover_type_aware_sidecar(&root)?;
-    run_pooled_semantic_request_with_sidecar(&sidecar, &root, run_external_code, request)
+    run_pooled_semantic_request_with_sidecar(sidecar.target(), &root, run_external_code, request)
 }
 
 fn run_pooled_semantic_request_with_sidecar<Request, Response>(
-    sidecar: &Path,
+    sidecar: SidecarTarget<'_>,
     root: &Path,
     run_external_code: bool,
     request: &Request,
@@ -509,13 +520,24 @@ where
     Ok((response, false))
 }
 
+/// A companion that discovery found without `FALLOW_TYPE_AWARE_BIN`.
+#[cfg(test)]
+fn sibling(path: &Path) -> SidecarTarget<'_> {
+    SidecarTarget {
+        path,
+        from_override: false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     static SIDECAR_LIFECYCLE_TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
-    fn lock_sidecar_lifecycle_tests() -> std::sync::MutexGuard<'static, ()> {
+    /// A test that starts a companion takes this lock, because one test ends
+    /// all companions of the process.
+    pub(super) fn lock_sidecar_lifecycle_tests() -> std::sync::MutexGuard<'static, ()> {
         SIDECAR_LIFECYCLE_TEST_LOCK
             .get_or_init(|| Mutex::new(()))
             .lock()
@@ -968,7 +990,7 @@ mod tests {
         ])
         .expect("join test PATH");
 
-        let sanitized = sanitize_search_path(&root, &value).expect("sanitized PATH");
+        let sanitized = sanitize_search_path(&root, &root, &value).expect("sanitized PATH");
         let entries = std::env::split_paths(&sanitized).collect::<Vec<_>>();
 
         assert_eq!(
@@ -996,7 +1018,7 @@ mod tests {
         ])
         .expect("join test PATH");
 
-        let sanitized = sanitize_search_path(&root, &value).expect("sanitized PATH");
+        let sanitized = sanitize_search_path(&root, &root, &value).expect("sanitized PATH");
         let entries = std::env::split_paths(&sanitized).collect::<Vec<_>>();
 
         assert_eq!(
@@ -1019,7 +1041,8 @@ mod tests {
 
         let install = tempfile::tempdir().expect("temporary trusted install directory");
         let sidecar = install.path().join("fallow-type-aware.cmd");
-        let command = sidecar_command(&sidecar, &root, false).expect("configure sidecar command");
+        let command =
+            sidecar_command(sibling(&sidecar), &root, false).expect("configure sidecar command");
         let no_current_dir = command
             .get_envs()
             .find(|(key, _)| *key == OsStr::new("NoDefaultCurrentDirectoryInExePath"))
@@ -1076,7 +1099,7 @@ mod tests {
     #[test]
     fn oversized_response_is_rejected_during_read() {
         let response = std::io::Cursor::new(vec![b'x'; 65]);
-        let error = read_bounded_stream(response, 64, "response", None)
+        let error = read_bounded_stream(response, 64, "response", || {})
             .expect_err("oversized response should fail");
 
         assert!(error.contains("exceeded the 64-byte limit"));
@@ -1103,7 +1126,7 @@ mod tests {
             operation: "status",
         };
         let error = run_sidecar_json::<_, StatusResponse>(
-            &sidecar,
+            sibling(&sidecar),
             root.path(),
             &request,
             Duration::from_secs(20),
@@ -1146,7 +1169,7 @@ mod tests {
         };
 
         let error = run_sidecar_json::<_, serde_json::Value>(
-            &canonical_sidecar,
+            sibling(&canonical_sidecar),
             &canonical_root,
             &request,
             Duration::from_secs(20),
@@ -1156,17 +1179,9 @@ mod tests {
         .expect_err("the companion exits without a response");
         assert!(error.contains("startup failed"), "{error}");
 
-        let process = TypeAwareSessionProcess::spawn(&canonical_sidecar, &canonical_root, false)
-            .expect("spawn persistent sidecar");
-        let mut session = TypeAwareSession {
-            root: canonical_root.clone(),
-            sidecar: canonical_sidecar,
-            run_external_code: false,
-            process: Some(process),
-            request_id: 0,
-            revision: 0,
-            cancellation: None,
-        };
+        let mut session =
+            TypeAwareSession::new_with_sidecar(&canonical_root, sibling(&canonical_sidecar), false)
+                .expect("spawn persistent sidecar");
         let error = session
             .run_semantic_request::<_, serde_json::Value>(&canonical_root, &request, None)
             .expect_err("the persistent companion exits without a response")
@@ -1190,7 +1205,7 @@ mod tests {
         };
         let started = Instant::now();
         let error = run_sidecar_json::<_, StatusResponse>(
-            &sidecar,
+            sibling(&sidecar),
             root.path(),
             &request,
             Duration::from_millis(100),
@@ -1227,7 +1242,7 @@ mod tests {
         let root_path = root.path().to_path_buf();
         let request = std::thread::spawn(move || {
             run_sidecar_json::<_, StatusResponse>(
-                &sidecar,
+                sibling(&sidecar),
                 &root_path,
                 &StatusRequest {
                     protocol_version: TYPE_AWARE_PROTOCOL_VERSION,
@@ -1313,18 +1328,11 @@ for await (const line of lines) {
 
         let canonical_root = root.path().canonicalize().expect("canonical root");
         let canonical_sidecar = sidecar.canonicalize().expect("canonical sidecar");
-        let process = TypeAwareSessionProcess::spawn(&canonical_sidecar, &canonical_root, false)
-            .expect("spawn persistent sidecar");
+        let mut session =
+            TypeAwareSession::new_with_sidecar(&canonical_root, sibling(&canonical_sidecar), false)
+                .expect("spawn persistent sidecar");
         let cancellation = Arc::new(AtomicBool::new(false));
-        let mut session = TypeAwareSession {
-            root: canonical_root.clone(),
-            sidecar: canonical_sidecar,
-            run_external_code: false,
-            process: Some(process),
-            request_id: 0,
-            revision: 0,
-            cancellation: Some(Arc::clone(&cancellation)),
-        };
+        session.cancellation = Some(Arc::clone(&cancellation));
 
         let first: Response = session
             .run_semantic_request(&canonical_root, &Request { value: 1 }, None)
@@ -1406,17 +1414,8 @@ for await (const line of lines) {
         std::fs::create_dir(&root).expect("create the session root");
         let sidecar = sidecar.canonicalize().expect("canonical sidecar");
         fallow_config::clear_project_scope_bases();
-        let process = TypeAwareSessionProcess::spawn(&sidecar, &root, false)
+        let mut session = TypeAwareSession::new_with_sidecar(&root, sibling(&sidecar), false)
             .expect("spawn persistent sidecar");
-        let mut session = TypeAwareSession {
-            root: root.clone(),
-            sidecar,
-            run_external_code: false,
-            process: Some(process),
-            request_id: 0,
-            revision: 0,
-            cancellation: None,
-        };
 
         let first: Response = session
             .run_semantic_request(&root, &Request, None)
@@ -1504,17 +1503,9 @@ for await (const line of lines) {
 
         let canonical_root = root.path().canonicalize().expect("canonical root");
         let canonical_sidecar = sidecar.canonicalize().expect("canonical sidecar");
-        let process = TypeAwareSessionProcess::spawn(&canonical_sidecar, &canonical_root, false)
-            .expect("spawn persistent sidecar");
-        let mut session = TypeAwareSession {
-            root: canonical_root.clone(),
-            sidecar: canonical_sidecar,
-            run_external_code: false,
-            process: Some(process),
-            request_id: 0,
-            revision: 0,
-            cancellation: None,
-        };
+        let mut session =
+            TypeAwareSession::new_with_sidecar(&canonical_root, sibling(&canonical_sidecar), false)
+                .expect("spawn persistent sidecar");
 
         let response: Response = session
             .run_semantic_request(&canonical_root, &Request { value: 7 }, None)
@@ -1577,20 +1568,13 @@ for await (const line of lines) {
             .parent()
             .expect("sidecar install directory")
             .to_path_buf();
-        let process = TypeAwareSessionProcess::spawn(&canonical_sidecar, &canonical_root, false)
-            .expect("spawn persistent sidecar");
+        let mut session =
+            TypeAwareSession::new_with_sidecar(&canonical_root, sibling(&canonical_sidecar), false)
+                .expect("spawn persistent sidecar");
         let cancellation = Arc::new(AtomicBool::new(false));
         let request_marker = sidecar_dir.join(".session-request-seen");
         let cancellation_marker = sidecar_dir.join(".session-cancelled");
-        let mut session = TypeAwareSession {
-            root: canonical_root.clone(),
-            sidecar: canonical_sidecar,
-            run_external_code: false,
-            process: Some(process),
-            request_id: 0,
-            revision: 0,
-            cancellation: Some(Arc::clone(&cancellation)),
-        };
+        session.cancellation = Some(Arc::clone(&cancellation));
         let request_root = canonical_root;
         let request = std::thread::spawn(move || {
             let error = session

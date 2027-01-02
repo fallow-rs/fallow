@@ -2,8 +2,28 @@
 
 use super::*;
 
+/// The companion to start.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct SidecarTarget<'a> {
+    pub(super) path: &'a Path,
+    /// True when `FALLOW_TYPE_AWARE_BIN` names the companion. Only then does
+    /// `FALLOW_TYPE_AWARE_SCRIPT` belong to it.
+    pub(super) from_override: bool,
+}
+
+impl SidecarTarget<'_> {
+    /// The companion module, when `path` is the Node.js executable that runs
+    /// it.
+    pub(super) fn script(self) -> Option<PathBuf> {
+        self.from_override.then(sidecar_script).flatten()
+    }
+}
+
+/// The longest pause between two checks for the exit of a companion.
+const EXIT_POLL_INTERVAL: Duration = Duration::from_millis(20);
+
 pub(super) fn run_sidecar_json<Request, Response>(
-    sidecar: &Path,
+    target: SidecarTarget<'_>,
     root: &Path,
     request: &Request,
     timeout: Duration,
@@ -24,76 +44,200 @@ where
     request_bytes.push(b'\n');
 
     let termination_epoch = SIDECAR_TERMINATION_EPOCH.load(Ordering::SeqCst);
-    let mut command = sidecar_command(sidecar, root, run_external_code)?;
+    let mut command = sidecar_command(target, root, run_external_code)?;
     let mut child = fallow_process::ScopedChild::spawn_process_tree(&mut command)
-        .map_err(|err| format!("failed to spawn {}: {err}", sidecar.display()))?;
+        .map_err(|err| format!("failed to spawn {}: {err}", target.path.display()))?;
     let Some(terminator) = child.process_tree_terminator() else {
         return Err("type-aware sidecar process tree was not available".to_owned());
     };
-    let _active_sidecar = ActiveSidecarGuard::register(terminator.clone());
+    // An early return drops this guard before `child`, which then ends and
+    // reaps the process.
+    let active_sidecar = ActiveSidecarGuard::register(terminator);
     if SIDECAR_TERMINATION_EPOCH.load(Ordering::SeqCst) != termination_epoch {
-        let _ = terminator.terminate();
         return Err("type-aware sidecar start was cancelled during shutdown".to_owned());
     }
-    let (Some(stdin), Some(stdout), Some(stderr)) =
-        (child.take_stdin(), child.take_stdout(), child.take_stderr())
-    else {
-        let _ = terminator.terminate();
-        let _ = child.wait();
-        return Err("type-aware sidecar pipes were not available".to_owned());
+    let mut streams = SidecarStreams::start(
+        &mut child,
+        request_bytes,
+        max_response_bytes,
+        active_sidecar.id,
+    )?;
+    // A timeout past the range of the clock gives no deadline.
+    let outcome = wait_for_exit(
+        &mut child,
+        &mut streams.stdout,
+        Instant::now().checked_add(timeout),
+    )
+    .map_err(|err| format!("failed to wait for type-aware sidecar: {err}"))?;
+    // The child is not reaped yet, so its IDs are still reserved. From here on
+    // no other thread can send a signal to them.
+    drop(active_sidecar);
+    let fallow_process::TreeWaitOutcome::Exited(status) = outcome else {
+        child.terminate_tree();
+        let _ = streams.writer.finish(fallow_process::POST_KILL_DRAIN_GRACE);
+        return Err(timeout_error(timeout));
     };
-    let timeout_guard = SidecarTimeout::start(terminator.clone(), timeout);
+    let output = collect_sidecar_streams(child, streams, status)?;
+    serde_json::from_slice(&output)
+        .map_err(|err| format!("failed to parse type-aware sidecar response: {err}"))
+}
 
-    let writer = std::thread::spawn(move || write_request(stdin, &request_bytes));
-    let stdout_terminator = terminator.clone();
-    let stdout_reader = std::thread::spawn(move || {
-        read_bounded_stream(
-            stdout,
-            max_response_bytes,
-            "response",
-            Some(stdout_terminator),
-        )
-    });
-    let stderr_reader = std::thread::spawn(move || {
-        read_bounded_stream(stderr, MAX_STDERR_BYTES, "stderr", Some(terminator))
-    });
+/// Wait until the companion exits. The end of stdout stops the pause between
+/// two checks, so a normal exit does not cost a full poll interval.
+fn wait_for_exit(
+    child: &mut fallow_process::ScopedChild,
+    stdout: &mut PipeTask<Vec<u8>>,
+    deadline: Option<Instant>,
+) -> std::io::Result<fallow_process::TreeWaitOutcome> {
+    loop {
+        let now = Instant::now();
+        let remaining = deadline.map(|deadline| deadline.saturating_duration_since(now));
+        if remaining.is_some_and(|remaining| remaining.is_zero())
+            || stdout.ended_within(remaining.map_or(EXIT_POLL_INTERVAL, |remaining| {
+                remaining.min(EXIT_POLL_INTERVAL)
+            }))
+        {
+            return child.wait_tree_timeout(deadline);
+        }
+        let outcome = child.wait_tree_timeout(Some(now))?;
+        if matches!(outcome, fallow_process::TreeWaitOutcome::Exited(_)) {
+            return Ok(outcome);
+        }
+    }
+}
 
+/// Reap the exited companion and return its response. `status` is the exit
+/// status when the wait already read it.
+fn collect_sidecar_streams(
+    mut child: fallow_process::ScopedChild,
+    mut streams: SidecarStreams,
+    status: Option<std::process::ExitStatus>,
+) -> Result<Vec<u8>, String> {
+    if !streams.ended_within(fallow_process::POST_EXIT_DRAIN_GRACE) {
+        // A descendant holds a pipe open. The leader is not reaped yet, so
+        // the process group ID still belongs to this tree.
+        child.terminate_registered_tree();
+    }
     let status = child
-        .wait()
+        .finish_tree(status)
         .map_err(|err| format!("failed to wait for type-aware sidecar: {err}"));
-    let write_result = join_sidecar_worker("stdin writer", writer);
-    let stdout_result = join_sidecar_worker("stdout reader", stdout_reader);
-    let stderr_result = join_sidecar_worker("stderr reader", stderr_reader);
-    let timeout_result = timeout_guard.finish();
-
-    timeout_result?;
-    let stdout = stdout_result?;
-    let stderr = stderr_result?;
-    let status = status?;
+    let grace = fallow_process::POST_KILL_DRAIN_GRACE;
+    let written = streams.writer.finish(grace);
     let output = Output {
-        status,
-        stdout,
-        stderr,
+        stdout: streams.stdout.finish(grace)?,
+        stderr: streams.stderr.finish(grace)?,
+        status: status?,
     };
     // A sidecar that fails before it reads the whole request breaks the pipe
     // of the writer. Its exit status and stderr name the cause, so they come
     // before the write error (fallow-rs/fallow#6343).
     validate_process_output(&output)?;
-    write_result?;
-    serde_json::from_slice(&output.stdout)
-        .map_err(|err| format!("failed to parse type-aware sidecar response: {err}"))
+    written?;
+    Ok(output.stdout)
+}
+
+/// The threads that own the pipes of a one-shot companion.
+struct SidecarStreams {
+    writer: PipeTask<()>,
+    stdout: PipeTask<Vec<u8>>,
+    stderr: PipeTask<Vec<u8>>,
+}
+
+impl SidecarStreams {
+    /// A stream past its limit ends the companion `sidecar_id` early.
+    fn start(
+        child: &mut fallow_process::ScopedChild,
+        request: Vec<u8>,
+        max_response_bytes: usize,
+        sidecar_id: u64,
+    ) -> Result<Self, String> {
+        let (Some(stdin), Some(stdout), Some(stderr)) =
+            (child.take_stdin(), child.take_stdout(), child.take_stderr())
+        else {
+            return Err("type-aware sidecar pipes were not available".to_owned());
+        };
+        let end_sidecar = move || terminate_active_sidecar(sidecar_id);
+        Ok(Self {
+            writer: PipeTask::spawn("stdin", move || write_request(stdin, &request)),
+            stdout: PipeTask::spawn("stdout", move || {
+                read_bounded_stream(stdout, max_response_bytes, "response", end_sidecar)
+            }),
+            stderr: PipeTask::spawn("stderr", move || {
+                read_bounded_stream(stderr, MAX_STDERR_BYTES, "stderr", end_sidecar)
+            }),
+        })
+    }
+
+    /// Wait up to `grace` for the end of all three pipes.
+    fn ended_within(&mut self, grace: Duration) -> bool {
+        let deadline = Instant::now() + grace;
+        let remaining = || deadline.saturating_duration_since(Instant::now());
+        self.stdout.ended_within(remaining())
+            && self.stderr.ended_within(remaining())
+            && self.writer.ended_within(remaining())
+    }
+}
+
+/// A thread that owns one pipe. A process outside the tree can hold the other
+/// end open, so each wait has a limit. A thread that is still blocked after
+/// the last wait is detached.
+struct PipeTask<T> {
+    pipe: &'static str,
+    receiver: mpsc::Receiver<Result<T, String>>,
+    result: Option<Result<T, String>>,
+}
+
+impl<T: Send + 'static> PipeTask<T> {
+    fn spawn(
+        pipe: &'static str,
+        work: impl FnOnce() -> Result<T, String> + Send + 'static,
+    ) -> Self {
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(work());
+        });
+        Self {
+            pipe,
+            receiver,
+            result: None,
+        }
+    }
+
+    fn ended_within(&mut self, grace: Duration) -> bool {
+        if self.result.is_none() {
+            self.result = match self.receiver.recv_timeout(grace) {
+                Ok(result) => Some(result),
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => Some(Err(format!(
+                    "type-aware sidecar {} thread panicked",
+                    self.pipe
+                ))),
+            };
+        }
+        self.result.is_some()
+    }
+
+    fn finish(mut self, grace: Duration) -> Result<T, String> {
+        self.ended_within(grace);
+        self.result.unwrap_or_else(|| {
+            Err(format!(
+                "type-aware sidecar {} stayed open after the exit of the sidecar",
+                self.pipe
+            ))
+        })
+    }
 }
 
 pub(super) fn sidecar_command(
-    sidecar: &Path,
+    target: SidecarTarget<'_>,
     root: &Path,
     run_external_code: bool,
 ) -> Result<Command, String> {
     selected_backend()?;
     sidecar_command_with_script(
-        sidecar,
+        target.path,
         root,
-        sidecar_script().as_deref(),
+        target.script().as_deref(),
         run_external_code,
     )
 }
@@ -101,7 +245,7 @@ pub(super) fn sidecar_command(
 /// The companion module that the Node.js executable in
 /// `FALLOW_TYPE_AWARE_BIN` runs. The npm launcher sets it only on Windows,
 /// where a script is not an executable.
-pub(super) fn sidecar_script() -> Option<PathBuf> {
+fn sidecar_script() -> Option<PathBuf> {
     if cfg!(windows) {
         non_empty_env(SIDECAR_SCRIPT_ENV).map(PathBuf::from)
     } else {
@@ -192,10 +336,10 @@ fn restrict_sidecar_environment(command: &mut Command, root: &Path, run_external
         .iter()
         .filter_map(|key| std::env::var_os(key).map(|value| (*key, value)))
         .collect::<Vec<_>>();
+    let scope_root = fallow_config::project_scope_base(root);
     let path = fallow_process::HostPaths::from_env()
         .search_path
-        .and_then(|value| sanitize_search_path(root, &value));
-    let scope_root = fallow_config::project_scope_base(root);
+        .and_then(|value| sanitize_search_path(root, &scope_root, &value));
     let base_snapshot = base_snapshot_env(root);
     command.env_clear();
     command.envs(values);
@@ -216,7 +360,16 @@ fn restrict_sidecar_environment(command: &mut Command, root: &Path, run_external
     command.env("NoDefaultCurrentDirectoryInExePath", "1");
 }
 
-pub(super) fn sanitize_search_path(root: &Path, value: &OsStr) -> Option<OsString> {
+/// The `PATH` of the companion: the absolute entries of `value` outside the
+/// project. A project can put its own `node` in `node_modules/.bin`, also at
+/// the workspace root above the analysis root.
+pub(super) fn sanitize_search_path(
+    root: &Path,
+    scope_root: &Path,
+    value: &OsStr,
+) -> Option<OsString> {
+    let project = [root, scope_root]
+        .map(|dir| dunce::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()));
     let mut safe = Vec::new();
     for entry in std::env::split_paths(value) {
         if !entry.is_absolute() {
@@ -225,7 +378,7 @@ pub(super) fn sanitize_search_path(root: &Path, value: &OsStr) -> Option<OsStrin
         let Ok(canonical) = dunce::canonicalize(entry) else {
             continue;
         };
-        if canonical.starts_with(root) || safe.contains(&canonical) {
+        if project.iter().any(|dir| canonical.starts_with(dir)) || safe.contains(&canonical) {
             continue;
         }
         safe.push(canonical);
@@ -244,7 +397,7 @@ pub(super) fn read_bounded_stream(
     reader: impl Read,
     limit: usize,
     stream: &str,
-    terminator: Option<fallow_process::ProcessTreeTerminator>,
+    on_overflow: impl FnOnce(),
 ) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::with_capacity(limit.min(16 * 1024));
     reader
@@ -252,9 +405,7 @@ pub(super) fn read_bounded_stream(
         .read_to_end(&mut bytes)
         .map_err(|err| format!("failed to read type-aware sidecar {stream}: {err}"))?;
     if bytes.len() > limit {
-        if let Some(terminator) = terminator {
-            let _ = terminator.terminate();
-        }
+        on_overflow();
         return Err(format!(
             "type-aware sidecar {stream} exceeded the {limit}-byte limit"
         ));
@@ -262,56 +413,11 @@ pub(super) fn read_bounded_stream(
     Ok(bytes)
 }
 
-pub(super) fn join_sidecar_worker<T>(
-    name: &str,
-    worker: std::thread::JoinHandle<Result<T, String>>,
-) -> Result<T, String> {
-    worker
-        .join()
-        .map_err(|_| format!("type-aware sidecar {name} panicked"))?
-}
-
-pub(super) struct SidecarTimeout {
-    done: mpsc::Sender<()>,
-    timed_out: Arc<AtomicBool>,
-    watcher: std::thread::JoinHandle<()>,
-    duration: Duration,
-}
-
-impl SidecarTimeout {
-    pub(super) fn start(
-        terminator: fallow_process::ProcessTreeTerminator,
-        duration: Duration,
-    ) -> Self {
-        let timed_out = Arc::new(AtomicBool::new(false));
-        let watcher_timed_out = Arc::clone(&timed_out);
-        let (done, done_rx) = mpsc::channel();
-        let watcher = std::thread::spawn(move || match done_rx.recv_timeout(duration) {
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                watcher_timed_out.store(true, Ordering::Release);
-                let _ = terminator.terminate();
-            }
-            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {}
-        });
-        Self {
-            done,
-            timed_out,
-            watcher,
-            duration,
-        }
-    }
-
-    pub(super) fn finish(self) -> Result<(), String> {
-        let _ = self.done.send(());
-        let _ = self.watcher.join();
-        if self.timed_out.load(Ordering::Acquire) {
-            return Err(format!(
-                "type-aware sidecar timed out after {} seconds",
-                self.duration.as_secs_f64()
-            ));
-        }
-        Ok(())
-    }
+pub(super) fn timeout_error(timeout: Duration) -> String {
+    format!(
+        "type-aware sidecar timed out after {} seconds",
+        timeout.as_secs_f64()
+    )
 }
 
 /// The error text of a companion that refuses the protocol of the request.
@@ -349,6 +455,15 @@ pub(super) fn bounded_text(bytes: &[u8], max_chars: usize) -> String {
         .to_owned()
 }
 
+/// The last `max_chars` characters of `bytes`. A long session writes warnings
+/// before the error that ends it, so the end names the cause.
+pub(super) fn bounded_text_tail(bytes: &[u8], max_chars: usize) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let text = text.trim();
+    let skipped = text.chars().count().saturating_sub(max_chars);
+    text.chars().skip(skipped).collect()
+}
+
 #[cfg(test)]
 mod scope_root_tests {
     use super::*;
@@ -364,7 +479,8 @@ mod scope_root_tests {
         std::fs::create_dir_all(&root).expect("mkdir");
         let sidecar = top.join("install/fallow-type-aware.mjs");
 
-        let command = sidecar_command(&sidecar, &root, false).expect("configure sidecar command");
+        let command =
+            sidecar_command(sibling(&sidecar), &root, false).expect("configure sidecar command");
         let scope_root = command
             .get_envs()
             .find(|(key, _)| *key == std::ffi::OsStr::new(SCOPE_ROOT_ENV))
@@ -392,7 +508,8 @@ mod scope_root_tests {
         let root = dunce::canonicalize(dir.path()).expect("canonical");
         let sidecar = root.join("install/fallow-type-aware.mjs");
 
-        let command = sidecar_command(&sidecar, &root, true).expect("configure sidecar command");
+        let command =
+            sidecar_command(sibling(&sidecar), &root, true).expect("configure sidecar command");
         let value = command
             .get_envs()
             .find(|(key, _)| *key == std::ffi::OsStr::new(RUN_EXTERNAL_CODE_ENV))
