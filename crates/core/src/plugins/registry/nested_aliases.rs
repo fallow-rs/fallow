@@ -10,6 +10,11 @@ use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use super::{AggregatedPluginResult, CheckedAliasPrefix, PluginResult, nested_package_dir};
 use crate::plugins::config_parser::path_to_config_string;
 
+#[cfg(test)]
+std::thread_local! {
+    static ALIAS_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The aliases of the nested configs of one plugin run.
 ///
 /// A run also reads the configs of the packages below its root. Two packages
@@ -83,13 +88,21 @@ impl NestedConfigAliases {
     fn is_known(&mut self, alias: &ScopedPathAlias) -> bool {
         match self.position_by_hash.entry(FxBuildHasher.hash_one(alias)) {
             Entry::Vacant(entry) => {
+                #[cfg(test)]
+                ALIAS_PROBES.with(|count| count.set(count.get() + 1));
                 entry.insert(self.aliases.len());
                 false
             }
             Entry::Occupied(entry) => {
+                #[cfg(test)]
+                ALIAS_PROBES.with(|count| count.set(count.get() + 1));
                 self.aliases[*entry.get()].alias == *alias
                     // Two aliases have the same hash, and the map holds one.
-                    || self.aliases.iter().any(|nested| nested.alias == *alias)
+                    || self.aliases.iter().any(|nested| {
+                        #[cfg(test)]
+                        ALIAS_PROBES.with(|count| count.set(count.get() + 1));
+                        nested.alias == *alias
+                    })
             }
         }
     }
@@ -134,6 +147,8 @@ impl NestedConfigAliases {
             .map(|(prefix, target)| (prefix.as_str(), target.as_str()))
             .collect();
         for NestedAlias { alias, .. } in &mut self.aliases {
+            #[cfg(test)]
+            ALIAS_PROBES.with(|count| count.set(count.get() + 1));
             if shared_targets.get(alias.prefix.as_str()) == Some(&alias.replacement.as_str()) {
                 alias.fallback_scope = Some(String::new());
             }
@@ -159,6 +174,8 @@ impl NestedConfigAliases {
             .iter()
             .rev()
             .filter(|nested| {
+                #[cfg(test)]
+                ALIAS_PROBES.with(|count| count.set(count.get() + 1));
                 let prefix = nested.alias.prefix.as_str();
                 // A `/` alias names the root directory of one site.
                 prefix != "/"
@@ -294,6 +311,57 @@ mod tests {
                 check("a", "#layers/a/"),
                 check("", "#layers/a/"),
             ]
+        );
+    }
+
+    /// Issue #8183: nested configs that inherit shared tsconfig `paths` push
+    /// one scoped alias per `(package, path)`. Deduplicating and merging them
+    /// must scale linearly with the pushed alias count (`N * N`) instead of
+    /// scanning prior aliases or shared prefixes quadratically.
+    #[test]
+    fn nested_alias_deduplication_scales_linearly_with_package_count() {
+        let measure = |packages: usize| -> usize {
+            let shared_paths = packages;
+            let mut nested = NestedConfigAliases::default();
+            let none = FxHashSet::default();
+            let before = ALIAS_PROBES.with(std::cell::Cell::get);
+            for pass in 0..2 {
+                for pkg in 0..packages {
+                    let scope = format!("libs/pkg-{pkg:03}");
+                    for path in 0..shared_paths {
+                        let prefix = format!("@mono/shared-{path:03}");
+                        let target = format!("libs/shared-{path:03}/src/index.ts");
+                        nested.push(alias(&scope, &prefix, &target), false, &none);
+                    }
+                }
+                assert_eq!(
+                    nested.aliases.len(),
+                    packages * shared_paths,
+                    "pass {pass} must keep one entry per unique (package, path)"
+                );
+            }
+            let mut result = AggregatedPluginResult::default();
+            nested.merge_into(&mut result);
+            let probes = ALIAS_PROBES.with(std::cell::Cell::get) - before;
+            assert_eq!(result.scoped_path_aliases.len(), packages * shared_paths);
+            assert_eq!(result.path_aliases.len(), shared_paths);
+            assert!(
+                result
+                    .scoped_path_aliases
+                    .iter()
+                    .all(|entry| entry.fallback_scope.as_deref() == Some("")),
+                "every shared inherited alias must keep the root fallback scope"
+            );
+            probes
+        };
+
+        let small = measure(10);
+        let large = measure(40);
+        // Total aliases grow by 16 (100 -> 1600): linear work grows by 16,
+        // while `O(K * P)` merge scans grow by 64 and `O(K^2)` scans by 256.
+        assert!(
+            small > 0 && large <= 20 * small,
+            "nested alias deduplication or merge grew super-linearly: {small} -> {large} probes"
         );
     }
 }
