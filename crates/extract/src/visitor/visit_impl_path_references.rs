@@ -208,6 +208,14 @@ fn dynamic_segment_affixes(segment: &Argument<'_>) -> (String, String) {
     }
 }
 
+/// Whether the static text at the end of a path says more about the file than
+/// its extension or an index file name: `.job.ts` does, `.ts` and `/index.ts`
+/// do not.
+fn narrows_file_name(end: &str) -> bool {
+    let name = end.rsplit_once('.').map_or(end, |(name, _)| name);
+    !matches!(name.trim_start_matches('/'), "" | "index")
+}
+
 pub(super) fn is_join_callee(callee: &Expression<'_>) -> bool {
     match callee {
         Expression::Identifier(ident) => JOIN_FUNCTIONS.contains(&ident.name.as_str()),
@@ -420,6 +428,7 @@ impl ModuleInfoExtractor {
             span: expr.span,
             mechanism: ModuleLoadMechanism::EsModule,
             imported_name: ImportedName::Namespace,
+            any_name: false,
         });
     }
 
@@ -622,6 +631,7 @@ impl ModuleInfoExtractor {
         if !path.push(folder) {
             return;
         }
+        let any_name = name_start.is_empty() && !narrows_file_name(&after);
         let mut prefix = path.folder_glob_prefix();
         prefix.push_str(&escape_glob_literal(name_start));
         self.dynamic_import_patterns.push(DynamicImportPattern {
@@ -631,6 +641,7 @@ impl ModuleInfoExtractor {
             span,
             mechanism: ModuleLoadMechanism::EsModule,
             imported_name: ImportedName::Namespace,
+            any_name,
         });
     }
 

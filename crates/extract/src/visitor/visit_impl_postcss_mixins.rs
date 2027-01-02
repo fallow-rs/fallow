@@ -275,6 +275,7 @@ fn pattern(prefix: String, excludes: Vec<String>, span: Span) -> DynamicImportPa
         span,
         mechanism: ModuleLoadMechanism::CommonJsRequire,
         imported_name: ImportedName::Namespace,
+        any_name: false,
     }
 }
 

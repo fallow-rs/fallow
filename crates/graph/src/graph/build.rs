@@ -1650,6 +1650,7 @@ mod tests {
             mechanism: ModuleLoadMechanism::EsModule,
             excludes: Vec::new(),
             imported_name: fallow_types::extract::ImportedName::Namespace,
+            any_name: false,
         };
         let resolved = ResolvedModule {
             file_id: FileId(0),
@@ -1678,6 +1679,7 @@ mod tests {
             mechanism: ModuleLoadMechanism::EsModule,
             excludes: Vec::new(),
             imported_name: fallow_types::extract::ImportedName::Namespace,
+            any_name: false,
         };
         let resolved = ResolvedModule {
             file_id: FileId(0),
@@ -1719,6 +1721,7 @@ mod tests {
             mechanism: ModuleLoadMechanism::EsModule,
             excludes: Vec::new(),
             imported_name: fallow_types::extract::ImportedName::Namespace,
+            any_name: false,
         };
         let importer_a = ResolvedModule {
             file_id: FileId(0),
@@ -1759,6 +1762,7 @@ mod tests {
             mechanism,
             excludes: Vec::new(),
             imported_name: fallow_types::extract::ImportedName::Namespace,
+            any_name: false,
         };
         let resolved = ResolvedModule {
             file_id: FileId(0),
@@ -1802,6 +1806,7 @@ mod tests {
             mechanism: ModuleLoadMechanism::EsModule,
             excludes: Vec::new(),
             imported_name,
+            any_name: false,
         };
         let resolved = ResolvedModule {
             file_id: FileId(0),

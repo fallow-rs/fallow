@@ -716,8 +716,7 @@ pub(super) mod tests {
                 path: files[0].path.clone(),
                 resolved_dynamic_patterns: mechanisms
                     .iter()
-                    .copied()
-                    .map(|mechanism| {
+                    .map(|&mechanism| {
                         let pattern = fallow_types::extract::DynamicImportPattern {
                             prefix: "./modules/".to_string(),
                             suffix: None,
@@ -725,6 +724,7 @@ pub(super) mod tests {
                             mechanism,
                             excludes: Vec::new(),
                             imported_name: fallow_types::extract::ImportedName::Namespace,
+                            any_name: false,
                         };
                         (pattern, vec![FileId(1)])
                     })

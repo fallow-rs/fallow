@@ -94,9 +94,11 @@ use crate::MemberKind;
 /// 4118: record Vue listener, model modifier, and normalized v-bind object
 /// prop supplies, remap click.right and click.middle listeners, and keep
 /// literal dots in normalized event names.
-/// 4119: record the `is` of a native Vue element apart from the dynamic
+/// 4119: record whether static text narrows the file name of an import of a
+/// run-time path join.
+/// 4122: record the `is` of a native Vue element apart from the dynamic
 /// component tags, because only Vue 2 renders a component there.
-pub const CACHE_VERSION: u32 = 4119;
+pub const CACHE_VERSION: u32 = 4122;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
@@ -628,4 +630,6 @@ pub struct CachedDynamicImportPattern<S = String> {
     pub(crate) import_kind: u8,
     /// Export name for a named import kind, empty otherwise.
     pub(crate) imported_name: S,
+    /// Whether no static text narrows the file name of a run-time path join.
+    pub(crate) any_name: bool,
 }

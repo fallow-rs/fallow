@@ -426,6 +426,9 @@ and [federated app credentials](https://learn.microsoft.com/en-us/entra/workload
 - Keep every checkout at `persist-credentials: false`.
 - Keep repository dependency installation out of `npm-publish`, both VSIX
   publisher jobs, and `publish-crates`.
+- Keep build caches out of `publish-crates`. It installs the toolchain of
+  `rust-toolchain.toml` directly, because the `setup-rust` action restores a
+  cache. Another job can write that cache.
 - Keep `--ignore-scripts` on every privileged `npm publish`.
 - Keep publication tools and their transitive dependency graph pinned in the
   dedicated lockfiles. Invoke them with `npx --no-install --prefix` so execution

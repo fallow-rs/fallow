@@ -296,33 +296,8 @@ impl ProcessTree {
     /// Check whether the child leader exited while preserving its process-group
     /// identity for safe descendant cleanup.
     #[cfg(unix)]
-    #[expect(
-        unsafe_code,
-        reason = "non-reaping POSIX child observation requires waitid"
-    )]
     pub fn has_exited_without_reaping(&self) -> io::Result<bool> {
-        let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
-        let process_id = libc::id_t::try_from(self.process_group_id)
-            .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
-        // SAFETY: `info` points to writable storage for a siginfo_t. WNOWAIT
-        // observes the dedicated child without releasing its PID or PGID.
-        let result = unsafe {
-            libc::waitid(
-                libc::P_PID,
-                process_id,
-                info.as_mut_ptr(),
-                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
-            )
-        };
-        if result != 0 {
-            return Err(io::Error::last_os_error());
-        }
-
-        // SAFETY: waitid initialized the siginfo_t on success.
-        let info = unsafe { info.assume_init() };
-        // SAFETY: si_pid reads initialized memory: waitid sets it on a state
-        // change, and the zeroed buffer keeps it 0 when WNOHANG finds none.
-        let exited = unsafe { info.si_pid() } != 0;
+        let exited = child_exited_without_reaping(self.process_group_id)?;
         // Only the apple EPERM branch of `terminate` reads this cache.
         #[cfg(target_vendor = "apple")]
         if exited {
@@ -407,6 +382,39 @@ impl ProcessTree {
     pub(crate) fn is_alive(&self) -> bool {
         false
     }
+}
+
+/// Whether the child `pid` of this process exited. The child stays unreaped,
+/// so its PID and PGID stay reserved. A process that is not a child of this
+/// process gives `ECHILD`.
+#[cfg(unix)]
+#[expect(
+    unsafe_code,
+    reason = "non-reaping POSIX child observation requires waitid"
+)]
+pub fn child_exited_without_reaping(pid: libc::pid_t) -> io::Result<bool> {
+    let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
+    let process_id =
+        libc::id_t::try_from(pid).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    // SAFETY: `info` points to writable storage for a siginfo_t. WNOWAIT
+    // observes the child without releasing its PID or PGID.
+    let result = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            process_id,
+            info.as_mut_ptr(),
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        )
+    };
+    if result != 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    // SAFETY: waitid initialized the siginfo_t on success.
+    let info = unsafe { info.assume_init() };
+    // SAFETY: si_pid reads initialized memory: waitid sets it on a state
+    // change, and the zeroed buffer keeps it 0 when WNOHANG finds none.
+    Ok(unsafe { info.si_pid() } != 0)
 }
 
 /// Outcome of a bounded child cleanup attempt.
@@ -606,35 +614,43 @@ fn resume_suspended_process(pid: u32) -> io::Result<()> {
     const THREAD_DISCOVERY_ATTEMPTS: usize = 20;
     const THREAD_DISCOVERY_DELAY: std::time::Duration = std::time::Duration::from_millis(5);
 
+    let mut last_error = None;
     for _ in 0..THREAD_DISCOVERY_ATTEMPTS {
-        match find_process_thread(pid) {
-            Ok(thread) => return resume_thread(&thread),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                std::thread::sleep(THREAD_DISCOVERY_DELAY);
-            }
-            Err(error) => return Err(error),
+        match resume_any_suspended_thread(pid) {
+            Ok(true) => return Ok(()),
+            Ok(false) => {}
+            Err(error) => last_error = Some(error),
         }
+        std::thread::sleep(THREAD_DISCOVERY_DELAY);
     }
 
-    Err(io::Error::new(
-        io::ErrorKind::NotFound,
-        format!("could not find suspended primary thread for fallow subprocess {pid}"),
-    ))
+    Err(last_error.unwrap_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("could not find suspended primary thread for fallow subprocess {pid}"),
+        )
+    }))
 }
 
+/// Resumes the first suspended thread of `pid`. False when `pid` has no
+/// suspended thread.
+///
+/// Security software can inject a running thread into a new process, and the
+/// snapshot can list that thread before the suspended primary thread. So the
+/// scan continues after a thread that runs, and after a thread that it cannot
+/// open or resume. It returns such an error only when it resumes no thread.
 #[cfg(windows)]
 #[expect(
     unsafe_code,
     reason = "thread discovery requires Windows ToolHelp FFI calls"
 )]
-fn find_process_thread(pid: u32) -> io::Result<WindowsHandle> {
+fn resume_any_suspended_thread(pid: u32) -> io::Result<bool> {
     use std::mem;
 
     use windows_sys::Win32::Foundation::{ERROR_NO_MORE_FILES, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
     };
-    use windows_sys::Win32::System::Threading::{OpenThread, THREAD_SUSPEND_RESUME};
 
     // SAFETY: The flags and process ID follow the ToolHelp API contract.
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
@@ -646,59 +662,96 @@ fn find_process_thread(pid: u32) -> io::Result<WindowsHandle> {
         dwSize: mem::size_of::<THREADENTRY32>() as u32,
         ..THREADENTRY32::default()
     };
+    let mut thread_error = None;
 
     // SAFETY: `entry` has the required size and remains valid for the call.
-    if unsafe { Thread32First(snapshot.raw(), &raw mut entry) } == 0 {
-        return Err(thread_enumeration_error(pid, ERROR_NO_MORE_FILES));
-    }
-
-    loop {
+    let mut found = unsafe { Thread32First(snapshot.raw(), &raw mut entry) } != 0;
+    while found {
         if entry.th32OwnerProcessID == pid {
-            // SAFETY: The thread ID came from a live ToolHelp snapshot.
-            let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID) };
-            if thread.is_null() {
-                return Err(io::Error::last_os_error());
+            match resume_thread(entry.th32ThreadID) {
+                Ok(true) => return Ok(true),
+                Ok(false) => {}
+                Err(error) => thread_error = Some(error),
             }
-            return Ok(WindowsHandle(thread as isize));
         }
-
         // SAFETY: `entry` remains initialized with the required size.
-        if unsafe { Thread32Next(snapshot.raw(), &raw mut entry) } == 0 {
-            return Err(thread_enumeration_error(pid, ERROR_NO_MORE_FILES));
-        }
+        found = unsafe { Thread32Next(snapshot.raw(), &raw mut entry) } != 0;
     }
+
+    let end = io::Error::last_os_error();
+    if end.raw_os_error() != i32::try_from(ERROR_NO_MORE_FILES).ok() {
+        return Err(end);
+    }
+    thread_error.map_or(Ok(false), Err)
 }
 
-#[cfg(windows)]
-fn thread_enumeration_error(pid: u32, no_more_files: u32) -> io::Error {
-    let error = io::Error::last_os_error();
-    if error.raw_os_error() == i32::try_from(no_more_files).ok() {
-        return io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("no thread found for fallow subprocess {pid}"),
-        );
-    }
-    error
-}
-
+/// Resumes the thread `thread_id`. False when the thread was not suspended.
 #[cfg(windows)]
 #[expect(
     unsafe_code,
-    reason = "resuming a Windows thread requires ResumeThread"
+    reason = "resuming a Windows thread requires OpenThread and ResumeThread"
 )]
-fn resume_thread(thread: &WindowsHandle) -> io::Result<()> {
-    use windows_sys::Win32::System::Threading::ResumeThread;
+fn resume_thread(thread_id: u32) -> io::Result<bool> {
+    use windows_sys::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
 
+    // SAFETY: OpenThread takes plain values and returns null on failure.
+    let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, thread_id) };
+    if thread.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let thread = WindowsHandle(thread as isize);
     // SAFETY: The handle was opened with THREAD_SUSPEND_RESUME access.
     let previous_count = unsafe { ResumeThread(thread.raw()) };
     if previous_count == u32::MAX {
         return Err(io::Error::last_os_error());
     }
-    if previous_count == 0 {
-        return Err(io::Error::other(
-            "fallow subprocess primary thread was not suspended",
-        ));
-    }
+    Ok(previous_count > 0)
+}
 
-    Ok(())
+#[cfg(all(test, windows))]
+#[expect(
+    clippy::expect_used,
+    reason = "test setup failures should fail at the exact setup operation"
+)]
+mod windows_tests {
+    use std::os::windows::io::AsRawHandle as _;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+
+    static READY: AtomicBool = AtomicBool::new(false);
+    static GO: AtomicBool = AtomicBool::new(false);
+
+    /// The threads of the test harness run and come first in the snapshot,
+    /// like a thread that security software injects into a new process.
+    #[test]
+    #[expect(unsafe_code, reason = "suspending a thread requires SuspendThread")]
+    fn windows_resume_skips_running_threads() {
+        use windows_sys::Win32::System::Threading::SuspendThread;
+
+        // The suspended thread only reads and writes atomics, so it holds no
+        // lock that another thread needs.
+        let worker = std::thread::spawn(|| {
+            READY.store(true, Ordering::SeqCst);
+            while !GO.load(Ordering::SeqCst) {
+                std::hint::spin_loop();
+            }
+        });
+        while !READY.load(Ordering::SeqCst) {
+            std::thread::yield_now();
+        }
+        // SAFETY: `worker` owns a live thread handle with full access.
+        let previous_count = unsafe { SuspendThread(worker.as_raw_handle().cast()) };
+        assert_eq!(previous_count, 0, "suspend the worker");
+
+        let resumed = resume_any_suspended_thread(std::process::id());
+        let again = resume_any_suspended_thread(std::process::id());
+        GO.store(true, Ordering::SeqCst);
+        assert!(resumed.expect("scan the threads"), "no thread was resumed");
+        assert!(
+            !again.expect("scan the threads"),
+            "a thread stayed suspended"
+        );
+        worker.join().expect("join the resumed worker");
+    }
 }

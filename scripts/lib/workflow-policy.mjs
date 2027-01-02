@@ -209,7 +209,10 @@ export const checkPullRequestTriggers = (workflows, allowedPullRequestWorkflows)
   return violations;
 };
 
-/** Verifies Dependabot auto-merge uses `pull_request` on `main` and checks actor plus PR author. */
+/**
+ * Verifies Dependabot auto-merge uses `pull_request` on `main`, checks actor plus PR author,
+ * grants the job only `pull-requests: read`, and does not check out the repository.
+ */
 export const checkDependabotAutoMerge = (doc, filename) => {
   const violations = [];
   const triggers = workflowTriggers(doc);
@@ -234,6 +237,13 @@ export const checkDependabotAutoMerge = (doc, filename) => {
       violations.push(
         `${filename} job ${jobName}: must guard github.event.pull_request.user.login == 'dependabot[bot]'`,
       );
+    }
+    const permissions = isPlainObject(job?.permissions) ? Object.entries(job.permissions) : [];
+    if (permissions.map((entry) => entry.join(": ")).join() !== "pull-requests: read") {
+      violations.push(`${filename} job ${jobName}: must grant only pull-requests: read`);
+    }
+    if ((job?.steps ?? []).some((step) => step?.uses?.startsWith("actions/checkout@"))) {
+      violations.push(`${filename} job ${jobName}: must not check out the repository`);
     }
   }
   return violations;
