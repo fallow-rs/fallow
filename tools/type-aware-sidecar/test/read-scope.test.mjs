@@ -524,6 +524,26 @@ test("a session names a refused package that only the compiler options name", ()
   });
 });
 
+test("a session matches the full package name in a path of the compiler options", () => {
+  for (const [mapped, expected] of [
+    ["dep", ["dep"]],
+    ["dep-extra", []],
+  ]) {
+    withLinkedDependency("outside", ({ root, file }) => {
+      const alias = [`./node_modules/${mapped}/index.d.ts`];
+      writeConfig(root, {
+        compilerOptions: { ...COMPILER_OPTIONS, paths: { alias } },
+        files: ["src/own.ts"],
+      });
+      withSession(root, (next) => {
+        assert.deepEqual(namedPackages(next()), ["dep"]);
+        writeFileSync(file, "export const own = 1;\n");
+        assert.deepEqual(namedPackages(next({ changed: [file] })), expected, mapped);
+      });
+    });
+  }
+});
+
 test("a path mapping to a linked package gives the path of the refused file", () => {
   withLinkedDependency("outside", ({ root, target }) => {
     writeConfig(root, {
