@@ -137,6 +137,7 @@ pub(super) const KNIP_PLUGIN_KEYS: &[&str] = &[
     "c8",
     "capacitor",
     "changesets",
+    "cloudflare",
     "commitizen",
     "commitlint",
     "convex",
@@ -277,7 +278,6 @@ pub(super) const KNIP_UNSUPPORTED_PLUGIN_KEYS: &[&str] = &[
     "catalyst",
     "changelogen",
     "changelogithub",
-    "cloudflare",
     "create-typescript-app",
     "ember-template-lint",
     "env",
@@ -370,6 +370,7 @@ pub(super) const KNIP_UNSUPPORTED_PLUGIN_KEYS: &[&str] = &[
 /// `plugin_keys_resolve_to_builtin_plugins` until it is declared here.
 const KNIP_PLUGIN_KEY_ALIASES: &[(&str, &str)] = &[
     ("astro-markdoc", "markdoc"),
+    ("cloudflare", "cloudflare-cli"),
     ("electron-builder", "electron"),
     ("electron-forge", "electron"),
     ("electron-vite", "electron"),

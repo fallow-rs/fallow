@@ -1453,6 +1453,7 @@ mod tests {
             "vitest": {"config": ["vitest.config.ts"]},
             "jest": {"config": ["jest.config.{js,ts}", "package.json"]},
             "next": {"config": "config/next.custom.mjs"},
+            "cloudflare": {"config": ["cloudflare.config.ts", "config/worker.ts"]},
             "workspaces": {
                 "apps/web": {"playwright": {"config": "playwright.config.{js,ts,mjs}"}},
                 "apps/api": {"playwright": {"config": "custom.ts"}}
@@ -1488,6 +1489,11 @@ mod tests {
         assert_eq!(
             warning_for(&warnings, "next").message,
             "plugin config `next` names config files that fallow does not find by file name: `config/next.custom.mjs`"
+        );
+        // `cloudflare` is the knip key of the fallow `cloudflare-cli` plugin.
+        assert_eq!(
+            warning_for(&warnings, "cloudflare").message,
+            "plugin config `cloudflare` names config files that fallow does not find by file name: `config/worker.ts`"
         );
         assert!(
             warning_for(&warnings, "workspaces.apps/web.playwright")
