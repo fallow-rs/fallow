@@ -61,8 +61,10 @@ generates different code without it. In the
 16,472 bytes for default.
 
 The fat LTO step does not need the debug information, but loads it into
-memory. `scripts/size-rustc-wrapper.sh` removes it from the LTO bitcode of
-each library with `opt --strip-debug`. On one commit, the stripped size of
+memory. `scripts/size-rustc-wrapper.sh` removes it with `opt --strip-debug`
+from each library that Cargo compiles only to LTO bitcode. `oxc_sourcemap` is
+also a `cdylib`, so Cargo adds object code to it and to its dependencies. The
+wrapper does not change these libraries. On one commit, the stripped size of
 both builds is equal with and without this step. At most six group totals
 change, each by 16 bytes or less. `cargo-bloat` reads only the symbol table.
 
@@ -74,15 +76,17 @@ folder would mix stripped libraries into a `release-debug` profiling build.
 | Build | LTO input | Runs | Peak swap | Build time |
 |---|---|---:|---:|---:|
 | Default | With debug information | 1 | 22.6 GiB | 65 min |
-| Default | Without debug information | 2 | 10.6 and 12.4 GiB | 24 and 29 min |
+| Default | Without debug information | 4 | 10.6 to 12.5 GiB | 24 to 33 min |
 | Minimal | With debug information | 1 | 19.5 GiB | 45 min |
-| Minimal | Without debug information | 2 | 11.5 and 11.5 GiB | 18 and 24 min |
+| Minimal | Without debug information | 4 | 10.4 to 12.2 GiB | 18 to 29 min |
 
 The rows with debug information come from
 [this validation run](https://github.com/fallow-rs/fallow/actions/runs/53195116190).
-The other rows come from
-[this probe run](https://github.com/fallow-rs/fallow/actions/runs/53214838633),
-which had no Rust cache.
+The other rows come from runs
+[53214838633](https://github.com/fallow-rs/fallow/actions/runs/53214838633),
+[53221497442](https://github.com/fallow-rs/fallow/actions/runs/53221497442) and
+[53226307418](https://github.com/fallow-rs/fallow/actions/runs/53226307418).
+They had no Rust cache.
 
 The job adds a 36 GiB swap file. `fallow-core` and `fallow-engine` compile at
 the same time and use most of the remaining swap.
