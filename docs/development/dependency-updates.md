@@ -7,8 +7,13 @@ workflows take them to `main` without a maintainer in most cases.
 
 1. Dependabot opens a pull request. The cooldown in `.github/dependabot.yml`
    waits 7 days after each upstream release.
-2. `dependabot-auto-merge.yml` arms GitHub auto-merge for every update that is
-   not a major version. It runs on `pull_request`, because GitHub restricts
+2. `dependabot-auto-merge.yml` arms GitHub auto-merge when the Dependabot
+   metadata says `semver-minor` or `semver-patch`. An update without that
+   type, for example a grouped or security update, waits for step 3. The same
+   applies when the squash header would be longer than 100 characters. GitHub
+   builds that header from the title, or from the commit subject when the pull
+   request has one commit, and adds the pull request number. The workflow
+   runs on `pull_request`, because GitHub restricts
    `pull_request_target` on public repositories by default. It uses the token
    of the fallow-dependabot GitHub App, so a merge of a workflow change works
    and starts CI on `main`. When the checks already passed, it merges at once.

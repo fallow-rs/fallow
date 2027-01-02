@@ -365,6 +365,7 @@ fn cached_dynamic_patterns_to_module(
             span: Span::new(pattern.span_start, pattern.span_end),
             mechanism: pattern.mechanism,
             imported_name: cached_to_imported_name(pattern.import_kind, pattern.imported_name),
+            any_name: pattern.any_name,
         })
         .collect()
 }
@@ -682,6 +683,7 @@ fn module_dynamic_patterns_to_cached(
                 mechanism: pattern.mechanism,
                 import_kind,
                 imported_name,
+                any_name: pattern.any_name,
             }
         })
         .collect()

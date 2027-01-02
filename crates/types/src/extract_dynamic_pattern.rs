@@ -29,4 +29,10 @@ pub struct DynamicImportPattern {
     /// match as text or a URL, so the match stays in use but no export gets
     /// credit (`SideEffect`).
     pub imported_name: ImportedName,
+    /// Whether the pattern comes from a path that the code joins at run time,
+    /// such as `path.join(root, file)`, and no static text narrows the file
+    /// name. An extension or an index file name does not narrow it. The
+    /// resolver ignores such a pattern when its folder holds a whole package or
+    /// is a parent of the importing directory.
+    pub any_name: bool,
 }

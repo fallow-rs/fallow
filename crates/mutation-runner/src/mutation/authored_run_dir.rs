@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use super::companion::InstalledCompanion;
-use super::companion_temp::{create_locked_dir, private_options, remove_dir};
+use super::companion_temp::{OwnerLock, create_registered_dir, private_options, remove_dir};
 use super::run_dir::{Layout, RunDir, RunFile, content_hash, layout, write_into};
 
 /// The name prefix of an authored run directory and of its owner file.
@@ -46,7 +46,7 @@ const REMOVE_PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
 pub struct AuthoredRunDir {
     dir: PathBuf,
     owner_path: PathBuf,
-    owner: Option<fs::File>,
+    owner: OwnerLock,
     /// The key of the directory in the signal cleanup of `fallow-process`.
     cleanup: u64,
 }
@@ -99,16 +99,12 @@ impl AuthoredRunDir {
             let name = format!("{AUTHORED_PREFIX}{}", unique_suffix());
             let dir = runs.join(&name);
             let owner_path = runs.join(format!("{name}{OWNER_SUFFIX}"));
-            let created =
-                fallow_process::create_cleanup_paths(vec![dir.clone(), owner_path.clone()], || {
-                    create_locked_dir(&dir, &owner_path)
-                });
-            match created {
+            match create_registered_dir(&dir, &owner_path) {
                 Ok((owner, cleanup)) => {
                     return Ok(Self {
                         dir,
                         owner_path,
-                        owner: Some(owner),
+                        owner,
                         cleanup,
                     });
                 }
@@ -125,7 +121,7 @@ impl AuthoredRunDir {
     /// Deletes the directory with `remove` and then the owner file. The
     /// entry stays registered until the paths are gone: a signal during the
     /// delete must still find them.
-    fn release(&mut self, remove: impl Fn(&Path) -> bool) {
+    fn release(&self, remove: impl Fn(&Path) -> bool) {
         let removed = (0..REMOVE_ATTEMPTS).any(|attempt| {
             if attempt > 0 {
                 std::thread::sleep(REMOVE_PAUSE);
@@ -133,7 +129,7 @@ impl AuthoredRunDir {
             remove(&self.dir)
         });
         // The lock goes first: Windows cannot delete a file that is open.
-        drop(self.owner.take());
+        self.owner.release();
         // A directory that is still there keeps its owner file, so that the
         // sweep of a later run can find it and try again.
         if removed {
@@ -275,7 +271,7 @@ mod tests {
     #[test]
     fn the_paths_stay_registered_while_drop_deletes_them() {
         let cache = tempfile::tempdir().unwrap();
-        let (_, mut guard) = write_authored_run_dir(cache.path(), &files(), None).unwrap();
+        let (_, guard) = write_authored_run_dir(cache.path(), &files(), None).unwrap();
         let cleanup = guard.cleanup;
         assert!(fallow_process::is_cleanup_registered(cleanup));
         let registered = std::cell::Cell::new(false);
@@ -294,7 +290,7 @@ mod tests {
     #[test]
     fn the_next_run_removes_a_directory_whose_owner_lock_is_free() {
         let cache = tempfile::tempdir().unwrap();
-        let (left, mut guard) = write_authored_run_dir(cache.path(), &files(), None).unwrap();
+        let (left, guard) = write_authored_run_dir(cache.path(), &files(), None).unwrap();
         // The end of the process releases the lock and skips each cleanup.
         // A drop alone does not free the lock: a child that a parallel test
         // forks keeps a copy of the descriptor until it calls exec. The

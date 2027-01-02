@@ -48,7 +48,7 @@ pub use store::{GRAPH_CACHE_FILE, GraphCacheStore};
 /// Never reuse a version number that a published build wrote, even from a
 /// development commit. Git history and the CHANGELOG record the reason for
 /// each bump.
-pub const GRAPH_CACHE_VERSION: u32 = 4068;
+pub const GRAPH_CACHE_VERSION: u32 = 4069;
 
 /// Cached form of a resolved target.
 ///
@@ -1631,6 +1631,7 @@ mod tests {
             mechanism: ModuleLoadMechanism::EsModule,
             excludes: Vec::new(),
             imported_name: fallow_types::extract::ImportedName::Namespace,
+            any_name: false,
         };
         let module = ModuleInfo {
             dynamic_import_patterns: vec![pattern.clone()],

@@ -252,6 +252,8 @@ jobs:
               - 'crates/connect/src/cloud/login.rs'
               - 'crates/cli/src/write_scope.rs'
               - 'crates/cli/Cargo.toml'
+              - 'crates/process/src/cleanup_paths.rs'
+              - 'crates/process/src/pipe_collector.rs'
               - 'crates/process/src/scoped_child.rs'
               - 'crates/process/src/shell_command.rs'
               - 'crates/process/src/process_tree.rs'
@@ -377,6 +379,7 @@ jobs:
               - 'npm/**'
             actions:
               - '.github/**'
+              - 'action.yml'
             docker:
               - 'Dockerfile'
               - 'Dockerfile.dev'
@@ -1027,7 +1030,9 @@ jobs:
       # One audit test runs the type-aware sidecar, which reads paths from the
       # compiler.
       # The process liveness tests also run here: only Windows keeps an ended
-      # process while a handle to it is open.
+      # process while a handle to it is open. The `windows_` tests of
+      # fallow-process cover Job Objects, thread resume and the delete of an
+      # open file.
       # The CLI command tree must also fit on a 1 MiB thread on Windows.
       - name: Install type-aware sidecar dependencies
         run: npm ci --prefix tools/type-aware-sidecar --no-audit --no-fund --ignore-scripts
@@ -1054,6 +1059,7 @@ jobs:
           | (package(fallow-lsp) & test(windows_initialization_publishes_uri_safe_diagnostics))
           | (package(fallow-mcp) & test(completed_success_cleans_descendant_process_tree))
           | (package(fallow-process) & test(windows_job_object_terminates_descendants_without_taskkill_lookup))
+          | (package(fallow-process) & (test(/::windows_/) | test(cleanup_paths::tests) | test(pipe_collector::tests)))
           | (package(fallow-process) & (test(nested_managed_process_tree_terminates_inherited_child) | test(an_exited_process_with_an_open_handle_is_not_alive)))
           | ((package(fallow-config) | package(fallow-types) | package(fallow-io)) & kind(lib))
           | (package(fallow-graph) & (test(package_source) | test(resolve_honors_) | test(static_dir_relative_path_safety)))
@@ -2248,7 +2254,7 @@ jobs:
       # intentionally lax CI YAML used as fallow analysis fixtures, not real workflows.
       # Pin zizmor so a new release adding/strengthening an audit cannot redden
       # CI on main with no fallow change (v1.26.1 added the adhoc-packages audit,
-      # suppressed for ci.yml/release.yml in .github/zizmor.yml). Bump deliberately.
+      # suppressed for ci.yml in .github/zizmor.yml). Bump deliberately.
       - run: uvx zizmor@1.26.1 --config .github/zizmor.yml --min-confidence medium --format plain .github/ action.yml
 
   msrv:
@@ -2450,11 +2456,13 @@ jobs:
     permissions: {}
     steps:
       - name: All checks passed
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
         run: |
-          results='${{ toJSON(needs.*.result) }}'
-          for result in $(echo "$results" | jq -r '.[]'); do
-            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
-              echo "::error::Job failed with result: $result"
-              exit 1
-            fi
-          done
+          set -euo pipefail
+          # An empty or malformed list also fails, because it proves nothing.
+          if ! jq -e 'type == "array" and length > 0 and all(. == "success" or . == "skipped")' <<<"$RESULTS" >/dev/null; then
+            echo "::error::A needed job did not pass. Results:"
+            printf '%s\n' "$RESULTS"
+            exit 1
+          fi

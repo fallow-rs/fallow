@@ -28,7 +28,7 @@ use std::hash::BuildHasher;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Once;
+use std::sync::{Arc, Mutex, Once, PoisonError, TryLockError as MutexTryLockError};
 use std::time::{Duration, SystemTime};
 
 /// The name prefix of each companion temp directory and its lock file. The
@@ -57,7 +57,7 @@ const REMOVE_PAUSE: Duration = Duration::from_millis(50);
 pub struct CompanionTemp {
     dir: PathBuf,
     lock_path: PathBuf,
-    lock: Option<File>,
+    lock: OwnerLock,
     /// The key of the directory in the signal cleanup of `fallow-process`.
     cleanup: u64,
 }
@@ -71,22 +71,18 @@ impl CompanionTemp {
             let name = format!("{PREFIX}{}", unique_suffix());
             let lock_path = parent.join(format!("{name}{LOCK_SUFFIX}"));
             let dir = parent.join(&name);
-            let created =
-                fallow_process::create_cleanup_paths(vec![dir.clone(), lock_path.clone()], || {
-                    create_locked_dir(&dir, &lock_path)
-                });
-            let (lock, cleanup) = match created {
+            let (lock, cleanup) = match create_registered_dir(&dir, &lock_path) {
                 Ok(created) => created,
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(error) => return Err(error),
             };
-            if let Ok(own) = lock.metadata() {
+            if let Some(own) = lock.metadata() {
                 SWEEP.call_once(|| sweep_stale(parent, SystemTime::now(), &own));
             }
             return Ok(Self {
                 dir,
                 lock_path,
-                lock: Some(lock),
+                lock,
                 cleanup,
             });
         }
@@ -119,7 +115,7 @@ impl CompanionTemp {
     /// Deletes the directory with `remove` and then the lock file. The
     /// entry stays registered until the paths are gone: a signal during the
     /// delete must still find them.
-    fn release(&mut self, remove: impl Fn(&Path) -> bool) {
+    fn release(&self, remove: impl Fn(&Path) -> bool) {
         let removed = (0..REMOVE_ATTEMPTS).any(|attempt| {
             if attempt > 0 {
                 std::thread::sleep(REMOVE_PAUSE);
@@ -127,7 +123,7 @@ impl CompanionTemp {
             remove(&self.dir)
         });
         // The lock goes first: Windows cannot delete a file that is open.
-        drop(self.lock.take());
+        self.lock.release();
         // A directory that is still there keeps its lock file, so that a
         // later sweep can find it and try again.
         if removed {
@@ -137,10 +133,67 @@ impl CompanionTemp {
     }
 }
 
+/// The locked lock file of a directory. The owner and the signal cleanup of
+/// `fallow-process` share it, and the first of them closes it.
+#[derive(Debug)]
+pub(super) struct OwnerLock(Arc<Mutex<Option<File>>>);
+
+impl OwnerLock {
+    fn new(file: File) -> Self {
+        Self(Arc::new(Mutex::new(Some(file))))
+    }
+
+    /// Closes the file, which releases the lock.
+    pub(super) fn release(&self) {
+        drop(self.take());
+    }
+
+    /// Takes the open file. `None` when the lock is already released.
+    pub(super) fn take(&self) -> Option<File> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+
+    /// The metadata of the open file.
+    fn metadata(&self) -> Option<Metadata> {
+        let file = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        file.as_ref()?.metadata().ok()
+    }
+
+    /// A callback that closes the file. It does not wait for the owner: a
+    /// panic hook can call it on the thread that is in [`OwnerLock::release`],
+    /// and that owner already closes the file.
+    fn release_callback(&self) -> Box<dyn FnOnce() + Send> {
+        let lock = Arc::clone(&self.0);
+        Box::new(move || {
+            let file = match lock.try_lock() {
+                Ok(mut file) => file.take(),
+                Err(MutexTryLockError::Poisoned(error)) => error.into_inner().take(),
+                Err(MutexTryLockError::WouldBlock) => None,
+            };
+            drop(file);
+        })
+    }
+}
+
+/// Creates `dir` with its locked lock file at `lock_path`, and registers both
+/// in the signal cleanup of `fallow-process`. Returns the lock and the key of
+/// the registration. An error leaves neither path. A lock file that exists
+/// gives an error of kind [`io::ErrorKind::AlreadyExists`].
+pub(super) fn create_registered_dir(dir: &Path, lock_path: &Path) -> io::Result<(OwnerLock, u64)> {
+    fallow_process::create_cleanup_paths_with_release(
+        vec![dir.to_path_buf(), lock_path.to_path_buf()],
+        || {
+            let lock = OwnerLock::new(create_locked_dir(dir, lock_path)?);
+            let release = lock.release_callback();
+            Ok((lock, release))
+        },
+    )
+}
+
 /// Creates the lock file at `lock_path`, locks it, and creates `dir`. An
 /// error leaves neither path. A lock file that exists gives an error of kind
 /// [`io::ErrorKind::AlreadyExists`].
-pub(super) fn create_locked_dir(dir: &Path, lock_path: &Path) -> io::Result<File> {
+fn create_locked_dir(dir: &Path, lock_path: &Path) -> io::Result<File> {
     let lock = private_options().create_new(true).open(lock_path)?;
     if let Err(error) = lock.lock().and_then(|()| create_private_dir(dir)) {
         drop(lock);
@@ -296,7 +349,7 @@ mod tests {
     #[test]
     fn the_paths_stay_registered_while_drop_deletes_them() {
         let parent = tempfile::tempdir().unwrap();
-        let mut temp = CompanionTemp::create(parent.path()).unwrap();
+        let temp = CompanionTemp::create(parent.path()).unwrap();
         let cleanup = temp.cleanup;
         let registered = std::cell::Cell::new(false);
         temp.release(|dir| {
@@ -307,6 +360,16 @@ mod tests {
         assert!(!fallow_process::is_cleanup_registered(cleanup));
         drop(temp);
         assert_eq!(fs::read_dir(parent.path()).unwrap().count(), 0);
+    }
+
+    /// A sweep of another process can take the lock only when the file is
+    /// closed, and Windows can delete the file only then.
+    #[test]
+    fn the_signal_cleanup_closes_the_lock_file() {
+        let parent = tempfile::tempdir().unwrap();
+        let temp = CompanionTemp::create(parent.path()).unwrap();
+        temp.lock.release_callback()();
+        assert!(temp.lock.take().is_none(), "the lock file is still open");
     }
 
     #[test]

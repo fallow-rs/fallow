@@ -346,6 +346,7 @@ fn release_resolution_payload_drops_copied_vectors_only() {
             mechanism: ModuleLoadMechanism::EsModule,
             excludes: Vec::new(),
             imported_name: crate::extract::ImportedName::Namespace,
+            any_name: true,
         }],
         require_calls: vec![RequireCallInfo {
             source: "./required".to_string(),

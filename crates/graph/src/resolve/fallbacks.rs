@@ -1472,6 +1472,7 @@ mod tests {
             mechanism: ModuleLoadMechanism::EsModule,
             excludes: Vec::new(),
             imported_name: fallow_types::extract::ImportedName::Namespace,
+            any_name: false,
         }
     }
 

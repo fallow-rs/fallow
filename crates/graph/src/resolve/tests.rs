@@ -761,6 +761,7 @@ fn dynamic_patterns_matches_files_in_dir() {
         mechanism: ModuleLoadMechanism::EsModule,
         excludes: Vec::new(),
         imported_name: fallow_types::extract::ImportedName::Namespace,
+        any_name: false,
     }];
     let canonical_paths = vec![
         PathBuf::from("/project/src/locales/en.json"),
@@ -790,6 +791,8 @@ fn dynamic_patterns_matches_files_in_dir() {
         &PatternScope {
             root: Path::new("/project"),
             from_dir,
+            importer: FileId(u32::MAX),
+            package_roots: &[],
             project_starts: &|_| Vec::new(),
         },
         &patterns,
@@ -814,6 +817,7 @@ fn dynamic_patterns_no_matches_preserves_empty_target_row() {
             mechanism: ModuleLoadMechanism::EsModule,
             excludes: Vec::new(),
             imported_name: fallow_types::extract::ImportedName::Namespace,
+            any_name: false,
         },
         DynamicImportPattern {
             prefix: "./[".into(),
@@ -822,6 +826,7 @@ fn dynamic_patterns_no_matches_preserves_empty_target_row() {
             mechanism: ModuleLoadMechanism::EsModule,
             excludes: Vec::new(),
             imported_name: fallow_types::extract::ImportedName::Namespace,
+            any_name: false,
         },
     ];
     let canonical_paths = vec![PathBuf::from("/project/src/utils.ts")];
@@ -836,6 +841,8 @@ fn dynamic_patterns_no_matches_preserves_empty_target_row() {
         &PatternScope {
             root: Path::new("/project"),
             from_dir,
+            importer: FileId(u32::MAX),
+            package_roots: &[],
             project_starts: &|_| Vec::new(),
         },
         &patterns,
@@ -863,6 +870,8 @@ fn dynamic_patterns_empty_patterns_list() {
         &PatternScope {
             root: Path::new("/project"),
             from_dir,
+            importer: FileId(u32::MAX),
+            package_roots: &[],
             project_starts: &|_| Vec::new(),
         },
         &[],
@@ -899,6 +908,7 @@ fn dynamic_patterns_apply_excludes_and_escaped_literals() {
             mechanism: ModuleLoadMechanism::EsModule,
             excludes: vec!["./pages/skip.js".into(), "**/draft.js".into()],
             imported_name: fallow_types::extract::ImportedName::Namespace,
+            any_name: false,
         },
         DynamicImportPattern {
             prefix: "./[[]id[]]/".into(),
@@ -907,6 +917,7 @@ fn dynamic_patterns_apply_excludes_and_escaped_literals() {
             mechanism: ModuleLoadMechanism::EsModule,
             excludes: Vec::new(),
             imported_name: fallow_types::extract::ImportedName::Namespace,
+            any_name: false,
         },
     ];
 
@@ -915,6 +926,8 @@ fn dynamic_patterns_apply_excludes_and_escaped_literals() {
         &PatternScope {
             root: Path::new("/project"),
             from_dir,
+            importer: FileId(u32::MAX),
+            package_roots: &[],
             project_starts: &|_| Vec::new(),
         },
         &patterns,
@@ -936,6 +949,7 @@ fn dynamic_patterns_glob_prefix_passthrough() {
         mechanism: ModuleLoadMechanism::EsModule,
         excludes: Vec::new(),
         imported_name: fallow_types::extract::ImportedName::Namespace,
+        any_name: false,
     }];
     let canonical_paths = vec![
         PathBuf::from("/project/src/utils.ts"),
@@ -959,6 +973,8 @@ fn dynamic_patterns_glob_prefix_passthrough() {
         &PatternScope {
             root: Path::new("/project"),
             from_dir,
+            importer: FileId(u32::MAX),
+            package_roots: &[],
             project_starts: &|_| Vec::new(),
         },
         &patterns,
@@ -1083,6 +1099,7 @@ fn dynamic_patterns_prefix_without_suffix() {
         mechanism: ModuleLoadMechanism::EsModule,
         excludes: Vec::new(),
         imported_name: fallow_types::extract::ImportedName::Namespace,
+        any_name: false,
     }];
     let canonical_paths = vec![
         PathBuf::from("/project/src/pages/Home.tsx"),
@@ -1112,6 +1129,8 @@ fn dynamic_patterns_prefix_without_suffix() {
         &PatternScope {
             root: Path::new("/project"),
             from_dir,
+            importer: FileId(u32::MAX),
+            package_roots: &[],
             project_starts: &|_| Vec::new(),
         },
         &patterns,
@@ -1135,6 +1154,7 @@ fn dynamic_patterns_empty_canonical_paths() {
         mechanism: ModuleLoadMechanism::EsModule,
         excludes: Vec::new(),
         imported_name: fallow_types::extract::ImportedName::Namespace,
+        any_name: false,
     }];
 
     let result = resolve_dynamic_patterns(
@@ -1142,6 +1162,8 @@ fn dynamic_patterns_empty_canonical_paths() {
         &PatternScope {
             root: Path::new("/project"),
             from_dir,
+            importer: FileId(u32::MAX),
+            package_roots: &[],
             project_starts: &|_| Vec::new(),
         },
         &patterns,
@@ -1175,6 +1197,7 @@ fn parent_pattern(prefix: &str, excludes: &[&str]) -> DynamicImportPattern {
             .map(|exclude| (*exclude).to_string())
             .collect(),
         imported_name: fallow_types::extract::ImportedName::Namespace,
+        any_name: false,
     }
 }
 
@@ -1197,6 +1220,8 @@ fn dynamic_patterns_parent_steps_match_relative_to_the_importer() {
         &PatternScope {
             root: Path::new("/project"),
             from_dir: Path::new("/project/src/[id]"),
+            importer: FileId(u32::MAX),
+            package_roots: &[],
             project_starts: &|_| Vec::new(),
         },
         &patterns,
@@ -1222,6 +1247,8 @@ fn dynamic_patterns_parent_steps_stay_inside_the_root() {
         &PatternScope {
             root: Path::new("/project"),
             from_dir: Path::new("/project/src"),
+            importer: FileId(u32::MAX),
+            package_roots: &[],
             project_starts: &|_| Vec::new(),
         },
         &patterns,
@@ -1255,6 +1282,8 @@ fn dynamic_patterns_parent_steps_match_canonical_paths() {
         &PatternScope {
             root: Path::new("/real"),
             from_dir: Path::new("/real/src/a"),
+            importer: FileId(u32::MAX),
+            package_roots: &[],
             project_starts: &|_| Vec::new(),
         },
         &patterns,
@@ -1276,6 +1305,8 @@ fn dynamic_patterns_exclude_above_the_base_removes_no_file() {
         &PatternScope {
             root: Path::new("/project"),
             from_dir: Path::new("/project/src/pages"),
+            importer: FileId(u32::MAX),
+            package_roots: &[],
             project_starts: &|_| Vec::new(),
         },
         &patterns,
