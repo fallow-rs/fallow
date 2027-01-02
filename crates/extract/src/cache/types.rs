@@ -98,7 +98,9 @@ use crate::MemberKind;
 /// run-time path join.
 /// 4120: decode HTML character references in Vue slot outlet and legacy slot
 /// attribute names.
-pub const CACHE_VERSION: u32 = 4120;
+/// 4121: record the `is` of a native Vue element apart from the dynamic
+/// component tags, because only Vue 2 renders a component there.
+pub const CACHE_VERSION: u32 = 4121;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the

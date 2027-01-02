@@ -2495,6 +2495,39 @@ fn a_vue_generic_attribute_with_braces_and_gt_keeps_the_script_body() {
     );
 }
 
+/// Issue #8227: ordinary HTML `is` / `:is` on native elements does not mark
+/// Vue component contracts incomplete, whereas `is="vue:Notice"` does.
+#[test]
+fn vue_ordinary_is_attribute_on_native_element_stays_complete() {
+    for attr in [r#"is="custom-button""#, r#":is="kind""#, ""] {
+        let source = format!(
+            "<script setup lang=\"ts\">import Notice from './Notice.vue'; const kind = 'custom-button';</script>\n\
+             <template><Notice /><button {attr}>Save</button></template>\n"
+        );
+        let info = parse_sfc(&source, "App.vue");
+        let contracts = info.component_contracts.as_deref().expect("contracts");
+        assert!(
+            contracts.incomplete_frameworks.is_empty(),
+            "attr `{attr}` should not mark Vue contracts incomplete: {:?}",
+            contracts.incomplete_frameworks
+        );
+    }
+
+    let vue_prefixed = parse_sfc(
+        "<script setup lang=\"ts\">import Notice from './Notice.vue';</script>\n\
+         <template><button is=\"vue:Notice\" detail>Save</button></template>\n",
+        "App.vue",
+    );
+    let contracts = vue_prefixed
+        .component_contracts
+        .as_deref()
+        .expect("contracts");
+    assert!(
+        !contracts.incomplete_frameworks.is_empty(),
+        "is=\"vue:Notice\" should mark Vue dynamic component usage"
+    );
+}
+
 /// Issue #8233: `<slot name="...">` and legacy `slot="..."` decode HTML
 /// character references so `#r&d` matches `<slot name="r&amp;d">`.
 #[test]

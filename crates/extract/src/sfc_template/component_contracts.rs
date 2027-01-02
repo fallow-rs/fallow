@@ -324,12 +324,43 @@ fn collect_dynamic_tag(
     span_start: u32,
     facts: &mut ComponentContractFacts,
 ) {
+    if framework == ComponentFramework::Vue && is_vue_2_component_tag(tag) {
+        collect_vue_2_component_tag(tag, span_start, facts);
+        return;
+    }
     facts
         .incomplete_frameworks
         .push(dynamic_tag_reach(framework));
     facts
         .invocations
         .extend(named_dynamic_component(tag, span_start));
+}
+
+/// Whether only Vue 2 reads the `is` of this dynamic tag. Vue 3 renders a
+/// native element as it is, unless a static `is` starts with `vue:`.
+fn is_vue_2_component_tag(tag: &ParsedTag) -> bool {
+    is_vue_native_tag(&tag.name)
+        && !tag.attrs.iter().any(|attr| {
+            attr.name == "is"
+                && attr
+                    .value
+                    .as_deref()
+                    .is_some_and(|value| value.starts_with("vue:"))
+        })
+}
+
+/// Record the components that a native element can render in Vue 2. The
+/// analysis reads them only for a file that can use Vue 2.
+fn collect_vue_2_component_tag(
+    tag: &ParsedTag,
+    span_start: u32,
+    facts: &mut ComponentContractFacts,
+) {
+    let target = named_dynamic_component(tag, span_start)
+        .map_or(ComponentReference::Unknown, |caller| caller.target);
+    if !facts.vue_2_native_is.contains(&target) {
+        facts.vue_2_native_is.push(target);
+    }
 }
 
 /// The caller for `<component is="Name">` or `<component :is="'Name'">`. Vue
@@ -710,6 +741,12 @@ const NATIVE_HTML_OR_SVG_TAGS: &[&str] = &[
 
 pub(super) fn is_native_html_or_svg_tag(tag: &str) -> bool {
     NATIVE_HTML_OR_SVG_TAGS.contains(&tag)
+}
+
+/// Whether Vue renders the tag as an element. Vue does not know the `search`
+/// element.
+fn is_vue_native_tag(name: &str) -> bool {
+    name != "search" && is_native_html_or_svg_tag(name)
 }
 
 pub(super) fn is_vue_builtin_component(name: &str) -> bool {
@@ -1152,8 +1189,8 @@ fn resolve_tag<'a>(
     facts: &mut ComponentContractFacts,
 ) -> Option<TagTarget<'a>> {
     // Vue renders `<dialog>` as an element, also when the file imports a
-    // component with the name `Dialog`. Vue does not know the `search` element.
-    if framework == ComponentFramework::Vue && name != "search" && is_native_html_or_svg_tag(name) {
+    // component with the name `Dialog`.
+    if framework == ComponentFramework::Vue && is_vue_native_tag(name) {
         return None;
     }
     let imported = imports.iter().find(|import| {

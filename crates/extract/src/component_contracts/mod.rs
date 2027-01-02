@@ -1701,6 +1701,10 @@ pub fn merge(
     target.declarations.extend(facts.declarations);
     target.invocations.extend(facts.invocations);
     target.escapes.extend(facts.escapes);
+    for reference in &mut facts.vue_2_native_is {
+        remap_reference(reference, offset);
+    }
+    target.vue_2_native_is.extend(facts.vue_2_native_is);
     target
         .incomplete_frameworks
         .extend(facts.incomplete_frameworks);
