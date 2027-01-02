@@ -4,7 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use fallow_extract::JsText;
-use oxc_ast::ast::{Expression, Statement};
+use oxc_ast::ast::{CallExpression, Expression, ObjectProperty, Statement};
+use oxc_ast_visit::{Visit, walk};
 
 use super::{Plugin, PluginResult, config_parser, module_request};
 use crate::discover::project_read;
@@ -56,11 +57,10 @@ impl Plugin for CloudflareCliPlugin {
     ) -> PluginResult {
         ast.read(|program| {
             let mut result = PluginResult::default();
-            if let Some(entry) = config_parser::find_config_object(program)
-                .and_then(|obj| config_parser::property_expr(obj, "worker"))
-                .and_then(worker_entrypoint)
-            {
-                add_worker(&mut result, &entry, ast.path, root);
+            let mut workers = WorkerEntrypoints::default();
+            workers.visit_program(program);
+            for entry in &workers.paths {
+                add_worker(&mut result, entry, ast.path, root);
             }
             // Production excludes the root config from the source graph.
             for statement in &program.body {
@@ -87,15 +87,50 @@ impl Plugin for CloudflareCliPlugin {
     }
 }
 
-fn worker_entrypoint(worker: &Expression<'_>) -> Option<String> {
-    let worker = worker.get_inner_expression();
-    if let Expression::CallExpression(call) = worker
-        && !matches!(&call.callee, Expression::Identifier(id) if id.name == "defineWorker")
-    {
-        return None;
+/// The literal `entrypoint` paths of each Worker definition: a `worker` property
+/// or a `defineWorker` call. A config can select a Worker by mode, or export one
+/// for a binding, so each definition counts.
+#[derive(Default)]
+struct WorkerEntrypoints {
+    in_worker: bool,
+    paths: Vec<String>,
+}
+
+impl WorkerEntrypoints {
+    fn add_paths(&mut self, value: &Expression<'_>) {
+        let value = value.get_inner_expression();
+        if let Expression::ConditionalExpression(choice) = value {
+            self.add_paths(&choice.consequent);
+            self.add_paths(&choice.alternate);
+        } else if let Some(path) = config_parser::expression_to_string(value)
+            && !self.paths.contains(&path)
+        {
+            self.paths.push(path);
+        }
     }
-    let obj = config_parser::extract_object_from_expression(worker)?;
-    config_parser::property_string(obj, "entrypoint")
+}
+
+impl<'a> Visit<'a> for WorkerEntrypoints {
+    /// `bindings.worker({ entrypoint })` names an export and not a file, so only
+    /// the arguments of `defineWorker` define a Worker.
+    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        let defines_worker =
+            matches!(&call.callee, Expression::Identifier(id) if id.name == "defineWorker");
+        let outer = std::mem::replace(&mut self.in_worker, defines_worker);
+        walk::walk_call_expression(self, call);
+        self.in_worker = outer;
+    }
+
+    fn visit_object_property(&mut self, property: &ObjectProperty<'a>) {
+        let name = property.key.static_name();
+        let key = name.as_ref().and_then(|name| name.as_str());
+        if self.in_worker && key == Some("entrypoint") {
+            self.add_paths(&property.value);
+        }
+        let outer = std::mem::replace(&mut self.in_worker, key == Some("worker"));
+        walk::walk_object_property(self, property);
+        self.in_worker = outer;
+    }
 }
 
 fn add_worker(result: &mut PluginResult, source: &str, config: &Path, root: &Path) {
@@ -128,6 +163,41 @@ mod tests {
             Path::new("/repo"),
         );
         assert_eq!(result.entry_patterns, [globset::escape("api/[id].ts")]);
+    }
+
+    #[test]
+    fn each_worker_definition_names_its_entrypoint() {
+        let result = CloudflareCliPlugin.resolve_fixture(
+            Path::new("/repo/cloudflare.config.ts"),
+            r#"
+                export const rooms = defineWorker({ entrypoint: "./rooms.ts" });
+                const jobs = defineWorker(() => ({ entrypoint: "./jobs.ts" }));
+                export default defineConfig(({ mode }) => {
+                    if (mode === "jobs") return { worker: jobs };
+                    if (mode === "admin") return { worker: { entrypoint: "./admin.ts" } };
+                    return {
+                        worker: {
+                            entrypoint: mode === "test" ? "./test.ts" : "./main.ts",
+                            env: {
+                                ROOMS: bindings.worker({ worker: rooms, entrypoint: "Rooms" }),
+                                SETTINGS: { entrypoint: "./settings.ts" },
+                            },
+                        },
+                    };
+                });
+            "#,
+            Path::new("/repo"),
+        );
+        let mut entries: Vec<_> = result
+            .entry_patterns
+            .iter()
+            .map(|rule| rule.pattern.as_str())
+            .collect();
+        entries.sort_unstable();
+        assert_eq!(
+            entries,
+            ["admin.ts", "jobs.ts", "main.ts", "rooms.ts", "test.ts"]
+        );
     }
 
     #[test]

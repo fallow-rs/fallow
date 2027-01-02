@@ -1883,9 +1883,11 @@ a Worker folder without a package manifest. The config is a runtime entry.
 The plugin credits its default export and the `cf` tooling dependency.
 
 A Worker can use a local import with `with { type: "cf-worker" }` or a literal
-`worker.entrypoint` path relative to the config. The plugin also reads a
-literal path inside an inline `defineWorker({ ... })` call. It does not run
-config code or assume Wrangler's conventional file names.
+`worker.entrypoint` path relative to the config. The plugin also reads the
+literal path of each `defineWorker` call, inline or in a constant, and of each
+branch that a mode selects. The `entrypoint` of a `bindings.worker` call names
+an export, so the plugin skips it. The plugin does not run config code or
+assume Wrangler's conventional file names.
 
 Production mode excludes root `*.config.*` files from the source graph.
 The file walk keeps the root Cloudflare config for the plugin to read, so

@@ -1050,7 +1050,7 @@ pub fn discover_files_with_additional_hidden_dirs(
 /// Discover source files and plugin config candidates in one traversal.
 /// The second channel holds non-source configs and configs excluded from
 /// source analysis by `ignorePatterns`. Production reads the
-/// other configs on disk and uses the second channel only for Wrangler configs.
+/// other configs on disk and uses it only for Wrangler and `cf` configs.
 ///
 /// # Panics
 ///
