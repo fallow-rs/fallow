@@ -45,8 +45,14 @@ fn security_scan_for(root: &Path, git_root: &Path, abs: &Path) -> Option<(Securi
 pub struct SecurityScanResult {
     /// Security changes found in the diff.
     pub signals: Vec<weakening::WeakeningSignal>,
-    /// `false` when git was not available or a base read failed, so some
-    /// selected files were not compared.
+    /// Signal `file` values emitted relative to `git_root` (CI workflow files)
+    /// rather than analysis `root` (source files for sink substitution).
+    pub git_root_files: FxHashSet<String>,
+    /// Git repository root used to resolve `git_root_files`, when git was
+    /// available.
+    pub git_root: Option<PathBuf>,
+    /// `false` when git was not available, a base read failed, or a selected
+    /// head file could not be read, so some selected files were not compared.
     pub complete: bool,
 }
 
@@ -56,9 +62,10 @@ pub struct SecurityScanResult {
 /// the changed-file list starts from), and compare it with the head content
 /// on disk. A renamed file reads its base content from its old path. A file
 /// deleted at head or absent at base scans against `""`. A head file that
-/// resolves outside the repository, is not a regular file or is too large is
-/// skipped. A base-reader error stops the scan for the remaining files (the
-/// batch pipe is no longer trustworthy) and marks the result incomplete.
+/// resolves outside the repository, is not a regular file or is too large
+/// marks the result incomplete and continues scanning remaining files. A
+/// base-reader error stops the scan for the remaining files (the batch pipe is
+/// no longer trustworthy) and marks the result incomplete.
 #[expect(
     clippy::implicit_hasher,
     reason = "The engine passes FxHash collections from the audit graph."
@@ -68,12 +75,13 @@ pub fn compute_security_step_signals(
     base_ref: &str,
     changed_files: &FxHashSet<PathBuf>,
 ) -> SecurityScanResult {
-    let incomplete = SecurityScanResult {
-        signals: Vec::new(),
-        complete: false,
-    };
     let Some(git_root) = git_toplevel(root) else {
-        return incomplete;
+        return SecurityScanResult {
+            signals: Vec::new(),
+            git_root_files: FxHashSet::default(),
+            git_root: None,
+            complete: false,
+        };
     };
     let mut files: Vec<(SecurityScan, String, &PathBuf)> = changed_files
         .iter()
@@ -85,6 +93,8 @@ pub fn compute_security_step_signals(
     if files.is_empty() {
         return SecurityScanResult {
             signals: Vec::new(),
+            git_root_files: FxHashSet::default(),
+            git_root: Some(git_root),
             complete: true,
         };
     }
@@ -93,10 +103,17 @@ pub fn compute_security_step_signals(
     let base_rev =
         crate::repo_refs::short_merge_base(root, base_ref).unwrap_or_else(|| base_ref.to_owned());
     let Some(mut reader) = BaseFileReader::spawn(root) else {
-        return incomplete;
+        return SecurityScanResult {
+            signals: Vec::new(),
+            git_root_files: FxHashSet::default(),
+            git_root: Some(git_root),
+            complete: false,
+        };
     };
 
     let mut signals = Vec::new();
+    let mut git_root_files = FxHashSet::default();
+    let mut complete = true;
     for (scan, rel_str, abs) in files {
         // The old path of a rename is not a deletion: its text lives on at
         // the new path, which reads its base text from the old path.
@@ -108,6 +125,7 @@ pub fn compute_security_step_signals(
             .find(|rename| rename.to == *abs)
             .map_or(abs.as_path(), |rename| rename.from.as_path());
         let Ok(relative) = base_abs.strip_prefix(&git_root) else {
+            complete = false;
             continue;
         };
         let head =
@@ -115,7 +133,10 @@ pub fn compute_security_step_signals(
             {
                 Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
                 Err(refusal) if refusal.is_not_found() => String::new(),
-                Err(_) => continue,
+                Err(_) => {
+                    complete = false;
+                    continue;
+                }
             };
         let base = match reader.read(&base_rev, relative) {
             BaseRead::Content(base) => base,
@@ -123,6 +144,8 @@ pub fn compute_security_step_signals(
             BaseRead::Error => {
                 return SecurityScanResult {
                     signals,
+                    git_root_files,
+                    git_root: Some(git_root),
                     complete: false,
                 };
             }
@@ -133,6 +156,9 @@ pub fn compute_security_step_signals(
                 crate::sink_substitution::detect_sink_substitutions(abs, &base, &head)
             }
         };
+        if scan == SecurityScan::CiSteps && !evidence.is_empty() {
+            git_root_files.insert(rel_str.clone());
+        }
         signals.extend(
             evidence
                 .into_iter()
@@ -145,6 +171,59 @@ pub fn compute_security_step_signals(
     }
     SecurityScanResult {
         signals,
-        complete: true,
+        git_root_files,
+        git_root: Some(git_root),
+        complete,
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn run_git(dir: &Path, args: &[&str]) {
+        let status = crate::changed_files::git_command_in(dir)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com")
+            .status()
+            .expect("git");
+        assert!(status.success(), "git {args:?} failed");
+    }
+
+    #[test]
+    fn unreadable_ci_workflow_symlink_marks_scan_incomplete() {
+        let outside = tempfile::tempdir().expect("outside");
+        let secret = outside.path().join("outside.yml");
+        std::fs::write(&secret, "steps:\n  - run: echo ok\n").expect("write outside");
+
+        let repo = tempfile::tempdir().expect("repo");
+        let dir = dunce::canonicalize(repo.path()).expect("canon");
+        std::fs::create_dir_all(dir.join(".github/workflows")).expect("workflows dir");
+        let ci = dir.join(".github/workflows/ci.yml");
+        std::fs::write(&ci, "steps:\n  - run: npm audit\n").expect("write ci");
+        run_git(&dir, &["init", "-b", "main"]);
+        run_git(&dir, &["add", "-A"]);
+        run_git(
+            &dir,
+            &[
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "--no-verify",
+                "-m",
+                "base",
+            ],
+        );
+
+        std::fs::remove_file(&ci).expect("remove ci");
+        std::os::unix::fs::symlink(&secret, &ci).expect("symlink");
+
+        let changed: FxHashSet<PathBuf> = std::iter::once(ci).collect();
+        let result = compute_security_step_signals(&dir, "HEAD", &changed);
+        assert!(!result.complete);
+        assert_eq!(result.git_root.as_deref(), Some(dir.as_path()));
     }
 }

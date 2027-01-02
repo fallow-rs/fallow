@@ -2,6 +2,20 @@
 
 Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 
+## Weakening-gate hardening (2027-01-02)
+
+`fallow audit` now detects more config and comment weakenings in the guardrail-weakening gate. No `schema_version` or cache version changes.
+
+- **Blanket suppressions do not hide `weakened-test`.** A blanket `// fallow-ignore-file` comment no longer suppresses `weakened-test` findings. Name the rule (`// fallow-ignore-file weakened-test`) to suppress it.
+- **Agent self-approval covers `weakened-test`.** With `--gate-marker agent`, an uncommitted comment that names `weakened-test` emits `threshold-lowered` on a coverage or config file and `test-weakened` on other files. Once committed at `HEAD`, the comment is accepted.
+- **Deleting, editing, or shadowing an untrusted base code config fails closed.** When a change deletes, edits, or shadows a winning base `fallow.config.{ts,mts,js,mjs}` without code-config opt-in, Fallow emits `unknown` policy records with `base_path` set and fails the weakening gate with exit 2 without executing base code. An unchanged code config does not trigger this check.
+- **All base `audit.failOnWeakening` kinds stay armed.** A config edit in a branch cannot disarm any kind that the base config armed, unless that config edit arrived from the default branch or the caller passes `--no-fail-on-weakening`.
+- **Additional monitored config keys.**
+  - `policy_changes[]` now compares `audit.deadCode`, `audit.health`, `audit.duplication`, `duplication.enabled`, `audit.worsened`, `audit.gateTestFiles`, `audit.typeAware`, and `typeAware.enabled`.
+  - `weakened-test` now compares `overrides` in both directions (including deleted or narrowed stricter entries), `ignoreExportsUsedInFile`, `audit.approvedDependencies` (ignoring `reason`-only edits), `health.maxFileLines`, `health.thresholdOverrides[].maxFileLines`, `duplication.threshold`, `duplication.minTokens`, `duplication.minLines`, and `duplication.minOccurrences`.
+  - Adding an `audit.approvedDependencies` entry in the same change as a new dependency still waives `added-dependency`, and now emits a `weakened-test` (`ignore-pattern`) finding that maps to `suppression-added`.
+- **CI security scan hardening.** Subdirectory `--root` runs check inherited CI workflow files against the git root, unreadable head files mark the scan incomplete, and CI step detection strips YAML comments outside quotes case-insensitively.
+
 ## Unused frozen object members (2026-12-31)
 
 The `unused-frozen-object-member` rule defaults to `off`. Set it in `rules`, in a file override, or with `--only-rules`.

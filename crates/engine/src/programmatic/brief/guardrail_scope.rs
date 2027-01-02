@@ -62,10 +62,11 @@ fn is_absent_at(root: &Path, git_ref: &str, rel: &str) -> bool {
         && run_git(root, &["ls-tree", "--name-only", git_ref, "--", rel]).is_none()
 }
 
-/// One `suppression-added` signal for each comment in a changed file that names
-/// `added-suppression` and that no commit of `accepted_refs` has in that file.
+/// One weakening signal for each comment in a changed file that names
+/// `added-suppression` or `weakened-test` and that no commit of `accepted_refs`
+/// has in that file.
 ///
-/// Such a comment hides another suppression from the `added-suppression` rule.
+/// Such a comment hides a suppression or weakened check from diff-risk.
 /// A committed comment had a review by the person who committed it.
 #[must_use]
 pub fn unaccepted_approvals<'a>(
@@ -83,7 +84,7 @@ pub fn unaccepted_approvals<'a>(
             continue;
         }
         let rel = rel_path(path, root);
-        let mut accepted: Vec<Vec<String>> = accepted_refs
+        let mut accepted: Vec<Vec<ApprovalComment>> = accepted_refs
             .iter()
             .filter_map(|git_ref| file_at(root, git_ref, &rel))
             .map(|text| approval_comments(path, &text))
@@ -101,37 +102,73 @@ pub fn unaccepted_approvals<'a>(
             if is_accepted {
                 continue;
             }
+            let (kind, evidence) = match comment.rule {
+                Rule::AddedSuppression => (
+                    WeakeningKind::SuppressionAdded,
+                    format!(
+                        "a new comment accepts its own suppression: {}",
+                        comment.text
+                    ),
+                ),
+                Rule::WeakenedTest if crate::diff_risk::text::is_coverage_config_path(&rel) => (
+                    WeakeningKind::ThresholdLowered,
+                    format!(
+                        "a new comment accepts its own threshold weakening: {}",
+                        comment.text
+                    ),
+                ),
+                Rule::WeakenedTest => (
+                    WeakeningKind::TestWeakened,
+                    format!(
+                        "a new comment accepts its own test weakening: {}",
+                        comment.text
+                    ),
+                ),
+                _ => continue,
+            };
             signals.push(WeakeningSignal {
-                kind: WeakeningKind::SuppressionAdded,
+                kind,
                 file: rel.clone(),
-                evidence: format!("a new comment accepts its own suppression: {comment}"),
+                evidence,
             });
         }
     }
     signals
 }
 
-/// The trimmed text of each comment that names `added-suppression`.
-fn approval_comments(path: &Path, text: &str) -> Vec<String> {
-    if !text.contains("added-suppression") {
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ApprovalComment {
+    rule: Rule,
+    text: String,
+}
+
+/// The rule and trimmed text of each comment that names `added-suppression` or
+/// `weakened-test`.
+fn approval_comments(path: &Path, text: &str) -> Vec<ApprovalComment> {
+    if !text.contains("added-suppression") && !text.contains("weakened-test") {
         return Vec::new();
     }
     let lines: Vec<&str> = text.lines().collect();
-    let mut comment_lines: Vec<u32> = crate::source::suppressions_from_text(path, text)
-        .into_iter()
-        .filter(|suppression| {
-            matches!(
-                &suppression.target,
-                Some(SuppressionTarget::Finding(rule)) if *rule == Rule::AddedSuppression
-            )
+    let mut seen: Vec<(u32, Rule)> = Vec::new();
+    for suppression in crate::source::suppressions_from_text(path, text) {
+        if let Some(SuppressionTarget::Finding(
+            rule @ (Rule::AddedSuppression | Rule::WeakenedTest),
+        )) = suppression.target
+        {
+            let entry = (suppression.comment_line, rule);
+            if !seen.contains(&entry) {
+                seen.push(entry);
+            }
+        }
+    }
+    seen.into_iter()
+        .filter_map(|(line, rule)| {
+            let line_text = lines.get((line as usize).checked_sub(1)?)?;
+            Some(ApprovalComment {
+                rule,
+                text: line_text.trim().to_owned(),
+            })
         })
-        .map(|suppression| suppression.comment_line)
-        .collect();
-    comment_lines.dedup();
-    comment_lines
-        .into_iter()
-        .filter_map(|line| lines.get((line as usize).checked_sub(1)?))
-        .map(|line| line.trim().to_owned())
         .collect()
 }
 
@@ -146,7 +183,38 @@ mod tests {
                     export const b = 'added-suppression';\n";
         assert_eq!(
             approval_comments(Path::new("a.ts"), text),
-            ["// fallow-ignore-next-line added-suppression, unused-export -- ok"]
+            [ApprovalComment {
+                rule: Rule::AddedSuppression,
+                text: "// fallow-ignore-next-line added-suppression, unused-export -- ok"
+                    .to_owned(),
+            }]
         );
+    }
+
+    #[test]
+    fn unaccepted_weakened_test_approvals_classify_thresholds_and_tests() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let vitest = dir.path().join("vitest.config.ts");
+        let test_file = dir.path().join("src/auth.test.ts");
+        std::fs::create_dir_all(dir.path().join("src")).expect("src dir");
+        std::fs::write(
+            &vitest,
+            "// fallow-ignore-file weakened-test\nexport default {};\n",
+        )
+        .expect("write vitest");
+        std::fs::write(
+            &test_file,
+            "// fallow-ignore-next-line weakened-test\nit.skip('a', () => {});\n",
+        )
+        .expect("write test");
+
+        let changed = [vitest, test_file];
+        let mut signals = unaccepted_approvals(dir.path(), &changed, &[]);
+        signals.sort_by(|a, b| a.file.cmp(&b.file));
+        assert_eq!(signals.len(), 2, "{signals:?}");
+        assert_eq!(signals[0].file, "src/auth.test.ts");
+        assert_eq!(signals[0].kind, WeakeningKind::TestWeakened);
+        assert_eq!(signals[1].file, "vitest.config.ts");
+        assert_eq!(signals[1].kind, WeakeningKind::ThresholdLowered);
     }
 }

@@ -432,6 +432,15 @@ impl ConfigChain {
             .filter_map(|id| self.values.get(*id))
             .map(|(abs, value)| (abs.as_path(), value))
     }
+
+    /// Every source in merge order, with `None` for an opaque source.
+    pub fn ordered_sources(&self) -> impl Iterator<Item = Option<(&Path, &Map<String, Value>)>> {
+        self.order.iter().map(|source| {
+            source
+                .and_then(|id| self.values.get(id))
+                .map(|(abs, value)| (abs.as_path(), value))
+        })
+    }
 }
 
 /// The path of `abs` with every component below the git root as written. A
@@ -1234,6 +1243,68 @@ pub(super) fn head_code_touched_by(
     })
 }
 
+/// Probe whether the winning config (in `CONFIG_FILE_NAMES` priority order,
+/// walking `root` up to `stop`) is a code config file
+/// (`fallow.config.{ts,mts,js,mjs}`). Returns `Some((abs_path, Some(text)))`
+/// when readable, `Some((abs_path, None))` when unreadable, and `None` when a
+/// static config wins first or no config exists.
+fn probe_winning_code_config(
+    root: &Path,
+    stop: &Path,
+    read: &mut dyn FnMut(&Path) -> ConfigRead,
+) -> Option<(PathBuf, Option<String>)> {
+    let mut dir = Some(root);
+    while let Some(current) = dir {
+        for name in fallow_config::CONFIG_FILE_NAMES {
+            let abs = current.join(name);
+            match read(&abs) {
+                ConfigRead::Missing => {}
+                ConfigRead::Content(text) => {
+                    return fallow_config::is_code_config_path(&abs).then_some((abs, Some(text)));
+                }
+                ConfigRead::Unreadable => {
+                    return fallow_config::is_code_config_path(&abs).then_some((abs, None));
+                }
+            }
+        }
+        dir = (current != stop && current.starts_with(stop))
+            .then(|| current.parent())
+            .flatten();
+    }
+    None
+}
+
+/// Return the base code-config path when `!allow_code` and the change deletes,
+/// edits, or shadows a winning base code config (or cannot read either side).
+/// An identical, untouched code config on both sides returns `None` so default
+/// runs without code-config trust do not fail closed on unrelated edits.
+fn changed_base_code_config(
+    input: &ChainResolveInput<'_>,
+    read_head: &mut dyn FnMut(&Path) -> ConfigRead,
+    read_base_text: &mut dyn FnMut(&Path) -> ConfigRead,
+) -> Option<PathBuf> {
+    if let Some(file) = input.config_file {
+        if !fallow_config::is_code_config_path(file) {
+            return None;
+        }
+        return match read_base_text(file) {
+            ConfigRead::Missing => None,
+            ConfigRead::Unreadable => Some(file.to_path_buf()),
+            ConfigRead::Content(base_text) => match read_head(file) {
+                ConfigRead::Content(head_text) if head_text == base_text => None,
+                _ => Some(file.to_path_buf()),
+            },
+        };
+    }
+    let (base_path, base_text) = probe_winning_code_config(input.root, input.stop, read_base_text)?;
+    let head_probe = probe_winning_code_config(input.root, input.stop, read_head);
+    let unchanged = matches!(
+        (&base_text, &head_probe),
+        (Some(bt), Some((hp, Some(ht)))) if *hp == base_path && bt == ht
+    );
+    (!unchanged).then_some(base_path)
+}
+
 /// Resolves head and base [`ConfigChain`]s, evaluating code configs when the
 /// head run already trusted and loaded a code config.
 pub(super) fn resolve_head_and_base_chains(
@@ -1282,6 +1353,14 @@ pub(super) fn resolve_head_and_base_chains(
             file,
         })
     })?;
+
+    if !allow_code && let Some(file) = changed_base_code_config(input, read_head, read_base_text) {
+        return Err(Box::new(ChainResolveError {
+            side: "base",
+            head: Some(head),
+            file,
+        }));
+    }
 
     let base_snapshot = evaluate_base_code_config(
         input,
@@ -1491,5 +1570,53 @@ mod tests {
         assert!(ConfigChain::resolve(Path::new("/r"), Path::new("/r"), &mut read).is_err());
         let mut read = reader(&[("/r/.fallowrc.json", r#"{"extends": 3}"#)]);
         assert!(ConfigChain::resolve(Path::new("/r"), Path::new("/r"), &mut read).is_err());
+    }
+
+    #[test]
+    fn winning_base_code_config_fails_closed_without_head_code_opt_in() {
+        let changed = FxHashSet::default();
+        let input = ChainResolveInput {
+            root: Path::new("/r"),
+            stop: Path::new("/r"),
+            config_file: None,
+            head_code: None,
+            changed_files: &changed,
+            list_base_files: None,
+        };
+        let mut read_head = reader(&[]);
+        let mut read_base = reader(&[(
+            "/r/fallow.config.ts",
+            "export default { audit: { failOnWeakening: true } };",
+        )]);
+        let Err(err) = resolve_head_and_base_chains(&input, &mut read_head, &mut read_base) else {
+            panic!("expected base code config to fail closed");
+        };
+        assert_eq!(err.side, "base");
+        assert_eq!(err.file, PathBuf::from("/r/fallow.config.ts"));
+
+        // Static config shadowing a dormant code config at base does not fail closed.
+        let mut read_head = reader(&[("/r/.fallowrc.json", "{}")]);
+        let mut read_base = reader(&[
+            ("/r/.fallowrc.json", "{}"),
+            (
+                "/r/fallow.config.ts",
+                "throw new Error('must not execute');",
+            ),
+        ]);
+        assert!(resolve_head_and_base_chains(&input, &mut read_head, &mut read_base).is_ok());
+
+        // An unchanged untrusted code config on both sides does not fail closed.
+        let same = [(
+            "/r/fallow.config.ts",
+            "export default { audit: { failOnWeakening: true } };",
+        )];
+        let mut read_head = reader(&same);
+        let mut read_base = reader(&same);
+        assert!(resolve_head_and_base_chains(&input, &mut read_head, &mut read_base).is_ok());
+
+        // Editing an untrusted code config fails closed without executing it.
+        let mut read_head = reader(&[("/r/fallow.config.ts", "export default {};")]);
+        let mut read_base = reader(&same);
+        assert!(resolve_head_and_base_chains(&input, &mut read_head, &mut read_base).is_err());
     }
 }

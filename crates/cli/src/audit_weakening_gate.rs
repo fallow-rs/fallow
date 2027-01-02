@@ -61,23 +61,32 @@ impl WeakeningGate {
         }
     }
 
-    /// Keep `policy-relaxed` armed when the change removes it from the config
-    /// key, or when the change sets the key over a base value that Fallow
-    /// cannot read. Without this, a change could turn the gate off and pass it.
+    /// Keep base `audit.failOnWeakening` kinds armed when the change removes
+    /// them from the config key, and arm `policy-relaxed` when the change sets
+    /// the key over an unreadable base value or removes an unevaluated base
+    /// config. Without this, a change could turn the gate off and pass it.
     fn with_base_policy(mut self, policy_changes: &[PolicyChange]) -> Self {
-        let kind = WeakeningKind::PolicyRelaxed;
-        let removed = |change: &PolicyChange| {
+        if !self.from_config {
+            return self;
+        }
+        for change in policy_changes {
+            if change.key != "audit.failOnWeakening" {
+                continue;
+            }
             let overrides_unknown = !change.base_known
-                && change.head_path.is_some()
+                && (change.head_path.is_some() || change.base_path.is_some())
                 && change.classification == PolicyChangeClassification::Unknown;
-            let base_arms = || {
-                serde_json::from_value::<fallow_config::FailOnWeakening>(change.before.clone())
-                    .is_ok_and(|value| value.kinds().contains(&kind))
-            };
-            change.key == "audit.failOnWeakening" && (overrides_unknown || base_arms())
-        };
-        if self.from_config && policy_changes.iter().any(removed) {
-            self.armed[kind as usize] = true;
+            if overrides_unknown {
+                self.armed[WeakeningKind::PolicyRelaxed as usize] = true;
+            }
+            if change.base_known
+                && let Ok(value) =
+                    serde_json::from_value::<fallow_config::FailOnWeakening>(change.before.clone())
+            {
+                for kind in value.kinds() {
+                    self.armed[kind as usize] = true;
+                }
+            }
         }
         self
     }
@@ -210,8 +219,7 @@ pub(super) fn evaluate(
     diff_risk: &fallow_output::DiffRiskReport,
     scan: SecurityScanInput<'_>,
 ) -> Option<WeakeningGateResult> {
-    let gate = gate.with_base_policy(&diff_risk.policy_changes);
-    if !gate.is_on() && !scan.agent_gate {
+    if !gate.is_on() && !scan.agent_gate && diff_risk.policy_changes.is_empty() {
         return None;
     }
     // A staged audit names HEAD as its base, so detection found no merged
@@ -223,15 +231,25 @@ pub(super) fn evaluate(
         inherited_refs: staged_refs.as_deref().unwrap_or(scan.inherited_refs),
         ..scan
     };
-    let reads = |kind| scan.agent_gate || gate.arms(kind);
-    let mut signals = super::weakening::signals_from_diff_risk(diff_risk);
-    let mut incomplete = Vec::new();
     // Each file of the config chain can select the value, so one local edit
     // makes every change of the merged config a part of the change.
     let sources = &diff_risk.policy_sources;
     let config_inherited = !scan.inherited_refs.is_empty()
         && sources.is_complete
         && sources.files.iter().all(|file| scan.inherits(file));
+    let gate = if config_inherited {
+        gate
+    } else {
+        gate.with_base_policy(&diff_risk.policy_changes)
+    };
+    if !gate.is_on() && !scan.agent_gate {
+        return None;
+    }
+    let reads = |kind| scan.agent_gate || gate.arms(kind);
+    let mut signals = super::weakening::signals_from_diff_risk(diff_risk);
+    let mut incomplete = Vec::new();
+    let mut ci_git_root_files = FxHashSet::default();
+    let mut ci_git_root = None;
     if reads(WeakeningKind::SecurityCheckRemoved) {
         let result = super::security_scan::compute_security_step_signals(
             scan.root,
@@ -239,6 +257,8 @@ pub(super) fn evaluate(
             scan.changed_files,
         );
         signals.extend(result.signals);
+        ci_git_root_files = result.git_root_files;
+        ci_git_root = result.git_root;
         if !result.complete && gate.arms(WeakeningKind::SecurityCheckRemoved) {
             incomplete.push(Incomplete::SecurityScan);
         }
@@ -267,6 +287,12 @@ pub(super) fn evaluate(
             signal.kind == WeakeningKind::PolicyRelaxed || sources.files.contains(&signal.file);
         let inherited = if from_config {
             config_inherited
+        } else if signal.kind == WeakeningKind::SecurityCheckRemoved
+            && ci_git_root_files.contains(&signal.file)
+        {
+            ci_git_root.as_deref().is_some_and(|top| {
+                guardrail_scope::matches_inherited_file(top, &signal.file, scan.inherited_refs)
+            })
         } else {
             scan.inherits(&signal.file)
         };
@@ -332,6 +358,7 @@ fn unread_gate_signals(
             file: change
                 .head_path
                 .clone()
+                .or_else(|| change.base_path.clone())
                 .or_else(|| diff_risk.policy_sources.files.first().cloned())
                 .unwrap_or_default(),
             evidence: change.evidence.clone(),
@@ -478,5 +505,29 @@ mod tests {
         let outcome = result.outcome(false).expect("on");
         assert_eq!(outcome.status, GateStatus::Fail);
         assert_eq!(outcome.observed, Some(0.0));
+    }
+
+    #[test]
+    fn with_base_policy_restores_non_policy_relaxed_kinds() {
+        let change = PolicyChange {
+            key: "audit.failOnWeakening".to_owned(),
+            base_path: Some(".fallowrc.json".to_owned()),
+            head_path: Some(".fallowrc.json".to_owned()),
+            before: serde_json::json!(["test-weakened"]),
+            after: serde_json::json!(false),
+            base_known: true,
+            head_known: true,
+            classification: PolicyChangeClassification::Relaxed,
+            evidence: "audit.failOnWeakening: - test-weakened".to_owned(),
+            witness: None,
+        };
+        let restored =
+            WeakeningGate::from_config(None).with_base_policy(std::slice::from_ref(&change));
+        assert!(restored.arms(WeakeningKind::TestWeakened));
+        assert!(!restored.arms(WeakeningKind::PolicyRelaxed));
+
+        // Explicit CLI override keeps its own kinds.
+        let cli_off = WeakeningGate::new([]).with_base_policy(&[change]);
+        assert!(!cli_off.is_on());
     }
 }

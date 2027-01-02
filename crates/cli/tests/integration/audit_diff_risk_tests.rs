@@ -272,11 +272,7 @@ fn added_dependency_reports_only_when_enabled() {
 
 #[test]
 fn approved_dependency_allows_reviewed_package_while_blocking_other_additions() {
-    let tmp = fixture(Some(r#"{"rules": {"added-dependency": "error"}}"#));
-    let dir = tmp.path();
-
-    fs::write(
-        dir.join(".fallowrc.json"),
+    let tmp = fixture(Some(
         r#"{
   "rules": { "added-dependency": "error" },
   "audit": {
@@ -290,8 +286,9 @@ fn approved_dependency_allows_reviewed_package_while_blocking_other_additions() 
     ]
   }
 }"#,
-    )
-    .unwrap();
+    ));
+    let dir = tmp.path();
+
     fs::write(
         dir.join("package.json"),
         "{\n  \"name\": \"diff-risk\",\n  \"main\": \"src/index.ts\",\n  \"dependencies\": {\n    \"zod\": \"4.0.0\",\n    \"lodash\": \"4.17.21\"\n  }\n}\n",
@@ -380,6 +377,62 @@ fn approved_dependency_allows_reviewed_package_while_blocking_other_additions() 
         found.len(),
         2,
         "expected findings for both wrong section and wrong manifest: {json}"
+    );
+}
+
+#[test]
+fn adding_approved_dependency_in_same_change_emits_weakening_signal() {
+    let tmp = fixture(Some(r#"{"rules": {"added-dependency": "error"}}"#));
+    let dir = tmp.path();
+
+    fs::write(
+        dir.join(".fallowrc.json"),
+        r#"{
+  "rules": { "added-dependency": "error" },
+  "audit": {
+    "approvedDependencies": [
+      {
+        "package": "zod",
+        "manifest": "package.json",
+        "section": "dependencies",
+        "reason": "Schema validation"
+      }
+    ]
+  }
+}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("package.json"),
+        "{\n  \"name\": \"diff-risk\",\n  \"main\": \"src/index.ts\",\n  \"dependencies\": {\n    \"zod\": \"4.0.0\"\n  }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src/index.ts"),
+        "import 'zod';\nexport const ok = true;\n",
+    )
+    .unwrap();
+
+    let (code, json) = audit_json(dir, &["--only-analyses", "architecture", "--no-baseline"]);
+    assert_eq!(code, 0, "approved zod waives added-dependency: {json}");
+    let found = findings(&json);
+    assert_eq!(found.len(), 1, "expected one weakening finding: {json}");
+    assert_eq!(found[0]["rule"], "weakened-test");
+    assert_eq!(found[0]["kind"], "ignore-pattern");
+    assert_eq!(found[0]["path"], ".fallowrc.json");
+
+    let (code, json) = audit_json(
+        dir,
+        &[
+            "--only-analyses",
+            "architecture",
+            "--no-baseline",
+            "--fail-on-weakening=suppression-added",
+        ],
+    );
+    assert_eq!(
+        code, 1,
+        "suppression-added gate must block self-approval: {json}"
     );
 }
 
