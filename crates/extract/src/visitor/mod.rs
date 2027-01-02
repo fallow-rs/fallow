@@ -1414,6 +1414,8 @@ pub(crate) struct ModuleInfoExtractor {
     sanitized_sink_args: Vec<SanitizedSinkArg>,
     /// Defensive control call sites for security surface output.
     security_control_sites: Vec<SecurityControlSite>,
+    /// The markup anchors of the security sinks of a markup snippet.
+    markup_sink_anchors: Vec<fallow_types::extract::MarkupSinkAnchor>,
     /// Statically flattenable callee paths, one entry per path and form with
     /// the start of every site. Consumed by the callee rules.
     callee_uses: Vec<CalleeUse>,

@@ -94,8 +94,8 @@ use crate::MemberKind;
 /// 4118: record Vue listener, model modifier, and normalized v-bind object
 /// prop supplies, remap click.right and click.middle listeners, and keep
 /// literal dots in normalized event names.
-/// 4119: preserve per-expression source positions for security spans in
-/// template markup snippets and Astro expressions.
+/// 4119: store the exact source position of each security fact in Vue, Svelte
+/// and Astro markup expressions, and the markup anchor of each sink.
 pub const CACHE_VERSION: u32 = 4119;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
@@ -151,7 +151,7 @@ assert_cached_type_size!(CachedModule, 312);
 // A pointer or byte block hides the layout of its contents.
 assert_cached_type_size!(super::conversion::Payload, 360);
 assert_cached_type_size!(super::conversion::FlagPayload, 32);
-assert_cached_type_size!(fallow_types::extract::SecurityFacts, 152);
+assert_cached_type_size!(fallow_types::extract::SecurityFacts, 176);
 assert_cached_type_size!(fallow_types::extract::BoundaryFacts, 120);
 assert_cached_type_size!(fallow_types::extract::AngularFacts, 176);
 assert_cached_type_size!(fallow_types::extract::SfcComponentFacts, 160);

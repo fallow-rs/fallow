@@ -274,10 +274,17 @@ pub(super) fn merge_pattern_binding_usage(
         // Vue allows an omitted loop alias in `(item: Row, , index)`.
         // Only top-level holes are invalid in an arrow parameter list.
         let mut aliases = split_top_level(params, ',');
+        let count = aliases.len();
         aliases.retain(|alias| !alias.trim().is_empty());
+        // The original text keeps the source position of each default value.
+        let params = if aliases.len() == count {
+            std::borrow::Cow::Borrowed(params)
+        } else {
+            std::borrow::Cow::Owned(aliases.join(","))
+        };
         return merge_snippet_usage(
             usage,
-            &aliases.join(","),
+            &params,
             TemplateSnippetKind::Parameters,
             imported_bindings,
             locals,
@@ -533,12 +540,38 @@ pub(super) struct ParsedTag {
     pub self_closing: bool,
 }
 
+impl ParsedTag {
+    /// Move the attribute offsets of a tag that starts at `tag_start` from the
+    /// tag to the source.
+    pub fn at_source_offset(mut self, tag_start: usize) -> Self {
+        for offset in self
+            .attrs
+            .iter_mut()
+            .filter_map(|attr| attr.value_offset.as_mut())
+        {
+            *offset += tag_start;
+        }
+        self
+    }
+}
+
+impl ParsedAttr {
+    /// Tell `usage` that the next snippets borrow from the value of this
+    /// attribute.
+    pub fn set_markup_text(&self, usage: &mut TemplateUsage) {
+        if let (Some(value), Some(offset)) = (&self.value, self.value_offset) {
+            usage.set_markup_text(value, offset);
+        }
+    }
+}
+
 /// A single attribute on an HTML/SFC tag.
 #[derive(Debug)]
 pub(super) struct ParsedAttr {
     pub name: String,
     pub value: Option<String>,
-    /// Byte offset of `value` relative to the start of the enclosing tag.
+    /// Byte offset of `value` in the tag, or in the source after
+    /// [`ParsedTag::at_source_offset`].
     pub value_offset: Option<usize>,
 }
 
@@ -548,7 +581,7 @@ pub(super) struct ParsedAttr {
 /// (Svelte syntax). When false, only quoted and unquoted values are recognized (Vue).
 pub(super) fn parse_tag_attrs(tag: &str, braced_values: bool) -> ParsedTag {
     let inner = tag.trim_start_matches('<').trim_end_matches('>').trim();
-    let inner_offset = inner.as_ptr() as usize - tag.as_ptr() as usize;
+    let inner_offset = inner.as_ptr().addr() - tag.as_ptr().addr();
     let self_closing = inner.ends_with('/');
     let inner = inner.trim_end_matches('/').trim_end();
 

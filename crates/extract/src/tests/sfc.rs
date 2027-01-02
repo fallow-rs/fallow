@@ -2524,51 +2524,84 @@ fn sfc_catch_parameter_does_not_use_namespace_import_as_whole() {
     }
 }
 
-/// Issue #8244: two hard-coded secrets in one template expression must keep
-/// distinct source positions so `security survivors` does not hit duplicate
-/// `finding_id` values.
+/// Two secrets in one template expression need distinct source positions. With
+/// one position, both get the same `finding_id`, and `fallow security
+/// survivors` rejects the candidate file (issue #8244).
 #[test]
-fn template_expressions_keep_distinct_secret_positions() {
-    let first = "A9xK2mP7qL4zR8wN3vB6yT1cD5eF0gH";
-    let second = "Z1qW8eR4tY6uI2oP9aS3dF7gH5jK0lM";
+fn template_expressions_keep_exact_secret_positions() {
+    const FIRST: &str = "A9xK2mP7qL4zR8wN3vB6yT1cD5eF0gH";
+    const SECOND: &str = "Z1qW8eR4tY6uI2oP9aS3dF7gH5jK0lM";
+    let object = format!("{{ apiKey: '{FIRST}', secretKey: '{SECOND}' }}");
     let cases = [
+        ("App.vue", "<div é=\"x\"  :a=\"OBJECT\"></div>"),
         (
             "App.vue",
-            format!(
-                "<template><div :a=\"{{ apiKey: '{first}', secretKey: '{second}' }}\"></div></template>\n"
-            ),
+            "<div\r\n  :a=\"\r\n  f('é', OBJECT)\"\r\n></div>",
         ),
-        (
-            "App.svelte",
-            format!("<div data={{{{ apiKey: '{first}', secretKey: '{second}' }}}} />\n"),
-        ),
-        (
-            "App.astro",
-            format!("---\n---\n<div>{{({{ apiKey: '{first}', secretKey: '{second}' }})}}</div>\n"),
-        ),
+        ("App.vue", "<p>é {{  f(OBJECT) }}</p>"),
+        ("App.vue", "<p @click=\"save(OBJECT)\" />"),
+        ("App.vue", "<p v-for=\"x in f(OBJECT)\" />"),
+        ("App.vue", "<Foo v-slot=\"{ x = f(OBJECT) }\" />"),
+        ("App.vue", "<Foo v-slot=\"{ x = f(OBJECT) }: Props\" />"),
+        ("App.svelte", "<!-- é --><div a={  OBJECT} />"),
+        ("App.svelte", "<div a=\"é {q} {f(OBJECT)}\" />"),
+        ("App.svelte", "<div {...OBJECT} />"),
+        ("App.svelte", "<p>{  f(OBJECT) }</p>"),
+        ("App.svelte", "{#if f(OBJECT)}x{/if}"),
+        ("App.svelte", "{#if q}x{:else if f(OBJECT)}y{/if}"),
+        ("App.svelte", "{#each f(OBJECT) as { id = 1 } (id)}x{/each}"),
+        ("App.svelte", "{#await f(OBJECT) then v}x{/await}"),
+        ("App.svelte", "{@html f(OBJECT)}"),
+        ("App.svelte", "{#if q}{@const z = OBJECT}x{/if}"),
+        ("App.astro", "<p>é {  f(OBJECT) }</p>"),
+        ("App.astro", "<p>{q && <b a={OBJECT}>é</b>}</p>"),
     ];
 
-    for (filename, source) in cases {
+    for (filename, markup) in cases {
+        let markup = markup.replace("OBJECT", &object);
+        let source = match filename {
+            "App.vue" => format!("<template>{markup}</template>\n"),
+            "App.astro" => format!("---\n---\n{markup}\n"),
+            _ => markup,
+        };
         let info = parse_sfc(&source, filename);
-        let sinks = info.security_sinks();
+        let mut texts: Vec<&str> = info
+            .security_sinks()
+            .iter()
+            .filter(|sink| sink.sink_shape == fallow_types::extract::SinkShape::SecretLiteral)
+            .map(|sink| &source[sink.span_start as usize..sink.span_end as usize])
+            .collect();
+        texts.sort_unstable();
         assert_eq!(
-            sinks.len(),
-            2,
-            "{filename}: expected two secret sinks, got {sinks:?}"
+            texts,
+            [
+                format!("apiKey: '{FIRST}'"),
+                format!("secretKey: '{SECOND}'")
+            ],
+            "{filename}: {source}"
         );
-        assert_ne!(
-            sinks[0].span_start, sinks[1].span_start,
-            "{filename}: secret sinks must have distinct span_start"
-        );
-        assert!(
-            source[sinks[0].span_start as usize..sinks[0].span_end as usize].contains(first),
-            "{filename}: first sink span should point at first secret, got {:?}",
-            &source[sinks[0].span_start as usize..sinks[0].span_end as usize]
-        );
-        assert!(
-            source[sinks[1].span_start as usize..sinks[1].span_end as usize].contains(second),
-            "{filename}: second sink span should point at second secret, got {:?}",
-            &source[sinks[1].span_start as usize..sinks[1].span_end as usize]
-        );
+    }
+}
+
+/// Each attribute holds its own sink, also when two attributes of one tag have
+/// the same text.
+#[test]
+fn equal_template_expressions_of_one_tag_are_separate_sinks() {
+    let secret = "{ apiKey: 'A9xK2mP7qL4zR8wN3vB6yT1cD5eF0gH' }";
+    for (filename, source) in [
+        (
+            "App.vue",
+            format!("<template><p :a=\"{secret}\" :b=\"{secret}\" /></template>"),
+        ),
+        ("App.svelte", format!("<p a={{{secret}}} b={{{secret}}} />")),
+    ] {
+        let info = parse_sfc(&source, filename);
+        let starts: Vec<usize> = info
+            .security_sinks()
+            .iter()
+            .map(|sink| sink.span_start as usize)
+            .collect();
+        let expected: Vec<usize> = source.match_indices("apiKey").map(|(at, _)| at).collect();
+        assert_eq!(starts, expected, "{filename}");
     }
 }

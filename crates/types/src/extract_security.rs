@@ -44,6 +44,19 @@ pub struct SecurityControlSite {
     pub span_end: u32,
 }
 
+/// The markup tag, block or expression region that holds a sink.
+///
+/// A tag can span several lines, and most markup languages have no comment
+/// inside a tag. A suppression comment above the tag therefore also applies to
+/// the sinks in the tag.
+#[derive(Debug, Clone, Copy, bitcode::Encode, bitcode::Decode)]
+pub struct MarkupSinkAnchor {
+    /// Byte offset of the sink span start.
+    pub sink_start: u32,
+    /// Byte offset of the start of the tag, block or region.
+    pub anchor: u32,
+}
+
 /// Sanitizer output domain. Kept intentionally narrow so a sanitizer for one
 /// domain cannot suppress a different sink family.
 #[derive(

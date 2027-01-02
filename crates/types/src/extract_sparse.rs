@@ -85,6 +85,8 @@ pub struct SecurityFacts {
     /// Control patterns in the module. These sites do not prove which input the
     /// control checked, when it ran or what it protected.
     pub security_control_sites: Vec<SecurityControlSite>,
+    /// The anchors of the sinks in Vue, Svelte and Astro markup expressions.
+    pub markup_sink_anchors: Vec<MarkupSinkAnchor>,
 }
 
 sparse_group!(
@@ -96,6 +98,7 @@ sparse_group!(
         tainted_bindings: TaintedBinding,
         sanitized_sink_args: SanitizedSinkArg,
         security_control_sites: SecurityControlSite,
+        markup_sink_anchors: MarkupSinkAnchor,
     }
     values {
         security_sinks_skipped: u32,

@@ -1554,7 +1554,7 @@ fn inert_export_candidates(program: &Program<'_>) -> Vec<(String, Option<String>
 
 impl ModuleInfoExtractor {
     /// Append the security facts of this extractor to `info`.
-    pub(in crate::visitor) fn merge_security_info(&mut self, info: &mut ModuleInfo) {
+    pub(crate) fn merge_security_info(&mut self, info: &mut ModuleInfo) {
         info.update_security_facts(|facts| {
             facts.security_sinks.append(&mut self.security_sinks);
             facts.security_sinks_skipped += self.security_sinks_skipped;
@@ -1571,6 +1571,9 @@ impl ModuleInfoExtractor {
             facts
                 .security_control_sites
                 .append(&mut self.security_control_sites);
+            facts
+                .markup_sink_anchors
+                .append(&mut self.markup_sink_anchors);
         });
     }
 
