@@ -1515,7 +1515,7 @@ ACTION_NATIVE_OUT=$(cat "$ACTION_TYPED_LOG")
 
 # The stderr of a failed render and a bad limit cannot start a workflow command.
 for script in annotate summary; do
-  ACTION_REPLAY_OUT=$(cd "$ACTION_TYPED_WORK" && PATH="$ACTION_TYPED_BIN:$PATH" MOCK_LOG=/dev/null \
+  ACTION_REPLAY_OUT=$(cd "$ACTION_TYPED_WORK" && PATH="$ACTION_TYPED_BIN:$PATH" MOCK_LOG=/dev/null FALLOW_BIN="$ACTION_TYPED_BIN/fallow" \
     MOCK_RENDER_FAILURE=1 MOCK_RENDER_STDERR=$'::error::injected\r##[error]x' \
     FALLOW_COMMAND=dead-code GITHUB_STEP_SUMMARY=/dev/null MAX_ANNOTATIONS=$'0\n::error::injected' \
     FALLOW_RESULTS_FILE="$ACTION_TYPED_WORK/fallow-results.json" \
@@ -1528,12 +1528,12 @@ for script in annotate summary; do
   assert_contains "$ACTION_REPLAY_OUT" "fallow: ::error::injected" "$script.sh shows the render stderr"
   assert_contains "$ACTION_REPLAY_OUT" "::stop-commands::" "$script.sh pauses workflow commands for the render stderr"
 done
-ACTION_LIMIT_OUT=$(cd "$ACTION_TYPED_WORK" && PATH="$ACTION_TYPED_BIN:$PATH" MOCK_LOG=/dev/null \
+ACTION_LIMIT_OUT=$(cd "$ACTION_TYPED_WORK" && PATH="$ACTION_TYPED_BIN:$PATH" MOCK_LOG=/dev/null FALLOW_BIN="$ACTION_TYPED_BIN/fallow" \
   FALLOW_COMMAND=dead-code MAX_ANNOTATIONS=0 FALLOW_RESULTS_FILE="$ACTION_TYPED_WORK/fallow-results.json" \
   bash "$SCRIPTS_DIR/annotate.sh" 2>&1)
 assert_contains "$ACTION_LIMIT_OUT" "max-annotations must be a positive integer, got: 0. Using default: 50" \
   "annotate.sh uses the default for a zero limit"
-ACTION_LIMIT_OUT=$(cd "$ACTION_TYPED_WORK" && PATH="$ACTION_TYPED_BIN:$PATH" MOCK_LOG=/dev/null \
+ACTION_LIMIT_OUT=$(cd "$ACTION_TYPED_WORK" && PATH="$ACTION_TYPED_BIN:$PATH" MOCK_LOG=/dev/null FALLOW_BIN="$ACTION_TYPED_BIN/fallow" \
   GH_TOKEN=test PR_NUMBER=123 GH_REPO=owner/repo FALLOW_COMMAND=dead-code \
   MAX_COMMENTS=$'0%\n::error::injected' bash "$SCRIPTS_DIR/review.sh" 2>&1)
 assert_contains "$ACTION_LIMIT_OUT" "max-comments must be a positive integer, got: 0%25%0A::error::injected. Using default: 50" \
