@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 180
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 2
       matrix:
         include:
           - {os: macos-latest, target: aarch64-apple-darwin, pgo: true, variant: units1, n: 1, train: true}
@@ -82,7 +82,7 @@ jobs:
     timeout-minutes: 180
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 2
       matrix:
         include:
           - {os: macos-latest, target: aarch64-apple-darwin, variant: opt-units1, n: 1, profile: units1-1}
